@@ -489,7 +489,7 @@ func (r *Runtime) classRealm(cls *Class) *classRealm {
 	proto := r.newObjectProto(protoParent, classObject)
 	ctor := newExtObject(Object{shape: r.rootShape, proto: ctorParent, class: classFunction,
 		flags: objExtensible | objCallable | objConstructor},
-		objExt{internal: &nativeFunc{name: spec.Name, realm: r.realm, host: spec.Call, hctor: spec.Construct, hcls: cls}})
+		objExt{internal: &nativeFunc{name: spec.Name, realm: r.realm, host: spec.Call, nativeRare: &nativeRare{hctor: spec.Construct, hcls: cls}}})
 	if spec.Call == nil {
 		name := spec.Name
 		ctor.internal().(*nativeFunc).fn = func(r *Runtime, this Value, args []Value) Value {
@@ -498,7 +498,7 @@ func (r *Runtime) classRealm(cls *Class) *classRealm {
 	}
 	if spec.Construct == nil {
 		msg := "Failed to construct '" + spec.Name + "': Illegal constructor"
-		ctor.internal().(*nativeFunc).hctor = func(*Call) (Value, error) { return Undefined, TypeError(msg) }
+		ctor.native().rare().hctor = func(*Call) (Value, error) { return Undefined, TypeError(msg) }
 	}
 	cr := &classRealm{ctor: ctor, proto: proto}
 	r.classes[cls] = cr
@@ -575,8 +575,8 @@ func (r *Runtime) symbolFunctionName(key Atom) string {
 
 // newHostFunc creates a function object for a host function.
 func (r *Runtime) newHostFunc(name string, length int, fn Func) *Object {
-	no := &nativeObject{}
-	no.fn = nativeFunc{name: name, realm: r.realm, host: fn}
+	no := &nativeSlots{}
+	no.fn = nativeFunc{name: name, realm: r.realm, host: fn, nativeRare: &noRare}
 	no.slotBuf[0] = Int(int64(length))
 	no.slotBuf[1] = strVal(sharedName(name))
 	o := &no.Object

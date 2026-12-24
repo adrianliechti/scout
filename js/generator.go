@@ -1,5 +1,7 @@
 package js
 
+import "unsafe"
+
 // Generators, async functions and async generators (§27.3 - §27.7).
 
 const (
@@ -52,28 +54,67 @@ func (gs *genState) nextRequest() asyncGenRequest {
 
 // newCoroutine makes the activation of a generator or async function.
 func (r *Runtime) newCoroutine(f *Object, c *closure, this Value, args []Value) *genState {
-	code := c.code
-	var gs *genState
-	if code.isAsync {
-		co := &struct {
-			gs    genState
-			fr    frame
-			await promiseReaction
-		}{}
-		gs = &co.gs
-		gs.fr, gs.await, gs.kind = &co.fr, &co.await, coAsyncFunc
-		co.await.awaiter = gs
-	} else {
-		co := &struct {
-			gs genState
-			fr frame
-		}{}
-		gs = &co.gs
-		gs.fr, gs.kind = &co.fr, coSyncGen
+	co, buf := newCoroutineObject(c.code.nlocals + c.code.maxStack)
+	gs := &co.gs
+	gs.fr, gs.kind = &co.fr, coSyncGen
+	if c.code.isAsync {
+		gs.await, gs.kind = &co.await, coAsyncFunc
+		co.await.kind, co.await.a = reactAwait, unsafe.Pointer(gs)
 	}
-	r.initFrame(gs.fr, f, c, this, args)
+	r.initFrame(gs.fr, f, c, this, args, buf)
 	gs.fr.gen = gs
 	return gs
+}
+
+// coroutine is a genState with what it needs.
+type coroutine struct {
+	gs    genState
+	fr    frame
+	await promiseReaction
+}
+
+// newCoroutineObject allocates a coroutine with the n registers of its frame,
+// in one piece for up to 22.
+func newCoroutineObject(n int) (*coroutine, []Value) {
+	switch {
+	case n <= 6:
+		c := &coroutineWith[[6]Value]{}
+		return &c.coroutine, c.buf[:n:n]
+	case n <= 10:
+		c := &coroutineWith[[10]Value]{}
+		return &c.coroutine, c.buf[:n:n]
+	case n <= 14:
+		c := &coroutineWith[[14]Value]{}
+		return &c.coroutine, c.buf[:n:n]
+	case n <= 22:
+		c := &coroutineWith[[22]Value]{}
+		return &c.coroutine, c.buf[:n:n]
+	}
+	return &coroutine{}, make([]Value, n)
+}
+
+type coroutineWith[B any] struct {
+	coroutine
+	buf B
+}
+
+// callAsync calls an async function.
+func (r *Runtime) callAsync(f *Object, c *closure, this Value, args []Value) Value {
+	if c.code.awaits {
+		return r.startCoroutine(r.newCoroutine(f, c, this, args))
+	}
+	// (it runs to its end like others)
+	p := r.newPromiseObject(nil)
+	if len(r.frames) >= r.maxDepth {
+		r.rejectPromise(p, r.newRangeError("Maximum call stack size exceeded").val)
+		return objVal(p)
+	}
+	v, _, exc := r.run(r.newPooledFrame(f, c, this, args, nil))
+	if exc != nil {
+		v = exc.val
+	}
+	r.settlePromise(p, v, exc != nil)
+	return objVal(p)
 }
 
 // startCoroutine is called when a generator or async function is invoked:

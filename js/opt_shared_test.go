@@ -64,8 +64,8 @@ r;`)
 // TestOptimizedCodeFreed checks that code goes when it was replaced, and with
 // the page that it is of.
 func TestOptimizedCodeFreed(t *testing.T) {
-	if optOff {
-		t.Skip()
+	if optOff || jitOff {
+		t.Skip("nothing is optimized here")
 	}
 	r := New()
 	live := func() (n int) {

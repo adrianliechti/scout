@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/adrianliechti/scout/js/internal/codemem"
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
 
@@ -273,7 +274,7 @@ func (j jitJob) compile() bool {
 		fc.jitTries.Store(-1)
 		return false
 	}
-	base, mem := jitAlloc(code)
+	base, mem := codemem.Alloc(code)
 	if base == 0 {
 		return false
 	}
@@ -290,7 +291,7 @@ func (j jitJob) compile() bool {
 			jc.guessed = append(jc.guessed, int32(pc))
 		}
 	}
-	freeWith(fc, jc)
+	codemem.FreeWith(fc, jc.mem)
 	fc.jit.Store(jc)
 	if !fc.isGen && !fc.isAsync {
 		at := base + uintptr(jc.entry[0])
@@ -610,14 +611,17 @@ func (c *jitCompiler) resume(pc int) {
 			case inFloat:
 				a.LdNum(masm.F(e.reg), jBase, off+offN)
 			case inInt:
-				// (it may be another number than an int32, such as the NaN of
-				// charCodeAt, which TruncF makes 0 on ARM64)
+				// (it may be another number than an int32: the NaN of
+				// charCodeAt, which TruncF makes 0 on ARM64, or -0, which
+				// equals 0 but for its bits)
 				r := masm.R(e.reg)
 				a.LdNum(jF0, jBase, off+offN)
 				a.TruncF(r, jF0, c.interp)
 				a.Mov32(r, r)
 				a.CvtF32(jF1, r)
-				a.BrF(masm.FNE, jF1, jF0, c.interp)
+				a.MovRF(jT0, jF0)
+				a.MovRF(jT1, jF1)
+				a.Br64(masm.NE, jT0, jT1, c.interp)
 			case inBool:
 				r := masm.R(e.reg)
 				c.kindAt(masm.NE, jBase, off, KindBool, c.interp)

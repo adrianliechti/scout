@@ -26,21 +26,36 @@ type nativeCtor func(r *Runtime, args []Value, newTarget *Object) Value
 // nativeFunc is the internal data of a native function object.
 type nativeFunc struct {
 	fn    nativeFn
-	ctor  nativeCtor
 	name  string
-	data  any
 	realm *realm
 	// host functions (embedding API)
-	host  Func     // [[Call]]
-	fast  FastFunc // what is tried before host (SetFast)
-	hctor Func     // [[Construct]]
-	hcls  *Class   // class constructed by hctor
+	host Func     // [[Call]]
+	fast FastFunc // what is tried before host (SetFast)
+	// machine is what compiled code calls instead (SetMachineCode)
+	machine *machineFunc
+	*nativeRare
 	// frame says whether V8 shows the builtin's frame in stack traces
-	frame   nativeFrame
-	comb    *combElem    // a Promise.all element function
-	intr    intrinsic    // which one the compiler knows it as
-	machine *machineFunc // what compiled code calls instead (SetMachineCode)
-	step    stepFn       // the next method of a builtin iterator (iterStep)
+	frame nativeFrame
+	intr  intrinsic // which one the compiler knows it as
+}
+
+// nativeRare is what few builtins have. The others share noRare.
+type nativeRare struct {
+	ctor  nativeCtor
+	hctor Func      // [[Construct]] of a host function
+	hcls  *Class    // class constructed by hctor
+	comb  *combElem // a Promise.all element function
+	step  stepFn    // the next method of a builtin iterator (iterStep)
+}
+
+var noRare nativeRare
+
+// rare returns the nativeRare of nf, to set something of it.
+func (nf *nativeFunc) rare() *nativeRare {
+	if nf.nativeRare == &noRare {
+		nf.nativeRare = &nativeRare{}
+	}
+	return nf.nativeRare
 }
 
 // nativeFrame says when a builtin's frame appears in stack traces.
@@ -225,8 +240,8 @@ func (r *Runtime) codeName(fc *funcCode) *String {
 
 // newNativeFunc creates a builtin function object.
 func (r *Runtime) newNativeFunc(name string, length int, fn nativeFn) *Object {
-	no := &nativeObject{}
-	no.fn = nativeFunc{fn: fn, name: name, realm: r.realm}
+	no := &nativeSlots{}
+	no.fn = nativeFunc{fn: fn, name: name, realm: r.realm, nativeRare: &noRare}
 	no.slotBuf[0] = Number(float64(length))
 	no.slotBuf[1] = strVal(sharedName(name))
 	o := &no.Object
@@ -238,7 +253,12 @@ func (r *Runtime) newNativeFunc(name string, length int, fn nativeFn) *Object {
 // nativeObject packs a builtin function object with its data.
 type nativeObject struct {
 	Object
-	fn      nativeFunc
+	fn nativeFunc
+}
+
+// nativeSlots is a nativeObject with the slots of length and name.
+type nativeSlots struct {
+	nativeObject
 	slotBuf [2]Value
 }
 
@@ -246,7 +266,7 @@ type nativeObject struct {
 func (r *Runtime) newNativeCtor(name string, length int, fn nativeFn, ctor nativeCtor, proto *Object) *Object {
 	o := r.newNativeFunc(name, length, fn)
 	o.flags |= objConstructor
-	o.internal().(*nativeFunc).ctor = ctor
+	o.native().rare().ctor = ctor
 	if proto != nil {
 		r.addProp(o, atomPrototype, objVal(proto), 0)
 		r.setOwn(proto, atomConstructor, objVal(o), propHidden)

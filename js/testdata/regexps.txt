@@ -1,0 +1,430 @@
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a a ["a"] ["a"] 
+/(\w+)@(\w+)\.(com|org)/g ["foo@bar.com","foo","bar","com"]@0:23 11 ["baz@qux.org","baz","qux","org"]@12:23 23 false 0 true 11 false 0 ["foo@bar.com","baz@qux.org"] 0 0 [foo@bar.comfoo$<year>] [baz@qux.orgbaz$<year>foo@bar.com ] <6foo@bar.com> <6baz@qux.org> ["","foo","bar","com"," ","baz","qux","org",""] ["","foo"] ["foo@bar.com","foo","bar","com"]@0:23/["baz@qux.org","baz","qux","org"]@12:23 foo@bar.com foo  com
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 let x = foo(bar, 1); let x = foo(bar, 1); ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"] 
+/(\w+)@(\w+)\.(com|org)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"] 
+/\s+|\w+|./y null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""]
+/\s+|\w+|./y ["a"]@0:1 1 null 0 true 1 false 0 false 0 ["a"]@0:1 1 0 a <3a> ["",""] ["",""]
+/\s+|\w+|./y ["foo"]@0:23 3 ["@"]@3:23 4 true 7 true 3 false 0 ["foo"]@0:23 3 0 foo[@$1$<year>foo]bar.com baz@qux.org foo@<3bar>.com baz@qux.org ["","","","","","","","","","","",""] ["",""] .  foo@bar 
+/\s+|\w+|./y ["foo"]@8:20 11 ["("]@11:20 12 true 15 true 3 false 0 ["let"]@0:20 3 0 let[ $1$<year>let]x = foo(bar, 1); let <3x> = foo(bar, 1); ["","","","","","","","","","","","","","",""] ["",""]    let x 
+/\s+|\w+|./y ["o"]@6:16 7 ["  "]@7:16 9 true 14 true 2 false 0 ["  "]@0:16 2 0   [hello$1$<year>  ]  world     hello<3  >world   ["","","","","",""] ["",""] world    hello   
+/\s+|\w+|./y null 0 ["aXbxc"]@0:5 5 false 0 true 5 false 0 ["aXbxc"]@0:5 5 0 aXbxc <3aXbxc> ["",""] ["",""]
+/\s+|\w+|./y ["gr"]@0:17 2 ["\ufc"]@2:17 3 true 4 true 2 false 0 ["gr"]@0:17 2 0 gr[\ufc$1$<year>gr]\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc<3\udf>e, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["","","","","","","","","","","","","","","","",""] ["",""] e  gr\ufc\udf 
+/\s+|\w+|./y ["ext"]@5:11 8 [" "]@8:11 9 true 10 true 2 false 0 ["\u65e5"]@0:11 1 0 \u65e5[\u672c$1$<year>\u65e5]\u8a9e text \u65e5\u672c \u65e5\u672c<3\u8a9e> text \u65e5\u672c ["","","","","","","","",""] ["",""]    \u65e5\u672c\u8a9e 
+/\s+|\w+|./y ["\n"]@4:7 5 ["c"]@5:7 6 true 7 true 2 false 0 ["a"]@0:7 1 0 a[\u2028$1$<year>a]b\ud
+c
+ a\u2028<3b>\ud
+c
+ ["","","","","","",""] ["",""] \ud
+  a\u2028b 
+/\s+|\w+|./y ["z"]@5:6 6 null 0 true 1 true 2 false 0 ["x"]@0:6 1 0 x[\ud83d$1$<year>x]\ude00y\ud83dz x\ud83d<3\ude00>y\ud83dz ["","","","","","",""] ["",""] y  x\ud83d\ude00 
+/\s+|\w+|./y null 0 ["\u17f"]@0:4 1 true 4 true 4 false 0 ["\u17f"]@0:4 1 0 \u17f[KkS$1$<year>\u17f] \u17fKkS ["","",""] ["",""] \u17f   
+/\s+|\w+|./y ["2"]@1:10 2 ["."]@2:10 3 true 6 true 2 false 0 ["12"]@0:10 2 0 12[.$1$<year>12]5px;3em 12.<35px>;3em ["","","","","",""] ["",""] ;  12.5px 
+/\s+|\w+|./y ["'"]@7:10 8 ["c"]@8:10 9 true 10 true 2 false 0 ["\""]@0:10 1 0 "[a$1$<year>"]\"b" 'c' "a<3\>"b" 'c' ["","","","","","","","","","",""] ["",""] "  "a\ 
+/\s+|\w+|./y ["aaaaaaaaaaaaaaaaab"]@4:22 22 null 0 true 22 true 22 false 0 ["aaaaaaaaaaaaaaaaaaaaab"]@0:22 22 0 aaaaaaaaaaaaaaaaaaaaab <3aaaaaaaaaaaaaaaaaaaaab> ["",""] ["",""]
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a a ["a"] ["a"] 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 foo@bar.com baz@qux.org foo@bar.com baz@qux.org ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"] 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 let x = foo(bar, 1); let x = foo(bar, 1); ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"] 
+/^\s+|\s+$/g ["  "]@0:16 2 ["  "]@14:16 16 false 0 true 16 false 0 ["  ","  "] 0 0 [  $1$<year>]hello  world[  $1$<year>  hello  world] <3  >hello  world<3  > ["","hello  world",""] ["","hello  world"] ["  "]@0:16/["  "]@14:16      
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"] 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"] 
+/^\s+|\s+$/g ["\n"]@6:7 7 null 0 true 7 true 7 false 0 ["\n"] 0 6 a\u2028b\ud
+c[
+$1$<year>a\u2028b\ud
+c] a\u2028b\ud
+c<3
+> ["a\u2028b\r\nc",""] ["a\u2028b\r\nc",""] ["\n"]@6:7 
+  a\u2028b\ud
+c 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"] 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"] 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"] 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"] 
+/^\s+|\s+$/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"] 
+/x/gi null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/x/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 a a ["a"] ["a"] 
+/x/gi ["x"]@18:23 19 null 0 true 19 true 19 false 0 ["x"] 0 18 foo@bar.com baz@qu[x$1$<year>foo@bar.com baz@qu].org foo@bar.com baz@qu<3x>.org ["foo@bar.com baz@qu",".org"] ["foo@bar.com baz@qu",".org"] ["x"]@18:23 x  foo@bar.com baz@qu 
+/x/gi null 0 ["x"]@4:20 5 false 0 true 5 false 0 ["x"] 0 4 let [x$1$<year>let ] = foo(bar, 1); let <3x> = foo(bar, 1); ["let "," = foo(bar, 1);"] ["let "," = foo(bar, 1);"] ["x"]@4:20 x  let  
+/x/gi null 0 null 0 false 0 false 0 false 0 null 0 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "] 
+/x/gi ["X"]@1:5 2 ["x"]@3:5 4 false 0 true 2 false 0 ["X","x"] 0 1 a[X$1$<year>a]b[x$1$<year>aXb]c a<3X>b<3x>c ["a","b","c"] ["a","b"] ["X"]@1:5/["x"]@3:5 X  a 
+/x/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] 
+/x/gi ["x"]@6:11 7 null 0 true 7 true 7 false 0 ["x"] 0 6 \u65e5\u672c\u8a9e te[x$1$<year>\u65e5\u672c\u8a9e te]t \u65e5\u672c \u65e5\u672c\u8a9e te<3x>t \u65e5\u672c ["\u65e5\u672c\u8a9e te","t \u65e5\u672c"] ["\u65e5\u672c\u8a9e te","t \u65e5\u672c"] ["x"]@6:11 x  \u65e5\u672c\u8a9e te 
+/x/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"] 
+/x/gi ["x"]@0:6 1 null 0 true 1 false 0 false 0 ["x"] 0 0 [x$1$<year>]\ud83d\ude00y\ud83dz <3x>\ud83d\ude00y\ud83dz ["","\ud83d\ude00y\ud83dz"] ["","\ud83d\ude00y\ud83dz"] ["x"]@0:6 x   
+/x/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"] 
+/x/gi ["x"]@5:10 6 null 0 true 6 true 6 false 0 ["x"] 0 5 12.5p[x$1$<year>12.5p];3em 12.5p<3x>;3em ["12.5p",";3em"] ["12.5p",";3em"] ["x"]@5:10 x  12.5p 
+/x/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"] 
+/x/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"] 
+/[^a-z]+/i null 0 null 0 false 0 false 1 false 50 null 50 -1   [""] [""]
+/[^a-z]+/i null 50 null 50 false 50 false 1 false 50 null 50 -1 a a ["a"] ["a"]
+/[^a-z]+/i ["@"]@3:23 50 ["@"]@3:23 50 true 50 true 1 true 50 ["@"]@3:23 50 3 foo[@$1$<year>foo]bar.com baz@qux.org foo<3@>bar.com baz@qux.org ["foo","bar","com","baz","qux","org"] ["foo","bar"] @  foo 
+/[^a-z]+/i [" "]@3:20 50 [" "]@3:20 50 true 50 true 1 true 50 [" "]@3:20 50 3 let[ $1$<year>let]x = foo(bar, 1); let<3 >x = foo(bar, 1); ["let","x","foo","bar",""] ["let","x"]    let 
+/[^a-z]+/i ["  "]@0:16 50 ["  "]@0:16 50 true 50 true 1 true 50 ["  "]@0:16 50 0 [  $1$<year>]hello  world   <3  >hello  world   ["","hello","world",""] ["","hello"]      
+/[^a-z]+/i null 50 null 50 false 50 false 1 false 50 null 50 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"]
+/[^a-z]+/i ["\ufc\udf"]@2:17 50 ["\ufc\udf"]@2:17 50 true 50 true 1 true 50 ["\ufc\udf"]@2:17 50 2 gr[\ufc\udf$1$<year>gr]e, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr<3\ufc\udf>e, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr","e",""] ["gr","e"] \ufc\udf  gr 
+/[^a-z]+/i ["\u65e5\u672c\u8a9e "]@0:11 50 ["\u65e5\u672c\u8a9e "]@0:11 50 true 50 true 1 true 50 ["\u65e5\u672c\u8a9e "]@0:11 50 0 [\u65e5\u672c\u8a9e $1$<year>]text \u65e5\u672c <3\u65e5\u672c\u8a9e >text \u65e5\u672c ["","text",""] ["","text"] \u65e5\u672c\u8a9e    
+/[^a-z]+/i ["\u2028"]@1:7 50 ["\u2028"]@1:7 50 true 50 true 1 true 50 ["\u2028"]@1:7 50 1 a[\u2028$1$<year>a]b\ud
+c
+ a<3\u2028>b\ud
+c
+ ["a","b","c",""] ["a","b"] \u2028  a 
+/[^a-z]+/i ["\ud83d\ude00"]@1:6 50 ["\ud83d\ude00"]@1:6 50 true 50 true 1 true 50 ["\ud83d\ude00"]@1:6 50 1 x[\ud83d\ude00$1$<year>x]y\ud83dz x<3\ud83d\ude00>y\ud83dz ["x","y","z"] ["x","y"] \ud83d\ude00  x 
+/[^a-z]+/i ["\u17f"]@0:4 50 ["\u17f"]@0:4 50 true 50 true 1 true 50 ["\u17f"]@0:4 50 0 [\u17f$1$<year>]KkS <3\u17f>KkS ["","KkS"] ["","KkS"] \u17f   
+/[^a-z]+/i ["12.5"]@0:10 50 ["12.5"]@0:10 50 true 50 true 1 true 50 ["12.5"]@0:10 50 0 [12.5$1$<year>]px;3em <312.5>px;3em ["","px","em"] ["","px"] 12.5   
+/[^a-z]+/i ["\""]@0:10 50 ["\""]@0:10 50 true 50 true 1 true 50 ["\""]@0:10 50 0 ["$1$<year>]a\"b" 'c' <3">a\"b" 'c' ["","a","b","c",""] ["","a"] "   
+/[^a-z]+/i null 50 null 50 false 50 false 1 false 50 null 50 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"]
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a a ["a"] ["a"] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 foo@bar.com baz@qux.org foo@bar.com baz@qux.org ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 let x = foo(bar, 1); let x = foo(bar, 1); ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"] 
+/[\ue4-\ufc]+/g ["\ufc"]@2:17 3 ["\ue4\uf6\ufc"]@11:17 14 false 0 true 3 false 0 ["\ufc","\ue4\uf6\ufc"] 0 2 gr[\ufc$1$<year>gr]\udfe, \uc4\ud6\udc [\ue4\uf6\ufc$1$<year>gr\ufc\udfe, \uc4\ud6\udc ] \uff\u178 gr<3\ufc>\udfe, \uc4\ud6\udc <3\ue4\uf6\ufc> \uff\u178 ["gr","\udfe, \uc4\ud6\udc "," \uff\u178"] ["gr","\udfe, \uc4\ud6\udc "] ["\ufc"]@2:17/["\ue4\uf6\ufc"]@11:17 \ufc  gr 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"] 
+/[\ue4-\ufc]+/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"] 
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 0 null 0 false 0 false 1 false 50 null 50 -1   [""] [""]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 a a ["a"] ["a"]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 foo@bar.com baz@qux.org foo@bar.com baz@qux.org ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d ["1","1",null]@17:20{"year":"1"}[[17,18],[17,18],null] 50 ["1","1",null]@17:20{"year":"1"}[[17,18],[17,18],null] 50 true 50 true 1 true 50 ["1","1",null]@17:20{"year":"1"}[[17,18],[17,18],null] 50 17 let x = foo(bar, [111let x = foo(bar, ]); let x = foo(bar, <61>); ["let x = foo(bar, ","1",null,");"] ["let x = foo(bar, ","1"] 1 1 let x = foo(bar,  
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d ["12.5","12","5"]@0:10{"year":"12","rest":"5"}[[0,4],[0,2],[3,4]] 50 ["12.5","12","5"]@0:10{"year":"12","rest":"5"}[[0,4],[0,2],[3,4]] 50 true 50 true 1 true 50 ["12.5","12","5"]@0:10{"year":"12","rest":"5"}[[0,4],[0,2],[3,4]] 50 0 [12.51212]px;3em <612.5>px;3em ["","12","5","px;","3",null,"em"] ["","12"] 12.5 12  5
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"]
+/(?<year>\d+)(?:\.(?<rest>\d+))?/d null 50 null 50 false 50 false 1 false 50 null 50 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"]
+/./gu null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/./gu ["a"]@0:1 1 null 0 true 1 false 0 false 0 ["a"] 0 0 [a$1$<year>] <3a> ["",""] ["",""] ["a"]@0:1 a   
+/./gu ["o"]@1:23 2 ["o"]@2:23 3 true 4 true 2 false 0 ["f","o","o","@","b","a","r",".","c","o","m"," ","b","a","z","@","q","u","x",".","o","r","g"] 0 0 [f$1$<year>][o$1$<year>f][o$1$<year>fo][@$1$<year>foo][b$1$<year>foo@][a$1$<year>foo@b][r$1$<year>foo@ba][.$1$<year>foo@bar][c$1$<year>foo@bar.][o$1$<year>foo@bar.c][m$1$<year>foo@bar.co][ $1$<year>foo@bar.com][b$1$<year>foo@bar.com ][a$1$<year>foo@bar.com b][z$1$<year>foo@bar.com ba][@$1$<year>foo@bar.com baz][q$1$<year>foo@bar.com baz@][u$1$<year>foo@bar.com baz@q][x$1$<year>foo@bar.com baz@qu][.$1$<year>foo@bar.com baz@qux][o$1$<year>foo@bar.com baz@qux.][r$1$<year>foo@bar.com baz@qux.o][g$1$<year>foo@bar.com baz@qux.or] <3f><3o><3o><3@><3b><3a><3r><3.><3c><3o><3m><3 ><3b><3a><3z><3@><3q><3u><3x><3.><3o><3r><3g> ["","","","","","","","","","","","","","","","","","","","","","","",""] ["",""] ["f"]@0:23/["o"]@1:23/["o"]@2:23/["@"]@3:23/["b"]@4:23/["a"]@5:23/["r"]@6:23/["."]@7:23/["c"]@8:23/["o"]@9:23/["m"]@10:23/[" "]@11:23/["b"]@12:23/["a"]@13:23/["z"]@14:23/["@"]@15:23/["q"]@16:23/["u"]@17:23/["x"]@18:23/["."]@19:23/["o"]@20:23/["r"]@21:23/["g"]@22:23 f   
+/./gu ["e"]@1:20 2 ["t"]@2:20 3 true 4 true 2 false 0 ["l","e","t"," ","x"," ","="," ","f","o","o","(","b","a","r",","," ","1",")",";"] 0 0 [l$1$<year>][e$1$<year>l][t$1$<year>le][ $1$<year>let][x$1$<year>let ][ $1$<year>let x][=$1$<year>let x ][ $1$<year>let x =][f$1$<year>let x = ][o$1$<year>let x = f][o$1$<year>let x = fo][($1$<year>let x = foo][b$1$<year>let x = foo(][a$1$<year>let x = foo(b][r$1$<year>let x = foo(ba][,$1$<year>let x = foo(bar][ $1$<year>let x = foo(bar,][1$1$<year>let x = foo(bar, ][)$1$<year>let x = foo(bar, 1][;$1$<year>let x = foo(bar, 1)] <3l><3e><3t><3 ><3x><3 ><3=><3 ><3f><3o><3o><3(><3b><3a><3r><3,><3 ><31><3)><3;> ["","","","","","","","","","","","","","","","","","","","",""] ["",""] ["l"]@0:20/["e"]@1:20/["t"]@2:20/[" "]@3:20/["x"]@4:20/[" "]@5:20/["="]@6:20/[" "]@7:20/["f"]@8:20/["o"]@9:20/["o"]@10:20/["("]@11:20/["b"]@12:20/["a"]@13:20/["r"]@14:20/[","]@15:20/[" "]@16:20/["1"]@17:20/[")"]@18:20/[";"]@19:20 l   
+/./gu [" "]@1:16 2 ["h"]@2:16 3 true 4 true 2 false 0 [" "," ","h","e","l","l","o"," "," ","w","o","r","l","d"," "," "] 0 0 [ $1$<year>][ $1$<year> ][h$1$<year>  ][e$1$<year>  h][l$1$<year>  he][l$1$<year>  hel][o$1$<year>  hell][ $1$<year>  hello][ $1$<year>  hello ][w$1$<year>  hello  ][o$1$<year>  hello  w][r$1$<year>  hello  wo][l$1$<year>  hello  wor][d$1$<year>  hello  worl][ $1$<year>  hello  world][ $1$<year>  hello  world ] <3 ><3 ><3h><3e><3l><3l><3o><3 ><3 ><3w><3o><3r><3l><3d><3 ><3 > ["","","","","","","","","","","","","","","","",""] ["",""] [" "]@0:16/[" "]@1:16/["h"]@2:16/["e"]@3:16/["l"]@4:16/["l"]@5:16/["o"]@6:16/[" "]@7:16/[" "]@8:16/["w"]@9:16/["o"]@10:16/["r"]@11:16/["l"]@12:16/["d"]@13:16/[" "]@14:16/[" "]@15:16     
+/./gu ["X"]@1:5 2 ["b"]@2:5 3 true 4 true 2 false 0 ["a","X","b","x","c"] 0 0 [a$1$<year>][X$1$<year>a][b$1$<year>aX][x$1$<year>aXb][c$1$<year>aXbx] <3a><3X><3b><3x><3c> ["","","","","",""] ["",""] ["a"]@0:5/["X"]@1:5/["b"]@2:5/["x"]@3:5/["c"]@4:5 a   
+/./gu ["r"]@1:17 2 ["\ufc"]@2:17 3 true 4 true 2 false 0 ["g","r","\ufc","\udf","e",","," ","\uc4","\ud6","\udc"," ","\ue4","\uf6","\ufc"," ","\uff","\u178"] 0 0 [g$1$<year>][r$1$<year>g][\ufc$1$<year>gr][\udf$1$<year>gr\ufc][e$1$<year>gr\ufc\udf][,$1$<year>gr\ufc\udfe][ $1$<year>gr\ufc\udfe,][\uc4$1$<year>gr\ufc\udfe, ][\ud6$1$<year>gr\ufc\udfe, \uc4][\udc$1$<year>gr\ufc\udfe, \uc4\ud6][ $1$<year>gr\ufc\udfe, \uc4\ud6\udc][\ue4$1$<year>gr\ufc\udfe, \uc4\ud6\udc ][\uf6$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4][\ufc$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6][ $1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc][\uff$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc ][\u178$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff] <3g><3r><3\ufc><3\udf><3e><3,><3 ><3\uc4><3\ud6><3\udc><3 ><3\ue4><3\uf6><3\ufc><3 ><3\uff><3\u178> ["","","","","","","","","","","","","","","","","",""] ["",""] ["g"]@0:17/["r"]@1:17/["\ufc"]@2:17/["\udf"]@3:17/["e"]@4:17/[","]@5:17/[" "]@6:17/["\uc4"]@7:17/["\ud6"]@8:17/["\udc"]@9:17/[" "]@10:17/["\ue4"]@11:17/["\uf6"]@12:17/["\ufc"]@13:17/[" "]@14:17/["\uff"]@15:17/["\u178"]@16:17 g   
+/./gu ["\u672c"]@1:11 2 ["\u8a9e"]@2:11 3 true 4 true 2 false 0 ["\u65e5","\u672c","\u8a9e"," ","t","e","x","t"," ","\u65e5","\u672c"] 0 0 [\u65e5$1$<year>][\u672c$1$<year>\u65e5][\u8a9e$1$<year>\u65e5\u672c][ $1$<year>\u65e5\u672c\u8a9e][t$1$<year>\u65e5\u672c\u8a9e ][e$1$<year>\u65e5\u672c\u8a9e t][x$1$<year>\u65e5\u672c\u8a9e te][t$1$<year>\u65e5\u672c\u8a9e tex][ $1$<year>\u65e5\u672c\u8a9e text][\u65e5$1$<year>\u65e5\u672c\u8a9e text ][\u672c$1$<year>\u65e5\u672c\u8a9e text \u65e5] <3\u65e5><3\u672c><3\u8a9e><3 ><3t><3e><3x><3t><3 ><3\u65e5><3\u672c> ["","","","","","","","","","","",""] ["",""] ["\u65e5"]@0:11/["\u672c"]@1:11/["\u8a9e"]@2:11/[" "]@3:11/["t"]@4:11/["e"]@5:11/["x"]@6:11/["t"]@7:11/[" "]@8:11/["\u65e5"]@9:11/["\u672c"]@10:11 \u65e5   
+/./gu ["b"]@2:7 3 ["c"]@5:7 6 false 0 true 3 false 0 ["a","b","c"] 0 0 [a$1$<year>]\u2028[b$1$<year>a\u2028]\ud
+[c$1$<year>a\u2028b\ud
+]
+ <3a>\u2028<3b>\ud
+<3c>
+ ["","\u2028","\r\n","\n"] ["","\u2028"] ["a"]@0:7/["b"]@2:7/["c"]@5:7 a   
+/./gu ["\ud83d\ude00"]@1:6 3 ["y"]@3:6 4 true 5 true 3 false 0 ["x","\ud83d\ude00","y","\ud83d","z"] 0 0 [x$1$<year>][\ud83d\ude00$1$<year>x][y$1$<year>x\ud83d\ude00][\ud83d$1$<year>x\ud83d\ude00y][z$1$<year>x\ud83d\ude00y\ud83d] <3x><3\ud83d\ude00><3y><3\ud83d><3z> ["","","","","",""] ["",""] ["x"]@0:6/["\ud83d\ude00"]@1:6/["y"]@3:6/["\ud83d"]@4:6/["z"]@5:6 x   
+/./gu ["K"]@1:4 2 ["k"]@2:4 3 true 4 true 2 false 0 ["\u17f","K","k","S"] 0 0 [\u17f$1$<year>][K$1$<year>\u17f][k$1$<year>\u17fK][S$1$<year>\u17fKk] <3\u17f><3K><3k><3S> ["","","","",""] ["",""] ["\u17f"]@0:4/["K"]@1:4/["k"]@2:4/["S"]@3:4 \u17f   
+/./gu ["2"]@1:10 2 ["."]@2:10 3 true 4 true 2 false 0 ["1","2",".","5","p","x",";","3","e","m"] 0 0 [1$1$<year>][2$1$<year>1][.$1$<year>12][5$1$<year>12.][p$1$<year>12.5][x$1$<year>12.5p][;$1$<year>12.5px][3$1$<year>12.5px;][e$1$<year>12.5px;3][m$1$<year>12.5px;3e] <31><32><3.><35><3p><3x><3;><33><3e><3m> ["","","","","","","","","","",""] ["",""] ["1"]@0:10/["2"]@1:10/["."]@2:10/["5"]@3:10/["p"]@4:10/["x"]@5:10/[";"]@6:10/["3"]@7:10/["e"]@8:10/["m"]@9:10 1   
+/./gu ["a"]@1:10 2 ["\\"]@2:10 3 true 4 true 2 false 0 ["\"","a","\\","\"","b","\""," ","'","c","'"] 0 0 ["$1$<year>][a$1$<year>"][\$1$<year>"a]["$1$<year>"a\][b$1$<year>"a\"]["$1$<year>"a\"b][ $1$<year>"a\"b"]['$1$<year>"a\"b" ][c$1$<year>"a\"b" ']['$1$<year>"a\"b" 'c] <3"><3a><3\><3"><3b><3"><3 ><3'><3c><3'> ["","","","","","","","","","",""] ["",""] ["\""]@0:10/["a"]@1:10/["\\"]@2:10/["\""]@3:10/["b"]@4:10/["\""]@5:10/[" "]@6:10/["'"]@7:10/["c"]@8:10/["'"]@9:10 "   
+/./gu ["a"]@1:22 2 ["a"]@2:22 3 true 4 true 2 false 0 ["a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","b"] 0 0 [a$1$<year>][a$1$<year>a][a$1$<year>aa][a$1$<year>aaa][a$1$<year>aaaa][a$1$<year>aaaaa][a$1$<year>aaaaaa][a$1$<year>aaaaaaa][a$1$<year>aaaaaaaa][a$1$<year>aaaaaaaaa][a$1$<year>aaaaaaaaaa][a$1$<year>aaaaaaaaaaa][a$1$<year>aaaaaaaaaaaa][a$1$<year>aaaaaaaaaaaaa][a$1$<year>aaaaaaaaaaaaaa][a$1$<year>aaaaaaaaaaaaaaa][a$1$<year>aaaaaaaaaaaaaaaa][a$1$<year>aaaaaaaaaaaaaaaaa][a$1$<year>aaaaaaaaaaaaaaaaaa][a$1$<year>aaaaaaaaaaaaaaaaaaa][a$1$<year>aaaaaaaaaaaaaaaaaaaa][b$1$<year>aaaaaaaaaaaaaaaaaaaaa] <3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3a><3b> ["","","","","","","","","","","","","","","","","","","","","","",""] ["",""] ["a"]@0:22/["a"]@1:22/["a"]@2:22/["a"]@3:22/["a"]@4:22/["a"]@5:22/["a"]@6:22/["a"]@7:22/["a"]@8:22/["a"]@9:22/["a"]@10:22/["a"]@11:22/["a"]@12:22/["a"]@13:22/["a"]@14:22/["a"]@15:22/["a"]@16:22/["a"]@17:22/["a"]@18:22/["a"]@19:22/["a"]@20:22/["b"]@21:22 a   
+/[\u65e5-\u672c]+|\u8a9e/ null 0 null 0 false 0 false 1 false 50 null 50 -1   [""] [""]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 a a ["a"] ["a"]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 foo@bar.com baz@qux.org foo@bar.com baz@qux.org ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 let x = foo(bar, 1); let x = foo(bar, 1); ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"]
+/[\u65e5-\u672c]+|\u8a9e/ ["\u65e5\u672c"]@0:11 50 ["\u65e5\u672c"]@0:11 50 true 50 true 1 true 50 ["\u65e5\u672c"]@0:11 50 0 [\u65e5\u672c$1$<year>]\u8a9e text \u65e5\u672c <3\u65e5\u672c>\u8a9e text \u65e5\u672c ["",""," text ",""] ["",""] \u65e5\u672c   
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"]
+/[\u65e5-\u672c]+|\u8a9e/ null 50 null 50 false 50 false 1 false 50 null 50 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"]
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a a ["a"] ["a"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 foo@bar.com baz@qux.org foo@bar.com baz@qux.org ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 let x = foo(bar, 1); let x = foo(bar, 1); ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"] 
+/\bw|\Bl/g ["l"]@4:16 5 ["l"]@5:16 6 true 10 true 5 false 0 ["l","l","w","l"] 0 4   he[l$1$<year>  he][l$1$<year>  hel]o  [w$1$<year>  hello  ]or[l$1$<year>  hello  wor]d     he<3l><3l>o  <3w>or<3l>d   ["  he","","o  ","or","d  "] ["  he",""] ["l"]@4:16/["l"]@5:16/["w"]@9:16/["l"]@12:16 l    he 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"] 
+/\bw|\Bl/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"] 
+/^.*$/gm [""]@0:0 0 [""]@0:0 0 true 0 false 0 false 0 [""] 0 0 [$1$<year>] <3> [] [] [""]@0:0    
+/^.*$/gm ["a"]@0:1 1 null 0 true 1 false 0 false 0 ["a"] 0 0 [a$1$<year>] <3a> ["",""] ["",""] ["a"]@0:1 a   
+/^.*$/gm null 0 ["foo@bar.com baz@qux.org"]@0:23 23 false 0 false 0 false 0 ["foo@bar.com baz@qux.org"] 0 0 [foo@bar.com baz@qux.org$1$<year>] <3foo@bar.com baz@qux.org> ["",""] ["",""] ["foo@bar.com baz@qux.org"]@0:23 foo@bar.com baz@qux.org   
+/^.*$/gm null 0 ["let x = foo(bar, 1);"]@0:20 20 false 0 false 0 false 0 ["let x = foo(bar, 1);"] 0 0 [let x = foo(bar, 1);$1$<year>] <3let x = foo(bar, 1);> ["",""] ["",""] ["let x = foo(bar, 1);"]@0:20 let x = foo(bar, 1);   
+/^.*$/gm null 0 ["  hello  world  "]@0:16 16 false 0 false 0 false 0 ["  hello  world  "] 0 0 [  hello  world  $1$<year>] <3  hello  world  > ["",""] ["",""] ["  hello  world  "]@0:16   hello  world     
+/^.*$/gm null 0 ["aXbxc"]@0:5 5 false 0 false 0 false 0 ["aXbxc"] 0 0 [aXbxc$1$<year>] <3aXbxc> ["",""] ["",""] ["aXbxc"]@0:5 aXbxc   
+/^.*$/gm null 0 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"]@0:17 17 false 0 false 0 false 0 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] 0 0 [gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178$1$<year>] <3gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178> ["",""] ["",""] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"]@0:17 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178   
+/^.*$/gm null 0 ["\u65e5\u672c\u8a9e text \u65e5\u672c"]@0:11 11 false 0 false 0 false 0 ["\u65e5\u672c\u8a9e text \u65e5\u672c"] 0 0 [\u65e5\u672c\u8a9e text \u65e5\u672c$1$<year>] <3\u65e5\u672c\u8a9e text \u65e5\u672c> ["",""] ["",""] ["\u65e5\u672c\u8a9e text \u65e5\u672c"]@0:11 \u65e5\u672c\u8a9e text \u65e5\u672c   
+/^.*$/gm null 0 ["a"]@0:7 1 true 3 true 3 false 0 ["a","b","","c",""] 0 0 [a$1$<year>]\u2028[b$1$<year>a\u2028]\ud[$1$<year>a\u2028b\ud]
+[c$1$<year>a\u2028b\ud
+]
+[$1$<year>a\u2028b\ud
+c
+] <3a>\u2028<3b>\ud<3>
+<3c>
+<3> ["","\u2028","\r","\n","\n"] ["","\u2028"] ["a"]@0:7/["b"]@2:7/[""]@4:7/["c"]@5:7/[""]@7:7 a   
+/^.*$/gm null 0 ["x\ud83d\ude00y\ud83dz"]@0:6 6 false 0 false 0 false 0 ["x\ud83d\ude00y\ud83dz"] 0 0 [x\ud83d\ude00y\ud83dz$1$<year>] <3x\ud83d\ude00y\ud83dz> ["",""] ["",""] ["x\ud83d\ude00y\ud83dz"]@0:6 x\ud83d\ude00y\ud83dz   
+/^.*$/gm null 0 ["\u17fKkS"]@0:4 4 false 0 false 0 false 0 ["\u17fKkS"] 0 0 [\u17fKkS$1$<year>] <3\u17fKkS> ["",""] ["",""] ["\u17fKkS"]@0:4 \u17fKkS   
+/^.*$/gm null 0 ["12.5px;3em"]@0:10 10 false 0 false 0 false 0 ["12.5px;3em"] 0 0 [12.5px;3em$1$<year>] <312.5px;3em> ["",""] ["",""] ["12.5px;3em"]@0:10 12.5px;3em   
+/^.*$/gm null 0 ["\"a\\\"b\" 'c'"]@0:10 10 false 0 false 0 false 0 ["\"a\\\"b\" 'c'"] 0 0 ["a\"b" 'c'$1$<year>] <3"a\"b" 'c'> ["",""] ["",""] ["\"a\\\"b\" 'c'"]@0:10 "a\"b" 'c'   
+/^.*$/gm null 0 ["aaaaaaaaaaaaaaaaaaaaab"]@0:22 22 false 0 false 0 false 0 ["aaaaaaaaaaaaaaaaaaaaab"] 0 0 [aaaaaaaaaaaaaaaaaaaaab$1$<year>] <3aaaaaaaaaaaaaaaaaaaaab> ["",""] ["",""] ["aaaaaaaaaaaaaaaaaaaaab"]@0:22 aaaaaaaaaaaaaaaaaaaaab   
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a a ["a"] ["a"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 foo@bar.com baz@qux.org foo@bar.com baz@qux.org ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 let x = foo(bar, 1); let x = foo(bar, 1); ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"] 
+/(["'])((?:\\.|(?!\1).)*)\1/g ["\"a\\\"b\"","\"","a\\\"b"]@0:10 6 ["'c'","'","c"]@7:10 10 false 0 true 6 false 0 ["\"a\\\"b\"","'c'"] 0 0 ["a\"b""$<year>] ['c''$<year>"a\"b" ] <5"a\"b"> <5'c'> ["","\"","a\\\"b"," ","'","c",""] ["","\""] ["\"a\\\"b\"","\"","a\\\"b"]@0:10/["'c'","'","c"]@7:10 "a\"b" "  a\"b
+/(["'])((?:\\.|(?!\1).)*)\1/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"] 
+/(a+)+b/ null 0 null 0 false 0 false 1 false 50 null 50 -1   [""] [""]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 a a ["a"] ["a"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 foo@bar.com baz@qux.org foo@bar.com baz@qux.org ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 let x = foo(bar, 1); let x = foo(bar, 1); ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"]
+/(a+)+b/ null 50 null 50 false 50 false 1 false 50 null 50 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"]
+/(a+)+b/ ["aaaaaaaaaaaaaaaaaaaaab","aaaaaaaaaaaaaaaaaaaaa"]@0:22 50 ["aaaaaaaaaaaaaaaaaaaaab","aaaaaaaaaaaaaaaaaaaaa"]@0:22 50 true 50 true 1 true 50 ["aaaaaaaaaaaaaaaaaaaaab","aaaaaaaaaaaaaaaaaaaaa"]@0:22 50 0 [aaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaaaaa$<year>] <4aaaaaaaaaaaaaaaaaaaaab> ["","aaaaaaaaaaaaaaaaaaaaa",""] ["","aaaaaaaaaaaaaaaaaaaaa"] aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaa  aaaaaaaaaaaaaaaaaaaaa
+/(?:)/g [""]@0:0 0 [""]@0:0 0 true 0 false 0 false 0 [""] 0 0 [$1$<year>] <3> [] [] [""]@0:0    
+/(?:)/g [""]@0:1 0 [""]@0:1 0 true 0 true 1 false 0 ["",""] 0 0 [$1$<year>]a[$1$<year>a] <3>a<3> ["a"] ["a"] [""]@0:1/[""]@1:1    
+/(?:)/g [""]@0:23 0 [""]@0:23 0 true 0 true 1 false 0 ["","","","","","","","","","","","","","","","","","","","","","","",""] 0 0 [$1$<year>]f[$1$<year>f]o[$1$<year>fo]o[$1$<year>foo]@[$1$<year>foo@]b[$1$<year>foo@b]a[$1$<year>foo@ba]r[$1$<year>foo@bar].[$1$<year>foo@bar.]c[$1$<year>foo@bar.c]o[$1$<year>foo@bar.co]m[$1$<year>foo@bar.com] [$1$<year>foo@bar.com ]b[$1$<year>foo@bar.com b]a[$1$<year>foo@bar.com ba]z[$1$<year>foo@bar.com baz]@[$1$<year>foo@bar.com baz@]q[$1$<year>foo@bar.com baz@q]u[$1$<year>foo@bar.com baz@qu]x[$1$<year>foo@bar.com baz@qux].[$1$<year>foo@bar.com baz@qux.]o[$1$<year>foo@bar.com baz@qux.o]r[$1$<year>foo@bar.com baz@qux.or]g[$1$<year>foo@bar.com baz@qux.org] <3>f<3>o<3>o<3>@<3>b<3>a<3>r<3>.<3>c<3>o<3>m<3> <3>b<3>a<3>z<3>@<3>q<3>u<3>x<3>.<3>o<3>r<3>g<3> ["f","o","o","@","b","a","r",".","c","o","m"," ","b","a","z","@","q","u","x",".","o","r","g"] ["f","o"] [""]@0:23/[""]@1:23/[""]@2:23/[""]@3:23/[""]@4:23/[""]@5:23/[""]@6:23/[""]@7:23/[""]@8:23/[""]@9:23/[""]@10:23/[""]@11:23/[""]@12:23/[""]@13:23/[""]@14:23/[""]@15:23/[""]@16:23/[""]@17:23/[""]@18:23/[""]@19:23/[""]@20:23/[""]@21:23/[""]@22:23/[""]@23:23    
+/(?:)/g [""]@0:20 0 [""]@0:20 0 true 0 true 1 false 0 ["","","","","","","","","","","","","","","","","","","","",""] 0 0 [$1$<year>]l[$1$<year>l]e[$1$<year>le]t[$1$<year>let] [$1$<year>let ]x[$1$<year>let x] [$1$<year>let x ]=[$1$<year>let x =] [$1$<year>let x = ]f[$1$<year>let x = f]o[$1$<year>let x = fo]o[$1$<year>let x = foo]([$1$<year>let x = foo(]b[$1$<year>let x = foo(b]a[$1$<year>let x = foo(ba]r[$1$<year>let x = foo(bar],[$1$<year>let x = foo(bar,] [$1$<year>let x = foo(bar, ]1[$1$<year>let x = foo(bar, 1])[$1$<year>let x = foo(bar, 1)];[$1$<year>let x = foo(bar, 1);] <3>l<3>e<3>t<3> <3>x<3> <3>=<3> <3>f<3>o<3>o<3>(<3>b<3>a<3>r<3>,<3> <3>1<3>)<3>;<3> ["l","e","t"," ","x"," ","="," ","f","o","o","(","b","a","r",","," ","1",")",";"] ["l","e"] [""]@0:20/[""]@1:20/[""]@2:20/[""]@3:20/[""]@4:20/[""]@5:20/[""]@6:20/[""]@7:20/[""]@8:20/[""]@9:20/[""]@10:20/[""]@11:20/[""]@12:20/[""]@13:20/[""]@14:20/[""]@15:20/[""]@16:20/[""]@17:20/[""]@18:20/[""]@19:20/[""]@20:20    
+/(?:)/g [""]@0:16 0 [""]@0:16 0 true 0 true 1 false 0 ["","","","","","","","","","","","","","","","",""] 0 0 [$1$<year>] [$1$<year> ] [$1$<year>  ]h[$1$<year>  h]e[$1$<year>  he]l[$1$<year>  hel]l[$1$<year>  hell]o[$1$<year>  hello] [$1$<year>  hello ] [$1$<year>  hello  ]w[$1$<year>  hello  w]o[$1$<year>  hello  wo]r[$1$<year>  hello  wor]l[$1$<year>  hello  worl]d[$1$<year>  hello  world] [$1$<year>  hello  world ] [$1$<year>  hello  world  ] <3> <3> <3>h<3>e<3>l<3>l<3>o<3> <3> <3>w<3>o<3>r<3>l<3>d<3> <3> <3> [" "," ","h","e","l","l","o"," "," ","w","o","r","l","d"," "," "] [" "," "] [""]@0:16/[""]@1:16/[""]@2:16/[""]@3:16/[""]@4:16/[""]@5:16/[""]@6:16/[""]@7:16/[""]@8:16/[""]@9:16/[""]@10:16/[""]@11:16/[""]@12:16/[""]@13:16/[""]@14:16/[""]@15:16/[""]@16:16    
+/(?:)/g [""]@0:5 0 [""]@0:5 0 true 0 true 1 false 0 ["","","","","",""] 0 0 [$1$<year>]a[$1$<year>a]X[$1$<year>aX]b[$1$<year>aXb]x[$1$<year>aXbx]c[$1$<year>aXbxc] <3>a<3>X<3>b<3>x<3>c<3> ["a","X","b","x","c"] ["a","X"] [""]@0:5/[""]@1:5/[""]@2:5/[""]@3:5/[""]@4:5/[""]@5:5    
+/(?:)/g [""]@0:17 0 [""]@0:17 0 true 0 true 1 false 0 ["","","","","","","","","","","","","","","","","",""] 0 0 [$1$<year>]g[$1$<year>g]r[$1$<year>gr]\ufc[$1$<year>gr\ufc]\udf[$1$<year>gr\ufc\udf]e[$1$<year>gr\ufc\udfe],[$1$<year>gr\ufc\udfe,] [$1$<year>gr\ufc\udfe, ]\uc4[$1$<year>gr\ufc\udfe, \uc4]\ud6[$1$<year>gr\ufc\udfe, \uc4\ud6]\udc[$1$<year>gr\ufc\udfe, \uc4\ud6\udc] [$1$<year>gr\ufc\udfe, \uc4\ud6\udc ]\ue4[$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4]\uf6[$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6]\ufc[$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc] [$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc ]\uff[$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff]\u178[$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178] <3>g<3>r<3>\ufc<3>\udf<3>e<3>,<3> <3>\uc4<3>\ud6<3>\udc<3> <3>\ue4<3>\uf6<3>\ufc<3> <3>\uff<3>\u178<3> ["g","r","\ufc","\udf","e",","," ","\uc4","\ud6","\udc"," ","\ue4","\uf6","\ufc"," ","\uff","\u178"] ["g","r"] [""]@0:17/[""]@1:17/[""]@2:17/[""]@3:17/[""]@4:17/[""]@5:17/[""]@6:17/[""]@7:17/[""]@8:17/[""]@9:17/[""]@10:17/[""]@11:17/[""]@12:17/[""]@13:17/[""]@14:17/[""]@15:17/[""]@16:17/[""]@17:17    
+/(?:)/g [""]@0:11 0 [""]@0:11 0 true 0 true 1 false 0 ["","","","","","","","","","","",""] 0 0 [$1$<year>]\u65e5[$1$<year>\u65e5]\u672c[$1$<year>\u65e5\u672c]\u8a9e[$1$<year>\u65e5\u672c\u8a9e] [$1$<year>\u65e5\u672c\u8a9e ]t[$1$<year>\u65e5\u672c\u8a9e t]e[$1$<year>\u65e5\u672c\u8a9e te]x[$1$<year>\u65e5\u672c\u8a9e tex]t[$1$<year>\u65e5\u672c\u8a9e text] [$1$<year>\u65e5\u672c\u8a9e text ]\u65e5[$1$<year>\u65e5\u672c\u8a9e text \u65e5]\u672c[$1$<year>\u65e5\u672c\u8a9e text \u65e5\u672c] <3>\u65e5<3>\u672c<3>\u8a9e<3> <3>t<3>e<3>x<3>t<3> <3>\u65e5<3>\u672c<3> ["\u65e5","\u672c","\u8a9e"," ","t","e","x","t"," ","\u65e5","\u672c"] ["\u65e5","\u672c"] [""]@0:11/[""]@1:11/[""]@2:11/[""]@3:11/[""]@4:11/[""]@5:11/[""]@6:11/[""]@7:11/[""]@8:11/[""]@9:11/[""]@10:11/[""]@11:11    
+/(?:)/g [""]@0:7 0 [""]@0:7 0 true 0 true 1 false 0 ["","","","","","","",""] 0 0 [$1$<year>]a[$1$<year>a]\u2028[$1$<year>a\u2028]b[$1$<year>a\u2028b]\ud[$1$<year>a\u2028b\ud]
+[$1$<year>a\u2028b\ud
+]c[$1$<year>a\u2028b\ud
+c]
+[$1$<year>a\u2028b\ud
+c
+] <3>a<3>\u2028<3>b<3>\ud<3>
+<3>c<3>
+<3> ["a","\u2028","b","\r","\n","c","\n"] ["a","\u2028"] [""]@0:7/[""]@1:7/[""]@2:7/[""]@3:7/[""]@4:7/[""]@5:7/[""]@6:7/[""]@7:7    
+/(?:)/g [""]@0:6 0 [""]@0:6 0 true 0 true 1 false 0 ["","","","","","",""] 0 0 [$1$<year>]x[$1$<year>x]\ud83d[$1$<year>x\ud83d]\ude00[$1$<year>x\ud83d\ude00]y[$1$<year>x\ud83d\ude00y]\ud83d[$1$<year>x\ud83d\ude00y\ud83d]z[$1$<year>x\ud83d\ude00y\ud83dz] <3>x<3>\ud83d<3>\ude00<3>y<3>\ud83d<3>z<3> ["x","\ud83d","\ude00","y","\ud83d","z"] ["x","\ud83d"] [""]@0:6/[""]@1:6/[""]@2:6/[""]@3:6/[""]@4:6/[""]@5:6/[""]@6:6    
+/(?:)/g [""]@0:4 0 [""]@0:4 0 true 0 true 1 false 0 ["","","","",""] 0 0 [$1$<year>]\u17f[$1$<year>\u17f]K[$1$<year>\u17fK]k[$1$<year>\u17fKk]S[$1$<year>\u17fKkS] <3>\u17f<3>K<3>k<3>S<3> ["\u17f","K","k","S"] ["\u17f","K"] [""]@0:4/[""]@1:4/[""]@2:4/[""]@3:4/[""]@4:4    
+/(?:)/g [""]@0:10 0 [""]@0:10 0 true 0 true 1 false 0 ["","","","","","","","","","",""] 0 0 [$1$<year>]1[$1$<year>1]2[$1$<year>12].[$1$<year>12.]5[$1$<year>12.5]p[$1$<year>12.5p]x[$1$<year>12.5px];[$1$<year>12.5px;]3[$1$<year>12.5px;3]e[$1$<year>12.5px;3e]m[$1$<year>12.5px;3em] <3>1<3>2<3>.<3>5<3>p<3>x<3>;<3>3<3>e<3>m<3> ["1","2",".","5","p","x",";","3","e","m"] ["1","2"] [""]@0:10/[""]@1:10/[""]@2:10/[""]@3:10/[""]@4:10/[""]@5:10/[""]@6:10/[""]@7:10/[""]@8:10/[""]@9:10/[""]@10:10    
+/(?:)/g [""]@0:10 0 [""]@0:10 0 true 0 true 1 false 0 ["","","","","","","","","","",""] 0 0 [$1$<year>]"[$1$<year>"]a[$1$<year>"a]\[$1$<year>"a\]"[$1$<year>"a\"]b[$1$<year>"a\"b]"[$1$<year>"a\"b"] [$1$<year>"a\"b" ]'[$1$<year>"a\"b" ']c[$1$<year>"a\"b" 'c]'[$1$<year>"a\"b" 'c'] <3>"<3>a<3>\<3>"<3>b<3>"<3> <3>'<3>c<3>'<3> ["\"","a","\\","\"","b","\""," ","'","c","'"] ["\"","a"] [""]@0:10/[""]@1:10/[""]@2:10/[""]@3:10/[""]@4:10/[""]@5:10/[""]@6:10/[""]@7:10/[""]@8:10/[""]@9:10/[""]@10:10    
+/(?:)/g [""]@0:22 0 [""]@0:22 0 true 0 true 1 false 0 ["","","","","","","","","","","","","","","","","","","","","","",""] 0 0 [$1$<year>]a[$1$<year>a]a[$1$<year>aa]a[$1$<year>aaa]a[$1$<year>aaaa]a[$1$<year>aaaaa]a[$1$<year>aaaaaa]a[$1$<year>aaaaaaa]a[$1$<year>aaaaaaaa]a[$1$<year>aaaaaaaaa]a[$1$<year>aaaaaaaaaa]a[$1$<year>aaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaaaaaaaaaa]a[$1$<year>aaaaaaaaaaaaaaaaaaaaa]b[$1$<year>aaaaaaaaaaaaaaaaaaaaab] <3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>a<3>b<3> ["a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","b"] ["a","a"] [""]@0:22/[""]@1:22/[""]@2:22/[""]@3:22/[""]@4:22/[""]@5:22/[""]@6:22/[""]@7:22/[""]@8:22/[""]@9:22/[""]@10:22/[""]@11:22/[""]@12:22/[""]@13:22/[""]@14:22/[""]@15:22/[""]@16:22/[""]@17:22/[""]@18:22/[""]@19:22/[""]@20:22/[""]@21:22/[""]@22:22    
+/(?<=\s)\S/g null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/(?<=\s)\S/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a a ["a"] ["a"] 
+/(?<=\s)\S/g ["b"]@12:23 13 null 0 true 13 true 13 false 0 ["b"] 0 12 foo@bar.com [b$1$<year>foo@bar.com ]az@qux.org foo@bar.com <3b>az@qux.org ["foo@bar.com ","az@qux.org"] ["foo@bar.com ","az@qux.org"] ["b"]@12:23 b  foo@bar.com  
+/(?<=\s)\S/g ["1"]@17:20 18 null 0 true 5 true 5 false 0 ["x","=","f","1"] 0 4 let [x$1$<year>let ] [=$1$<year>let x ] [f$1$<year>let x = ]oo(bar, [1$1$<year>let x = foo(bar, ]); let <3x> <3=> <3f>oo(bar, <31>); ["let "," "," ","oo(bar, ",");"] ["let "," "] ["x"]@4:20/["="]@6:20/["f"]@8:20/["1"]@17:20 x  let  
+/(?<=\s)\S/g ["w"]@9:16 10 null 0 true 3 true 3 false 0 ["h","w"] 0 2   [h$1$<year>  ]ello  [w$1$<year>  hello  ]orld     <3h>ello  <3w>orld   ["  ","ello  ","orld  "] ["  ","ello  "] ["h"]@2:16/["w"]@9:16 h     
+/(?<=\s)\S/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"] 
+/(?<=\s)\S/g ["\uc4"]@7:17 8 ["\ue4"]@11:17 12 true 16 true 8 false 0 ["\uc4","\ue4","\uff"] 0 7 gr\ufc\udfe, [\uc4$1$<year>gr\ufc\udfe, ]\ud6\udc [\ue4$1$<year>gr\ufc\udfe, \uc4\ud6\udc ]\uf6\ufc [\uff$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc ]\u178 gr\ufc\udfe, <3\uc4>\ud6\udc <3\ue4>\uf6\ufc <3\uff>\u178 ["gr\ufc\udfe, ","\ud6\udc ","\uf6\ufc ","\u178"] ["gr\ufc\udfe, ","\ud6\udc "] ["\uc4"]@7:17/["\ue4"]@11:17/["\uff"]@15:17 \uc4  gr\ufc\udfe,  
+/(?<=\s)\S/g ["\u65e5"]@9:11 10 null 0 true 5 true 5 false 0 ["t","\u65e5"] 0 4 \u65e5\u672c\u8a9e [t$1$<year>\u65e5\u672c\u8a9e ]ext [\u65e5$1$<year>\u65e5\u672c\u8a9e text ]\u672c \u65e5\u672c\u8a9e <3t>ext <3\u65e5>\u672c ["\u65e5\u672c\u8a9e ","ext ","\u672c"] ["\u65e5\u672c\u8a9e ","ext "] ["t"]@4:11/["\u65e5"]@9:11 t  \u65e5\u672c\u8a9e  
+/(?<=\s)\S/g ["c"]@5:7 6 null 0 true 3 true 3 false 0 ["b","c"] 0 2 a\u2028[b$1$<year>a\u2028]\ud
+[c$1$<year>a\u2028b\ud
+]
+ a\u2028<3b>\ud
+<3c>
+ ["a\u2028","\r\n","\n"] ["a\u2028","\r\n"] ["b"]@2:7/["c"]@5:7 b  a\u2028 
+/(?<=\s)\S/g null 0 null 0 false 0 false 0 false 0 null 0 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"] 
+/(?<=\s)\S/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"] 
+/(?<=\s)\S/g null 0 null 0 false 0 false 0 false 0 null 0 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"] 
+/(?<=\s)\S/g ["'"]@7:10 8 null 0 true 8 true 8 false 0 ["'"] 0 7 "a\"b" ['$1$<year>"a\"b" ]c' "a\"b" <3'>c' ["\"a\\\"b\" ","c'"] ["\"a\\\"b\" ","c'"] ["'"]@7:10 '  "a\"b"  
+/(?<=\s)\S/g null 0 null 0 false 0 false 0 false 0 null 0 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"] 
+/\u{1F600}/u null 0 null 0 false 0 false 1 false 50 null 50 -1   [""] [""]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 a a ["a"] ["a"]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 foo@bar.com baz@qux.org foo@bar.com baz@qux.org ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 let x = foo(bar, 1); let x = foo(bar, 1); ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"]
+/\u{1F600}/u ["\ud83d\ude00"]@1:6 50 ["\ud83d\ude00"]@1:6 50 true 50 true 1 true 50 ["\ud83d\ude00"]@1:6 50 1 x[\ud83d\ude00$1$<year>x]y\ud83dz x<3\ud83d\ude00>y\ud83dz ["x","y\ud83dz"] ["x","y\ud83dz"] \ud83d\ude00  x 
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"]
+/\u{1F600}/u null 50 null 50 false 50 false 1 false 50 null 50 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"]
+/[\s\S]{3}/g null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/[\s\S]{3}/g null 0 null 0 false 0 false 0 false 0 null 0 -1 a a ["a"] ["a"] 
+/[\s\S]{3}/g ["foo"]@0:23 3 ["@ba"]@3:23 6 true 9 true 4 false 0 ["foo","@ba","r.c","om ","baz","@qu","x.o"] 0 0 [foo$1$<year>][@ba$1$<year>foo][r.c$1$<year>foo@ba][om $1$<year>foo@bar.c][baz$1$<year>foo@bar.com ][@qu$1$<year>foo@bar.com baz][x.o$1$<year>foo@bar.com baz@qu]rg <3foo><3@ba><3r.c><3om ><3baz><3@qu><3x.o>rg ["","","","","","","","rg"] ["",""] ["foo"]@0:23/["@ba"]@3:23/["r.c"]@6:23/["om "]@9:23/["baz"]@12:23/["@qu"]@15:23/["x.o"]@18:23 foo   
+/[\s\S]{3}/g [" x "]@3:20 6 ["= f"]@6:20 9 true 12 true 4 false 0 ["let"," x ","= f","oo(","bar",", 1"] 0 0 [let$1$<year>][ x $1$<year>let][= f$1$<year>let x ][oo($1$<year>let x = f][bar$1$<year>let x = foo(][, 1$1$<year>let x = foo(bar]); <3let><3 x ><3= f><3oo(><3bar><3, 1>); ["","","","","","",");"] ["",""] ["let"]@0:20/[" x "]@3:20/["= f"]@6:20/["oo("]@9:20/["bar"]@12:20/[", 1"]@15:20 let   
+/[\s\S]{3}/g ["ell"]@3:16 6 ["o  "]@6:16 9 true 12 true 4 false 0 ["  h","ell","o  ","wor","ld "] 0 0 [  h$1$<year>][ell$1$<year>  h][o  $1$<year>  hell][wor$1$<year>  hello  ][ld $1$<year>  hello  wor]  <3  h><3ell><3o  ><3wor><3ld >  ["","","","",""," "] ["",""] ["  h"]@0:16/["ell"]@3:16/["o  "]@6:16/["wor"]@9:16/["ld "]@12:16   h   
+/[\s\S]{3}/g null 0 ["aXb"]@0:5 3 false 0 true 4 false 0 ["aXb"] 0 0 [aXb$1$<year>]xc <3aXb>xc ["","xc"] ["","xc"] ["aXb"]@0:5 aXb   
+/[\s\S]{3}/g ["\udfe,"]@3:17 6 [" \uc4\ud6"]@6:17 9 true 12 true 4 false 0 ["gr\ufc","\udfe,"," \uc4\ud6","\udc \ue4","\uf6\ufc "] 0 0 [gr\ufc$1$<year>][\udfe,$1$<year>gr\ufc][ \uc4\ud6$1$<year>gr\ufc\udfe,][\udc \ue4$1$<year>gr\ufc\udfe, \uc4\ud6][\uf6\ufc $1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4]\uff\u178 <3gr\ufc><3\udfe,><3 \uc4\ud6><3\udc \ue4><3\uf6\ufc >\uff\u178 ["","","","","","\uff\u178"] ["",""] ["gr\ufc"]@0:17/["\udfe,"]@3:17/[" \uc4\ud6"]@6:17/["\udc \ue4"]@9:17/["\uf6\ufc "]@12:17 gr\ufc   
+/[\s\S]{3}/g [" te"]@3:11 6 ["xt "]@6:11 9 false 0 true 4 false 0 ["\u65e5\u672c\u8a9e"," te","xt "] 0 0 [\u65e5\u672c\u8a9e$1$<year>][ te$1$<year>\u65e5\u672c\u8a9e][xt $1$<year>\u65e5\u672c\u8a9e te]\u65e5\u672c <3\u65e5\u672c\u8a9e><3 te><3xt >\u65e5\u672c ["","","","\u65e5\u672c"] ["",""] ["\u65e5\u672c\u8a9e"]@0:11/[" te"]@3:11/["xt "]@6:11 \u65e5\u672c\u8a9e   
+/[\s\S]{3}/g ["\r\nc"]@3:7 6 null 0 true 3 true 4 false 0 ["a\u2028b","\r\nc"] 0 0 [a\u2028b$1$<year>][\ud
+c$1$<year>a\u2028b]
+ <3a\u2028b><3\ud
+c>
+ ["","","\n"] ["",""] ["a\u2028b"]@0:7/["\r\nc"]@3:7 a\u2028b   
+/[\s\S]{3}/g ["y\ud83dz"]@3:6 6 null 0 true 3 true 4 false 0 ["x\ud83d\ude00","y\ud83dz"] 0 0 [x\ud83d\ude00$1$<year>][y\ud83dz$1$<year>x\ud83d\ude00] <3x\ud83d\ude00><3y\ud83dz> ["","",""] ["",""] ["x\ud83d\ude00"]@0:6/["y\ud83dz"]@3:6 x\ud83d\ude00   
+/[\s\S]{3}/g null 0 ["\u17fKk"]@0:4 3 false 0 true 4 false 0 ["\u17fKk"] 0 0 [\u17fKk$1$<year>]S <3\u17fKk>S ["","S"] ["","S"] ["\u17fKk"]@0:4 \u17fKk   
+/[\s\S]{3}/g ["5px"]@3:10 6 [";3e"]@6:10 9 false 0 true 4 false 0 ["12.","5px",";3e"] 0 0 [12.$1$<year>][5px$1$<year>12.][;3e$1$<year>12.5px]m <312.><35px><3;3e>m ["","","","m"] ["",""] ["12."]@0:10/["5px"]@3:10/[";3e"]@6:10 12.   
+/[\s\S]{3}/g ["\"b\""]@3:10 6 [" 'c"]@6:10 9 false 0 true 4 false 0 ["\"a\\","\"b\""," 'c"] 0 0 ["a\$1$<year>]["b"$1$<year>"a\][ 'c$1$<year>"a\"b"]' <3"a\><3"b"><3 'c>' ["","","","'"] ["",""] ["\"a\\"]@0:10/["\"b\""]@3:10/[" 'c"]@6:10 "a\   
+/[\s\S]{3}/g ["aaa"]@3:22 6 ["aaa"]@6:22 9 true 12 true 4 false 0 ["aaa","aaa","aaa","aaa","aaa","aaa","aaa"] 0 0 [aaa$1$<year>][aaa$1$<year>aaa][aaa$1$<year>aaaaaa][aaa$1$<year>aaaaaaaaa][aaa$1$<year>aaaaaaaaaaaa][aaa$1$<year>aaaaaaaaaaaaaaa][aaa$1$<year>aaaaaaaaaaaaaaaaaa]b <3aaa><3aaa><3aaa><3aaa><3aaa><3aaa><3aaa>b ["","","","","","","","b"] ["",""] ["aaa"]@0:22/["aaa"]@3:22/["aaa"]@6:22/["aaa"]@9:22/["aaa"]@12:22/["aaa"]@15:22/["aaa"]@18:22 aaa   
+/(z)|(a)|(b)/g null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/(z)|(a)|(b)/g ["a",null,"a",null]@0:1 1 null 0 true 1 false 0 false 0 ["a"] 0 0 [a$<year>] <6a> ["",null,"a",null,""] ["",null] ["a",null,"a",null]@0:1 a   
+/(z)|(a)|(b)/g ["b",null,null,"b"]@4:23 5 ["a",null,"a",null]@5:23 6 true 13 true 5 false 0 ["b","a","b","a","z"] 0 4 foo@[b$<year>foo@][a$<year>foo@b]r.com [b$<year>foo@bar.com ][a$<year>foo@bar.com b][zz$<year>foo@bar.com ba]@qux.org foo@<6b><6a>r.com <6b><6a><6z>@qux.org ["foo@",null,null,"b","",null,"a",null,"r.com ",null,null,"b","",null,"a",null,"","z",null,null,"@qux.org"] ["foo@",null] ["b",null,null,"b"]@4:23/["a",null,"a",null]@5:23/["b",null,null,"b"]@12:23/["a",null,"a",null]@13:23/["z","z",null,null]@14:23 b  foo@ b
+/(z)|(a)|(b)/g ["b",null,null,"b"]@12:20 13 ["a",null,"a",null]@13:20 14 false 0 true 13 false 0 ["b","a"] 0 12 let x = foo([b$<year>let x = foo(][a$<year>let x = foo(b]r, 1); let x = foo(<6b><6a>r, 1); ["let x = foo(",null,null,"b","",null,"a",null,"r, 1);"] ["let x = foo(",null] ["b",null,null,"b"]@12:20/["a",null,"a",null]@13:20 b  let x = foo( b
+/(z)|(a)|(b)/g null 0 null 0 false 0 false 0 false 0 null 0 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "] 
+/(z)|(a)|(b)/g ["a",null,"a",null]@0:5 1 ["b",null,null,"b"]@2:5 3 false 0 true 3 false 0 ["a","b"] 0 0 [a$<year>]X[b$<year>aX]xc <6a>X<6b>xc ["",null,"a",null,"X",null,null,"b","xc"] ["",null] ["a",null,"a",null]@0:5/["b",null,null,"b"]@2:5 a   
+/(z)|(a)|(b)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] 
+/(z)|(a)|(b)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"] 
+/(z)|(a)|(b)/g ["a",null,"a",null]@0:7 1 ["b",null,null,"b"]@2:7 3 false 0 true 3 false 0 ["a","b"] 0 0 [a$<year>]\u2028[b$<year>a\u2028]\ud
+c
+ <6a>\u2028<6b>\ud
+c
+ ["",null,"a",null,"\u2028",null,null,"b","\r\nc\n"] ["",null] ["a",null,"a",null]@0:7/["b",null,null,"b"]@2:7 a   
+/(z)|(a)|(b)/g ["z","z",null,null]@5:6 6 null 0 true 6 true 6 false 0 ["z"] 0 5 x\ud83d\ude00y\ud83d[zz$<year>x\ud83d\ude00y\ud83d] x\ud83d\ude00y\ud83d<6z> ["x\ud83d\ude00y\ud83d","z",null,null,""] ["x\ud83d\ude00y\ud83d","z"] ["z","z",null,null]@5:6 z z x\ud83d\ude00y\ud83d 
+/(z)|(a)|(b)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 \u17fKkS \u17fKkS ["\u17fKkS"] ["\u17fKkS"] 
+/(z)|(a)|(b)/g null 0 null 0 false 0 false 0 false 0 null 0 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"] 
+/(z)|(a)|(b)/g ["a",null,"a",null]@1:10 2 ["b",null,null,"b"]@4:10 5 false 0 true 2 false 0 ["a","b"] 0 1 "[a$<year>"]\"[b$<year>"a\"]" 'c' "<6a>\"<6b>" 'c' ["\"",null,"a",null,"\\\"",null,null,"b","\" 'c'"] ["\"",null] ["a",null,"a",null]@1:10/["b",null,null,"b"]@4:10 a  " 
+/(z)|(a)|(b)/g ["a",null,"a",null]@2:22 3 ["a",null,"a",null]@3:22 4 true 5 true 2 false 0 ["a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","a","b"] 0 0 [a$<year>][a$<year>a][a$<year>aa][a$<year>aaa][a$<year>aaaa][a$<year>aaaaa][a$<year>aaaaaa][a$<year>aaaaaaa][a$<year>aaaaaaaa][a$<year>aaaaaaaaa][a$<year>aaaaaaaaaa][a$<year>aaaaaaaaaaa][a$<year>aaaaaaaaaaaa][a$<year>aaaaaaaaaaaaa][a$<year>aaaaaaaaaaaaaa][a$<year>aaaaaaaaaaaaaaa][a$<year>aaaaaaaaaaaaaaaa][a$<year>aaaaaaaaaaaaaaaaa][a$<year>aaaaaaaaaaaaaaaaaa][a$<year>aaaaaaaaaaaaaaaaaaa][a$<year>aaaaaaaaaaaaaaaaaaaa][b$<year>aaaaaaaaaaaaaaaaaaaaa] <6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6a><6b> ["",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,"a",null,"",null,null,"b",""] ["",null] ["a",null,"a",null]@0:22/["a",null,"a",null]@1:22/["a",null,"a",null]@2:22/["a",null,"a",null]@3:22/["a",null,"a",null]@4:22/["a",null,"a",null]@5:22/["a",null,"a",null]@6:22/["a",null,"a",null]@7:22/["a",null,"a",null]@8:22/["a",null,"a",null]@9:22/["a",null,"a",null]@10:22/["a",null,"a",null]@11:22/["a",null,"a",null]@12:22/["a",null,"a",null]@13:22/["a",null,"a",null]@14:22/["a",null,"a",null]@15:22/["a",null,"a",null]@16:22/["a",null,"a",null]@17:22/["a",null,"a",null]@18:22/["a",null,"a",null]@19:22/["a",null,"a",null]@20:22/["b",null,null,"b"]@21:22 a   
+/[k-s]/gi null 0 null 0 false 0 false 0 false 0 null 0 -1   [""] [""] 
+/[k-s]/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 a a ["a"] ["a"] 
+/[k-s]/gi ["o"]@1:23 2 ["o"]@2:23 3 true 7 true 2 false 0 ["o","o","r","o","m","q","o","r"] 0 1 f[o$1$<year>f][o$1$<year>fo]@ba[r$1$<year>foo@ba].c[o$1$<year>foo@bar.c][m$1$<year>foo@bar.co] baz@[q$1$<year>foo@bar.com baz@]ux.[o$1$<year>foo@bar.com baz@qux.][r$1$<year>foo@bar.com baz@qux.o]g f<3o><3o>@ba<3r>.c<3o><3m> baz@<3q>ux.<3o><3r>g ["f","","@ba",".c",""," baz@","ux.","","g"] ["f",""] ["o"]@1:23/["o"]@2:23/["r"]@6:23/["o"]@9:23/["m"]@10:23/["q"]@16:23/["o"]@20:23/["r"]@21:23 o  f 
+/[k-s]/gi ["o"]@9:20 10 ["o"]@10:20 11 true 15 true 10 false 0 ["l","o","o","r"] 0 0 [l$1$<year>]et x = f[o$1$<year>let x = f][o$1$<year>let x = fo](ba[r$1$<year>let x = foo(ba], 1); <3l>et x = f<3o><3o>(ba<3r>, 1); ["","et x = f","","(ba",", 1);"] ["","et x = f"] ["l"]@0:20/["o"]@9:20/["o"]@10:20/["r"]@14:20 l   
+/[k-s]/gi ["l"]@4:16 5 ["l"]@5:16 6 true 7 true 5 false 0 ["l","l","o","o","r","l"] 0 4   he[l$1$<year>  he][l$1$<year>  hel][o$1$<year>  hell]  w[o$1$<year>  hello  w][r$1$<year>  hello  wo][l$1$<year>  hello  wor]d     he<3l><3l><3o>  w<3o><3r><3l>d   ["  he","","","  w","","","d  "] ["  he",""] ["l"]@4:16/["l"]@5:16/["o"]@6:16/["o"]@10:16/["r"]@11:16/["l"]@12:16 l    he 
+/[k-s]/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"] 
+/[k-s]/gi ["r"]@1:17 2 null 0 true 2 true 2 false 0 ["r"] 0 1 g[r$1$<year>g]\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 g<3r>\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["g","\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["g","\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["r"]@1:17 r  g 
+/[k-s]/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"] 
+/[k-s]/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 a\u2028b\ud
+c
+ a\u2028b\ud
+c
+ ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"] 
+/[k-s]/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"] 
+/[k-s]/gi ["K"]@1:4 2 ["k"]@2:4 3 true 4 true 2 false 0 ["K","k","S"] 0 1 \u17f[K$1$<year>\u17f][k$1$<year>\u17fK][S$1$<year>\u17fKk] \u17f<3K><3k><3S> ["\u17f","","",""] ["\u17f",""] ["K"]@1:4/["k"]@2:4/["S"]@3:4 K  \u17f 
+/[k-s]/gi ["p"]@4:10 5 ["m"]@9:10 10 false 0 true 5 false 0 ["p","m"] 0 4 12.5[p$1$<year>12.5]x;3e[m$1$<year>12.5px;3e] 12.5<3p>x;3e<3m> ["12.5","x;3e",""] ["12.5","x;3e"] ["p"]@4:10/["m"]@9:10 p  12.5 
+/[k-s]/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"] 
+/[k-s]/gi null 0 null 0 false 0 false 0 false 0 null 0 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"] 
+/\ue9|\u2028|K/ null 0 null 0 false 0 false 1 false 50 null 50 -1   [""] [""]
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 a a ["a"] ["a"]
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 foo@bar.com baz@qux.org foo@bar.com baz@qux.org ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"]
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 let x = foo(bar, 1); let x = foo(bar, 1); ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"]
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1   hello  world     hello  world   ["  hello  world  "] ["  hello  world  "]
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 aXbxc aXbxc ["aXbxc"] ["aXbxc"]
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"]
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 \u65e5\u672c\u8a9e text \u65e5\u672c \u65e5\u672c\u8a9e text \u65e5\u672c ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"]
+/\ue9|\u2028|K/ ["\u2028"]@1:7 50 ["\u2028"]@1:7 50 true 50 true 1 true 50 ["\u2028"]@1:7 50 1 a[\u2028$1$<year>a]b\ud
+c
+ a<3\u2028>b\ud
+c
+ ["a","b\r\nc\n"] ["a","b\r\nc\n"] \u2028  a 
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 x\ud83d\ude00y\ud83dz x\ud83d\ude00y\ud83dz ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"]
+/\ue9|\u2028|K/ ["K"]@1:4 50 ["K"]@1:4 50 true 50 true 1 true 50 ["K"]@1:4 50 1 \u17f[K$1$<year>\u17f]kS \u17f<3K>kS ["\u17f","kS"] ["\u17f","kS"] K  \u17f 
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 12.5px;3em 12.5px;3em ["12.5px;3em"] ["12.5px;3em"]
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 "a\"b" 'c' "a\"b" 'c' ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"]
+/\ue9|\u2028|K/ null 50 null 50 false 50 false 1 false 50 null 50 -1 aaaaaaaaaaaaaaaaaaaaab aaaaaaaaaaaaaaaaaaaaab ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"]
+/$/ [""]@0:0 0 [""]@0:0 0 true 0 true 1 true 50 [""]@0:0 50 0 [$1$<year>] <3> [] []    
+/$/ [""]@1:1 50 [""]@1:1 50 true 50 true 1 true 50 [""]@1:1 50 1 a[$1$<year>a] a<3> ["a"] ["a"]   a 
+/$/ [""]@23:23 50 [""]@23:23 50 true 50 true 1 true 50 [""]@23:23 50 23 foo@bar.com baz@qux.org[$1$<year>foo@bar.com baz@qux.org] foo@bar.com baz@qux.org<3> ["foo@bar.com baz@qux.org"] ["foo@bar.com baz@qux.org"]   foo@bar.com baz@qux.org 
+/$/ [""]@20:20 50 [""]@20:20 50 true 50 true 1 true 50 [""]@20:20 50 20 let x = foo(bar, 1);[$1$<year>let x = foo(bar, 1);] let x = foo(bar, 1);<3> ["let x = foo(bar, 1);"] ["let x = foo(bar, 1);"]   let x = foo(bar, 1); 
+/$/ [""]@16:16 50 [""]@16:16 50 true 50 true 1 true 50 [""]@16:16 50 16   hello  world  [$1$<year>  hello  world  ]   hello  world  <3> ["  hello  world  "] ["  hello  world  "]     hello  world   
+/$/ [""]@5:5 50 [""]@5:5 50 true 50 true 1 true 50 [""]@5:5 50 5 aXbxc[$1$<year>aXbxc] aXbxc<3> ["aXbxc"] ["aXbxc"]   aXbxc 
+/$/ [""]@17:17 50 [""]@17:17 50 true 50 true 1 true 50 [""]@17:17 50 17 gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178[$1$<year>gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178] gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178<3> ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"] ["gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178"]   gr\ufc\udfe, \uc4\ud6\udc \ue4\uf6\ufc \uff\u178 
+/$/ [""]@11:11 50 [""]@11:11 50 true 50 true 1 true 50 [""]@11:11 50 11 \u65e5\u672c\u8a9e text \u65e5\u672c[$1$<year>\u65e5\u672c\u8a9e text \u65e5\u672c] \u65e5\u672c\u8a9e text \u65e5\u672c<3> ["\u65e5\u672c\u8a9e text \u65e5\u672c"] ["\u65e5\u672c\u8a9e text \u65e5\u672c"]   \u65e5\u672c\u8a9e text \u65e5\u672c 
+/$/ [""]@7:7 50 [""]@7:7 50 true 50 true 1 true 50 [""]@7:7 50 7 a\u2028b\ud
+c
+[$1$<year>a\u2028b\ud
+c
+] a\u2028b\ud
+c
+<3> ["a\u2028b\r\nc\n"] ["a\u2028b\r\nc\n"]   a\u2028b\ud
+c
+ 
+/$/ [""]@6:6 50 [""]@6:6 50 true 50 true 1 true 50 [""]@6:6 50 6 x\ud83d\ude00y\ud83dz[$1$<year>x\ud83d\ude00y\ud83dz] x\ud83d\ude00y\ud83dz<3> ["x\ud83d\ude00y\ud83dz"] ["x\ud83d\ude00y\ud83dz"]   x\ud83d\ude00y\ud83dz 
+/$/ [""]@4:4 50 [""]@4:4 50 true 50 true 1 true 50 [""]@4:4 50 4 \u17fKkS[$1$<year>\u17fKkS] \u17fKkS<3> ["\u17fKkS"] ["\u17fKkS"]   \u17fKkS 
+/$/ [""]@10:10 50 [""]@10:10 50 true 50 true 1 true 50 [""]@10:10 50 10 12.5px;3em[$1$<year>12.5px;3em] 12.5px;3em<3> ["12.5px;3em"] ["12.5px;3em"]   12.5px;3em 
+/$/ [""]@10:10 50 [""]@10:10 50 true 50 true 1 true 50 [""]@10:10 50 10 "a\"b" 'c'[$1$<year>"a\"b" 'c'] "a\"b" 'c'<3> ["\"a\\\"b\" 'c'"] ["\"a\\\"b\" 'c'"]   "a\"b" 'c' 
+/$/ [""]@22:22 50 [""]@22:22 50 true 50 true 1 true 50 [""]@22:22 50 22 aaaaaaaaaaaaaaaaaaaaab[$1$<year>aaaaaaaaaaaaaaaaaaaaab] aaaaaaaaaaaaaaaaaaaaab<3> ["aaaaaaaaaaaaaaaaaaaaab"] ["aaaaaaaaaaaaaaaaaaaaab"]   aaaaaaaaaaaaaaaaaaaaab 
+valueOf
+true
+2
+TypeError
+true
+abx
+true
+own
+aB!cB!
+true
+a,c,
+aaa
+false
+null
+yyy
+mine aaa
+species
+species
+species
+1
+,
+ab
+2
+["acd","a",null,"c","d",null,1]
+0,1,2,3,4,5,6,index,input,groups,extra
+7
+true
+0,index,input,groups
+true
+16050
+40000
+true
+false
+40000
+40000

@@ -222,18 +222,21 @@ type Runtime struct {
 	inPrepareStack bool
 	// curReaction is the promise reaction whose job is running: stack
 	// traces continue from it with async frames, as V8's do
-	curReaction  *promiseReaction
-	callDepthGo  int
-	jsonDepth    int
-	joinStack    []*Object
-	keptAlive    []*Object
-	pendingFin   *pendingFinalizers
-	inbox        *runtimeInbox
-	callPool     [][]Call
-	nativeFrames [][]frame
-	framePool    []*frame   // the frames of ordinary calls, by depth
-	jit          jitState   // (jit.go)
-	optim        optimState // of the optimizer (opt.go)
+	curReaction    *promiseReaction
+	resolvingSlots []Value  // of the functions that resolve promises: length and name
+	curPromise     *Object  // that the job settles without a reaction
+	jobArg         [1]Value // the argument of the handler that a job calls
+	callDepthGo    int
+	jsonDepth      int
+	joinStack      []*Object
+	keptAlive      []*Object
+	pendingFin     *pendingFinalizers
+	inbox          *runtimeInbox
+	callPool       [][]Call
+	nativeFrames   [][]frame
+	framePool      []*frame   // the frames of ordinary calls, by depth
+	jit            jitState   // (jit.go)
+	optim          optimState // of the optimizer (opt.go)
 	// recompiled has the builtin scripts the runtime compiled for itself
 	// (scriptInst)
 	recompiled map[*Script]*funcCode
@@ -296,6 +299,7 @@ type realm struct {
 	regexpInstShape, regexpProtoShape, regexpCtorShape               *Shape
 	regexpResultShape                                                *Shape // of what exec returns
 	regexpProtoSlots, regexpCtorSlots                                []Value
+	regexpExecSlot                                                   int // of RegExp.prototype.exec
 	mapProto, setProto, weakMapProto, weakSetProto                   *Object
 	weakRefProto, finRegProto                                        *Object
 	arrayBufferProto, sharedArrayBufferProto, dataViewProto          *Object
@@ -594,39 +598,34 @@ func (r *Runtime) collectStack(skipUntil *Object, limit int) []callSiteInfo {
 // the async functions (and Promise.all calls) waiting for its outcome,
 // found by following the chain of promises with a single reaction.
 func (r *Runtime) appendAsyncSites(sites []callSiteInfo, limit int) []callSiteInfo {
-	re := r.curReaction
-	if re == nil || len(sites) >= limit {
+	if len(sites) >= limit {
 		return sites
 	}
-	// what a reaction is for: the promise of the awaiting function, the
-	// combinator's, or the one that then returned
-	of := func(re *promiseReaction) *Object {
-		switch {
-		case re.awaiter != nil:
-			return re.awaiter.resultPromise()
-		case re.derived != nil:
-			return re.derived
-		case re.cap != nil && re.cap.promise.IsObject():
-			return re.cap.promise.obj()
-		}
-		return nil
+	p := r.curPromise
+	if r.curReaction != nil {
+		p = r.curReaction.promise()
 	}
-	p := of(re)
 	for steps := 0; p != nil && len(sites) < limit && steps < 1000; steps++ {
 		pd := promiseOf(p)
 		if pd == nil || pd.state != promisePending || pd.reactions == nil || pd.reactions.next != nil {
 			break
 		}
 		next := pd.reactions
-		p = of(next)
-		if next.awaiter != nil {
-			fr := next.awaiter.fr
+		p = next.promise()
+		if gs := next.awaiter(); gs != nil {
+			fr := gs.fr
 			if fr == nil || fr.code == nil {
 				return sites
 			}
 			sites = append(sites, callSiteInfo{fn: fr.fnObj, code: fr.code, pc: fr.pc - 1, this: fr.this, async: true})
-		} else if h := next.onFulfilled; h.IsObject() {
-			if c := combElemOf(h.obj()); c != nil {
+		} else if next.kind == reactElement {
+			c := (*combinator)(next.a)
+			if p = nil; combNames[c.kind] != "" {
+				sites = append(sites, callSiteInfo{native: true, async: true, combinator: combNames[c.kind], index: int(next.index)})
+				p = c.cap.native
+			}
+		} else if h := next.handler(jobFulfilled); h != nil {
+			if c := combElemOf(h); c != nil {
 				p = nil
 				sites = append(sites, callSiteInfo{native: true, async: true, combinator: c.name, index: c.index})
 				if c.cap != nil && c.cap.promise.IsObject() {
@@ -1136,15 +1135,11 @@ type frame struct {
 	args      []Value
 	tries     []tryEntry
 	// generator / async state
-	gen          *genState
-	resumeMode   int
-	ysMode       int
-	suspendOp    Op
-	pendingExc   *Exception
-	module       *moduleRecord
-	pushOnResume bool
+	gen        *genState
+	resumeMode int
+	pendingExc *Exception
+	module     *moduleRecord
 	// buf is regs and stack. Pooled frames keep their buffers for reuse.
-	pooled  bool
 	buf     []Value
 	cellBuf []*Cell
 	// ret is where compiled code goes on when the call it makes returns
@@ -1157,7 +1152,10 @@ type frame struct {
 	// optPlace). 0: none, it is the frame's own.
 	inl int32
 	// inPlace says that the frame is only a view of such a function.
-	inPlace bool
+	inPlace   bool
+	pooled    bool
+	ysMode    uint8
+	suspendOp Op
 }
 
 const (
@@ -1491,15 +1489,13 @@ func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarge
 // newFrame allocates a frame for a closure call.
 func (r *Runtime) newFrame(f *Object, c *closure, this Value, args []Value) *frame {
 	fr := &frame{}
-	r.initFrame(fr, f, c, this, args)
+	r.initFrame(fr, f, c, this, args, make([]Value, c.code.nlocals+c.code.maxStack))
 	return fr
 }
 
 // initFrame makes fr, which is zero, the frame of a call.
-func (r *Runtime) initFrame(fr *frame, f *Object, c *closure, this Value, args []Value) {
+func (r *Runtime) initFrame(fr *frame, f *Object, c *closure, this Value, args, buf []Value) {
 	code := c.code
-	n := code.nlocals + code.maxStack
-	buf := make([]Value, n)
 	fr.fnObj, fr.clo, fr.code, fr.inst = f, c, code, c.inst
 	fr.buf, fr.regs, fr.stack = buf, buf[:code.nlocals:code.nlocals], buf[code.nlocals:]
 	fr.this, fr.args = this, args
@@ -1517,19 +1513,29 @@ func (r *Runtime) callClosure(f *Object, c *closure, this Value, args []Value, n
 		defer func() { r.realm = prev }()
 	}
 	code := c.code
-	if !code.strict && !code.isArrow && !this.isUninit() {
-		// OrdinaryCallBindThis (§10.2.1.2) for sloppy functions
-		if this.IsUndefined() || this.IsNull() {
-			this = r.globalThis()
-		} else if !this.IsObject() {
-			this = objVal(r.toObject(this))
-		}
+	if !this.isUninit() {
+		this = r.callThis(c, this)
 	}
-	if code.isGen || code.isAsync {
+	if code.isGen {
 		return r.startCoroutine(r.newCoroutine(f, c, this, args))
+	}
+	if code.isAsync {
+		return r.callAsync(f, c, this, args)
 	}
 	v, _ := r.exec(r.newPooledFrame(f, c, this, args, newTarget))
 	return v
+}
+
+// callThis is the this of a call of the function c with this
+// (OrdinaryCallBindThis, §10.2.1.2).
+func (r *Runtime) callThis(c *closure, this Value) Value {
+	if !c.code.strict && !c.code.isArrow && !this.IsObject() {
+		if this.IsNullish() {
+			return r.globalThis()
+		}
+		return objVal(r.toObject(this))
+	}
+	return this
 }
 
 // newPooledFrame is newFrame for frames that cannot outlive the call
@@ -1614,22 +1620,28 @@ func (r *Runtime) allFrames() []*frame {
 
 // job is a microtask and the realm it runs in (HostEnqueuePromiseJob's
 // realm argument).
+// job is a microtask. What what is depends on the kind.
 type job struct {
-	kind  jobKind
-	fn    func()
-	re    *promiseReaction
+	what  unsafe.Pointer
 	arg   Value
 	realm *realm
+	kind  jobKind
 }
 
 type jobKind uint8
 
 const (
-	jobFunc      jobKind = iota // fn()
-	jobFulfilled                // reaction re, of a promise fulfilled with arg
-	jobRejected                 // reaction re, of a promise rejected with arg
-	jobFollow                   // the promise arg gets the reaction re
+	jobFunc      jobKind = iota // what is a *func()
+	jobFulfilled                // what is a reaction of a promise fulfilled with arg
+	jobRejected                 // ... rejected with arg
+	// what is a promise:
+	jobFollow           // it becomes what the promise arg does
+	jobFollowed         // it is resolved with arg
+	jobFollowedRejected // it is rejected with arg
 )
+
+// funcJob is a job that calls fn, in realm re.
+func funcJob(re *realm, fn func()) job { return job{what: unsafe.Pointer(&fn), realm: re} }
 
 // jobQueue has the jobs in buf from head on.
 type jobQueue struct {
@@ -1667,7 +1679,7 @@ type runtimeInbox struct {
 // post queues fn as a job of realm re; safe from any goroutine.
 func (r *Runtime) post(re *realm, fn func()) {
 	r.inbox.mu.Lock()
-	r.inbox.fns = append(r.inbox.fns, job{fn: fn, realm: re})
+	r.inbox.fns = append(r.inbox.fns, funcJob(re, fn))
 	r.inbox.mu.Unlock()
 }
 
@@ -1689,7 +1701,7 @@ func (r *Runtime) drainInbox() {
 
 // enqueueJob queues a job that runs in the current realm.
 func (r *Runtime) enqueueJob(fn func()) {
-	r.jobs.push(job{fn: fn, realm: r.realm})
+	r.jobs.push(funcJob(r.realm, fn))
 }
 
 // enqueueJobIn queues a job that runs in realm re (nil: the current realm).
@@ -1697,7 +1709,7 @@ func (r *Runtime) enqueueJobIn(re *realm, fn func()) {
 	if re == nil {
 		re = r.realm
 	}
-	r.jobs.push(job{fn: fn, realm: re})
+	r.jobs.push(funcJob(re, fn))
 }
 
 // objectRealm returns the realm an object was created in, as far as it can
@@ -1720,6 +1732,11 @@ func (r *Runtime) objectRealm(o *Object) *realm {
 // realmOf implements GetFunctionRealm (§7.3.24); nil for non-functions and
 // revoked proxies.
 func realmOf(o *Object) *realm {
+	if o != nil {
+		if c := o.closure(); c != nil {
+			return c.realm
+		}
+	}
 	for depth := 0; o != nil && depth < 10000; depth++ {
 		switch d := o.internal().(type) {
 		case *closure:
@@ -1768,26 +1785,15 @@ func (r *Runtime) runJobs(report func(error)) (err error) {
 			r.drainInbox()
 			continue
 		}
-		j := r.jobs.pop()
-		if j.realm != nil && j.realm.jobsDisabled {
-			continue // the realm's document is gone (SetJobsEnabled)
-		}
 		prev := r.realm
-		if j.realm != nil {
-			r.realm = j.realm
-		}
 		e := r.try(func() {
-			switch j.kind {
-			case jobFunc:
-				j.fn()
-			case jobFollow:
-				r.addReaction(j.arg.obj(), j.re)
-			default:
-				r.promiseReactionJob(j.re, j.kind, j.arg)
+			for r.jobs.len() > 0 {
+				r.runJob(r.jobs.pop())
+				r.realm, r.curReaction, r.curPromise = prev, nil, nil
 			}
 		})
-		r.realm, r.curReaction = prev, nil
 		if e != nil {
+			r.realm, r.curReaction, r.curPromise, r.jobArg[0] = prev, nil, nil, Undefined
 			if _, ok := e.(*InterruptedError); ok {
 				return e
 			}
@@ -1802,6 +1808,27 @@ func (r *Runtime) runJobs(report func(error)) (err error) {
 		r.wipeStacks()
 	}
 	return nil
+}
+
+// runJob runs j, in its realm.
+func (r *Runtime) runJob(j job) {
+	if j.realm != nil {
+		if j.realm.jobsDisabled {
+			return // the realm's document is gone (SetJobsEnabled)
+		}
+		r.realm = j.realm
+	}
+	switch j.kind {
+	case jobFunc:
+		(*(*func())(j.what))()
+	case jobFollow:
+		r.follow((*Object)(j.what), j.arg.obj())
+	case jobFollowed, jobFollowedRejected:
+		r.curPromise = (*Object)(j.what)
+		r.settlePromise(r.curPromise, j.arg, j.kind == jobFollowedRejected)
+	default:
+		r.promiseReactionJob((*promiseReaction)(j.what), j.kind, j.arg)
+	}
 }
 
 // EndTask is for the end of a task without pending jobs: what the last calls

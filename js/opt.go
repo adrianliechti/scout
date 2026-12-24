@@ -17,6 +17,7 @@ import (
 	"unsafe"
 	"weak"
 
+	"github.com/adrianliechti/scout/js/internal/codemem"
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
 
@@ -466,7 +467,7 @@ func (j *optJob) compile() {
 		j.why = err.Error()
 		return
 	}
-	base, mem := jitAlloc(code)
+	base, mem := codemem.Alloc(code)
 	if base == 0 {
 		j.why = "no memory for code"
 		return
@@ -487,7 +488,7 @@ func (j *optJob) compile() {
 		if fc := r.fc.Value(); fc != nil {
 			fc.jitAt.CompareAndSwap(r.entry, fc.jitBase.Load())
 		}
-		freeWith(r.code, r.code)
+		codemem.FreeWith(r.code, r.code.mem)
 	}, region{weak.Make(j.fc), base, &jitCode{size: len(code), mem: mem}})
 }
 

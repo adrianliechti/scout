@@ -17,7 +17,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | Path | Contents |
 |---|---|
 | `parser/` | lexer, recursive-descent parser, AST, number literals |
-| `regexp/` | regular expressions: parser (`syntax.go`), compiler and backtracking VM (`vm.go`), prefilters and `Machine` (`match.go`), Unicode sets (`charset.go`), generated Unicode property tables (`ucd_tables.go`, generator in `internal/ucdgen`) |
+| `regexp/` | regular expressions: parser (`syntax.go`), compiler and backtracking VM (`vm.go`), program → machine code (`native.go`), prefilters and `Machine` (`match.go`), Unicode sets (`charset.go`), generated Unicode property tables (`ucd_tables.go`, generator in `internal/ucdgen`) |
 | `../internal/uni/` | Unicode normalization (UAX #15) and full case mapping (SpecialCasing, Final_Sigma) with generated tables |
 | `internal/intl/` | locale data and formatting behind `Intl`: CLDR blob (`cldr.bin`, generator in `cldrgen/`), locale negotiation, numbers, plurals, date patterns (`dtpg.go`, `interval.go`), time zone names, collation, segmentation |
 | `internal/fdlibm/` | `**` and the functions of `Math` whose last digit is up to the implementation, ported from V8 12.4 (Node 22) and the same on every platform |
@@ -25,7 +25,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `vm.go`, `vm_step.go` | interpreter loop, inline caches, calls; a single instruction by itself, for compiled code |
 | `jit*.go` | bytecode → machine code: when and how compiled code runs (`jit.go`, `jit_run.go`), the compiler (`jit_compile.go`, `jit_ops.go`), builtins it knows (`jit_intrinsics.go`), shared pieces of code (`jit_stubs.go`), host functions that are machine code (`jit_machine.go`) |
 | `opt*.go` | the optimizer for hot functions: when (`opt.go`), what the interpreter saw (`opt_feedback.go`), bytecode → graph (`opt_build.go`, `opt_ops.go`, `opt_ir.go`), loops, registers, graph → machine code (`opt_loops.go`, `opt_regs.go`, `opt_emit.go`) |
-| `internal/masm/` | the compilers' assembler for x86-64 and ARM64 |
+| `internal/masm/`, `internal/codemem/` | the compilers' assembler for x86-64 and ARM64, and the memory for their code |
 | `runtime.go` | `Runtime`, realms, frames and frame pooling, jobs, stack traces |
 | `value.go`, `string.go`, `atom.go`, `conv.go` | 16-byte `Value`, ASCII/UTF-16 strings with ropes, global and per-runtime atoms, conversions |
 | `object.go`, `shape.go` | objects, hidden classes (shapes), dense arrays, property operations |
@@ -227,8 +227,13 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   take the values without result objects, unless a script changed what they
   go through. A generator that compiled code steps runs on top of the loop's
   frame, as a call does.
-- **Promises** are one object each; `then` and `await` need one or two
-  allocations, and jobs are entries of the queue instead of functions.
+- **Promises** are one object each, and jobs are entries of the queue instead
+  of functions. A reaction says what is waiting (a handler, a coroutine, an
+  element of `Promise.all`) rather than being a closure, and is allocated
+  together with the promise that `then` returns. An async function without an
+  `await` runs like any other; one with needs a single allocation for its
+  coroutine, frame and registers. The functions that resolve a promise exist
+  only where a script can get them.
 - **JSON**: `JSON.parse` makes an object at once for the shape that its keys
   lead to, and expects the keys of the one before; `JSON.stringify` keeps the
   quoted keys with the shape.
@@ -239,11 +244,18 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   explicit stack (no recursion, no closures, no allocation per exec).
   Literal merging, auto-possessive quantifiers, and prefilters: literal
   prefixes, what the first few characters can be, required literals,
-  anchors. Compiled
-  patterns are cached process-wide. Engine fast paths for `exec`, `test`,
-  `match`, `replace` and `split` apply while RegExp.prototype and the
-  instance are unmodified (checked by shape snapshots), so spec-observable
-  behaviour is unchanged.
+  anchors. A pattern that is used often is compiled further, to machine code
+  (one for ASCII strings, one for others): failing jumps to what the top of
+  the backtrack stack says, the characters that an alternative or iteration
+  begins with are tested before anything is pushed for the next one, and a
+  repeat gives back characters until what follows may match. What that cannot
+  do (unicode mode with strings that are not ASCII, some repeats in
+  lookbehinds) stays with the VM, and so does all with `SetInterpret` or
+  `SCOUT_JS_COMPILE=base`; with `opt`, `now` and `always` every pattern is
+  compiled when it is first used. Compiled patterns are cached process-wide.
+  Engine fast paths for `exec`, `test`, `match`, `replace` and `split` apply
+  while RegExp.prototype and the instance are unmodified (checked by shape
+  snapshots), so spec-observable behaviour is unchanged.
 - **Realms**: every function records its realm; jobs run in their handler's
   realm (HostEnqueuePromiseJob); natives can query the caller's realm.
 
@@ -293,7 +305,8 @@ inputs, start positions and sticky modes), the RegExp fast-path tests, the
 parser tests and the browser polyfill page-startup test. `TestLikeV8`
 compares scripts in `testdata` with V8's output, and
 `TestCompiledLikeInterpreted` runs random programs compiled and
-interpreted (`-programs 1000 -first 5000` for more and other ones). After a
+interpreted (`-programs 1000 -first 5000` for more and other ones), like
+`TestNative` random regular expressions (`REGEXP_SEED=7` for others). After a
 change to a compiler, also run the tests with `SCOUT_JS_COMPILE=always` or
 `opt` (with `GOGC=off` too: a collection makes compiled code leave for Go more
 often, and random programs find less), and on the other architecture:

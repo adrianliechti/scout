@@ -446,31 +446,28 @@ func (r *Runtime) initString() {
 			}
 			return objVal(r.newArrayFrom(vals))
 		}
-		if n == 0 {
-			return objVal(r.newArrayFrom([]Value{strVal(s)}))
+		p, q := 0, s.IndexOf(sepStr, 0)
+		if q < 0 {
+			return objVal(r.newArrayOf([]Value{strVal(s)}))
 		}
-		var vals []Value
-		p := 0
-		for {
-			q := s.IndexOf(sepStr, p)
-			if q < 0 {
-				break
-			}
-			vals = append(vals, strVal(s.Substring(p, q)))
-			if uint32(len(vals)) == lim {
-				return objVal(r.newArrayFrom(vals))
+		vals := gathered{units: n}
+		for ; q >= 0; q = s.IndexOf(sepStr, p) {
+			if vals.add(strVal(r.substr(s, p, q)), q) == lim {
+				return objVal(vals.array(r))
 			}
 			p = q + sepStr.Len()
 		}
-		vals = append(vals, strVal(s.Substring(p, n)))
-		return objVal(r.newArrayFrom(vals))
+		vals.add(strVal(r.substr(s, p, n)), n)
+		return objVal(vals.array(r))
 	})
 	r.defineFunc(proto, "replace", 2, func(r *Runtime, this Value, args []Value) Value {
 		r.requireObjectCoercible(this)
 		sv, rv := arg(args, 0), arg(args, 1)
 		if sv.IsObject() {
-			if this.IsString() && r.fastRegExp(sv.obj()) != nil {
-				return strVal(r.regexpReplace(sv.obj(), this.str(), rv))
+			if this.IsString() {
+				if d := r.fastRegExp(sv.obj()); d != nil {
+					return strVal(r.regexpReplace(sv.obj(), d, this.str(), rv))
+				}
 			}
 			if m := r.getMethod(sv, symReplace); !m.IsUndefined() {
 				return r.call(m, sv, this, rv)

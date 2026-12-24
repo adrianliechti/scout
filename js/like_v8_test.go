@@ -18,7 +18,7 @@ import (
 // the last digit. Other V8 versions can differ.
 func TestLikeV8(t *testing.T) {
 	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements", "numbers", "intrinsics", "argcount", "math",
-		"argreads", "forinshapes", "paramfunctions", "paramscope", "evalvars", "fewerexits", "generators", "literals", "shapes", "loops"} {
+		"argreads", "forinshapes", "paramfunctions", "paramscope", "evalvars", "fewerexits", "generators", "literals", "shapes", "loops", "regexps"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)

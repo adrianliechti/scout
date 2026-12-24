@@ -80,6 +80,9 @@ keep.map((f) => f()).join('\n');`)
 
 // TestJITAheadStays checks that Go has little to do with these any more.
 func TestJITAheadStays(t *testing.T) {
+	if jitOff {
+		t.Skip("nothing is compiled here")
+	}
 	compileAtOnce(t)
 	defer func(was bool) { optOff = was }(optOff)
 	optOff = true // (which has Go make them for a while)
