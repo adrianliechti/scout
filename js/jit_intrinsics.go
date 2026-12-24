@@ -234,12 +234,12 @@ func (c *jitCompiler) callOfCall(pc int, in *instr) {
 	a.Ld16(jT1, jT0, offObjFlags)
 	a.BrBits(masm.EQ, jT1, uint32(objClosure), s.label())
 	c.flush()
-	c.store(jBase, c.slotOff(base+1), entry{how: inStack, idx: c.slotOff(base + 2)}, false)
-	c.store(jBase, c.slotOff(base+2), entry{how: inStack, idx: c.slotOff(base)}, false)
+	c.store(c.home(), c.slotOff(base+1), entry{how: inStack, idx: c.slotOff(base + 2)}, false)
+	c.store(c.home(), c.slotOff(base+2), entry{how: inStack, idx: c.slotOff(base)}, false)
 	sp := len(c.stack)
 	back := c.away(pc, sp)
 	a.MovImm(jT0, uint64(argc-1))
-	a.AddImm(jT1, jBase, c.slotOff(base+1))
+	a.AddImm(jT1, c.home(), c.slotOff(base+1))
 	a.JmpAbs(jitStubs.call)
 	call := instr{op: OpCall, a: in.a - 1, b: in.b, c: callOfCall}
 	c.exitDataOf(&call, pc, sp)
@@ -277,7 +277,7 @@ func (c *jitCompiler) fromCharCode(pc int) {
 	c.isIntrinsic(fn, intrFromCharCode, s)
 	a.Mov32(jT0, c.int32Of(e, jT0, s))
 	c.charString(s)
-	c.storeKind(jBase, c.slotOff(len(c.stack)), KindString)
+	c.storeKind(c.home(), c.slotOff(len(c.stack)), KindString)
 	c.push(entry{})
 }
 
@@ -366,7 +366,7 @@ func (c *jitCompiler) arrayPop(pc int) {
 	a.AddMul16(slot, jT0, jT1)
 	c.kindAt(masm.EQ, slot, 0, kindEmpty, s.label())
 	a.St64(o, offObjArr+ptrSize, jT1)
-	c.store(jBase, c.slotOff(len(c.stack)), entry{how: inMemory, reg: uint8(slot)}, false)
+	c.store(c.home(), c.slotOff(len(c.stack)), entry{how: inMemory, reg: uint8(slot)}, false)
 	// (the collector knows of the pointer now: that was a store of it)
 	a.St64Imm(slot, offN, 0)
 	a.St64Imm(slot, offP, 0)

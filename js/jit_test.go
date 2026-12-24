@@ -291,7 +291,7 @@ func TestCodeReplacedAnyTime(t *testing.T) {
 	for _, name := range []string{"f", "g"} {
 		v, _ := r.RunScript("name.js", name)
 		c := v.obj().closure()
-		jobs = append(jobs, jitJob{c.code, slices.Clone(c.inst.seen)}, jitJob{c.code, nil})
+		jobs = append(jobs, jitJob{c.code, slices.Clone(c.inst.seen), nil}, jitJob{c.code, nil, nil})
 	}
 	stop, done := make(chan bool), make(chan bool)
 	go func() {

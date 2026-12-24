@@ -23,7 +23,7 @@ const (
 	inInt                 // a number, the int32 in general register reg
 	inBool                // a boolean, 0 or 1 in general register reg
 	inMemory              // idx bytes from the address in general register reg
-	inFrame               // idx bytes into the frame, as this and new.target are
+	inFrame               // idx bytes from the address in register reg, which is not one to allocate: this and new.target in the frame, for one
 )
 
 // An entry is what the compiler knows of a value on the operand stack.
@@ -46,22 +46,13 @@ type local struct {
 	freg int8 // the floating-point register that also has it, or noReg
 }
 
-// compiler compiles a function to machine code, in one pass over its
+// jitCompiler compiles a function to machine code, in one pass over its
 // instructions.
 type jitCompiler struct {
-	a      *masm.Asm
-	fc     *funcCode
-	seen   []uint8
-	leader []bool // something jumps here
-	depth  []int32
-	labels []masm.Label // of the leaders
-	entry  []masm.Label // where the code is entered from outside, or -1
-
-	stack  []entry
-	locals []local
-	pinF   uint32 // the registers that the instruction uses
-	pinP   uint32
-	pc     int
+	a *masm.Asm
+	jitFunc
+	pinF uint32 // the registers that the instruction uses
+	pinP uint32
 
 	// resumes says that stepOp may perform the instruction before this one.
 	resumes bool
@@ -70,6 +61,29 @@ type jitCompiler struct {
 	interp  masm.Label
 	out     masm.Label // leaves with the jitExit in T0
 	ret     masm.Label
+
+	sites []*inlineSite
+	size  int  // the instructions of the functions compiled in place
+	fails bool // the function being compiled in place can't be
+}
+
+// A jitFunc is the state of a function that is being compiled: of the one
+// that the code is for, or of one compiled in place of its call.
+type jitFunc struct {
+	fc     *funcCode
+	seen   []uint8
+	calls  map[int]*inlineTarget
+	leader []bool // something jumps here
+	depth  []int32
+	labels []masm.Label // of the leaders
+	entry  []masm.Label // where the code is entered from outside, or -1
+
+	stack  []entry
+	locals []local
+	pc     int
+
+	inl          *inlined // it is compiled in place
+	heldF, heldP uint32   // registers that are not its to change
 }
 
 // jitCompile compiles fr's function, or has that done meanwhile (jitAside).
@@ -89,17 +103,18 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 	fr.inst.news = false
 	fc.jitTries.Add(1)
 	if jitAside {
-		compileAside(jitJob{fc, slices.Clone(fr.inst.seen)})
+		compileAside(jitJob{fc, slices.Clone(fr.inst.seen), fr.inst.inlineTargets([]*funcCode{fc})})
 		return false
 	}
-	return jitJob{fc, fr.inst.seen}.compile()
+	return jitJob{fc, fr.inst.seen, fr.inst.inlineTargets([]*funcCode{fc})}.compile()
 }
 
 // A jitJob is a function to compile, with what instances of it have seen
-// (codeInst.seen).
+// (codeInst.seen, codeInst.targets).
 type jitJob struct {
-	fc   *funcCode
-	seen []uint8
+	fc    *funcCode
+	seen  []uint8
+	calls map[int]*inlineTarget
 }
 
 // jitReplaced counts when code took the place of older code of the function,
@@ -149,7 +164,7 @@ func (j jitJob) compile() bool {
 	a := jitAsms.Get().(*masm.Asm)
 	defer jitAsms.Put(a)
 	a.Reset()
-	c := &jitCompiler{a: a, fc: fc, seen: j.seen}
+	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: j.seen, calls: j.calls}}
 	if !c.analyze() {
 		fc.jitTries.Store(-1)
 		return false
@@ -164,7 +179,7 @@ func (j jitJob) compile() bool {
 	if base == 0 {
 		return false
 	}
-	jc := &jitCode{base: base, size: len(code), mem: mem, entry: make([]int32, len(fc.code)), older: fc.jit.Load()}
+	jc := &jitCode{base: base, size: len(code), mem: mem, entry: make([]int32, len(fc.code)), older: fc.jit.Load(), sites: c.sites}
 	for pc, l := range c.entry {
 		jc.entry[pc] = -1
 		if l >= 0 {
@@ -341,8 +356,32 @@ const (
 	jCaches            = masm.Caches
 )
 
-func (c *jitCompiler) localOff(i int32) int32 { return i * valSize }
-func (c *jitCompiler) slotOff(i int) int32    { return int32(c.fc.nlocals+i) * valSize }
+// home is the register that localOff and slotOff are relative to.
+func (c *jitCompiler) home() masm.R {
+	if c.inl != nil {
+		return jState
+	}
+	return jBase
+}
+
+func (c *jitCompiler) localOff(i int32) int32 {
+	if c.inl != nil {
+		return offJitInline + (c.inl.at+i)*valSize
+	}
+	return i * valSize
+}
+
+func (c *jitCompiler) slotOff(i int) int32 { return c.localOff(int32(c.fc.nlocals + i)) }
+
+// localAt returns where local i is.
+func (c *jitCompiler) localAt(i int32) (masm.R, int32) {
+	if c.inl != nil {
+		if p := c.inl.params[i]; p.how == inFrame {
+			return masm.R(p.reg), p.idx
+		}
+	}
+	return c.home(), c.localOff(i)
+}
 
 func (c *jitCompiler) compile() {
 	a, code := c.a, c.fc.code
@@ -412,14 +451,15 @@ func (c *jitCompiler) emitLater() {
 }
 
 // outOfLine has f emit code later, behind the function's, with what the
-// compiler knows of the locals now.
+// compiler knows of the function and its locals now.
 func (c *jitCompiler) outOfLine(f func()) {
-	locals := append([]local(nil), c.locals...)
+	then := c.jitFunc
+	then.locals, then.stack = append([]local(nil), c.locals...), nil
 	c.later = append(c.later, func() {
-		now := c.locals
-		c.locals = locals
+		now := c.jitFunc
+		c.jitFunc = then
 		f()
-		c.locals = now
+		c.jitFunc = now
 	})
 }
 
@@ -480,7 +520,7 @@ func (c *jitCompiler) resume(pc int) {
 // registers
 
 func (c *jitCompiler) allocF() masm.F {
-	used := c.pinF
+	used := c.pinF | c.heldF
 	for _, e := range c.stack {
 		if e.how == inFloat {
 			used |= 1 << e.reg
@@ -508,7 +548,7 @@ func (c *jitCompiler) allocF() masm.F {
 	}
 	if pick < 0 { // all are on the stack: free the one that is deepest
 		for i := range c.stack {
-			if e := &c.stack[i]; e.how == inFloat && c.pinF&(1<<e.reg) == 0 {
+			if e := &c.stack[i]; e.how == inFloat && (c.pinF|c.heldF)&(1<<e.reg) == 0 {
 				pick = int(e.reg)
 				break
 			}
@@ -532,7 +572,7 @@ func (c *jitCompiler) allocF() masm.F {
 // allocated without spilling anything: what a slowPath has would get lost.
 func (c *jitCompiler) reserve(p, f int) {
 	for {
-		usedP, usedF, np, nf := uint32(0), uint32(0), 0, 0
+		usedP, usedF, np, nf := c.heldP, c.heldF, bits.OnesCount32(c.heldP), bits.OnesCount32(c.heldF)
 		for i := range c.stack {
 			if e := &c.stack[i]; e.how == inFloat {
 				if usedF&(1<<e.reg) == 0 {
@@ -567,7 +607,7 @@ func (c *jitCompiler) reserve(p, f int) {
 func (e *entry) usesP() bool { return e.how == inInt || e.how == inBool || e.how == inMemory }
 
 func (c *jitCompiler) allocP() masm.R {
-	used := c.pinP
+	used := c.pinP | c.heldP
 	for i := range c.stack {
 		if e := &c.stack[i]; e.usesP() {
 			used |= 1 << e.reg
@@ -582,7 +622,7 @@ func (c *jitCompiler) allocP() masm.R {
 	}
 	if pick < 0 {
 		for i := range c.stack {
-			if e := &c.stack[i]; e.usesP() && c.pinP&(1<<e.reg) == 0 {
+			if e := &c.stack[i]; e.usesP() && (c.pinP|c.heldP)&(1<<e.reg) == 0 {
 				pick = int(e.reg)
 				break
 			}
@@ -634,7 +674,7 @@ func (c *jitCompiler) pushConst(v Value) {
 // spill stores entry i to its slot.
 func (c *jitCompiler) spill(i int) {
 	if e := &c.stack[i]; e.how != inStack {
-		c.store(jBase, c.slotOff(i), *e, false)
+		c.store(c.home(), c.slotOff(i), *e, false)
 		*e = entry{num: e.num}
 	}
 }
@@ -671,15 +711,19 @@ func (c *jitCompiler) flushEntries(st []entry) {
 	}
 	a := c.a
 	st = append([]entry(nil), st...)
-	slow, done := a.NewLabel(), a.NewLabel()
-	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
 	each := func(b barrierMode) {
 		for i, e := range st {
 			if e.how != inStack {
-				c.storeMode(jBase, c.slotOff(i), e, false, b)
+				c.storeMode(c.home(), c.slotOff(i), e, false, b)
 			}
 		}
 	}
+	if c.inl != nil {
+		each(barrierOff) // (see storePointer)
+		return
+	}
+	slow, done := a.NewLabel(), a.NewLabel()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
 	each(barrierOff)
 	a.Bind(done)
 	c.outOfLine(func() {
@@ -704,12 +748,10 @@ const (
 func (c *jitCompiler) address(e entry, scratch masm.R) (masm.R, int32) {
 	switch e.how {
 	case inStack:
-		return jBase, e.idx
+		return c.home(), e.idx
 	case inLocal:
-		return jBase, c.localOff(e.idx)
-	case inFrame:
-		return jFrame, e.idx
-	case inMemory:
+		return c.localAt(e.idx)
+	case inMemory, inFrame:
 		return masm.R(e.reg), e.idx
 	case isShared:
 		c.a.MovImm(scratch, uint64(e.at))
@@ -803,7 +845,7 @@ func (c *jitCompiler) storeKind(base masm.R, off int32, kind Kind) {
 
 // pushObject pushes the object in T0.
 func (c *jitCompiler) pushObject() {
-	c.storeObject(jBase, c.slotOff(len(c.stack)))
+	c.storeObject(c.home(), c.slotOff(len(c.stack)))
 	c.push(entry{})
 }
 
@@ -818,6 +860,9 @@ func (c *jitCompiler) storePointer(base masm.R, off int32, value bool, b barrier
 			a.MovImm(jT2, 0)
 		}
 		a.CallAbs(jitStubs.shadeF)
+	}
+	if c.inl != nil && base == jState {
+		b = barrierOff // jitState.inline is nothing the collector knows
 	}
 	switch b {
 	case barrierCheck:
@@ -952,15 +997,19 @@ type slowPath struct {
 	used    bool
 	generic bool // the instruction is known not to get numbers always
 	call    bool // it is a call, which goes ahead for whatever function
+	inl     *inlined
 }
 
 func (c *jitCompiler) slow(pc int) *slowPath {
 	return &slowPath{c: c, pc: pc, stack: append([]entry(nil), c.stack...), locals: append([]local(nil), c.locals...),
-		generic: c.noted(pc)}
+		generic: c.noted(pc), inl: c.inl}
 }
 
 // label is where to branch to leave.
 func (s *slowPath) label() masm.Label {
+	if s.inl != nil {
+		return s.inl.bail
+	}
 	if !s.used {
 		s.used = true
 		s.l = s.c.a.NewLabel()

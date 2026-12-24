@@ -63,9 +63,13 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 			c.push(entry{how: isShared, val: *v, at: uintptr(unsafe.Pointer(v))})
 		}
 	case OpThisRaw:
-		c.push(entry{how: inFrame, idx: offFrameThis})
+		if c.inl != nil {
+			c.inlineThis(pc)
+			break
+		}
+		c.push(entry{how: inFrame, reg: uint8(jFrame), idx: offFrameThis})
 	case OpNewTargetRaw:
-		c.push(entry{how: inFrame, idx: offFrameNewTarget})
+		c.push(entry{how: inFrame, reg: uint8(jFrame), idx: offFrameNewTarget})
 	case OpCalleeRaw:
 		a.Ld64(jT0, jFrame, offFrameFn)
 		c.pushObject()
@@ -168,7 +172,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		s := c.slow(pc)
 		if convert {
 			number := a.NewLabel()
-			a.Ld64(jT0, jBase, c.slotOff(top)+offN)
+			a.Ld64(jT0, c.home(), c.slotOff(top)+offN)
 			a.Br64Imm(masm.HS, jT0, numberBias, number)
 			a.Br64Imm(masm.LO, jT0, int32(KindString), s.label())
 			a.Br64Imm(masm.HI, jT0, int32(KindSymbol), s.label())
@@ -217,10 +221,18 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		a.Jmp(c.ret)
 		return false
 	case OpReturn:
+		if c.inl != nil {
+			c.inlineReturn(pc, c.pop())
+			return false
+		}
 		c.load(c.pop())
 		a.Jmp(c.ret)
 		return false
 	case OpReturnUndef:
+		if c.inl != nil {
+			c.inlineReturn(pc, entry{how: isConst})
+			return false
+		}
 		c.load(entry{how: isConst})
 		a.Jmp(c.ret)
 		return false
@@ -321,7 +333,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		c.reserve(1, 0)
 		s := c.slow(pc)
 		p := c.allocP()
-		a.Ld64(jT0, jBase, c.localOff(in.a)+offP)
+		a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
 		a.Ld64(jT1, jT0, offForInShape)
 		a.Br64Imm(masm.EQ, jT1, 0, s.label())
 		a.Ld64(p, jT0, offForInObj)
@@ -333,6 +345,13 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		a.AddImm(jT1, jT1, 1)
 		a.St64(jT0, offForInPos, jT1)
 		c.push(entry{how: inMemory, reg: uint8(p)})
+
+	case OpThrow, OpThrowError, OpThrowConst:
+		if c.inl == nil {
+			return c.step(pc, in)
+		}
+		a.Jmp(c.inl.bail)
+		return false
 
 	default:
 		return c.step(pc, in)
@@ -357,7 +376,7 @@ func (c *jitCompiler) result(f masm.F, s *slowPath) {
 		c.pushF(f)
 		return
 	}
-	c.store(jBase, c.slotOff(len(c.stack)), entry{how: inFloat, num: true, reg: uint8(f)}, false)
+	c.store(c.home(), c.slotOff(len(c.stack)), entry{how: inFloat, num: true, reg: uint8(f)}, false)
 	c.push(entry{})
 }
 
@@ -384,7 +403,7 @@ func (c *jitCompiler) permute(n int, from ...int) {
 	}
 	emit := func(m move) {
 		num := m.from < len(old) && old[m.from].num
-		c.store(jBase, c.slotOff(base+m.to), entry{how: inStack, num: num, idx: c.slotOff(base + m.from)}, false)
+		c.store(c.home(), c.slotOff(base+m.to), entry{how: inStack, num: num, idx: c.slotOff(base + m.from)}, false)
 	}
 	for len(moves) > 0 {
 		free := -1
@@ -418,6 +437,12 @@ func (c *jitCompiler) permute(n int, from ...int) {
 // variables
 
 func (c *jitCompiler) pushLocal(i int32) {
+	if c.inl != nil {
+		if p := c.inl.params[i]; p.how != inStack && p.how != inFrame {
+			c.push(p)
+			return
+		}
+	}
 	if l := c.locals[i]; l.num && l.freg >= 0 {
 		c.pushF(masm.F(l.freg))
 	} else {
@@ -430,7 +455,8 @@ func (c *jitCompiler) checkInit(pc int, i int32) {
 	if c.locals[i].set || c.locals[i].num {
 		return
 	}
-	c.kindAt(masm.EQ, jBase, c.localOff(i), kindUninit, c.slow(pc).throws())
+	b, o := c.localAt(i)
+	c.kindAt(masm.EQ, b, o, kindUninit, c.slow(pc).throws())
 	c.locals[i].set = true
 }
 
@@ -464,7 +490,7 @@ func (c *jitCompiler) putLocal(i int32, e entry) {
 		}
 		l.freg = int8(e.reg)
 	}
-	c.store(jBase, c.localOff(i), e, was.num)
+	c.store(c.home(), c.localOff(i), e, was.num)
 	c.locals[i] = l
 }
 
@@ -475,6 +501,11 @@ func (c *jitCompiler) cell(in *instr) masm.R {
 	case OpGetCell, OpGetCellChk, OpPutCell, OpPutCellChk, OpSetCell:
 		c.a.Ld64(p, jFrame, offFrameCells)
 	default:
+		if c.inl != nil {
+			c.a.Ld64(p, masm.R(c.inl.fn.reg), c.inl.fn.idx+offP)
+			c.a.Ld64(p, p, offObjClosure+offCloCells)
+			break
+		}
 		c.a.Ld64(p, jFrame, offFrameClo)
 		c.a.Ld64(p, p, offCloCells)
 	}
@@ -623,6 +654,9 @@ func (c *jitCompiler) putGlobal(pc int, in *instr) {
 // that instruction meanwhile, so that it may perform it in place of the call
 // (see also jitReturn).
 func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
+	if c.inl != nil {
+		return s.label()
+	}
 	a := c.a
 	l := a.NewLabel()
 	s.label()
@@ -640,17 +674,17 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 		this := n - 1
 		if c.fc.code[pc].op == OpGetField2 { // (which leaves the object)
 			for off := int32(0); off < valSize; off += 8 {
-				a.Ld64(jT0, jBase, c.slotOff(this)+off)
-				a.St64(jBase, c.slotOff(n)+off, jT0)
+				a.Ld64(jT0, c.home(), c.slotOff(this)+off)
+				a.St64(c.home(), c.slotOff(n)+off, jT0)
 			}
 			this = n
 		}
 		a.Ld64(jT0, jState, offJitTarget)
-		a.St64(jBase, c.slotOff(this+1)+offP, jT0)
-		a.St64Imm(jBase, c.slotOff(this+1)+offN, int32(KindObject))
+		a.St64(c.home(), c.slotOff(this+1)+offP, jT0)
+		a.St64Imm(c.home(), c.slotOff(this+1)+offN, int32(KindObject))
 		back := c.away(pc, n)
 		a.MovImm(jT0, 0)
-		a.AddImm(jT1, jBase, c.slotOff(this))
+		a.AddImm(jT1, c.home(), c.slotOff(this))
 		a.JmpAbs(jitStubs.call)
 		c.comeBack(back, pc, n)
 		c.storeReturned(this)
@@ -913,7 +947,7 @@ func (c *jitCompiler) getArgument(pc int, mapped bool) {
 		if n := key.val.num(); n >= 0 && n < float64(params) && n == math.Trunc(n) {
 			// (into the stack, which is where Go would leave it)
 			a.BrMem64Imm(masm.LS, jFrame, offFrameArgs+ptrSize, int32(n), s.label())
-			c.store(jBase, c.slotOff(len(c.stack)), entry{how: inLocal, idx: int32(n)}, false)
+			c.store(c.home(), c.slotOff(len(c.stack)), entry{how: inLocal, idx: int32(n)}, false)
 			c.push(entry{})
 			return
 		}
@@ -1065,8 +1099,8 @@ func (c *jitCompiler) stringElem(o masm.R, e entry, i masm.R, height int, keep b
 		a.Ld8(jT0, jT2, 0)
 		a.Bind(char)
 		c.charString(s)
-		c.storeKind(jBase, slot, KindString)
-		a.AddImm(o, jBase, slot)
+		c.storeKind(c.home(), slot, KindString)
+		a.AddImm(o, c.home(), slot)
 		a.Jmp(done)
 		a.Bind(wide)
 		a.Add(jT2, jT2, i)
@@ -1171,7 +1205,7 @@ func (c *jitCompiler) typedLoad(p masm.R, kind taKind, s *slowPath) {
 		return
 	}
 	if s.generic {
-		c.store(jBase, c.slotOff(len(c.stack)), e, false)
+		c.store(c.home(), c.slotOff(len(c.stack)), e, false)
 		e = entry{}
 	}
 	c.push(e)
@@ -1301,8 +1335,8 @@ func (c *jitCompiler) typedElems(o, i masm.R, put bool, v entry, s *slowPath, do
 					}
 					a.CvtF32(jF1, o)
 				}
-				c.store(jBase, slot, entry{how: inFloat, num: true, reg: uint8(jF1)}, false)
-				a.AddImm(o, jBase, slot)
+				c.store(c.home(), slot, entry{how: inFloat, num: true, reg: uint8(jF1)}, false)
+				a.AddImm(o, c.home(), slot)
 			}
 			a.Jmp(done)
 			a.Bind(next)
@@ -1341,6 +1375,13 @@ func (c *jitCompiler) exitCall() {
 }
 
 func (c *jitCompiler) call(pc int, in *instr) {
+	if t := c.calls[pc]; t != nil && c.inlineCall(pc, in, t) {
+		return
+	}
+	if c.inl != nil {
+		c.callInline(pc, in)
+		return
+	}
 	if c.seen != nil && c.seen[pc] > seenOther && c.intrinsic(pc, in, intrinsic(c.seen[pc])) {
 		return
 	}
@@ -1356,7 +1397,7 @@ func (c *jitCompiler) jumpToCall(pc, argc, base int) {
 	a := c.a
 	back := c.away(pc, base+2+argc)
 	a.MovImm(jT0, uint64(argc))
-	a.AddImm(jT1, jBase, c.slotOff(base))
+	a.AddImm(jT1, c.home(), c.slotOff(base))
 	a.JmpAbs(jitStubs.call)
 	c.comeBack(back, pc, base+2+argc)
 }
@@ -1581,7 +1622,7 @@ func (c *jitCompiler) bits(pc int, in *instr) {
 		a.CvtF(f, d)
 		c.result(f, s)
 	case s.generic:
-		c.store(jBase, c.slotOff(len(c.stack)), entry{how: inInt, num: true, reg: uint8(d)}, false)
+		c.store(c.home(), c.slotOff(len(c.stack)), entry{how: inInt, num: true, reg: uint8(d)}, false)
 		c.push(entry{})
 	default:
 		c.push(entry{how: inInt, num: true, reg: uint8(d)})
@@ -1689,7 +1730,7 @@ func (c *jitCompiler) jump(q, first int, neg bool, s *slowPath, val *entry, t te
 		c.outOfLine(func() {
 			a.Bind(taken)
 			if v.how != inStack {
-				c.store(jBase, c.slotOff(h), v, false)
+				c.store(c.home(), c.slotOff(h), v, false)
 			}
 			a.Jmp(goal)
 		})
@@ -1723,7 +1764,7 @@ func (c *jitCompiler) jump(q, first int, neg bool, s *slowPath, val *entry, t te
 		if keep && val != nil {
 			panic("js: a tested value has been performed")
 		}
-		a.BrMem64Imm(cc, jBase, c.slotOff(h)+offN, int32(kindTrue), l)
+		a.BrMem64Imm(cc, c.home(), c.slotOff(h)+offN, int32(kindTrue), l)
 		if c.leader[after] {
 			a.Jmp(c.labels[after])
 		} else {
@@ -1807,7 +1848,7 @@ func (c *jitCompiler) jumpNullish(pc int, in *instr) {
 		if known {
 			a.Jmp(to)
 		} else {
-			a.BrMem64Imm(masm.LS, jBase, off, int32(KindNull), to)
+			a.BrMem64Imm(masm.LS, c.home(), off, int32(KindNull), to)
 		}
 		return
 	}
@@ -1815,7 +1856,7 @@ func (c *jitCompiler) jumpNullish(pc int, in *instr) {
 	if known && !nullish {
 		a.Jmp(to)
 	} else if !known {
-		a.BrMem64Imm(masm.HI, jBase, off, int32(KindNull), to)
+		a.BrMem64Imm(masm.HI, c.home(), off, int32(KindNull), to)
 	}
 	c.stack = c.stack[:n-1]
 }

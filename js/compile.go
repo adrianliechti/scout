@@ -184,7 +184,8 @@ type codeInst struct {
 	// code, seen has what the compiler should know of each instruction.
 	calls, loops uint32
 	seen         []uint8
-	news         bool // seen has calls that the machine code does not know
+	targets      map[int]callTarget // the functions that calls called (noteClosure)
+	news         bool               // seen has calls that the machine code does not know
 	fresh        freshObjects
 	fnSlots      []Value // the first slots of its functions
 }

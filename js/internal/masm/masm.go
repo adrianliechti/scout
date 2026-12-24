@@ -90,6 +90,16 @@ func (a *Asm) Reset() {
 	a.b, a.labels, a.fixups = a.b[:0], a.labels[:0], a.fixups[:0]
 }
 
+// A Mark is a state of the assembler that BackTo returns to: what it
+// assembled since is gone, and so are the labels made since. Older ones must
+// not have been bound meanwhile.
+type Mark struct{ b, labels, fixups int }
+
+func (a *Asm) Mark() Mark { return Mark{len(a.b), len(a.labels), len(a.fixups)} }
+func (a *Asm) BackTo(m Mark) {
+	a.b, a.labels, a.fixups = a.b[:m.b], a.labels[:m.labels], a.fixups[:m.fixups]
+}
+
 // Pos is how many bytes of code there are.
 func (a *Asm) Pos() int { return len(a.b) }
 

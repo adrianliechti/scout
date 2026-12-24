@@ -444,6 +444,8 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			}
 			if nf, ok := fn.obj().internal().(*nativeFunc); ok && nf.intr != 0 {
 				fr.inst.noteCall(fr.code, fr.pc, nf.intr)
+			} else if c := fn.obj().closure(); c != nil && !r.jit.off {
+				fr.inst.noteClosure(fr.code, fr.pc, fn.obj(), c)
 			}
 			res := r.callObj(fn.obj(), stack[base], stack[base+2:sp])
 			for i := base + 1; i < sp; i++ {

@@ -82,6 +82,11 @@ type jitState struct {
 	// types has the results of typeof by the kind of the value, and after
 	// KindObject that of functions.
 	types [KindObject + 2]Value
+	// inline has the variables and operands of functions that are compiled
+	// in place of their calls. The collector does not look at it, and need
+	// not: what is there is in use elsewhere too, and is not used any more
+	// once compiled code leaves.
+	inline [inlineValues * 2]uint64
 }
 
 // jitCalls and jitLoops are how many calls and iterations make a function
@@ -129,6 +134,8 @@ type jitted struct {
 	frameSize int
 	// bindThis says that calls make this an object (sloppy functions).
 	bindThis bool
+	// inlines is whether calls can be compiled in place (canInline).
+	inlines atomic.Uint32
 }
 
 // jitCode is the machine code of a function.
@@ -140,6 +147,7 @@ type jitCode struct {
 	entry  []int32
 	gaveUp atomic.Int32 // how often exitInterp happened
 	older  *jitCode     // the code that this replaced: frames may be in it
+	sites  []*inlineSite
 	mem    *jitArena
 }
 
@@ -264,6 +272,64 @@ func (ci *codeInst) noteCall(fc *funcCode, pc int, id intrinsic) bool {
 	return true
 }
 
+// A callTarget is a function that a call called.
+type callTarget struct {
+	fc   *funcCode
+	inst *codeInst
+}
+
+// noteClosure is noteCall for the function f of a script, c.
+func (ci *codeInst) noteClosure(fc *funcCode, pc int, f *Object, c *closure) {
+	if ci.seen == nil {
+		ci.seen = make([]uint8, len(fc.code))
+	}
+	switch was := ci.seen[pc]; {
+	case was == seenOther, was == uint8(intrClosure) && ci.targets[pc].fc == c.code:
+	case was == 0 && f.flags&(objWebCtor|objIllegalCtor|objClassCtor) == 0:
+		if ci.targets == nil {
+			ci.targets = map[int]callTarget{}
+		}
+		ci.seen[pc], ci.targets[pc] = uint8(intrClosure), callTarget{c.code, c.inst}
+	default:
+		ci.seen[pc] = seenOther
+		delete(ci.targets, pc)
+	}
+}
+
+// inlineValues is how many values there is room for in jitState.inline.
+const inlineValues = 64
+
+// An inlineSite is a call that was compiled as the function that it called
+// before, in place. bails counts how often it was an ordinary call after all.
+type inlineSite struct {
+	pc    int
+	bails uint32
+	calls *inlineTarget // (whose address the code has)
+}
+
+// An inlineTarget is a function to compile in place of a call, with what is
+// known of its own instructions and calls.
+type inlineTarget struct {
+	fc     *funcCode
+	seen   []uint8
+	calls  map[int]*inlineTarget
+	size   int // the instructions, with those of calls
+	result resultKind
+	caches bool // it uses the inline caches
+	inside bool // it does or a function that it calls in place
+}
+
+// A resultKind says how compiled code has what a function returns.
+type resultKind uint8
+
+const (
+	resultUnknown resultKind = 0
+	resultBool    resultKind = 1 << iota
+	resultInt                // an int32
+	resultNum
+	resultAny // in memory
+)
+
 // An intrinsic is a builtin function that the compiler knows.
 type intrinsic uint8
 
@@ -282,7 +348,8 @@ const (
 	intrAtan2
 	intrCall
 	intrApply
-	intrMath // and up: those of mathFuncs
+	intrClosure // no builtin, but the function in codeInst.targets
+	intrMath    // and up: those of mathFuncs
 )
 
 // intrinsicFunc marks f, a builtin function, as id.
@@ -330,6 +397,7 @@ const (
 	offJitMath    = offJit + int32(unsafe.Offsetof(jitState{}.math))
 	offJitX       = offJit + int32(unsafe.Offsetof(jitState{}.x))
 	offJitY       = offJit + int32(unsafe.Offsetof(jitState{}.y))
+	offJitInline  = offJit + int32(unsafe.Offsetof(jitState{}.inline))
 	offJitFloats  = offJit + int32(unsafe.Offsetof(jitState{}.floats))
 
 	offRealmThis        = int32(unsafe.Offsetof(realm{}.thisValue))

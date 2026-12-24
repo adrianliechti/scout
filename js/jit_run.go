@@ -142,6 +142,9 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 // if it has one. Compiled code does that itself for functions that have
 // been compiled.
 func (r *Runtime) jitCall(fr *frame, in *instr) bool {
+	if r.jit.fuel < 0 {
+		r.jitSites(fr)
+	}
 	r.jit.fuel = jitFuel
 	if r.interrupted.Load() { // (a loop that calls would not get to exitFuel)
 		r.checkInterrupt()
