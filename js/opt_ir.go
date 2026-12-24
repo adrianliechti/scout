@@ -224,6 +224,8 @@ type value struct {
 	// dep is a guard that this may not come before, though it does not use it.
 	dep     *value
 	hoisted bool // a guard that is at the start of a loop which it was in
+	// as is the instruction that an oStep performs in place of the one at pc.
+	as *instr
 
 	keep  bool // it is needed (dropUnused)
 	exact bool // see fits32

@@ -539,6 +539,9 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 	case OpListNext:
 		fs.adjust(2)
 	case OpUnpackable:
+	case OpRestArgs: // (in place of a call the optimizer has the values there first)
+		fs.maxDepth = max(fs.maxDepth, fs.depth+madeSlots)
+		fs.adjust(1)
 	case OpSuperCall:
 		if b != 0 {
 			fs.maxDepth = max(fs.maxDepth, fs.depth+spreadRoom)

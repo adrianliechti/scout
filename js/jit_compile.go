@@ -112,6 +112,7 @@ type jitCompiler struct {
 
 	// resumes says that stepOp may perform the instruction before this one.
 	resumes bool
+	as      *instr   // what is performed in place of the instruction (value.as)
 	done    bool     // all instructions are compiled, except for what is in later
 	later   []func() // code out of the way
 	interp  masm.Label
@@ -1262,7 +1263,13 @@ func (c *jitCompiler) leave(pc int, stack []entry, locals []local) {
 
 // exitData puts the jitExit for the instruction at pc here, with the stack
 // of height sp.
-func (c *jitCompiler) exitData(pc, sp int) { c.exitDataOf(&c.fc.code[pc], pc, sp) }
+func (c *jitCompiler) exitData(pc, sp int) {
+	in := &c.fc.code[pc]
+	if c.as != nil {
+		in = c.as
+	}
+	c.exitDataOf(in, pc, sp)
+}
 
 func (c *jitCompiler) exitDataOf(in *instr, pc, sp int) {
 	a := c.a

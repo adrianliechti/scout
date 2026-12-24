@@ -20,7 +20,8 @@ import (
 func TestLikeV8(t *testing.T) {
 	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements", "numbers", "intrinsics", "argcount", "math",
 		"argreads", "forinshapes", "paramfunctions", "paramscope", "evalvars", "fewerexits", "generators", "literals", "shapes", "loops", "regexps", "arraycallbacks",
-		"iteration", "iterationcounts", "patterns", "collections", "collectioncallbacks", "accessors", "spreadcalls", "entries"} {
+		"iteration", "iterationcounts", "patterns", "collections", "collectioncallbacks", "accessors", "spreadcalls", "entries",
+		"callapply", "smallbuiltins", "concat", "super"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)

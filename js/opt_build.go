@@ -36,8 +36,11 @@ type inlineFrame struct {
 	// be there. Before them are its this, and the function.
 	at       int
 	this, fn *value
-	argc     int
-	ctor     bool
+	// args are its arguments. They are on the stack of up unless own is set,
+	// which has Go make them if the code gives up.
+	args []*value
+	own  bool
+	ctor bool
 	// often is how often it runs each time that the graph's function does.
 	often float64
 }

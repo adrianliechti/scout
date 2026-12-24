@@ -191,24 +191,8 @@ func (r *Runtime) initString() {
 	r.defineFunc(proto, "valueOf", 0, func(r *Runtime, this Value, args []Value) Value {
 		return strVal(r.thisStringValue(this))
 	})
-	def("at", 1, func(s *String, args []Value) Value {
-		rel := r.toIntegerOrInfinity(arg(args, 0))
-		k := rel
-		if rel < 0 {
-			k = float64(s.Len()) + rel
-		}
-		if k < 0 || k >= float64(s.Len()) {
-			return Undefined
-		}
-		return strVal(r.charString(s.At(int(k))))
-	})
-	def("charAt", 1, func(s *String, args []Value) Value {
-		p := r.toIntegerOrInfinity(arg(args, 0))
-		if p < 0 || p >= float64(s.Len()) {
-			return strVal(emptyString)
-		}
-		return strVal(r.charString(s.At(int(p))))
-	})
+	r.defineJS(proto, "String.at", 1)
+	r.defineJS(proto, "String.charAt", 1)
 	def("charCodeAt", 1, func(s *String, args []Value) Value {
 		p := r.toIntegerOrInfinity(arg(args, 0))
 		if p < 0 || p >= float64(s.Len()) {
@@ -830,4 +814,25 @@ func normalizeString(s *String, form string) *String {
 		b.writeRune(c)
 	}
 	return b.String()
+}
+
+// stringAt is s.at(i).
+func (r *Runtime) stringAt(s *String, i Value) Value {
+	k := r.toIntegerOrInfinity(i)
+	if k < 0 {
+		k += float64(s.Len())
+	}
+	if k < 0 || k >= float64(s.Len()) {
+		return Undefined
+	}
+	return strVal(r.charString(s.At(int(k))))
+}
+
+// charAt is s.charAt(i).
+func (r *Runtime) charAt(s *String, i Value) Value {
+	p := r.toIntegerOrInfinity(i)
+	if p < 0 || p >= float64(s.Len()) {
+		return strVal(emptyString)
+	}
+	return strVal(r.charString(s.At(int(p))))
 }

@@ -1,0 +1,123 @@
+[1,2]2 [9,1,2,1,2]5 [1,2]2 [1,2,1,2,1,hole,3]6
+[]0 [9]1 []0 [1,2,1,hole,3]4
+[1,hole,3]2 [9,1,hole,3,1,hole,3]5 [1,hole,3]2 [1,hole,3,1,2,1,hole,3]6
+[hole]0 [9,hole,hole]1 [hole]0 [hole,1,2,1,hole,3]4
+[4,5]2 [9,4,5,4,5]5 [4,5]Sub2 [4,5,1,2,1,hole,3]Sub6
+[1,2]2 [9,1,2,1,2]5 [1,2]2 [1,2,1,2,1,hole,3]6
+[[1,2]2]1 [9,[1,2]2,[1,2]2]3 [[1,2]2]1 [[1,2]2,1,2,1,hole,3]5
+[a,hole]1 [9,a,hole,a,hole]3 [a,hole]1 [a,hole,1,2,1,hole,3]5
+[hole,hole,hole,hole,hole]0 [9,hole,hole,hole,hole,hole,hole,hole,hole,hole,hole]1 [hole,hole,hole,hole,hole]0 [hole,hole,hole,hole,hole,1,2,1,hole,3]4
+[7,8]2 [9,7,8,7,8]5 [7,8]2 [7,8,1,2,1,hole,3]6
+[1,2]2 [9,1,2,1,2]5 [1,2]2 [1,2,1,2,1,hole,3]6
+[ab]1 [9,ab,ab]3 [ab]1 [ab,1,2,1,hole,3]5
+[5]1 [9,5,5]3 [5]1 [5,1,2,1,hole,3]5
+[null]1 [9,null,null]3 TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined
+[undefined]1 [9,undefined,undefined]3 TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined
+[0,0]1 [9,0,0,0,0]3 [0,0]1 [0,0,1,2,1,hole,3]5
+[[object Object]]1 [9,[object Object],[object Object]]3 [[object Object]]1 [[object Object],1,2,1,hole,3]5
+[[1]1,[2]1]2 [9,[1]1,[2]1,[1]1,[2]1]5 [[1]1,[2]1]2 [[1]1,[2]1,1,2,1,hole,3]6
+[0,0,0,0,0,0,0,0,0,0,0,0]12 [9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]25 [0,0,0,0,0,0,0,0,0,0,0,0]12 [0,0,0,0,0,0,0,0,0,0,0,0,1,2,1,hole,3]16
+[1]1 [9,1,1]3 [1]1 [1,1,2,1,hole,3]5
+[1,2]2 [9,1,2,1,2]5 [1,2]Sub2 [1,2,1,2,1,hole,3]Sub6
+1 1,2 4 1,1,1 true
+1,2 0
+47250
+[1,proto,3,4,proto,5]6 proto
+[1,2]2 [[9]1,1,2,1,2]5 [1,2]2 [1,2,[1]1,2,1,hole,3]6
+[]0 [[9]1]1 []0 [[1]1,2,1,hole,3]4
+[1,hole,3]2 [[9]1,1,hole,3,1,hole,3]5 [1,hole,3]2 [1,hole,3,[1]1,2,1,hole,3]6
+[[hole]0]1 [[9]1,[hole]0,[hole]0]3 [[hole]0]1 [[hole]0,[1]1,2,1,hole,3]5
+[4,5]2 [[9]1,4,5,4,5]5 [4,5]Sub2 [4,5,[1]1,2,1,hole,3]Sub6
+[1,2]2 [[9]1,1,2,1,2]5 [1,2]2 [1,2,[1]1,2,1,hole,3]6
+[[1,2]2]1 [[9]1,[1,2]2,[1,2]2]3 [[1,2]2]1 [[1,2]2,[1]1,2,1,hole,3]5
+[a,hole]1 [[9]1,a,hole,a,hole]3 [a,hole]1 [a,hole,[1]1,2,1,hole,3]5
+[hole,hole,hole,hole,hole]0 [[9]1,hole,hole,hole,hole,hole,hole,hole,hole,hole,hole]1 [hole,hole,hole,hole,hole]0 [hole,hole,hole,hole,hole,[1]1,2,1,hole,3]4
+[7,8]2 [[9]1,7,8,7,8]5 [7,8]2 [7,8,[1]1,2,1,hole,3]6
+[1,2]2 [[9]1,1,2,1,2]5 [1,2]2 [1,2,[1]1,2,1,hole,3]6
+[ab]1 [[9]1,ab,ab]3 [ab]1 [ab,[1]1,2,1,hole,3]5
+[5]1 [[9]1,5,5]3 [5]1 [5,[1]1,2,1,hole,3]5
+[null]1 [[9]1,null,null]3 TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined
+[undefined]1 [[9]1,undefined,undefined]3 TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined
+[0,0]1 [[9]1,0,0,0,0]3 [0,0]1 [0,0,[1]1,2,1,hole,3]5
+[[object Object]]1 [[9]1,[object Object],[object Object]]3 [[object Object]]1 [[object Object],[1]1,2,1,hole,3]5
+[[1]1,[2]1]2 [[9]1,[1]1,[2]1,[1]1,[2]1]5 [[1]1,[2]1]2 [[1]1,[2]1,[1]1,2,1,hole,3]6
+[0,0,0,0,0,0,0,0,0,0,0,0]12 [[9]1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]25 [0,0,0,0,0,0,0,0,0,0,0,0]12 [0,0,0,0,0,0,0,0,0,0,0,0,[1]1,2,1,hole,3]16
+[1]1 [[9]1,1,1]3 [1]1 [1,[1]1,2,1,hole,3]5
+[1,2]2 [[9]1,1,2,1,2]5 [1,2]Sub2 [1,2,[1]1,2,1,hole,3]Sub6
+[[]0,[1,2]2]2 [[9]1,[1,2]2,[1,2]2]3 [[1,2]2]1 [[1,2]2,[1]1,2,[1,hole,3]2]4
+[[]0,[]0]2 [[9]1,[]0,[]0]3 [[]0]1 [[]0,[1]1,2,[1,hole,3]2]4
+[[]0,[1,hole,3]2]2 [[9]1,[1,hole,3]2,[1,hole,3]2]3 [[1,hole,3]2]1 [[1,hole,3]2,[1]1,2,[1,hole,3]2]4
+[[]0,[hole]0]2 [[9]1,[hole]0,[hole]0]3 [[hole]0]1 [[hole]0,[1]1,2,[1,hole,3]2]4
+[[]0,[4,5]Sub2]2 [[9]1,[4,5]Sub2,[4,5]Sub2]3 [[4,5]Sub2]Sub1 [[4,5]Sub2,[1]1,2,[1,hole,3]2]Sub4
+[[]0,[1,2]3]2 [[9]1,[1,2]3,[1,2]3]3 [[1,2]3]1 [[1,2]3,[1]1,2,[1,hole,3]2]4
+[[]0,[1,2]2]2 [[9]1,[1,2]2,[1,2]2]3 [[1,2]2]1 [[1,2]2,[1]1,2,[1,hole,3]2]4
+[[]0,a,hole]2 [[9]1,a,hole,a,hole]3 [a,hole]1 [a,hole,[1]1,2,[1,hole,3]2]4
+[[]0,[hole,hole,hole,hole,hole]0]2 [[9]1,[hole,hole,hole,hole,hole]0,[hole,hole,hole,hole,hole]0]3 [[hole,hole,hole,hole,hole]0]1 [[hole,hole,hole,hole,hole]0,[1]1,2,[1,hole,3]2]4
+[[]0,[7,8]2]2 [[9]1,[7,8]2,[7,8]2]3 [[7,8]2]1 [[7,8]2,[1]1,2,[1,hole,3]2]4
+[[]0,[1,2]2]2 [[9]1,[1,2]2,[1,2]2]3 [[1,2]2]1 [[1,2]2,[1]1,2,[1,hole,3]2]4
+[[]0,ab]2 [[9]1,ab,ab]3 [ab]1 [ab,[1]1,2,[1,hole,3]2]4
+[[]0,5]2 [[9]1,5,5]3 [5]1 [5,[1]1,2,[1,hole,3]2]4
+[[]0,null]2 [[9]1,null,null]3 TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined
+[[]0,undefined]2 [[9]1,undefined,undefined]3 TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined
+[[]0,0,0]2 [[9]1,0,0,0,0]3 [0,0]1 [0,0,[1]1,2,[1,hole,3]2]4
+[[]0,[object Object]]2 [[9]1,[object Object],[object Object]]3 [[object Object]]1 [[object Object],[1]1,2,[1,hole,3]2]4
+[[]0,[[1]1,[2]1]2]2 [[9]1,[[1]1,[2]1]2,[[1]1,[2]1]2]3 [[[1]1,[2]1]2]1 [[[1]1,[2]1]2,[1]1,2,[1,hole,3]2]4
+[[]0,[0,0,0,0,0,0,0,0,0,0,0,0]12]2 [[9]1,[0,0,0,0,0,0,0,0,0,0,0,0]12,[0,0,0,0,0,0,0,0,0,0,0,0]12]3 [[0,0,0,0,0,0,0,0,0,0,0,0]12]1 [[0,0,0,0,0,0,0,0,0,0,0,0]12,[1]1,2,[1,hole,3]2]4
+[[]0,1]2 [[9]1,1,1]3 [1]1 [1,[1]1,2,[1,hole,3]2]4
+[[]0,[1,2]Sub2]2 [[9]1,[1,2]Sub2,[1,2]Sub2]3 [[1,2]Sub2]Sub1 [[1,2]Sub2,[1]1,2,[1,hole,3]2]Sub4
+[1,2]Sub2 [9,1,2,1,2]Sub5 [1,2]Sub2 [1,2,1,2,1,hole,3]Sub6
+[]Sub0 [9]Sub1 []Sub0 [1,2,1,hole,3]Sub4
+[1,hole,3]Sub2 [9,1,hole,3,1,hole,3]Sub5 [1,hole,3]Sub2 [1,hole,3,1,2,1,hole,3]Sub6
+[hole]Sub0 [9,hole,hole]Sub1 [hole]Sub0 [hole,1,2,1,hole,3]Sub4
+[4,5]Sub2 [9,4,5,4,5]Sub5 [4,5]Sub2 [4,5,1,2,1,hole,3]Sub6
+[1,2]Sub2 [9,1,2,1,2]Sub5 [1,2]Sub2 [1,2,1,2,1,hole,3]Sub6
+[[1,2]Sub2]Sub1 [9,[1,2]Sub2,[1,2]Sub2]Sub3 [[1,2]Sub2]Sub1 [[1,2]Sub2,1,2,1,hole,3]Sub5
+[a,hole]Sub1 [9,a,hole,a,hole]Sub3 [a,hole]Sub1 [a,hole,1,2,1,hole,3]Sub5
+[hole,hole,hole,hole,hole]Sub0 [9,hole,hole,hole,hole,hole,hole,hole,hole,hole,hole]Sub1 [hole,hole,hole,hole,hole]Sub0 [hole,hole,hole,hole,hole,1,2,1,hole,3]Sub4
+[7,8]Sub2 [9,7,8,7,8]Sub5 [7,8]Sub2 [7,8,1,2,1,hole,3]Sub6
+[1,2]Sub2 [9,1,2,1,2]Sub5 [1,2]Sub2 [1,2,1,2,1,hole,3]Sub6
+[ab]Sub1 [9,ab,ab]Sub3 [ab]Sub1 [ab,1,2,1,hole,3]Sub5
+[5]Sub1 [9,5,5]Sub3 [5]Sub1 [5,1,2,1,hole,3]Sub5
+[null]Sub1 [9,null,null]Sub3 TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined
+[undefined]Sub1 [9,undefined,undefined]Sub3 TypeError: Array.prototype.concat called on null or undefined TypeError: Array.prototype.concat called on null or undefined
+[0,0]Sub1 [9,0,0,0,0]Sub3 [0,0]Sub1 [0,0,1,2,1,hole,3]Sub5
+[[object Object]]Sub1 [9,[object Object],[object Object]]Sub3 [[object Object]]Sub1 [[object Object],1,2,1,hole,3]Sub5
+[[1]Sub1,[2]Sub1]Sub2 [9,[1]Sub1,[2]Sub1,[1]Sub1,[2]Sub1]Sub5 [[1]Sub1,[2]Sub1]Sub2 [[1]Sub1,[2]Sub1,1,2,1,hole,3]Sub6
+[0,0,0,0,0,0,0,0,0,0,0,0]Sub12 [9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]Sub25 [0,0,0,0,0,0,0,0,0,0,0,0]Sub12 [0,0,0,0,0,0,0,0,0,0,0,0,1,2,1,hole,3]Sub16
+[1]Sub1 [9,1,1]Sub3 [1]Sub1 [1,1,2,1,hole,3]Sub5
+[1,2]Sub2 [9,1,2,1,2]Sub5 [1,2]Sub2 [1,2,1,2,1,hole,3]Sub6
+[[1]1,[2]1]2
+[1,2]2
+"0" 0 0 0 0 0
+"7" 7 7 7 7 7
+"0012" 12 12 12 10 12
+"999999999999999" 999999999999999 999999999999999 999999999999999 NaN 999999999999999
+"9999999999999999" 10000000000000000 10000000000000000 10000000000000000 NaN 10000000000000000
+"123456789012345678901" 123456789012345680000 123456789012345680000 123456789012345680000 342391 123456789012345680000
+"1_0" 1 1 1 1 1
+" 1" 1 1 1 1 1
+"1 " 1 1 1 1 1
+"+1" 1 1 1 1 1
+"-0" -0 0 0 0 0
+"0x" NaN 0 NaN 0 0
+"0x1" 1 0 1 0 0
+"08" 8 8 8 0 8
+"1n" 1 1 1 1 1
+"٣" NaN NaN NaN NaN NaN
+0.5 0 0 0
+-0.5 -0 0 0
+0.00001 0 0 0
+0.000001 0 0 0
+1e-7 1 1 30
+1.5e-7 1 1 1
+-1e-7 -1 -1 -30
+0.99999 0 0 0
+-0.99999 -0 0 0
+2147483647.5 2147483647 2147483647 142929835591
+2147483648 2147483648 2147483648 142929835592
+-2147483648.5 -2147483648 -2147483648 -142929835592
+-2147483649 -2147483649 -2147483649 -142929835593
+4294967296.5 4294967296 4294967296 285960729238
+100000000000000000000 100000000000000000000 100000000000000000000 1.2089258196146292e+24
+1e+21 1 1 30
+1.5e+300 1 1 1

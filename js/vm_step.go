@@ -255,6 +255,10 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpGetField:
 		obj := stack[sp-1]
 		if obj.IsObject() {
+			this := obj
+			if in.c != 0 {
+				this = stack[sp-2]
+			}
 			o := obj.obj()
 			if Atom(in.a) == atomLength {
 				fr.inst.noteLength(code, fr.pc, o)
@@ -269,13 +273,13 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 				} else if o.proto == c.proto && c.epoch == r.protoEpoch {
 					v := c.holder.slots[c.idx]
 					if v.isAccessor() {
-						v = r.callGetter(v, obj, Atom(in.a))
+						v = r.callGetter(v, this, Atom(in.a))
 					}
 					stack[sp-1] = v
 					return pc, sp
 				}
 			}
-			stack[sp-1] = r.getFieldCached(o, Atom(in.a), c)
+			stack[sp-1] = r.getFieldCached(o, Atom(in.a), this, c)
 		} else {
 			stack[sp-1] = r.getPrimitiveField(obj, Atom(in.a), &fr.inst.caches[in.b])
 		}
@@ -296,7 +300,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 				}
 				stack[sp] = v
 			} else {
-				stack[sp] = r.getFieldCached(o, Atom(in.a), c)
+				stack[sp] = r.getFieldCached(o, Atom(in.a), obj, c)
 			}
 		} else {
 			stack[sp] = r.getPrimitiveField(obj, Atom(in.a), &fr.inst.caches[in.b])
@@ -370,6 +374,8 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			panic(r.newTypeError("Cannot convert undefined or null to object"))
 		}
 		stack[sp-1] = Bool(r.deleteRef(obj, r.toPropertyKey(stack[sp]), strict))
+	case OpSuperBase:
+		stack[sp-1] = objVal(r.superObject(stack[sp-2], stack[sp-1], Atom(in.a)))
 	case OpGetSuper:
 		sp -= 2
 		stack[sp-1] = r.getSuper(stack[sp-1], stack[sp], stack[sp+1])
@@ -1057,8 +1063,12 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			panic(r.newTypeError("cannot destructure %s", r.typeofString(stack[sp-1])))
 		}
 	case OpToObject:
-		if stack[sp-1].IsNullish() && fr.code.ofEngine() && fr.code.name != "flatMap" { // (as in V8)
-			panic(r.newTypeError("Array.prototype.%s called on null or undefined", fr.code.name))
+		if stack[sp-1].IsNullish() && fr.code.ofEngine() {
+			switch name := fr.code.name; name {
+			case "flatMap", "at", "includes": // (as in V8)
+			default:
+				panic(r.newTypeError("Array.prototype.%s called on null or undefined", name))
+			}
 		}
 		stack[sp-1] = objVal(r.toObject(stack[sp-1]))
 	case OpToLength:

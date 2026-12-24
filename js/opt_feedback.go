@@ -255,6 +255,9 @@ type feedback struct {
 	fn    *Object
 	clo   *closure
 	other bool // it called several
+
+	// via is the call that f.call or f.apply makes, if that is the function.
+	via *feedback
 }
 
 // An elemSet says what the elements that an instruction accessed were of.
@@ -401,24 +404,47 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 			s.elems |= elemOdd
 		}
 	case OpCall:
-		s.watchCall(r, st[sp-int(in.a)-1])
+		base := sp - int(in.a) - 2
+		s.watchCall(r, st[base+1])
+		if nf := nativeOf(st[base+1]); nf != nil && (nf.intr == intrCall || nf.intr == intrApply) {
+			if s.via == nil {
+				s.via = &feedback{}
+			}
+			s.via.n++
+			if s.via.watchCall(r, st[base]); nf.intr == intrApply && in.a > 1 {
+				s.via.watchList(st[base+3], true)
+			}
+		}
 	case OpNew:
 		s.watchCall(r, st[sp-int(in.a)-1])
 	case OpCallSpread:
 		if in.c == spreadCall {
 			s.watchCall(r, st[sp-int(in.a)-2])
 		}
-		v := st[sp-1]
-		if !v.IsObject() || !r.isPlainArrayIteration(v.obj()) || v.obj().flags&objFastArray == 0 || hasHoles(v.obj().arr) {
-			s.elems |= elemOdd
-			break
-		}
-		if s.elems |= elemArray; s.n == 1 {
-			s.count = int32(min(len(v.obj().arr), spreadRoom+1))
-		} else if int(s.count) != len(v.obj().arr) {
-			s.elems |= elemOdd
-		}
+		s.watchList(st[sp-1], st[sp-1].IsObject() && r.isPlainArrayIteration(st[sp-1].obj()))
 	}
+}
+
+// watchList notes the array v that a call has its last arguments from, if it
+// is plain.
+func (s *feedback) watchList(v Value, plain bool) {
+	if !plain || !v.IsObject() || v.obj().class != classArray || v.obj().isExotic() || v.obj().flags&objFastArray == 0 || hasHoles(v.obj().arr) {
+		s.elems |= elemOdd
+		return
+	}
+	if s.elems |= elemArray; s.n == 1 {
+		s.count = int32(min(len(v.obj().arr), spreadRoom+1))
+	} else if int(s.count) != len(v.obj().arr) {
+		s.elems |= elemOdd
+	}
+}
+
+// nativeOf returns the native function that v is, or nil.
+func nativeOf(v Value) *nativeFunc {
+	if !v.IsObject() {
+		return nil
+	}
+	return v.obj().native()
 }
 
 func shapeOf(v Value) *Shape {

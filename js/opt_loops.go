@@ -110,6 +110,11 @@ func (s *state) each(do func(*value)) {
 		if s.fr.up != nil {
 			do(s.fr.this)
 			do(s.fr.fn)
+			if s.fr.own {
+				for _, x := range s.fr.args {
+					do(x)
+				}
+			}
 		}
 	}
 }
