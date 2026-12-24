@@ -123,6 +123,12 @@ logins…** finds a login saved for another site. If you use pass-cli's
 session lock, run `pass-cli session unlock` in a terminal when Scout says
 that Proton Pass is locked.
 
+For an Authenticator prompt, choose **One-time code**. Scout offers only
+logins with a code set up in Proton Pass. When several match, it shows
+their usernames and puts the login you just used first. **Search all
+one-time codes…** looks through all the selected vaults. The menu keeps
+the digits hidden until you choose an item and Scout fills the field.
+
 Click a card or address field in a form to see your cards or addresses
 (Proton Pass calls the latter identities). Picking one fills in the whole
 form. In a field that already has text, press ↓ to see them. Scout leaves
@@ -151,9 +157,10 @@ French and Italian.
 - Resting on an item in the list fetches the rest of it, so that it is
   there when you pick it. Scout forgets it if you don't. On Proton's
   Business plans, listing and fetching items count as reading them.
-- Scout reads the lists when it starts. It reads one again when you go to a
-  field for it and the list is more than five minutes old, or has no login
-  for the site.
+- After the first tab sends its first frame, Scout opens the provider and
+  builds the lists in the background. A field can ask for a list earlier.
+  Scout reads a list again when you visit a field and the list is more than
+  five minutes old, or has no login for the site.
 
 Private windows offer the items too. Scout doesn't save new items, use
 passkeys or fill custom fields, PINs, or passport and social security
@@ -243,16 +250,28 @@ visits and runs. Set `SCOUT_CACHE` to use another directory, or
 
 ### What pages see of the computer
 
-As in any browser that a person uses, sites get to see the computer Scout
-runs on. [`device.go`](device.go) reads its system and version, processor
-cores, memory and the languages its user prefers, and gives them to the
-`browser.Browser` (`browser.Options.Device`, `UserAgent` and `Languages`).
-A site finds them in `navigator` and, if it asks for them, in the client
-hints its requests carry. Memory is rounded and the version in the user
-agent is frozen, as in Chrome. [`web/page.js`](web/page.js) reports where
-the window is and the screen it is on, so that `screen`, `outerWidth`,
-`screenX` and `devicePixelRatio` are the window's own, also after it moved
-to another display.
+Scout identifies itself as `Mozilla/5.0 (Macintosh) Scout/1.0.0` on macOS
+and `Mozilla/5.0 (Windows NT 10.0) Scout/1.0.0` on Windows. On Windows 11,
+Scout keeps `Windows NT 10.0` for compatibility,
+[as Edge does](https://learn.microsoft.com/en-us/microsoft-edge/web-platform/user-agent-guidance/).
+Sites such as Google Accounts use the browser identity to choose a
+sign-in form. YouTube sign-in stays in the same Scout tab.
+
+Set `SCOUT_USER_AGENT` before launching Scout to replace the entire
+user agent in HTTP requests and `navigator.userAgent` in both regular
+and private windows. Unset it or leave it empty to restore the default.
+To try a different value with a local macOS build, run
+
+```sh
+SCOUT_USER_AGENT='MyBrowser/1.0' ./build/Scout.app/Contents/MacOS/Scout
+```
+
+[`device.go`](device.go) reads the operating system, processor cores,
+memory and preferred languages. The browser profile determines which of
+these a page sees in `navigator` and HTTP client hints. Memory is rounded.
+[`web/page.js`](web/page.js) reports the window's position and screen
+so that `screen`, `outerWidth`, `screenX` and `devicePixelRatio` follow
+the window when it moves to another display.
 
 ### Profile and private windows
 

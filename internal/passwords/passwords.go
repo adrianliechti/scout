@@ -80,7 +80,6 @@ const (
 
 	loadTimeout   = 2 * time.Minute
 	secretTimeout = 45 * time.Second
-	searchLimit   = 100
 )
 
 // Settings says what a Manager offers.
@@ -98,10 +97,30 @@ type Manager struct {
 
 	mu        sync.Mutex
 	set       Settings
-	provider  Provider // nil: off
+	started   bool
+	provider  *source // nil: off
 	logins    shelf[entry]
 	cards     shelf[browser.Card]
 	addresses shelf[browser.Address]
+}
+
+// The lists share one provider, opened by the first background reader.
+// A change of provider or vaults creates a new source.
+type source struct {
+	ctx  context.Context
+	stop context.CancelFunc
+	open func() (Provider, error)
+}
+
+func (s *source) get(ctx context.Context) (Provider, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p, err := s.open()
+	if err != nil {
+		return nil, err
+	}
+	return p, ctx.Err() // the settings may have changed while opening
 }
 
 // shelf has the items of a kind.
@@ -144,7 +163,22 @@ func NewManager(ctx context.Context) *Manager {
 	}
 }
 
-// Use changes the settings, and starts to list what they ask for.
+// Start preloads the lists after the window has shown its first frame.
+// An earlier request from a form can start a load on its own.
+func (m *Manager) Start() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.started {
+		return
+	}
+	m.started = true
+	if m.provider != nil && m.logins.loaded.IsZero() && m.logins.failed.IsZero() {
+		m.logins.load(m)
+	}
+}
+
+// Use changes the settings immediately. After Start it also preloads any
+// new lists. Neither preparing the provider nor reading it holds the lock.
 func (m *Manager) Use(set Settings) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -152,13 +186,18 @@ func (m *Manager) Use(set Settings) {
 	set.Vaults = slices.Clone(set.Vaults)
 	m.set = set
 	if set.Provider != old.Provider || !slices.Equal(set.Vaults, old.Vaults) {
+		if m.provider != nil {
+			m.provider.stop()
+			m.provider = nil
+		}
 		m.logins.clear("")
 		m.cards.clear("")
 		m.addresses.clear("")
-		m.provider = nil
 		if set.Provider != "" {
-			if p, err := m.open(set.Provider); err == nil {
-				m.provider = p
+			ctx, stop := context.WithCancel(m.ctx)
+			open, name := m.open, set.Provider
+			m.provider = &source{ctx: ctx, stop: stop, open: sync.OnceValues(func() (Provider, error) { return open(name) })}
+			if m.started {
 				m.logins.load(m)
 			}
 		}
@@ -216,13 +255,17 @@ func (s *shelf[T]) load(m *Manager) {
 	if s.loading != nil || m.ctx.Err() != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, loadTimeout)
+	ctx, cancel := context.WithTimeout(m.provider.ctx, loadTimeout)
 	done := make(chan struct{})
 	s.stop, s.loading = cancel, done
-	p, vaults, read := m.provider, m.set.Vaults, s.read
+	src, vaults, read := m.provider, m.set.Vaults, s.read
 	go func() {
 		defer cancel()
-		items, err := read(ctx, p, vaults)
+		var items []T
+		p, err := src.get(ctx)
+		if err == nil {
+			items, err = read(ctx, p, vaults)
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if s.loading != done { // (other settings)
@@ -354,8 +397,7 @@ next:
 			rest = append(rest, e.Login.Login)
 		}
 	}
-	all := append(first, rest...)
-	return list(m, &m.logins, all[:min(len(all), searchLimit)], staleAfter)
+	return list(m, &m.logins, append(first, rest...), staleAfter)
 }
 
 // Cards implements browser.AutofillProvider.
@@ -399,22 +441,28 @@ func (m *Manager) Address(ctx context.Context, id string) (browser.AddressDetail
 // fetch gets what an item on a shelf holds.
 func fetch[T, V any](ctx context.Context, m *Manager, what string, s *shelf[T], is func(T) bool, get func(context.Context, Provider) (V, error)) (v V, err error) {
 	m.mu.Lock()
-	p := m.provider
+	src := m.provider
 	known := slices.ContainsFunc(s.items, is)
 	m.mu.Unlock()
-	if p == nil || !known {
+	if src == nil || !known {
 		return v, errors.New("This " + what + " is no longer available.")
+	}
+	p, err := src.get(ctx) // already open: it supplied the list
+	if err != nil {
+		return v, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, secretTimeout)
 	defer cancel()
-	defer context.AfterFunc(m.ctx, cancel)()
+	defer context.AfterFunc(src.ctx, cancel)()
 	v, err = get(ctx, p)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.provider != src || !slices.ContainsFunc(s.items, is) {
+		var empty V
+		return empty, errors.New("This " + what + " is no longer available.")
+	}
 	if errors.Is(err, ErrLocked) {
-		m.mu.Lock()
-		if m.provider == p {
-			m.lock(err)
-		}
-		m.mu.Unlock()
+		m.lock(err)
 	}
 	return v, err
 }

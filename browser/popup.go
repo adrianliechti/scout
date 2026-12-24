@@ -142,7 +142,7 @@ type popupData struct {
 	Required   bool        `json:"required"`
 	Today      string      `json:"today"`
 	Time       string      `json:"time"`
-	Search     bool        `json:"search,omitempty"` // saved: with a search field
+	Search     string      `json:"search,omitempty"` // saved: placeholder for a search field
 }
 
 type popupItem struct {
@@ -188,8 +188,10 @@ func (c *Context) showPopupOf(u *popup) bool {
 	if kind == "saved" {
 		d.Height = math.Max(80, math.Min(math.Max(below, above)-8, 340))
 		least := 280.0
-		if _, login := u.saved.offer.(*loginOffer); !login {
+		if login, ok := u.saved.offer.(*loginOffer); !ok {
 			least = 340 // (their second lines are longer)
+		} else if login.fields.role == loginOTP && len(login.shown) != 1 {
+			least = 380 // leave room for the account beside “One-time code”
 		}
 		d.Width = math.Min(math.Max(least, math.Min(u.anchor.W, 420)), d.Room)
 	}
@@ -541,7 +543,7 @@ func (c *Context) popupMouse(kind string, m MouseInit) bool {
 // besideField reports whether the user goes on typing in the field while the
 // popup shows: only the keys that pick from it are the popup's.
 func (u *popup) besideField() bool {
-	return u.kind == "list" || u.saved != nil && !u.saved.search
+	return u.kind == "list" || u.saved != nil && u.saved.search == ""
 }
 
 // popupInput gives text to the popup, if that has the keyboard.

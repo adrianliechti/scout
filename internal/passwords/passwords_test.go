@@ -15,12 +15,13 @@ import (
 )
 
 type fakeProvider struct {
-	mu     sync.Mutex
-	logins []Login
-	err    error
-	secret error
-	asked  [][]string
-	rest   []string // the other kinds listed
+	mu            sync.Mutex
+	logins        []Login
+	err           error
+	secret        error
+	waitForCancel bool
+	asked         [][]string
+	rest          []string // the other kinds listed
 }
 
 func (f *fakeProvider) list(kind string) error {
@@ -70,7 +71,10 @@ func (f *fakeProvider) set(logins []Login, err error) {
 	f.logins, f.err = logins, err
 }
 
-func (f *fakeProvider) Secret(_ context.Context, id string, _ browser.LoginSecret) (string, error) {
+func (f *fakeProvider) Secret(ctx context.Context, id string, _ browser.LoginSecret) (string, error) {
+	if f.waitForCancel {
+		<-ctx.Done() // the result arrives after the user switched vaults
+	}
 	return "pw-" + id, f.secret
 }
 
@@ -90,6 +94,105 @@ func ids(l browser.Saved[browser.Login]) string {
 	return strings.Join(out, " ")
 }
 
+// Neither preparing the provider nor running its tool belongs on the path
+// to the first frame. A field can ask while either is still in progress.
+func TestManagerStartup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(t.Context())
+		f := &fakeProvider{logins: []Login{login("1", "Mail", "ada", "example.com")}}
+		release := make(chan struct{})
+		opens := 0
+		m.open = func(string) (Provider, error) {
+			opens++
+			<-release
+			return f, nil
+		}
+		set := Settings{Provider: "fake", Vaults: []string{"work"}, Cards: true}
+		m.Use(set)
+		synctest.Wait()
+		if opens != 0 || !m.AutofillEnabled(browser.AutofillLogins) {
+			t.Fatal("configuring autofill should enable it without starting the helper")
+		}
+		m.Start()
+		m.Start() // another tab
+		synctest.Wait()
+		if opens != 1 {
+			t.Fatalf("opened %d times after the first frame", opens)
+		}
+		m.Use(set)
+		page, _ := url.Parse("https://example.com/")
+		list := m.FindLogins(page)
+		if list.Status != "Loading logins…" || list.Changed == nil || m.SearchLogins("").Changed != list.Changed {
+			t.Fatalf("while opening: %+v", list)
+		}
+		cards := m.Cards()
+		close(release)
+		synctest.Wait()
+		if opens != 1 || len(f.asked) != 1 || cards.Changed == nil {
+			t.Fatalf("while listing: %d opens, vaults %v, cards %+v", opens, f.asked, cards)
+		}
+		<-list.Changed
+		if got := ids(m.FindLogins(page)); got != "1" {
+			t.Fatalf("after listing: %q", got)
+		}
+	})
+}
+
+func TestManagerDisableWhileOpening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(t.Context())
+		f := &fakeProvider{}
+		release := make(chan struct{})
+		m.open = func(string) (Provider, error) {
+			<-release
+			return f, nil
+		}
+		m.Start()
+		m.Use(Settings{Provider: "fake"})
+		synctest.Wait()
+		changed := m.SearchLogins("").Changed
+		m.Use(Settings{})
+		<-changed
+		close(release)
+		synctest.Wait()
+		if len(f.asked) != 0 || m.AutofillEnabled(browser.AutofillLogins) {
+			t.Fatal("an obsolete provider started listing")
+		}
+	})
+}
+
+// A form can request the list before startup preloading. Changing vaults
+// must cancel even a secret the user already picked from the old list.
+func TestManagerChangeWhileFetching(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeProvider{logins: []Login{login("1", "Mail", "ada", "example.com")}, waitForCancel: true}
+		m := NewManager(t.Context())
+		m.open = func(string) (Provider, error) { return f, nil }
+		m.Use(Settings{Provider: "fake"})
+		ready := m.SearchLogins("").Changed
+		m.Start()
+		<-ready
+		if len(f.asked) != 1 {
+			t.Fatalf("listed %d times", len(f.asked))
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if got, err := m.LoginSecret(t.Context(), "1", browser.LoginPassword); err == nil || got != "" {
+				t.Error("returned a secret from the previous vault")
+			}
+		}()
+		synctest.Wait()
+		m.Use(Settings{Provider: "fake", Vaults: []string{"other"}})
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("fetch still running")
+		}
+	})
+}
+
 func TestManager(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &fakeProvider{logins: []Login{
@@ -99,6 +202,7 @@ func TestManager(t *testing.T) {
 		}}
 		m := NewManager(t.Context())
 		m.open = func(string) (Provider, error) { return f, nil }
+		m.Start()
 		page, _ := url.Parse("https://example.com/in")
 		if m.AutofillEnabled(browser.AutofillLogins) || ids(m.FindLogins(page)) != "" || len(f.asked) != 0 {
 			t.Fatal("not off to begin with")
@@ -194,6 +298,7 @@ func TestManagerKinds(t *testing.T) {
 		f := &fakeProvider{}
 		m := NewManager(t.Context())
 		m.open = func(string) (Provider, error) { return f, nil }
+		m.Start()
 		listed := func() string {
 			synctest.Wait()
 			f.mu.Lock()

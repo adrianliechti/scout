@@ -145,7 +145,7 @@ const id = el => data.items[el.index].key || String(el.index);
 function saved() {
   box.style.width = data.width + 'px';
   if (data.search && rows === box) {
-    const field = make('input', { type: 'text', spellcheck: false, placeholder: 'Search logins' });
+    const field = make('input', { type: 'text', spellcheck: false, placeholder: data.search });
     field.oninput = () => post('search', field.value);
     rows = make('div', { id: 'rows' });
     rows.style.maxHeight = data.height - 50 + 'px';

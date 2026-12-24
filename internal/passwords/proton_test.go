@@ -3,6 +3,7 @@ package passwords
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
@@ -150,6 +152,31 @@ func TestProtonGivesUp(t *testing.T) {
 	if _, err := p.Vaults(ctx); err == nil || !strings.Contains(err.Error(), "in time") || time.Since(start) > 5*time.Second {
 		t.Errorf("after %v: %v", time.Since(start), err)
 	}
+}
+
+func TestProtonCancelsQueuedVaults(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newProton(func(ctx context.Context, args []string, read func(io.Reader) error) error {
+			if args[0] != "vault" {
+				t.Errorf("unexpected command %q", args)
+			}
+			return read(strings.NewReader(`{"vaults":[{"share_id":"s1"}]}`))
+		})
+		for range cap(p.slots) {
+			p.slots <- struct{}{}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, err := p.Logins(ctx, nil)
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("queued vault: %v", err)
+		}
+	})
 }
 
 // The places its installers use, for an app without the shell's PATH.

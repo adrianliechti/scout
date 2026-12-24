@@ -163,7 +163,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	if err == nil && fetch.dest == "document" {
 		sent := p.b.acceptedHints(urlOrigin(res.url))
 		p.b.acceptHints(res.url, res.headers)
-		if method == http.MethodGet && p.b.missesCriticalHints(res.url, res.headers, sent) {
+		if method == http.MethodGet && p.b.missesCriticalHints(res.url, res.headers, sent) && p.profile().Chromium {
 			fetch.url = res.url
 			res, err = p.loadNavigation(fetch)
 		}

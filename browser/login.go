@@ -32,15 +32,52 @@ const (
 )
 
 var (
-	otpHint  = regexp.MustCompile(`(?i)(^|[^a-z])(otp|totp|2fa|mfa|tfa)([^a-z]|$)|one.?time|two.?factor|verif\w*.?code|auth\w*.?code|otp(code|input|field)`)
-	userHint = regexp.MustCompile(`(?i)user|login|log.?on|sign.?in|account|identifier`)
-	mailHint = regexp.MustCompile(`(?i)e.?mail`)
-	formHint = regexp.MustCompile(`(?i)log.?(in|on)|sign.?in|authenticat`)
+	otpHint   = regexp.MustCompile(`(?i)(^|[^a-z])(otp|totp|2 ?fa|mfa|tfa)([^a-z]|$)|one.?time|two.?factor|verif\w*.?code|auth\w*.?code|otp(code|input|field|pin)`)
+	otpLabel  = regexp.MustCompile(`\b(t?otp|(authenticator( app)?|authentication|verification) (code|passcode)|one time (code|password|passcode|pin))\b|bestatigungs ?code|einmal(code|passwort)|code (de verification|de validation|d authentification)|codice di (verifica|autenticazione)`)
+	otherCode = regexp.MustCompile(`\b(card|cvv|cvc|coupon|promo|voucher|postal|zip|gift)\b`)
+	codeName  = regexp.MustCompile(`(?i)^(code|pin|token|otc)$`)
+	userHint  = regexp.MustCompile(`(?i)user|login|log.?on|sign.?in|account|identifier`)
+	mailHint  = regexp.MustCompile(`(?i)e.?mail`)
+	formHint  = regexp.MustCompile(`(?i)log.?(in|on)|sign.?in|authenticat`)
 )
 
-// loginRoleOf tells what of a login a field is for, and whether the page
-// says so rather than its name.
-func loginRoleOf(n *html.Node) (role loginRole, sure bool) {
+func loginFormText(form *html.Node) string {
+	return attr(form, "id") + " " + attr(form, "name") + " " + attr(form, "class") + " " + attr(form, "action")
+}
+
+// A PIN or a code alone could belong to a card or a promotion. Look for
+// a verification label or a numeric field in an authentication challenge.
+// Google Authenticator uses a telephone input named Pin and permits spaces.
+func (l *labelTexts) oneTimeCode(c *Context, n *html.Node) bool {
+	texts := l.of(c, n)
+	if otherCode.MatchString(texts[0]) || otherCode.MatchString(texts[1]) {
+		return false
+	}
+	if otpHint.MatchString(texts[0]) || otpLabel.MatchString(texts[1]) {
+		return true
+	}
+	if !codeName.MatchString(attr(n, "name")) && !codeName.MatchString(attr(n, "id")) {
+		return false
+	}
+	t := inputType(n)
+	if t != "tel" && t != "number" && attr(n, "inputmode") != "numeric" {
+		return false
+	}
+	about, _, _ := strings.Cut(loginFormText(c.formOwner(n)), "?")
+	if c.url != nil {
+		about += " " + c.url.Path
+	}
+	if otpHint.MatchString(about) {
+		return true
+	}
+	if t == "tel" && strings.EqualFold(attr(n, "name"), "pin") && attr(n, "pattern") == "[0-9 ]*" {
+		return formHint.MatchString(about) || strings.Contains(texts[1], "code")
+	}
+	return false
+}
+
+// login tells what of a login a field is for, and whether the page says so.
+func (l *labelTexts) login(c *Context, n *html.Node) (role loginRole, sure bool) {
 	if !isTag(n, "input") {
 		return notLogin, false
 	}
@@ -50,13 +87,7 @@ func loginRoleOf(n *html.Node) (role loginRole, sure bool) {
 	default:
 		return notLogin, false
 	}
-	names := attr(n, "name") + " " + attr(n, "id")
-	field := ""
-	for _, f := range strings.Fields(autofillValue(n)) {
-		if f != "webauthn" {
-			field = f
-		}
-	}
+	field, _ := autofillToken(n)
 	switch field {
 	case "username":
 		return loginUser, true
@@ -66,16 +97,16 @@ func loginRoleOf(n *html.Node) (role loginRole, sure bool) {
 		return loginNewPass, true
 	case "one-time-code":
 		return loginOTP, true
-	case "", "on", "off", "email":
+	case "", "email":
 	default: // a card's number, a name
 		return notLogin, false
 	}
 	switch {
-	case otpHint.MatchString(names):
-		return loginOTP, false
+	case t != "email" && field == "" && l.oneTimeCode(c, n):
+		return loginOTP, true
 	case t == "password":
 		return loginPass, true
-	case t == "number":
+	case t == "number" || t == "tel" && strings.EqualFold(attr(n, "name"), "pin"):
 		return notLogin, false
 	}
 	return loginUser, false
@@ -91,8 +122,8 @@ type loginFields struct {
 }
 
 // loginFieldsAt finds what a login fills in around a field the user is in.
-func (c *Context) loginFieldsAt(n *html.Node) (f loginFields, ok bool) {
-	if f.role, f.sure = loginRoleOf(n); f.role == notLogin || f.role == loginNewPass || !c.canFill(n) {
+func (c *Context) loginFieldsAt(n *html.Node, labels *labelTexts) (f loginFields, ok bool) {
+	if f.role, f.sure = labels.login(c, n); f.role == notLogin || f.role == loginNewPass || !c.canFill(n) {
 		return f, false
 	}
 	form := c.formOwner(n)
@@ -106,7 +137,7 @@ func (c *Context) loginFieldsAt(n *html.Node) (f loginFields, ok bool) {
 	var passwords []*html.Node
 	current, choosing := false, false
 	for _, o := range inputs {
-		switch role, _ := loginRoleOf(o); role {
+		switch role, _ := labels.login(c, o); role {
 		case loginPass:
 			if marked := strings.Contains(autofillValue(o), "current-password"); marked && !current {
 				passwords, current = nil, true
@@ -137,7 +168,7 @@ func (c *Context) loginFieldsAt(n *html.Node) (f loginFields, ok bool) {
 			best = max(best, 3) // (after it, only one that says so)
 			continue
 		}
-		role, sure := loginRoleOf(o)
+		role, sure := labels.login(c, o)
 		if role != loginUser {
 			continue
 		}
@@ -157,8 +188,7 @@ func (c *Context) loginFieldsAt(n *html.Node) (f loginFields, ok bool) {
 		}
 		if f.password == nil && !f.sure {
 			// the first step of two, going by the names
-			about := attr(form, "id") + " " + attr(form, "name") + " " + attr(form, "class") + " " + attr(form, "action")
-			return f, userHint.MatchString(attr(n, "name")+" "+attr(n, "id")) || formHint.MatchString(about)
+			return f, userHint.MatchString(attr(n, "name")+" "+attr(n, "id")) || formHint.MatchString(loginFormText(form))
 		}
 		f.sure = true
 	}
@@ -225,8 +255,10 @@ type loginOffer struct {
 	shown  map[string]Login
 }
 
-// codeFresh is how long a one-time code is good to use.
-const codeFresh = 10 * time.Second
+const (
+	codeFresh   = 10 * time.Second // how long a one-time code is good to use
+	searchLimit = 100              // rows after filtering for the kind of field
+)
 
 // lastLogin is the login a page was signed in with last: the next step of
 // signing in offers it first.
@@ -234,8 +266,8 @@ type lastLogin struct{ origin, id string }
 
 // offerLogins shows the logins for a sign-in field, and reports whether it
 // did.
-func (c *Context) offerLogins(n *html.Node, provider AutofillProvider) bool {
-	f, ok := c.loginFieldsAt(n)
+func (c *Context) offerLogins(n *html.Node, provider AutofillProvider, labels *labelTexts) bool {
+	f, ok := c.loginFieldsAt(n, labels)
 	if !ok {
 		return false
 	}
@@ -249,28 +281,39 @@ func (l *loginOffer) typed(text string) bool {
 	return l.fields.role == loginUser
 }
 
+func (l *loginOffer) kind() string {
+	if l.fields.role == loginOTP {
+		return "one-time codes"
+	}
+	return "logins"
+}
+
 func (l *loginOffer) rows(u *popup) []popupItem {
 	s := u.saved
+	search := s.search != ""
 	var items []popupItem
 	if l.url.Scheme == "http" && !potentiallyTrustworthy(l.url) {
 		items = append(items, noteRow(notEncrypted))
 	}
 	var list Saved[Login]
-	if s.search {
+	if search {
 		list = l.provider.SearchLogins(l.text)
 	} else {
 		list = l.provider.FindLogins(l.url)
 	}
 	s.changed = list.Changed
-	logins := slices.Clone(list.Items)
-	if l.fields.role == loginOTP {
-		logins = slices.DeleteFunc(logins, func(x Login) bool { return !x.Code })
-	}
-	found := len(logins)
-	for _, x := range logins {
+	logins := make([]Login, 0, min(len(list.Items), searchLimit))
+	for _, x := range list.Items {
+		if l.fields.role == loginOTP && !x.Code {
+			continue
+		}
+		logins = append(logins, x)
 		s.vaults[x.Vault] = true
+		if search && len(logins) == searchLimit {
+			break
+		}
 	}
-	if !s.search {
+	if !search {
 		if l.filter != "" {
 			logins = slices.DeleteFunc(logins, func(x Login) bool {
 				return !strings.Contains(strings.ToLower(x.Title+"\n"+x.Username+"\n"+x.Email), l.filter)
@@ -279,7 +322,7 @@ func (l *loginOffer) rows(u *popup) []popupItem {
 				return nil
 			}
 		}
-		if found == 0 && !l.fields.sure {
+		if len(logins) == 0 && !l.fields.sure {
 			return nil // (it may be another kind of field)
 		}
 		u.owner.usedFirst(l, logins)
@@ -290,7 +333,13 @@ func (l *loginOffer) rows(u *popup) []popupItem {
 		if title == "" {
 			title = x.Site
 		}
-		if s.search && x.Site != "" {
+		if l.fields.role == loginOTP {
+			sub = "One-time code"
+			if (search || len(logins) > 1) && x.Username != "" {
+				sub += " · " + x.Username
+			}
+		}
+		if search && x.Site != "" {
 			if sub != "" {
 				sub += " · "
 			}
@@ -299,12 +348,9 @@ func (l *loginOffer) rows(u *popup) []popupItem {
 		l.shown[x.ID] = x
 		items = append(items, s.row(x.ID, title, sub, x.Vault))
 	}
-	if found == 0 && list.Status == "" {
-		what := "logins"
-		if l.fields.role == loginOTP {
-			what = "one-time codes"
-		}
-		if s.search {
+	if len(logins) == 0 && list.Status == "" {
+		what := l.kind()
+		if search {
 			items = append(items, noteRow("No "+what+" found."))
 		} else {
 			items = append(items, noteRow("No "+what+" for "+l.url.Hostname()+"."))
@@ -315,8 +361,8 @@ func (l *loginOffer) rows(u *popup) []popupItem {
 			items = append(items, noteRow(text))
 		}
 	}
-	if !s.search {
-		items = append(items, popupItem{Rule: true}, popupItem{Key: "search", Label: "Search all logins…"})
+	if !search {
+		items = append(items, popupItem{Rule: true}, popupItem{Key: "search", Label: "Search all " + l.kind() + "…"})
 	}
 	return items
 }
@@ -378,10 +424,11 @@ func (l *loginOffer) fill(c *Context, n *html.Node, id string, got any) {
 		if at == nil || at.Scheme != l.url.Scheme || at.Host != l.url.Host {
 			return loginFields{}, false
 		}
-		return c.loginFieldsAt(n)
+		var labels labelTexts
+		return c.loginFieldsAt(n, &labels)
 	}
 	f, ok := now()
-	if !ok {
+	if !ok || f.role != l.fields.role {
 		return
 	}
 	c.page.lastLogin = lastLogin{c.origin(), x.ID}

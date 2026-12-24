@@ -278,7 +278,12 @@ func protonList[T any](ctx context.Context, p *proton, only []string, kind strin
 	var wg sync.WaitGroup
 	for i, v := range vaults {
 		wg.Go(func() {
-			p.slots <- struct{}{}
+			select {
+			case p.slots <- struct{}{}:
+			case <-ctx.Done():
+				errs[i] = ctx.Err()
+				return
+			}
 			defer func() { <-p.slots }()
 			var out struct {
 				Items []protonItem `json:"items"`
@@ -424,6 +429,9 @@ func (p *proton) Secret(ctx context.Context, id string, secret browser.LoginSecr
 
 // runPassCLI runs pass-cli, without a shell.
 func runPassCLI(ctx context.Context, args []string, read func(io.Reader) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	path := passCLI()
 	if path == "" {
 		return errors.New("Scout can’t find pass-cli, Proton Pass’s command-line tool. Install it, then try again.")

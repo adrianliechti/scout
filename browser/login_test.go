@@ -356,12 +356,81 @@ func TestLoginCode(t *testing.T) {
 	w := newLoginWindow(t, someLogins(), `<form><input id=one autocomplete=one-time-code></form>
 <form id=six><input id=c0 name=otp-0 maxlength=1><input id=c1 maxlength=1 name=otp-1><input maxlength=1 name=otp-2><input maxlength=1 name=otp-3><input maxlength=1 name=otp-4><input maxlength=1 name=otp-5></form>`)
 	w.on("one")
-	w.shows("Example/ada |  | Search all logins…")
+	w.shows("Example/One-time code |  | Search all one-time codes…")
 	w.click(w.at("Example"))
 	w.until("one.value", "123456")
 	w.on("c1")
 	w.click(w.at("Example"))
 	w.until("[...six.elements].map(e => e.value).join()", "1,2,3,4,5,6")
+}
+
+func TestAuthenticatorCode(t *testing.T) {
+	const pin = `<input class="xyezD" jsname="Ufn6O" type="tel" name="Pin" pattern="[0-9 ]*" autocapitalize="off" autocorrect="off" dir="ltr">`
+	for _, tt := range []struct{ name, body string }{
+		{"sign-in challenge", `<form action="/v3/signin/challenge/totp"><label>` + pin + `</label></form>`},
+		{"sign-in page", `<form><label>` + pin + `</label></form>`},
+		{"wrapped label", `<form><label>` + pin + `<span>Enter code</span></label></form>`},
+		{"named", `<form action="/signin"><input type=tel name=totpPin></form>`},
+		{"labelled", `<form><label for=pin>Authenticator code</label><input id=pin inputmode=numeric></form>`},
+		{"numeric", `<form id="two-factor"><input name="code" inputmode=numeric></form>`},
+		{"German", `<form><input type=tel aria-label="Bestätigungscode"></form>`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := someLogins()
+			f.site[0].Username = "ada@example.com"
+			w := newLoginWindow(t, f, tt.body)
+			eval(t, w.p, `document.querySelector("input").focus()`)
+			w.press("ArrowDown")
+			w.shows(">Example/One-time code |  | Search all one-time codes…")
+			w.press("Enter")
+			w.until(`document.querySelector("input").value`, "123456")
+			if got := f.took(); !slices.Equal(got, []string{"ada"}) {
+				t.Errorf("requested %v", got)
+			}
+		})
+	}
+}
+
+func TestLoginCodeAccounts(t *testing.T) {
+	f := someLogins()
+	f.site[1].Code = true
+	w := newLoginWindow(t, f, loginPage+`<form><input id=pin autocomplete=one-time-code></form>`)
+	w.on("u")
+	w.click(w.at("Example (work)"))
+	w.until("u.value", "bob@example.com")
+	w.on("pin")
+	w.shows("Example (work)/One-time code · bob@example.com/Work | Example/One-time code · ada/Personal |  | Search all one-time codes…")
+	w.press("ArrowDown", "Enter")
+	w.until("pin.value", "123456")
+	if got := f.took(); !slices.Equal(got, []string{"bob", "bob"}) {
+		t.Errorf("requested %v", got)
+	}
+}
+
+func TestLoginCodeSearch(t *testing.T) {
+	f := someLogins()
+	f.site = f.site[1:] // the matching login has no code
+	f.all = append(make([]Login, searchLimit), f.all...)
+	w := newLoginWindow(t, f, `<form><input id=pin autocomplete=one-time-code></form>`)
+	w.on("pin")
+	w.shows("No one-time codes for 127.0.0.1. |  | Search all one-time codes…")
+	w.click(w.at("Search all one-time codes…"))
+	w.shows("[] >Example/One-time code · ada · example.com")
+	w.press("Enter")
+	w.until("pin.value", "123456")
+}
+
+func TestLoginCodeFieldChanged(t *testing.T) {
+	f := someLogins()
+	f.hold = make(chan struct{})
+	w := newLoginWindow(t, f, `<form><input id=pin autocomplete=one-time-code></form>`)
+	w.on("pin")
+	w.click(w.at("One-time code"))
+	w.shows("Getting “Example”…")
+	eval(t, w.p, `pin.autocomplete = "username"`)
+	close(f.hold)
+	w.shows("")
+	w.want("field changed while fetching", "pin.value", "")
 }
 
 func TestLoginFields(t *testing.T) {
@@ -373,6 +442,10 @@ func TestLoginFields(t *testing.T) {
 		{"marked", `<form><input id=m autocomplete="section-a username webauthn"><input id=q><input id=p type=password autocomplete=current-password></form>`, "p", "m p"},
 		{"first of two steps", `<form><input id=m autocomplete=username></form>`, "m", "m"},
 		{"first step by name", `<form><input id=m name=loginfmt type=email></form>`, "m", "m"},
+		{"phone", `<form><input id=m type=tel autocomplete=tel></form>`, "m", ""},
+		{"ordinary PIN", `<form><input id=m type=tel name=Pin></form>`, "m", ""},
+		{"card PIN", `<form action="/signin"><label>Card PIN<input id=m type=tel name=Pin pattern="[0-9 ]*"></label></form>`, "m", ""},
+		{"marked phone", `<form action="/signin"><input id=m type=tel name=Pin pattern="[0-9 ]*" autocomplete=tel></form>`, "m", ""},
 		{"hidden password", `<form><input id=m name=identifier><input type=password id=p style="visibility:hidden"></form>`, "m", "m"},
 		{"newsletter", `<form><input id=m type=email name=email></form>`, "m", ""},
 		{"card", `<form><input id=m autocomplete=cc-number><input id=p type=password autocomplete=cc-csc></form>`, "p", ""},
@@ -389,7 +462,8 @@ func TestLoginFields(t *testing.T) {
 			if tt.press == "" {
 				_ = w.p.Do(func(c *Context) {
 					r := c.shadowRoots.get(c.elementByID(c.doc, "h"))
-					fields, ok := c.loginFieldsAt(c.elementByID(r, "p"))
+					var labels labelTexts
+					fields, ok := c.loginFieldsAt(c.elementByID(r, "p"), &labels)
 					if !ok || fields.username != c.elementByID(r, "m") {
 						t.Errorf("found %+v, %v", fields, ok)
 					}

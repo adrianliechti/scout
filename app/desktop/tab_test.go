@@ -7,12 +7,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/engine"
+	"github.com/adrianliechti/scout/internal/settings"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -30,6 +34,83 @@ func TestWindow(t *testing.T) {
 		if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), want) || strings.Contains(resp.Body.String(), start) {
 			t.Errorf("unexpected response to %s (%d)", path, resp.Code)
 		}
+	}
+}
+
+// A slow password tool must leave the first window free to paint and
+// handle input. Only opening the tab should start the background load.
+func TestPasswordStartup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell")
+	}
+	dir := t.TempDir()
+	t.Setenv("SCOUT_PROFILE", dir)
+	t.Setenv("PATH", dir+":/bin:/usr/bin")
+	s := settings.Default()
+	s.Passwords.Provider = "proton"
+	if err := s.Write(filepath.Join(dir, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	tool := "#!/bin/sh\necho started > \"$SCOUT_PROFILE/started\"\nexec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(dir, "pass-cli"), []byte(tool), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	started := func() bool { _, err := os.Stat(filepath.Join(dir, "started")); return err == nil }
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	a, shutdown := application("", nil)
+	defer shutdown()
+	server := httptest.NewServer(a)
+	defer server.Close()
+	c, _, err := websocket.Dial(ctx, server.URL+"/tab", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	c.SetReadLimit(4 << 20)
+	if started() {
+		t.Fatal("password tool started before the first tab")
+	}
+	if err := wsjson.Write(ctx, c, input{Type: "open", Width: 240, Height: 160, Scale: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		kind, _, err := c.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == websocket.MessageBinary {
+			break
+		}
+	}
+	for !started() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("no password load after the first frame")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	loading := a.prefs.passwords.SearchLogins("").Changed
+	if loading == nil {
+		t.Fatal("expected a pending password load")
+	}
+	if err := wsjson.Write(ctx, c, input{Type: "suggest", Text: "example"}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte(`"Type":"suggestions"`)) {
+			break
+		}
+	}
+	settingsRequest(t, a, "/settings", `{"revision":0}`, 204)
+	select {
+	case <-loading:
+	case <-ctx.Done():
+		t.Fatal("disabling autofill left the load pending")
 	}
 }
 

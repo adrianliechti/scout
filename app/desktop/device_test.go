@@ -1,10 +1,65 @@
 package main
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/adrianliechti/scout/browser"
 )
+
+func TestDesktopUserAgent(t *testing.T) {
+	want := "Mozilla/5.0 (Macintosh) Scout/1.0.0"
+	if runtime.GOOS == "windows" {
+		want = "Mozilla/5.0 (Windows NT 10.0) Scout/1.0.0"
+	}
+	for _, value := range []string{"", "  ", "invalid\r\nInjected: header"} {
+		t.Setenv("SCOUT_USER_AGENT", value)
+		if got := userAgent(); got != want {
+			t.Errorf("SCOUT_USER_AGENT=%q: got %q, want %q", value, got, want)
+		}
+	}
+	const custom = "TestBrowser/2.0 (Desktop)"
+	for _, tt := range []struct{ name, env, want string }{
+		{"default", "", want},
+		{"override", custom, custom},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("SCOUT_PROFILE", t.TempDir())
+			t.Setenv("SCOUT_USER_AGENT", tt.env)
+			site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.UserAgent(); got != tt.want {
+					t.Errorf("User-Agent = %q, want %q", got, tt.want)
+				}
+				if r.URL.Path == "/" {
+					http.Redirect(w, r, "/signin", http.StatusFound)
+					return
+				}
+				w.Header().Set("Content-Type", "text/html")
+				io.WriteString(w, "<title></title><script>document.title = navigator.userAgent</script>")
+			}))
+			defer site.Close()
+			a, shutdown := application("", nil)
+			defer shutdown()
+			private := a.newPrivate()
+			defer private.Close()
+			for _, b := range []*browser.Browser{a.browser, private} {
+				p := b.NewPage()
+				defer p.Close()
+				if err := p.Navigate(t.Context(), site.URL); err != nil {
+					t.Fatal(err)
+				}
+				if got := p.Title(); got != tt.want {
+					t.Errorf("navigator.userAgent = %q, want %q", got, tt.want)
+				}
+			}
+		})
+	}
+}
 
 func TestAcceptLanguages(t *testing.T) {
 	for system, want := range map[string]string{

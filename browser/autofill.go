@@ -26,7 +26,7 @@ type savedPopup struct {
 	ctx   context.Context // until it closes
 	close context.CancelFunc
 
-	search bool // it has a search field, which has the keyboard
+	search string // placeholder while the search field has the keyboard
 	vaults map[string]bool
 	titles map[string]string // of the items shown, by ID
 
@@ -90,7 +90,7 @@ func (c *Context) offerSaved(n *html.Node, asked bool) bool {
 		}
 		return c.offerAddresses(n, provider)
 	}
-	return provider.AutofillEnabled(AutofillLogins) && c.offerLogins(n, provider)
+	return provider.AutofillEnabled(AutofillLogins) && c.offerLogins(n, provider, &labels)
 }
 
 func (c *Context) showSaved(n *html.Node, o offer) bool {
@@ -195,13 +195,13 @@ func (u *popup) savedPicked(what, v string) {
 			s.fetch = nil
 		}
 	case "search":
-		if s.search && s.picked == "" {
+		if s.search != "" && s.picked == "" {
 			login.text = v
 			u.refresh()
 		}
 	case "pick":
-		if v == "search" && login != nil && !s.search {
-			s.search, s.failed = true, ""
+		if v == "search" && login != nil && s.search == "" {
+			s.search, s.failed = "Search "+login.kind(), ""
 			u.refresh()
 			return
 		}
