@@ -1560,7 +1560,7 @@ func (b *builder) float(v *value) *value {
 		if v.op == oInt {
 			return b.floatConst(float64(v.imm))
 		}
-		if v.op == oToInt {
+		if v.op == oToInt && v.cc != 0 { // (or it may have been -0)
 			return v.args[0]
 		}
 		return b.pure(&value{op: oIntFloat, rep: repFloat, args: []*value{v}, hintI: v.fits32()})

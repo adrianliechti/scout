@@ -95,6 +95,12 @@ const steps = [() => { A.prototype.c = 6; }, () => { B.prototype.c = 7; }, () =>
 	() => { for (let i = 0; i < 200; i++) A.prototype['p' + i] = i; }, () => { A.prototype.m = function (x) { return x; }; }, () => { delete A.prototype.m; }, () => { A.prototype.m = Math.sqrt; }, () => { Object.freeze(A.prototype); }];
 for (const step of steps) { step(); show(l); show(make()); warm(l.filter((o) => typeof o.m === 'function')); show(l); }
 const low = (x) => { let s = ''; for (let i = 0; i < 3; i++) s += x.toLowerCase() + x.at(i); return s; }; for (let i = 0; i < 100; i++) low('AbC'); log(low('XYz')); String.prototype.at = function (i) { return typeof this + i; }; log(low('XYz')); String.prototype.toLowerCase = () => '-'; log(low('XYz'), low(['a', 'b', 'c'].map(String)[0])); try { low(5); } catch (e) { log(e.message); }`,
+		"-0 where there were only whole numbers": `
+const show = (v) => Array.isArray(v) ? v.map(show).join() : Object.is(v, -0) ? '-0' : String(v);
+function loop(i, n) { let h = i / 4; const out = []; for (let j = 0; j < n; j++) { out.push(h); h = i + 0; } return out.concat(h); }
+function less(i, n) { let h = i / 4; const out = []; for (let j = 0; j < n; j++) { out.push(h); h = i - 0; } return out.concat(h); }
+function add(i, k) { let h = k / 4; if (k & 1) h = i + 0; return [h, i, h * 1, -h]; }
+let s = []; for (let k = 0; k < 400; k++) { const i = k > 300 && k % 3 == 0 ? -0 : k % 5; s.push(show(loop(i, 4)), show(less(i, 4)), show(add(i, k)), show(add(k, 1)), show(add(-0, k >> 8))); } log(s.join(' '));`,
 		"traces of functions in place": `
 const where = (e) => e.stack.split('\n').slice(1).map((l) => l.trim().replace(/\(.*:(\d+):(\d+)\)/, '$1:$2')).join(' ');
 class P { constructor(v) { this.v = v; } get(d) { return this.up(d) + 1; } up(d) { return deep(this, d); } }
