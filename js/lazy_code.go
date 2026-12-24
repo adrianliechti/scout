@@ -1,0 +1,263 @@
+package js
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"slices"
+
+	"github.com/adrianliechti/scout/js/parser"
+)
+
+// # Functions compiled when they are first called
+//
+// A page calls few of the functions that its scripts have. Those of some size
+// are parsed when the script is, for their errors and for the variables of the
+// functions around them that they use, and dropped again (dropper). What is
+// left is a funcCode without the code: enough to make closures. The first call
+// parses the function once more and compiles it (Runtime.compileLazy).
+//
+// The code of shared scripts (Compile) is complete from the beginning: it is of
+// no runtime, and does not change.
+
+// lazyMin is the length of the text from which on functions are compiled when
+// they are called (shorter ones are as fast to compile as to describe), and
+// lazyScriptMin the least length of a script in which any are.
+//
+// SCOUT_JS_LAZY changes them, for tests and measurements: "always" is for all
+// functions that can be, "never" for none.
+var lazyMin, lazyScriptMin = lazyLimits(os.Getenv("SCOUT_JS_LAZY"))
+
+func lazyLimits(mode string) (function, script int) {
+	switch mode {
+	case "always":
+		parser.ClearDropped = true
+		return 0, 0
+	case "never":
+		return math.MaxInt, math.MaxInt
+	}
+	return 200, 1 << 10
+}
+
+// droppedInfo is what the compiler needs to know of a function that was
+// dropped (parser.Dropped.Info).
+type droppedInfo struct {
+	free      []string // the names it uses that are not its own
+	private   []privateRef
+	nparams   int
+	length    int
+	templates bool // it has a tagged template
+}
+
+// lazyCode is how to compile a function.
+type lazyCode struct {
+	f      *parser.Func
+	module *moduleInfo
+	vars   []lazyVar // that it captures, in the order of funcCode.captures
+}
+
+// lazyVar is a variable of the functions around one, as it was where the
+// function is created.
+type lazyVar struct {
+	name         string
+	kind         varKind
+	tdz, isConst bool
+}
+
+// dropper decides which functions of a script are left for later.
+type dropper struct {
+	c     *compiler
+	rs    resolver
+	outer *scope
+	seen  map[string]bool
+}
+
+// dropFrom returns the parser's option Drop for the ordinary script, module or
+// indirect eval si.
+func dropFrom(si *sourceInfo) func(*parser.Func) (*parser.Dropped, error) {
+	if len(si.src) < lazyScriptMin {
+		return nil
+	}
+	return newDropper(si).drop
+}
+
+func newDropper(si *sourceInfo) *dropper {
+	d := &dropper{c: newCompiler(nil, nil, si)}
+	d.rs.c, d.rs.free = d.c, &droppedInfo{}
+	d.outer = newScope(scEvalOuter, nil, &funcState{c: d.c, dummy: true, completionReg: -1})
+	return d
+}
+
+// drop is parser.Options.Drop.
+func (d *dropper) drop(f *parser.Func) (dropped *parser.Dropped, err error) {
+	if f.End-f.Start < lazyMin {
+		return nil, nil
+	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			ce, ok := rec.(compileError)
+			if !ok {
+				panic(rec)
+			}
+			err = ce.err
+		}
+	}()
+	rs := &d.rs
+	info := &droppedInfo{}
+	rs.free = info
+	clear(rs.freeSeen)
+	info.nparams, info.length = countParams(f)
+	rs.walkFunc(f, d.outer)
+	rs.resolve()
+	info.templates = rs.templates
+	inner := rs.dropped
+	slices.SortFunc(inner, func(a, b *parser.Func) int { return a.Start - b.Start })
+	rs.dropped, rs.private, rs.templates = nil, rs.private[:0], false
+	d.c.forget()
+	return &parser.Dropped{Info: info, Inner: inner}, nil
+}
+
+// forget makes c ready for another function.
+func (c *compiler) forget() {
+	if len(c.scopes) > 256 { // (large maps are slow to clear)
+		c.scopes = map[any]*scope{}
+	}
+	if len(c.funcStates) > 256 {
+		c.funcStates = map[*parser.Func]*funcState{}
+	}
+	clear(c.scopes)
+	clear(c.funcStates)
+	clear(c.annexB)
+	clear(c.classInit)
+	clear(c.defCtors)
+	clear(c.ctorClass)
+	c.argReads = nil
+}
+
+// addFree notes a name that no scope of the function has.
+func (rs *resolver) addFree(name string) {
+	l := rs.free.free
+	if len(l) < 16 {
+		if slices.Contains(l, name) {
+			return
+		}
+	} else {
+		if len(rs.freeSeen) == 0 {
+			if rs.freeSeen == nil {
+				rs.freeSeen = map[string]bool{}
+			}
+			for _, x := range l {
+				rs.freeSeen[x] = true
+			}
+		}
+		if rs.freeSeen[name] {
+			return
+		}
+		rs.freeSeen[name] = true
+	}
+	rs.free.free = append(l, name)
+}
+
+// walkDropped is walkFunc for a function that was dropped.
+func (rs *resolver) walkDropped(f *parser.Func, outer *scope) *funcState {
+	fs := rs.c.newFuncState(f, outer.fn)
+	rs.c.funcStates[f] = fs
+	fs.scope = newScope(scFunc, outer, fs)
+	rs.c.scopes[f] = fs.scope
+	info := f.Dropped.Info.(*droppedInfo)
+	for _, name := range info.free {
+		rs.addRef(name, fs.scope)
+	}
+	for _, p := range info.private {
+		rs.private = append(rs.private, privateRef{ref{p.name, fs.scope}, p.pos, slices.Clone(rs.heritage)})
+	}
+	rs.dropped = append(rs.dropped, f)
+	rs.templates = rs.templates || info.templates
+	return fs
+}
+
+// countParams returns how many parameters f has registers for, and its length.
+func countParams(f *parser.Func) (nparams, length int) {
+	nparams = len(f.Params)
+	if nparams > 0 {
+		if _, ok := f.Params[nparams-1].(*parser.RestElement); ok {
+			nparams--
+		}
+	}
+	for _, p := range f.Params {
+		switch p.(type) {
+		case *parser.AssignPattern, *parser.RestElement:
+			return nparams, length
+		}
+		length++
+	}
+	return nparams, length
+}
+
+// lazyFunction makes fc the code of a function that was dropped.
+func (fs *funcState) lazyFunction(fc *funcCode) {
+	f := fs.f
+	info := f.Dropped.Info.(*droppedInfo)
+	l := &lazyCode{f: f, module: fs.c.module}
+	add := func(name string) {
+		res := fs.resolve(name, fs.scope)
+		if len(res.dyn) > 0 {
+			panic("js: a dropped function is in a with statement or a function with eval")
+		}
+		v := res.v
+		if v == nil {
+			return
+		}
+		if fs.captureIndex(v) == len(l.vars) {
+			l.vars = append(l.vars, lazyVar{name, v.kind, v.tdz, v.isConst})
+		}
+	}
+	for _, name := range info.free {
+		add(name)
+	}
+	for _, p := range info.private {
+		add(p.name)
+	}
+	fc.captures = fs.captures
+	fc.nparams, fc.length = info.nparams, info.length
+	fc.bindThis = !fc.strict && !fc.isArrow
+	fc.special = fc.bindThis || fc.isClassCtor
+	fc.lazy = l
+	fs.c.templates = fs.c.templates || info.templates
+}
+
+// compileLazy compiles the function fc, which is about to be called.
+func (r *Runtime) compileLazy(fc *funcCode) {
+	l := fc.lazy
+	f, err := parser.ParseDropped(fc.source.src, l.f, parser.Options{File: fc.source.file, Module: l.module != nil})
+	if err != nil {
+		panic(err)
+	}
+	c := newCompiler(r, nil, fc.source)
+	c.module = l.module
+	outer := newScope(scEvalOuter, nil, &funcState{c: c, dummy: true, completionReg: -1})
+	rs := &resolver{c: c}
+	vars := make([]variable, len(l.vars))
+	for i, x := range l.vars {
+		vars[i] = variable{name: x.name, kind: x.kind, tdz: x.tdz, isConst: x.isConst, sc: outer, cloIdx: -1, modCell: -1,
+			allocated: true, isCell: true, captured: true, used: true}
+		outer.add(&vars[i])
+	}
+	fs := rs.walkFunc(f, outer)
+	rs.resolve()
+	for i := range vars {
+		fs.addCapture(&vars[i], fc.captures[i])
+	}
+	captures := len(fc.captures)
+	fs.code = fc
+	fs.curPos = f.Pos()
+	fs.functionBody(f)
+	fs.finish(fc)
+	if len(fc.captures) != captures {
+		panic("js: a function captures other variables than when it was dropped")
+	}
+	fc.lazy = nil
+	if debugDisassemble {
+		fmt.Fprintln(os.Stderr, fc.disassemble())
+	}
+}

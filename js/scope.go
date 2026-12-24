@@ -227,6 +227,14 @@ type resolver struct {
 	argReads  []argRead
 	evalSites []evalSite
 	heritage  []*scope // class scopes whose heritage is being walked
+
+	// (see lazy_code.go) free is set to collect the names that nothing here
+	// has; dropped are the functions seen whose bodies are dropped, and
+	// templates is whether there is a tagged template.
+	free      *droppedInfo
+	freeSeen  map[string]bool
+	dropped   []*parser.Func
+	templates bool
 }
 
 // mapsArguments reports whether the arguments object of the function shares
@@ -817,6 +825,7 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 	case *parser.TemplateLit:
 		rs.walkExprs(n.Exprs, sc)
 	case *parser.TaggedTemplate:
+		rs.templates = true
 		rs.walkRef(n.Tag, sc)
 		rs.walkExprs(n.Quasi.Exprs, sc)
 	case *parser.ArrayLit:
@@ -873,7 +882,7 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 			rs.walkRef(n.Callee, sc)
 		}
 		rs.walkExprs(n.Args, sc)
-		if id, ok := n.Callee.(*parser.Identifier); ok && id.Name == "eval" {
+		if id, ok := n.Callee.(*parser.Identifier); ok && id.Name == "eval" && !n.Optional {
 			rs.evalSites = append(rs.evalSites, evalSite{sc, sc.fn})
 			sc.fn.hasEval = true
 		}
@@ -915,6 +924,9 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 
 // walkFunc analyzes a nested function.
 func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
+	if f.Dropped != nil {
+		return rs.walkDropped(f, outer)
+	}
 	fs := rs.c.newFuncState(f, outer.fn)
 	rs.c.funcStates[f] = fs
 	sc := newScope(scFunc, outer, fs)
@@ -1190,6 +1202,10 @@ func (rs *resolver) walkFuncNode(f *parser.Func, outer *scope) *parser.Func {
 func (rs *resolver) resolve() {
 	for _, r := range rs.private {
 		if !rs.privateVisible(r) {
+			if rs.free != nil {
+				rs.free.private = append(rs.free.private, privateRef{ref: ref{name: r.name}, pos: r.pos})
+				continue
+			}
 			rs.c.syntaxErrorAt(r.pos, "Private field '"+r.name+"' must be declared in an enclosing class")
 		}
 		rs.resolveRef(r.name, r.sc)
@@ -1268,6 +1284,9 @@ func (rs *resolver) resolveRef(name string, sc *scope) *variable {
 			}
 			return v
 		}
+	}
+	if rs.free != nil {
+		rs.addFree(name)
 	}
 	return nil
 }

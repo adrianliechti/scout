@@ -522,7 +522,7 @@ func (r *Runtime) createDynamicFunction(args []Value, kind string, newTarget *Ob
 		body = r.toString(args[len(args)-1]).WTF8()
 	}
 	p := strings.Join(params, ",")
-	fc, err := r.compileEval(parser.FunctionSource(p, body, kind), r.scriptFrame(), nil, len(p), func() (*parser.Program, error) {
+	fc, err := r.compileEval(parser.FunctionSource(p, body, kind), r.scriptFrame(), nil, len(p), func(*sourceInfo) (*parser.Program, error) {
 		return parser.ParseFunctionParts(p, body, kind)
 	})
 	if err != nil {

@@ -54,6 +54,9 @@ func (gs *genState) nextRequest() asyncGenRequest {
 
 // newCoroutine makes the activation of a generator or async function.
 func (r *Runtime) newCoroutine(f *Object, c *closure, this Value, args []Value) *genState {
+	if c.code.lazy != nil {
+		r.compileLazy(c.code)
+	}
 	co, buf := newCoroutineObject(c.code.nlocals + c.code.maxStack)
 	gs := &co.gs
 	gs.fr, gs.kind = &co.fr, coSyncGen
@@ -100,6 +103,9 @@ type coroutineWith[B any] struct {
 
 // callAsync calls an async function.
 func (r *Runtime) callAsync(f *Object, c *closure, this Value, args []Value) Value {
+	if c.code.lazy != nil {
+		r.compileLazy(c.code)
+	}
 	if c.code.awaits {
 		return r.startCoroutine(r.newCoroutine(f, c, this, args))
 	}

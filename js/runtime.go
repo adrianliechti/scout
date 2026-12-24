@@ -1511,6 +1511,9 @@ func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarge
 // newFrame allocates a frame for a closure call.
 func (r *Runtime) newFrame(f *Object, c *closure, this Value, args []Value) *frame {
 	fr := &frame{}
+	if c.code.lazy != nil {
+		r.compileLazy(c.code)
+	}
 	r.initFrame(fr, f, c, this, args, make([]Value, c.code.nlocals+c.code.maxStack))
 	return fr
 }
@@ -1572,6 +1575,9 @@ func (r *Runtime) newPooledFrame(f *Object, c *closure, this Value, args []Value
 	fr := r.framePool[depth]
 	code := c.code
 	if fr.fnObj != f || fr.inst != c.inst {
+		if code.lazy != nil {
+			r.compileLazy(code)
+		}
 		need := code.nlocals + code.maxStack
 		buf := fr.buf
 		if cap(buf) < need {

@@ -72,7 +72,7 @@ func (r *Runtime) evalCall(fr *frame, this, fn Value, args []Value, scopeIdx int
 	}
 	src := x.str().WTF8()
 	ctx := &evalContext{scope: es, cells: cells, direct: true}
-	fc, err := r.compileEval(src, fr, ctx, -1, func() (*parser.Program, error) {
+	fc, err := r.compileEval(src, fr, ctx, -1, func(*sourceInfo) (*parser.Program, error) {
 		return parser.Parse(src, parser.Options{
 			File:               "",
 			Strict:             es.strict,
@@ -109,8 +109,8 @@ func (r *Runtime) indirectEval(x Value) Value {
 		return x
 	}
 	src := x.str().WTF8()
-	fc, err := r.compileEval(src, r.scriptFrame(), nil, -1, func() (*parser.Program, error) {
-		return parser.Parse(src, parser.Options{})
+	fc, err := r.compileEval(src, r.scriptFrame(), nil, -1, func(si *sourceInfo) (*parser.Program, error) {
+		return parser.Parse(src, parser.Options{Drop: dropFrom(si)})
 	})
 	if err != nil {
 		panic(r.syntaxErrorFrom(err))
