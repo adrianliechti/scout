@@ -995,14 +995,30 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 	return l
 }
 
+// lookupsMissed is of how many lookups in the sharedCache one is left to Go,
+// which gives the instruction what is found there in its own cache: else one
+// whose object has changed its shape once and for all would look there forever.
+// (In a function compiled in place that would be a call made after all.)
+const lookupsMissed = 1000
+
 // shared emits, out of line, the lookup of key for the object o in the
 // sharedCache. It goes on at done with o the address of the value. If key
 // has no Atom, that is in T2.
 func (c *jitCompiler) shared(l masm.Label, o masm.R, key uint64, stub uintptr, s *slowPath, done masm.Label) {
 	a := c.a
 	s.label()
+	refresh := c.inl == nil && key >= 4
 	c.outOfLine(func() {
 		a.Bind(l)
+		if refresh {
+			skip := a.NewLabel()
+			a.DecMem32(jState, offJitLookups, skip)
+			defer func() {
+				a.Bind(skip)
+				a.St32Imm(jState, offJitLookups, lookupsMissed)
+				a.Jmp(s.label())
+			}()
+		}
 		a.Mov(jT0, o)
 		a.MovImm(jT3, key)
 		if key < 4 {

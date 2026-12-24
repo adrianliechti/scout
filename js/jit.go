@@ -90,6 +90,8 @@ type jitState struct {
 	// once compiled code leaves.
 	inline [inlineValues * 2]uint64
 	loop   int32 // see exitGuess
+	// lookups counts down those in the sharedCache, see lookupsMissed.
+	lookups int32
 }
 
 // jitCalls and jitLoops are how many calls and iterations make a function
@@ -442,6 +444,7 @@ const (
 	offJitRet     = offJit + int32(unsafe.Offsetof(jitState{}.ret))
 	offJitBarrier = offJit + int32(unsafe.Offsetof(jitState{}.barrier))
 	offJitLoop    = offJit + int32(unsafe.Offsetof(jitState{}.loop))
+	offJitLookups = offJit + int32(unsafe.Offsetof(jitState{}.lookups))
 	offJitFlag    = offJit + int32(unsafe.Offsetof(jitState{}.flag))
 	offJitShade   = offJit + int32(unsafe.Offsetof(jitState{}.shade))
 	offJitLR      = offJit + int32(unsafe.Offsetof(jitState{}.lr))
