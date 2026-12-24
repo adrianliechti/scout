@@ -96,6 +96,9 @@ func (s *Shape) buildIndex() {
 // caches do not stand: o gets another shape, which they do not know.
 func (o *Object) dictChanged() {
 	if s := o.shape; s.ownCached || s.missCached {
+		if r := s.rt; r != nil && r.realm != nil && r.global == o {
+			clear(r.globalSites[:]) // (they are found again with the new shape)
+		}
 		n := *s
 		n.ownCached, n.missCached = false, false
 		n.moves++

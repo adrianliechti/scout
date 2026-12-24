@@ -418,10 +418,8 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		sp++
 	case OpArray:
 		n := int(in.a)
-		vals := make([]Value, n)
-		copy(vals, stack[sp-n:sp])
 		sp -= n
-		stack[sp] = objVal(r.newArrayFrom(vals))
+		stack[sp] = objVal(r.newArrayOf(stack[sp : sp+n]))
 		sp++
 	case OpArrayPush:
 		sp--
@@ -574,6 +572,16 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		fn := stack[base]
 		if !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
 			r.throwNotConstructor(fn, in.b, consts)
+		}
+		if fn.obj() == r.arrayCtor {
+			if a := r.newPlainArray(stack[base+1 : sp]); a != nil {
+				for i := base + 1; i < sp; i++ {
+					stack[i] = Undefined
+				}
+				stack[base] = objVal(a)
+				sp = base + 1
+				break
+			}
 		}
 		args := make([]Value, argc)
 		copy(args, stack[base+1:sp])

@@ -391,7 +391,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		if c.inl == nil {
 			return c.step(pc, in)
 		}
-		a.Jmp(c.inl.bail)
+		a.Jmp(c.bail())
 		return false
 
 	default:
@@ -674,22 +674,55 @@ func (c *jitCompiler) cell(in *instr) masm.R {
 	return p
 }
 
+// globalSlot has the realm p be the address of the variable of the
+// globalSite at site, if that has a shape.
+func (c *jitCompiler) globalSlot(p masm.R, site int32, other masm.Label) {
+	a := c.a
+	a.Ld64(jT1, p, offRealmGlobal)
+	a.Ld64(jT0, jT1, offObjShape)
+	a.Br64Mem(masm.NE, jT0, p, site+offSiteShape, other)
+	a.Ld32S(jT0, p, site+offSiteIdx)
+	a.Ld64(p, jT1, offObjSlots)
+	a.AddMul16(p, p, jT0)
+}
+
 func (c *jitCompiler) getGlobal(pc int, in *instr) {
 	c.reserve(1, 0)
 	a, s := c.a, c.slow(pc)
 	p := c.allocP()
 	key := Atom(in.a)
 	site := offRealmSites + int32(key%Atom(len(realm{}.globalSites)))*int32(unsafe.Sizeof(globalSite{}))
-	object, done := a.NewLabel(), a.NewLabel()
+	full, done := a.NewLabel(), a.NewLabel()
 	a.Ld64(p, jState, offRealm)
 	a.BrMem32Imm(masm.NE, p, site+offSiteKey, in.a, s.label())
-	a.Ld64(jT1, p, site+offSiteLex)
-	a.Br64Imm(masm.EQ, jT1, 0, object)
-	a.AddImm(p, jT1, offLexV)
-	c.kindAt(masm.EQ, p, 0, kindUninit, s.throws())
+	lex := func() {
+		a.Ld64(p, p, site+offSiteLex)
+		a.AddImm(p, p, offLexV)
+		c.kindAt(masm.EQ, p, 0, kindUninit, s.throws())
+	}
+	object := func(other masm.Label) {
+		c.globalSlot(p, site, other)
+	}
+	// what it was when this was compiled comes first
+	other := a.NewLabel()
+	if c.seen != nil && c.seen[pc] == seenObject {
+		object(other)
+	} else {
+		a.BrMem64Imm(masm.EQ, p, site+offSiteLex, 0, other)
+		lex()
+	}
 	a.Bind(done)
+	inObject := c.seen != nil && c.seen[pc] == seenObject
 	c.outOfLine(func() {
-		a.Bind(object)
+		a.Bind(other)
+		if inObject {
+			a.BrMem64Imm(masm.EQ, p, site+offSiteLex, 0, full)
+			lex()
+		} else {
+			object(full)
+		}
+		a.Jmp(done)
+		a.Bind(full)
 		a.Ld32S(jT0, p, site+offSiteIdx)
 		a.Ld64(jT1, p, offRealmGlobal)
 		a.Ld64(jT2, jT1, offObjShape)
@@ -809,7 +842,11 @@ func (c *jitCompiler) putGlobal(pc int, in *instr) {
 	a.AddImm(p, jT1, offLexV)
 	a.Bind(found)
 	c.outOfLine(func() {
+		full := a.NewLabel()
 		a.Bind(object)
+		c.globalSlot(p, site, full)
+		a.Jmp(found)
+		a.Bind(full)
 		a.Ld32S(jT0, p, site+offSiteIdx)
 		a.Ld64(jT1, p, offRealmGlobal)
 		a.Ld64(jT2, jT1, offObjShape)

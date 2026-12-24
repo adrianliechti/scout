@@ -114,11 +114,29 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 	}
 	fr.inst.news = false
 	fc.jitTries.Add(1)
+	j := jitJob{fc, fr.inst.seenIn(r.realm, fc), fr.inst.inlineTargets(r.realm, []*funcCode{fc})}
 	if jitAside {
-		compileAside(jitJob{fc, slices.Clone(fr.inst.seen), fr.inst.inlineTargets([]*funcCode{fc})})
+		compileAside(j)
 		return false
 	}
-	return jitJob{fc, fr.inst.seen, fr.inst.inlineTargets([]*funcCode{fc})}.compile()
+	return j.compile()
+}
+
+// seenIn returns a copy of ci.seen that says which global variables are
+// properties of the global object.
+func (ci *codeInst) seenIn(re *realm, fc *funcCode) []uint8 {
+	seen := slices.Clone(ci.seen)
+	for pc := range fc.code {
+		if in := &fc.code[pc]; in.op == OpGetGlobal || in.op == OpGetGlobalTypeof {
+			if s := &re.globalSites[Atom(in.a)%Atom(len(re.globalSites))]; s.key == Atom(in.a) && s.shape != nil {
+				if seen == nil {
+					seen = make([]uint8, len(fc.code))
+				}
+				seen[pc] = seenObject
+			}
+		}
+	}
+	return seen
 }
 
 // A jitJob is a function to compile, with what instances of it have seen
@@ -1080,11 +1098,12 @@ type slowPath struct {
 	// converts says that the operands may be converted to numbers (toNumber)
 	converts bool
 	inl      *inlined
+	changed  bool // see inlineMem
 }
 
 func (c *jitCompiler) slow(pc int) *slowPath {
 	return &slowPath{c: c, pc: pc, stack: append([]entry(nil), c.stack...), locals: append([]local(nil), c.locals...),
-		generic: c.noted(pc), inl: c.inl}
+		generic: c.noted(pc), inl: c.inl, changed: c.inl != nil && c.inl.mem.changed}
 }
 
 // slowNum is slow for an instruction that converts its operands to numbers.
@@ -1097,6 +1116,7 @@ func (c *jitCompiler) slowNum(pc int) *slowPath {
 // label is where to branch to leave.
 func (s *slowPath) label() masm.Label {
 	if s.inl != nil {
+		s.c.fails = s.c.fails || s.changed
 		return s.inl.bail
 	}
 	if !s.used {

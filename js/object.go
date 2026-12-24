@@ -452,9 +452,47 @@ func (r *Runtime) takeFresh(newTarget *Object) *Object {
 // are plain data properties) and the given slot values, in one allocation
 // for up to 8 properties.
 func (r *Runtime) newLiteralObject(s *Shape, vals []Value) *Object {
-	var o *Object
-	var slots []Value
-	switch n := len(vals); {
+	o, slots := objectWith(len(vals))
+	copy(slots, vals)
+	o.shape, o.slots, o.proto, o.flags = s, slots, r.objectProto, objExtensible
+	return o
+}
+
+// newArrayOf returns an array of vals, which it copies.
+func (r *Runtime) newArrayOf(vals []Value) *Object {
+	if len(vals) == 0 {
+		return r.newArrayFrom(nil)
+	}
+	o, arr := objectWith(len(vals))
+	copy(arr, vals)
+	o.shape, o.proto, o.class, o.flags, o.arr = r.rootShape, r.arrayProto, classArray, objExtensible|objFastArray, arr
+	return o
+}
+
+// newPlainArray is new Array(...args), or nil for lengths that are better
+// left to the constructor.
+func (r *Runtime) newPlainArray(args []Value) *Object {
+	if len(args) != 1 || !args[0].IsNumber() {
+		return r.newArrayOf(args)
+	}
+	n := args[0].num()
+	if !(n >= 0 && n <= 1<<10) || n != float64(int(n)) {
+		return nil
+	}
+	if n == 0 {
+		return r.newArrayFrom(nil)
+	}
+	o, arr := objectWith(int(n))
+	for i := range arr {
+		arr[i] = empty
+	}
+	o.shape, o.proto, o.class, o.flags, o.arr = r.rootShape, r.arrayProto, classArray, objExtensible|objFastArray, arr
+	return o
+}
+
+// objectWith returns an object and n values for it.
+func objectWith(n int) (o *Object, slots []Value) {
+	switch {
 	case n <= 1:
 		p := &object1{}
 		o, slots = &p.Object, p.buf[:n]
@@ -476,9 +514,7 @@ func (r *Runtime) newLiteralObject(s *Shape, vals []Value) *Object {
 	default:
 		o, slots = &Object{}, make([]Value, n)
 	}
-	copy(slots, vals)
-	o.shape, o.slots, o.proto, o.flags = s, slots, r.objectProto, objExtensible
-	return o
+	return o, slots
 }
 
 func (r *Runtime) newArrayFrom(vals []Value) *Object {

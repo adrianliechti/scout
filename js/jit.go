@@ -203,12 +203,14 @@ func (r *Runtime) jitLoop(fr *frame, pc int) bool {
 // What codeInst.seen has of an instruction: seenOther, the intrinsic that a
 // call called, or for an access to an element seenTyped and the kind of the
 // typed array, with seenAny if what it gets is not always a number, or
-// seenMixed: arrays and typed arrays, or several kinds of those.
+// seenMixed: arrays and typed arrays, or several kinds of those. For a global
+// variable that is a property of the global object it is seenObject.
 const (
-	seenOther = 1
-	seenMixed = 2
-	seenTyped = 0x40
-	seenAny   = 0x80
+	seenOther  = 1
+	seenMixed  = 2
+	seenObject = 3
+	seenTyped  = 0x40
+	seenAny    = 0x80
 )
 
 // note remembers that the instruction at pc was not given numbers.
@@ -327,6 +329,7 @@ type inlineTarget struct {
 	result resultKind
 	caches bool // it uses the inline caches
 	inside bool // it does or a function that it calls in place
+	stores bool // it stores something, or one of these does
 }
 
 // A resultKind says how compiled code has what a function returns.
@@ -420,6 +423,7 @@ const (
 	offSiteKey          = int32(unsafe.Offsetof(globalSite{}.key))
 	offSiteIdx          = int32(unsafe.Offsetof(globalSite{}.idx))
 	offSiteLex          = int32(unsafe.Offsetof(globalSite{}.lex))
+	offSiteShape        = int32(unsafe.Offsetof(globalSite{}.shape))
 	offLexV             = int32(unsafe.Offsetof(globalLexBinding{}.v))
 	offLexConst         = int32(unsafe.Offsetof(globalLexBinding{}.isConst))
 

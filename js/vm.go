@@ -1614,6 +1614,10 @@ type globalSite struct {
 	key Atom
 	idx int32
 	lex *globalLexBinding
+	// shape is that of the global object with the variable at idx, if it is a
+	// plain writable one: compiled code needs to look at nothing else then
+	// (see dictChanged).
+	shape *Shape
 }
 
 // global finds the variable key: its binding, or its slot of the global
@@ -1633,8 +1637,12 @@ func (re *realm) lookupGlobal(key Atom) (*globalLexBinding, int32) {
 		return b, -1
 	}
 	if !re.global.isExotic() {
-		if i := re.global.shape.find(key); i >= 0 {
+		if s := re.global.shape; s.find(key) >= 0 {
+			i := s.find(key)
 			*c = globalSite{key: key, idx: int32(i)}
+			if s.entries[i].flags&(propAccessor|propWritable) == propWritable && !re.global.slots[i].isLazy() && s.cacheable() {
+				c.shape, s.ownCached = s, s.dict
+			}
 			return nil, int32(i)
 		}
 	}

@@ -69,6 +69,23 @@ var inlineScripts = []struct {
 	{"constructors as functions", `
 		class C {} function g(x) { return x; } let h = g;
 		function f(i) { if (i === 62) h = C; if (i === 66) h = g; try { return h(i); } catch (e) { return e.name + e.message; } }`, 1},
+	{"stores", `
+		const o = { x: 1, y: 2, last: 0 }, odd = { get p() { return o.x * 2; } }, cold = Object.freeze({ x: 1 }); let n = 0;
+		const first = (v) => { o.x = v + 1; return v; }, both = (v, w) => { o.x = v; o.last = w.p; return o; }, next = (to) => { const id = n++; to.x = id; return id; };
+		const more = (to) => { o.y = o.y + 1; return to.length; }, clear = (d, v) => { o.d = null; d.v = v; return d; }, twice = (x) => { next(o); return first(x) + o.x; };
+		function f(i) { o.x = i; o.d = { v: 1 }; o.y = 0; const late = i > 60; let t; const r = [first(o.x), o.x, both(i, late && i % 3 === 0 ? odd : { p: i }).last, next(late && i % 5 === 0 ? cold : { x: 0 }), n];
+			try { t = more(late && i % 4 === 0 ? null : "abc"); } catch (e) { t = e.name; } const d = clear(o.d, i); return r.concat(t, o.y, d.v, o.d, twice(i), n); }`, 3},
+	{"stores of elements", `
+		const a = [0, 0, 0], o = { a: 1 }, get = { get q() { return o.a; } };
+		const swap = (i, j) => { const t = a[i]; a[i] = a[j]; a[j] = t; return a; }, push = (a, v) => { a[a.length] = v; return a; }, put = (r, i, j, v) => { r[i][j] = v; return r; };
+		const name = (k, v, w) => { const was = o.a; o[k] = v; return was + w.q; };
+		function f(i) { a[0] = i; a[1] = 2; a[2] = 3; a.length = 3; const b = [1]; for (let k = 0; k < 6; k++) push(b, k); o.a = 1; return [swap(0, i % (i > 60 ? 5 : 3)).join(), b, put([[1, 2], [3]], i % 2, i > 60 ? 3 : 0, i), name("a", i, i > 60 && i % 2 ? get : { q: 1 }), o.a]; }`, 2},
+	{"stores of the method", `
+		const o = {}, a = function () { this.m = b; return this.n + 1; }, b = function () { this.m = a; return this.n + 2; }; o.m = a;
+		class V { constructor() { this.x = 0; this.y = 0; } setX(x) { this.x = x; return this; } setY(y) { this.y = y; return this; } set(x, y) { return this.setX(x).setY(y); } swap() { return this.set(this.y, this.x); } }
+		class A { set v(x) { this.w = x * 2; } get v() { return this.w; } put(x) { this.v = x; return this; } }
+		const v = new V(), w = new A(); function P() {} P.prototype.z = 1; P.prototype.set = function (v) { this.z = v; return this.z; };
+		function f(i) { o.n = i; const p = new P(); v.set(i, i > 60 && i % 3 ? "s" : 2 * i).swap(); return [o.m(), v.x, v.y, w.put(i).v, p.z, p.set(i), p.z, Object.keys(p)]; }`, 3},
 	{"changed objects", `
 		const val = (o) => o.v; const os = [{ v: 1 }, { a: 1, v: 2 }, Object.create({ v: 3 }), { v: 4, b: 1 }, {}];
 		function f(i) { if (i === 63) Object.getPrototypeOf(os[2]).v = 33; if (i === 66) Object.prototype.v = 6; if (i === 70) delete Object.prototype.v; if (i === 72) delete os[1].v; return os.map((o) => val(o)).concat(val(os[i % 5]), val("s")); }`, 2},
@@ -184,17 +201,18 @@ func TestJITInlineRandom(t *testing.T) {
 			}
 		}
 	}
-	if n := 10 * *fuzzPrograms; inPlace < n {
+	// (functions that store what they have read are often not)
+	if n := 7 * *fuzzPrograms; inPlace < n {
 		t.Errorf("%d calls in place in %d programs", inPlace, n)
 	}
 }
 
 // smallFunctions returns a random program: main calls functions that change
-// nothing, first with numbers and then with other values too.
+// little, first with numbers and then with other values too.
 func smallFunctions(p *rand.Rand) string {
 	var b strings.Builder
 	pick := func(s ...string) string { return s[p.IntN(len(s))] }
-	b.WriteString(`var g = 3, text = "a z(9\u20ac", list = [1, 2.5, "x", , -0]; let limit = 40; const objects = [{ a: 1, b: 2 }, { b: "s", a: 4 }, Object.create({ a: 5 }), { get a() { return g; } }, { a: { a: 6 } }];
+	b.WriteString(`var g = 3, text = "a z(9\u20ac", list = [1, 2.5, "x", , -0]; let limit = 40, count = 0; const cell = (() => { let v = 1, w = 2; return { get: () => v, set: (x) => { v = x; w++; return w; }, w: () => w }; })(); const objects = [{ a: 1, b: 2 }, { b: "s", a: 4 }, Object.create({ a: 5 }), { get a() { return g; } }, { a: { a: 6 } }];
 const odd = [undefined, null, "7", "long text", 0.5, -0, NaN, 1e10, -1, true, 2147483647, list, 5n, objects[3], objects[4], Symbol.iterator];
 const show = (v) => Object.is(v, -0) ? "-0" : typeof v === "object" && v ? "object" : typeof v === "function" ? "function" : String(v);
 `)
@@ -215,6 +233,9 @@ const show = (v) => Object.is(v, -0) ? "-0" : typeof v === "object" && v ? "obje
 				return pick("0", "1", "2", "10", "-1", "0.5", "-0", "g", "limit", "65")
 			}
 			return pick("0", "1", "2", "10", "-1", "0.5", "-0", "'s'", "true", "null", "undefined", "g", "limit", "text", "list", "65")
+		}
+		if p.IntN(40) == 0 {
+			return pick("(count++)", "(++count)", "(objects[0].b = "+sub()+")", "(count = "+sub()+")")
 		}
 		kind := p.IntN(16)
 		if tame && (kind == 10 || kind == 11 || kind == 4 && p.IntN(2) == 0) {
@@ -266,8 +287,19 @@ const show = (v) => Object.is(v, -0) ? "-0" : typeof v === "object" && v ? "obje
 		if p.IntN(4) == 0 {
 			fmt.Fprintf(&b, "%s = %s; ", vars[p.IntN(f.args)], expr(vars, 1))
 		}
+		if p.IntN(6) == 0 {
+			fmt.Fprintf(&b, "%s; ", pick("cell.set("+expr(vars, 1)+")", vars[0]+" = cell.get()", vars[0]+" = cell.w()"))
+		}
+		store := func() {
+			if p.IntN(6) == 0 {
+				to := pick("objects[0].a", "objects[0].b", "count", "g", "list[1]", "list[7 & "+expr(vars, 1)+"]", "objects[1].c", "objects["+pick(vars...)+"].a", "objects[4].a", "objects[3].n")
+				fmt.Fprintf(&b, "%s = %s; ", to, expr(vars, 1))
+			}
+		}
+		store()
 		for range p.IntN(3) {
 			fmt.Fprintf(&b, "if (%s) return %s; ", expr(vars, 1), expr(vars, 1))
+			store()
 		}
 		fmt.Fprintf(&b, "return %s; }\n", expr(vars, 2))
 		fns = append(fns, f)
@@ -282,6 +314,6 @@ const show = (v) => Object.is(v, -0) ? "-0" : typeof v === "object" && v ? "obje
 	}
 	fmt.Fprintf(&b, "k = %s; if (%s) h = %s; } return out.concat(k, h).map(show).join(); }\n", expr(vars, 2), expr(vars, 2), expr(vars, 2))
 	b.WriteString(`const log = []; for (let i = 0; i < 90; i++) { let s; try { s = main(i < 50 ? i % 30 : i % 3 ? i : odd[i % 16], i < 50 ? objects[0] : i % 4 ? objects[i % 5] : odd[i % 13]); } catch (e) { s = e.name + e.message + e.stack.split("\n").slice(1, 5).map((l) => l.trim().split(" ")[1]); }
-	log.push(i + " " + s); } log.join("\n");`)
+	log.push(i + " " + s + " " + [count, g, objects[0].a, objects[0].b, objects[1].c, cell.get(), cell.w(), list.length].map(show)); if (list.length > 99) list.length = 5; } log.join("\n");`)
 	return b.String()
 }

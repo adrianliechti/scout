@@ -16,12 +16,14 @@ import (
 // A call takes compiled code some hundred instructions, which is more than
 // many of the functions called have. So a small one is compiled in place of
 // the call, if that called no other so far (codeInst.targets) and the
-// function does nothing that a script could notice before it returns: it
-// reads properties, compares, calculates, and calls others like it. The
-// code checks that the function still is the one called. Where it would
-// have to leave for Go, or something is not as expected, it forgets what it
-// did and makes the call after all (inlined.bail): that does it all again,
-// with a frame for errors, getters and stack traces to be right.
+// function is only made of what never has to leave: it reads and stores
+// properties, compares, calculates, and calls others like it. The code
+// checks that the function still is the one called. Where it would have to
+// leave for Go, or something is not as expected, it forgets what it did and
+// makes the call after all (inlined.bail): that does it all again, with a
+// frame for errors, getters and stack traces to be right. What it has stored
+// by then is stored again, which nobody notices as long as the function had
+// not read it before (inlineMem): otherwise it is not compiled in place.
 //
 // The arguments stay where they are, in registers perhaps. The function's
 // variables and operands are in jitState.inline. No frame exists for it, so
@@ -48,7 +50,8 @@ type inlined struct {
 	// assigned to is a variable as others are: inStack is for these.
 	fn, this entry
 	params   []entry
-	bail     masm.Label // makes the call that is not in another one in place
+	bail     masm.Label // makes the call that is not in another one in place (jitCompiler.bail)
+	mem      *inlineMem
 	end      masm.Label // after the call
 	last     int        // the last instruction
 	// The result is in register reg or at out+outOff.
@@ -58,12 +61,65 @@ type inlined struct {
 	results resultKind // all that there are
 }
 
-// inlineOps are the instructions that nothing can be noticed of and that do
-// not leave: 1, or 2 if they always would once they got no numbers.
+// inlineMem is what a call in place has read and stored so far, with those
+// that are in it.
+type inlineMem struct {
+	reads []memKey
+	// changed says that something was stored that had been read: the call
+	// cannot be made again.
+	changed bool
+}
+
+// A memKey is what an instruction reads or stores: the Atom of a property, of
+// whatever object, or one of these.
+type memKey uint64
+
+const (
+	memElem memKey = 1<<32 + iota // elements, which are properties by any name too
+	memVar                        // variables of the functions around
+)
+
+// memory returns what in reads or stores.
+func (in *instr) memory() (key memKey, reads, stores bool) {
+	switch in.op {
+	case OpGetField, OpGetField2, OpGetGlobal, OpGetGlobalTypeof:
+		return memKey(uint32(in.a)), true, false
+	case OpInstanceof:
+		return memKey(atomPrototype), true, false
+	case OpGetElem, OpGetElem2:
+		return memElem, true, false
+	case OpGetClo, OpGetCloChk:
+		return memVar, true, false
+	case OpPutField:
+		return memKey(uint32(in.a)), false, true
+	case OpPutElem:
+		return memElem, false, true
+	case OpPutClo, OpPutCloChk, OpSetClo:
+		return memVar, false, true
+	}
+	return 0, false, false
+}
+
+// after notes that in has been performed.
+func (m *inlineMem) after(in *instr) {
+	key, reads, stores := in.memory()
+	if reads {
+		m.reads = append(m.reads, key)
+	}
+	for _, k := range m.reads {
+		if stores && (k == key || k == memElem && key < memElem || key == memElem && k < memElem) {
+			m.changed = true
+		}
+	}
+}
+
+// inlineOps are the instructions that do not leave: 1, or 2 if they always
+// would once they got no numbers.
 var inlineOps = func() (m [256]uint8) {
 	for _, op := range []Op{OpNop, OpDebugger, OpPop, OpDup, OpDup2, OpSwap, OpRot3L, OpRot3R, OpInsert2, OpInsert3, OpInsert4,
 		OpUndef, OpNull, OpTrue, OpFalse, OpUninit, OpInt, OpConst, OpThisRaw, OpGetLoc, OpGetLocChk, OpPutLoc, OpPutLocChk, OpSetLoc,
 		OpGetClo, OpGetCloChk, OpGetGlobal, OpGetGlobalTypeof, OpGetField, OpGetField2, OpInstanceof, OpGetElem, OpGetElem2, OpCall,
+		OpPutField, OpPutElem, OpPutClo, OpPutCloChk, OpSetClo,
 		OpReturn, OpReturnUndef, OpThrow, OpThrowError, OpThrowConst, OpJmp, OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep,
 		OpJmpNotNullishKeep, OpJmpNullish, OpTypeof, OpNot, OpEq, OpNe, OpStrictEq, OpStrictNe} {
 		m[op] = 1
@@ -118,7 +174,7 @@ func (id intrinsic) inlines() bool {
 // inlineTargets returns the functions to compile in place of the calls that
 // ci has seen, by instruction. They are not in chain, the functions that
 // these are in.
-func (ci *codeInst) inlineTargets(chain []*funcCode) map[int]*inlineTarget {
+func (ci *codeInst) inlineTargets(re *realm, chain []*funcCode) map[int]*inlineTarget {
 	var m map[int]*inlineTarget
 	if len(chain) > inlineDepth {
 		return nil
@@ -127,7 +183,7 @@ func (ci *codeInst) inlineTargets(chain []*funcCode) map[int]*inlineTarget {
 		if ci.seen[pc] != uint8(intrClosure) || !t.fc.canInline() || slices.Contains(chain, t.fc) {
 			continue
 		}
-		if it := t.inline(chain); it != nil {
+		if it := t.inline(re, chain); it != nil {
 			if m == nil {
 				m = map[int]*inlineTarget{}
 			}
@@ -137,16 +193,18 @@ func (ci *codeInst) inlineTargets(chain []*funcCode) map[int]*inlineTarget {
 	return m
 }
 
-func (t callTarget) inline(chain []*funcCode) *inlineTarget {
-	it := &inlineTarget{fc: t.fc, seen: slices.Clone(t.inst.seen), size: len(t.fc.code)}
-	it.calls = t.inst.inlineTargets(append(slices.Clip(chain), t.fc))
+func (t callTarget) inline(re *realm, chain []*funcCode) *inlineTarget {
+	it := &inlineTarget{fc: t.fc, seen: t.inst.seenIn(re, t.fc), size: len(t.fc.code)}
+	it.calls = t.inst.inlineTargets(re, append(slices.Clip(chain), t.fc))
 	for pc := range t.fc.code {
 		in, seen := &t.fc.code[pc], uint8(0)
+		_, _, stores := in.memory()
+		it.stores = it.stores || stores
 		if it.seen != nil {
 			seen = it.seen[pc]
 		}
 		switch in.op {
-		case OpGetField, OpGetField2, OpInstanceof:
+		case OpGetField, OpGetField2, OpPutField, OpInstanceof:
 			it.caches, it.inside = true, true
 		case OpCall:
 			if seen == 0 {
@@ -155,6 +213,7 @@ func (t callTarget) inline(chain []*funcCode) *inlineTarget {
 			if in := it.calls[pc]; in != nil {
 				it.size += in.size
 				it.inside = it.inside || in.inside
+				it.stores = it.stores || in.stores
 			} else if !intrinsic(seen).inlines() {
 				return nil
 			}
@@ -196,7 +255,14 @@ func (c *jitCompiler) inlineCall(pc int, in *instr, t *inlineTarget) bool {
 	mark, later, sites, size := c.a.Mark(), len(c.later), len(c.sites), c.size
 	was, pinF, pinP, resumes := c.jitFunc, c.pinF, c.pinP, c.resumes
 	was.stack, was.locals = slices.Clone(c.stack), slices.Clone(c.locals)
+	var mem inlineMem
+	if c.inl != nil {
+		mem = *c.inl.mem
+	}
 	back := func() {
+		if c.inl = was.inl; c.inl != nil {
+			*c.inl.mem = mem
+		}
 		c.a.BackTo(mark)
 		clear(c.later[later:])
 		c.later, c.sites, c.size = c.later[:later], c.sites[:sites], size
@@ -233,6 +299,9 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 	inl := &inlined{target: t, end: a.NewLabel(), out: c.home(), outOff: c.slotOff(base)}
 	if c.inl != nil {
 		inl.at = c.inl.at + int32(c.fc.frameSize) + 1 // (permute may use one more)
+		inl.mem = c.inl.mem
+	} else {
+		inl.mem = &inlineMem{}
 	}
 	if int(inl.at)+t.fc.frameSize+1 > inlineValues {
 		return 0, false
@@ -253,6 +322,7 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 	for i, e := range c.stack {
 		switch {
 		case e.how == inFloat && (i < base || !hold(&heldF, e.reg, mostF)),
+			e.how == inMemory && t.stores, // (perhaps there)
 			e.usesP() && (i < base || !hold(&heldP, e.reg, masm.NumP-mostP)):
 			out[i] = e
 			c.stack[i] = entry{num: e.num}
@@ -297,7 +367,7 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		s, inl.bail = c.slowCall(pc), a.NewLabel()
 		s.label()
 	} else {
-		inl.bail = c.inl.bail
+		inl.bail = c.bail()
 	}
 	fn, off := masm.R(inl.fn.reg), inl.fn.idx
 	c.kindAt(masm.NE, fn, off, KindObject, inl.bail)
@@ -447,6 +517,7 @@ func (c *jitCompiler) inlineCode(args []entry) {
 		if c.fails {
 			return
 		}
+		inl.mem.after(&code[pc])
 		if flows && c.pc < n && c.depth[c.pc] != int32(len(c.stack)) {
 			panic("js: the compiler lost track of the operand stack at " + code[pc].op.String())
 		}
@@ -461,10 +532,17 @@ func (c *jitCompiler) inlineThis(pc int) {
 			c.fails = true // (the global object, or one to make)
 			e = entry{how: isConst}
 		} else {
-			c.kindAt(masm.NE, masm.R(e.reg), e.idx, KindObject, c.inl.bail)
+			c.kindAt(masm.NE, masm.R(e.reg), e.idx, KindObject, c.bail())
 		}
 	}
 	c.push(e)
+}
+
+// bail is where the code of a function in place branches to make the call
+// after all.
+func (c *jitCompiler) bail() masm.Label {
+	c.fails = c.fails || c.inl.mem.changed
+	return c.inl.bail
 }
 
 // callInline compiles the call at pc, of no function to compile in place.
@@ -477,7 +555,7 @@ func (c *jitCompiler) callInline(pc int, in *instr) {
 		return
 	}
 	c.fails = c.fails || id != 0
-	c.a.Jmp(c.inl.bail)
+	c.a.Jmp(c.bail())
 	c.stack = c.stack[:len(c.stack)-int(in.a)-2]
 	c.push(entry{})
 }
