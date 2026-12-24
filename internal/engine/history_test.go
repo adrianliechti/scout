@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -113,8 +114,11 @@ func TestTabHistory(t *testing.T) {
 	v.waitFor(t, "the error page", func() bool { return v.loc.URL == "http://127.0.0.1:1/" && v.loc.Title != "" && !v.loc.Loading })
 	tab.Navigate(HistoryURL)
 	at(HistoryURL)
-	if v.loc.Title != "History" {
-		t.Errorf("the History page's title is %q", v.loc.Title)
+	v.mu.Lock()
+	title := v.loc.Title
+	v.mu.Unlock()
+	if title != "History" {
+		t.Errorf("the History page's title is %q", title)
 	}
 	time.Sleep(3 * locationInterval) // (the frame's navigation, had it counted)
 
@@ -156,6 +160,44 @@ func TestTabHistory(t *testing.T) {
 	// going back is a visit too
 	if got := rec.list(); !strings.HasSuffix(got, srv.URL+"/a Page /a") {
 		t.Errorf("visits after going back: %s", got)
+	}
+}
+
+// Hold the first location update while the page commits another navigation.
+type heldHistoryView struct {
+	recordingView
+	resume <-chan struct{}
+}
+
+func (v heldHistoryView) ShowLocation(loc Location) {
+	v.testView.ShowLocation(loc)
+	if loc.Title == "/one" && !loc.Loading {
+		<-v.resume
+	}
+}
+
+func TestTabHistoryRace(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "<title>%s</title>", r.URL.Path)
+	}))
+	defer srv.Close()
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	hold, resume := context.WithCancel(t.Context())
+	defer resume()
+	rec := &visits{titles: map[int64]string{}}
+	v := heldHistoryView{recordingView{newTestView(), rec}, hold.Done()}
+	tab := NewTab(b, v, browser.Window{}, 360, 300, 1, false, srv.URL+"/one")
+	defer tab.Close()
+	v.waitFor(t, "the first page", func() bool { return v.loc.Title == "/one" && !v.loc.Loading })
+	if err := tab.page.Navigate(t.Context(), srv.URL+"/two"); err != nil {
+		t.Fatal(err)
+	}
+	resume()
+	v.waitFor(t, "the second title in history", func() bool { return strings.HasSuffix(rec.list(), " /two") })
+	want := srv.URL + "/one /one, " + srv.URL + "/two /two"
+	if got := rec.list(); got != want {
+		t.Errorf("visits: %s, want %s", got, want)
 	}
 }
 

@@ -186,12 +186,11 @@ type Tab struct {
 	hidden        atomic.Bool   // a background tab keeps running but needn't paint
 	frameInterval time.Duration
 
-	// the browsing history: navs counts the top-level navigations
-	// committed, titles are the titles the documents of URLs had (for the
-	// menus of Back and Forward, under mu), and the rest is the visit
-	// recorded last (the locate goroutine's)
+	// The page's event loop counts committed top-level navigations
+	// in navs. The Back and Forward menus read titles under mu. The
+	// locate goroutine owns the last recorded visit.
 	recorder   Recorder
-	navs       atomic.Uint64
+	navs       uint64
 	titles     map[string]string
 	recorded   uint64
 	visit      int64
@@ -866,7 +865,7 @@ func (t *Tab) onEvent(ev browser.Event) {
 	switch ev := ev.(type) {
 	case browser.NavigatedEvent:
 		if ev.Context == nil || ev.Context.Frame() == t.page.TopFrame() {
-			t.navs.Add(1)
+			t.navs++
 		}
 	case browser.ContextMenuEvent:
 		t.menuEvent = &ev // (during the mouse input, in mouse)
@@ -929,10 +928,7 @@ func (t *Tab) locate() {
 	tick := time.NewTicker(locationInterval)
 	defer tick.Stop()
 	for {
-		if loc, raw, ok := t.location(); ok {
-			t.showLocation(loc)
-			t.record(raw, loc.Title, loc.Loading, loc.Icon)
-		}
+		t.updateLocation()
 		select {
 		case <-t.done:
 			return
@@ -1062,7 +1058,8 @@ func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 // record keeps the title of the document at raw for the session history's
 // menus, and records a visit to it, or its new title or favicon, in the
 // browsing history (see Recorder).
-func (t *Tab) record(raw, title string, loading bool, icon *image.RGBA) {
+func (t *Tab) record(nav uint64, raw string, loc Location) {
+	title, loading, icon := loc.Title, loc.Loading, loc.Icon
 	if title != "" {
 		t.mu.Lock()
 		if len(t.titles) >= 256 {
@@ -1074,8 +1071,8 @@ func (t *Tab) record(raw, title string, loading bool, icon *image.RGBA) {
 	if t.recorder == nil {
 		return
 	}
-	if n := t.navs.Load(); n != t.recorded {
-		t.recorded, t.visit, t.visitIcon = n, 0, nil
+	if nav != t.recorded {
+		t.recorded, t.visit, t.visitIcon = nav, 0, nil
 		if recordable(raw) {
 			t.visit = t.recorder.Visit(raw, title)
 			t.visitTitle, t.titleUntil = title, time.Time{}
@@ -1116,14 +1113,17 @@ func recordable(u string) bool {
 	return false
 }
 
-// location reads the page's location, and the document's URL (raw, the
-// location's but for the tab's own pages).
-func (t *Tab) location() (Location, string, bool) {
+// updateLocation reads the navigation number with its document on the
+// page's event loop. Another navigation can commit while the view shows
+// this location, before we record the visit.
+func (t *Tab) updateLocation() {
 	var read Location
+	var nav uint64
 	var iconURL string
 	var ran bool // (the page has a document)
 	if !t.do(func(c *browser.Context) {
 		ran = true
+		nav = t.navs
 		navigating, loaded, _ := c.LoadState()
 		read = Location{URL: c.URL().String(), Title: c.Title(), Loading: navigating || !loaded}
 		if !read.Loading {
@@ -1133,7 +1133,7 @@ func (t *Tab) location() (Location, string, bool) {
 		read.CanGoBack = current > 0
 		read.CanGoForward = current < len(urls)-1
 	}) || !ran {
-		return Location{}, "", false
+		return
 	}
 	loc := read
 	t.mu.Lock()
@@ -1145,7 +1145,8 @@ func (t *Tab) location() (Location, string, bool) {
 		loc.URL = ""
 	}
 	loc.Icon = t.icon.get(t.page, iconURL)
-	return loc, read.URL, true
+	t.showLocation(loc)
+	t.record(nav, read.URL, loc)
 }
 
 // Each request gets its own result channel. A late response after
