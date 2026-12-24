@@ -43,6 +43,18 @@ function grow(a) { let n = 0; for (const x of a) { if (x < 3) a.push(x + 1); n +
 function* gen(n) { for (let i = 0; i < n; i++) yield i; }
 function f(n) { let s = 0; for (const x of gen(n)) { for (const y of gen(3)) { if (y == 2) break; s += x * y; } if (x > 6) return s; } return s; }
 for (let i = 0; i < 300; i++) f(9); log(f(9), f(3), f(20));`,
+		"of a map": `
+function f(m) { let s = 0, t = ''; for (const [k, v] of m) { s += v; t += k; if (v === 77) break; } return s + t; } function g(m) { let s = 0; for (const e of m) s += e.length + e[1]; return s; } function h(m) { let s = 0; for (const v of m.values()) s += v; for (const k of m.keys()) s += k; return s; }
+const m = new Map([[1, 2], [3, 4], [5, 6]]); for (let i = 0; i < 300; i++) { f(m); g(m); h(m); }
+log(f(m), g(m), h(m), f(new Map()), f(new Map([['a', 77], ['b', 1]])), f(new Map([['a', 'b']])), f([[1, 2], [3]]), f(new Map([[1.5, 2.5]]).entries()));
+function grow(m) { let n = 0; for (const [k, v] of m) { n += v; if (k < 9) { m.delete(k); m.set(k + 1, v + 1); m.set(k + 20, 1); } } return n + ':' + m.size; } for (let i = 0; i < 300; i++) grow(new Map([[1, 2], [4, 1]])); log(grow(new Map([[1, 2], [4, 1]])));
+function set(s) { let n = 0; for (const x of s) { if (x === 3) s.clear(); if (x === 5) s.add(6); n = n * 2 + x; } return n; } for (let i = 0; i < 300; i++) set(new Set([1, 2, 4])); log(set(new Set([1, 5])), set(new Set([1, 3, 5])), set(new Set(['x'])), set([1, 2]));
+const next = Object.getPrototypeOf(m.entries()).next; let calls = 0; Object.getPrototypeOf(m.entries()).next = function () { calls++; return next.call(this); }; log(f(m), g(m), calls);`,
+		"swaps": `
+function rev(a) { for (let i = 0, k = a.length - 1; i < k; i++, k--) [a[i], a[k]] = [a[k], a[i]]; return a; } function fib(n) { let a = 0, b = 1; for (let i = 0; i < n; i++) [a, b] = [b, a + b]; return a; } function turn(o, n) { for (let i = 0; i < n; i++) [o.x, o.y, o.z] = [o.y, o.z, o.x]; return o; }
+for (let i = 0; i < 300; i++) { rev([1, 2, 3, 4, 5]); fib(20); turn({ x: 1, y: 2, z: 3 }, 4); } log(rev([1, 2, 3]), rev(['a', 1.5, null, 4]), rev([1, , 3]), rev(new Uint8Array([1, 2, 3])), fib(50), fib(100), JSON.stringify(turn({ x: 'x', y: 2, z: {} }, 2)), JSON.stringify(turn({ z: 1, get x() { return 5; }, set x(v) { this.z++; }, y: 4 }, 5)));
+function first(p, n) { let s = 0; for (let i = 0; i < n; i++) { const [a, b = 7] = p; s += a + b; } return s; } const p = [1, 2]; for (let i = 0; i < 300; i++) first(p, 9); log(first(p, 9), first([1], 9), first([1, undefined], 3), first('ab', 2), first(new Set([4, 5]), 2), first([, 2], 2));
+try { first(5, 1); } catch (e) { log(e.name); } Array.prototype[Symbol.iterator] = function* () { yield 40; yield 2; }; log(first(p, 9), fib(20));`,
 		"destructured": `
 function f(n) { let s = 0; for (const [k, v] of Object.entries({ a: n, b: 2, c: 3 })) s += v + k.length; const [x, , y = 5, ...z] = [n, 1, undefined, 8, 9]; return s + x + y + z.join(); }
 for (let i = 0; i < 300; i++) f(i); log(f(1), f('q'));`,

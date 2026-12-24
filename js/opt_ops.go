@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"unsafe"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
@@ -253,7 +254,12 @@ func (b *builder) instr(in *instr) {
 		OpDefineMethodE, OpSetProto, OpCopyDataProps, OpSetFuncName, OpSetHome, OpSetPrivateMethod, OpClass, OpSetFieldInit, OpApply, OpSuperCall,
 		OpImportMeta, OpImportCall:
 		b.step(in)
-	case OpTry, OpGetIter, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQ, OpForInStart, OpCheckObject:
+	case OpTry:
+		if b.fr.up != nil {
+			b.refuse(in.op.String())
+		}
+		b.add(&value{op: oTry, imm: int64(in.a), aux: int64(len(b.stack))})
+	case OpGetIter, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQ, OpForInStart, OpCheckObject:
 		b.step(in)
 	case OpEndTry:
 		if b.fr.up != nil {
@@ -262,6 +268,16 @@ func (b *builder) instr(in *instr) {
 		b.add(&value{op: oEndTry})
 	case OpIterNext:
 		b.iterNext(in)
+	case OpUnpack:
+		b.unpack(in)
+	case OpUnpackable:
+		if s := b.site(); b.unseen() {
+			b.giveUp(noteReached)
+		} else if s.notes&noteShape != 0 {
+			b.stepJump(in, in.b)
+		} else {
+			b.plain(b.state0)
+		}
 	case OpForInNext, OpIterResult:
 		b.stepJump(in, in.b)
 	case OpFieldInit:
@@ -519,6 +535,10 @@ func (b *builder) chain(x *access) *value {
 	return as
 }
 
+func (b *builder) stringLen(s *value) *value {
+	return b.load(&value{op: oLoad32, rep: repInt, hi: math.MaxInt32}, s, nil, 0, int64(offStringN), place2{})
+}
+
 // length returns the length of v, if that is what it had one of so far.
 func (b *builder) length(v *value, s *feedback) *value {
 	lengthOf := func(base *value, off int32, at place2) *value {
@@ -527,7 +547,7 @@ func (b *builder) length(v *value, s *feedback) *value {
 	switch {
 	case v.isKind(KindString) || s.b == sawString:
 		if p := b.ofKind(v, KindString); p != nil {
-			return lengthOf(p, offStringN, place2{})
+			return b.stringLen(p)
 		}
 	case s.elems == elemArray:
 		if o := b.object(v); o != nil {
@@ -842,6 +862,57 @@ func (b *builder) bare(p *value) {
 		v := &value{op: oGuardBare, args: []*value{p}, rep: repPtr, at: k.place2, state: b.stateNow(), note: noteShape}
 		b.add(v)
 		b.remember(k, v)
+	}
+}
+
+// plain has the code go on only if iterating o is as it is for arrays by
+// default, or any array for b.state0.
+func (b *builder) plain(o *value) {
+	k := memKey2{place2{what: memPlain}, o.plain(), nil, 0}
+	if b.facts.mem[k] == nil {
+		v := &value{op: oGuardPlain, args: []*value{o}, rep: repPtr, at: k.place2, state: b.stateNow(), note: noteShape}
+		b.add(v)
+		b.remember(k, v)
+	}
+}
+
+// unpack compiles OpUnpack for arrays that have an element for every variable.
+func (b *builder) unpack(in *instr) {
+	s := b.site()
+	if b.unseen() {
+		b.giveUp(noteReached)
+		return
+	}
+	var o *value
+	if in.c == 0 && s.elems == elemArray && s.notes&(noteShape|noteIndex) == 0 {
+		o = b.object(b.stack[len(b.stack)-1])
+	}
+	if o == nil {
+		b.stepJump(in, in.b)
+		return
+	}
+	b.plain(o)
+	o = b.fastArray(o)
+	size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
+	// (none of what follows can be in front of this, which has no other use)
+	b.dep = b.inRange(size, int64(in.a), math.MaxInt32, noteIndex)
+	at := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjArr), place2{what: memArray})
+	vals := make([]*value, in.a)
+	for i := range vals {
+		hint := s.out
+		if i < len(s.parts) {
+			hint = s.parts[i]
+		}
+		v := b.loadValue(at, nil, 0, int64(i)*int64(valSize), place2{what: memItem}, hint)
+		if _, ok := v.kind(); !ok {
+			b.guard(&value{op: oGuardNot, args: []*value{v.args[0]}, imm: int64(kindEmpty)}, noteIndex)
+		}
+		vals[i] = v
+	}
+	b.dep = nil
+	b.pop()
+	for _, v := range slices.Backward(vals) {
+		b.push(v)
 	}
 }
 
@@ -1283,7 +1354,7 @@ func (b *builder) truth(v *value) *value {
 	case KindObject:
 		return b.boolean(true)
 	case KindString:
-		n := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, v.args[1], nil, 0, int64(offStringN), place2{})
+		n := b.stringLen(v.args[1])
 		return b.cond(oLess, uint8(masm.NE), n, b.int(0))
 	}
 	if v.hint == sawBool && b.site().notes&noteKind == 0 {
@@ -1619,6 +1690,9 @@ func (b *builder) stepJump(in *instr, to int32) {
 // takes the next element itself.
 func (b *builder) iterNext(in *instr) {
 	s := b.site()
+	if (s.elems == elemList || s.elems == elemIter) && b.iterList(in, s) {
+		return
+	}
 	if s.elems != elemArray || s.notes&(noteShape|noteIndex) != 0 || b.unseen() || b.fr.up != nil {
 		b.stepJump(in, in.b)
 		return
@@ -1648,6 +1722,76 @@ func (b *builder) iterNext(in *instr) {
 		b.storeRaw(oStorePtr, b.state0, int64(offSpareIter), at(3), it)
 		b.way(in.b, s.stayed > 2 && s.jumped == 0)
 	})
+}
+
+// iterList is iterNext for a loop over a map or set, or an iterator of one. It
+// reports whether it can do that.
+func (b *builder) iterList(in *instr, s *feedback) bool {
+	kind, own := bits.TrailingZeros8(s.lists), s.elems == elemList
+	if s.lists != 1<<kind || s.notes&(noteShape|noteIndex) != 0 || b.unseen() || b.fr.up != nil {
+		return false
+	}
+	var try, unpack *instr
+	if kind == iterKindEntries {
+		if in.c == 0 {
+			return false
+		}
+		if try, unpack = &b.fr.fc.code[b.pc+1], &b.fr.fc.code[b.pc+2]; unpack.c != 0 {
+			return false
+		}
+		b.plain(b.state0)
+	}
+	it := b.ptr(b.best(b.locals[in.a]))
+	at := func(k int64) place2 { return place2{memIter, k} }
+	list := b.load(&value{op: oLoadPtr, rep: repPtr}, it, nil, 0, int64(offIterList), at(4))
+	b.guard(&value{op: oGuardNot, args: []*value{list}}, noteShape)
+	b.memIs(it, offIterKind, 64, int64(kind), at(5), noteShape)
+	if own {
+		b.memIs(it, offIterIter, 64, 0, at(2), noteShape)
+	}
+	cur := b.load(&value{op: oLoadPtr, rep: repPtr}, list, nil, 0, int64(offCursorCur), at(6))
+	b.memIs(cur, offEntryDeleted, 8, 0, at(7), noteIndex)
+	e := b.load(&value{op: oLoadPtr, rep: repPtr}, cur, nil, 0, int64(offEntryNext), at(8))
+	pc := b.pc
+	b.branch(b.cond(oSame, uint8(masm.NE), e, b.null()), func() {
+		part := func(i int, hint kindSet) *value {
+			return b.loadValue(e, nil, 0, int64(i)*int64(valSize), at(9), hint)
+		}
+		if try == nil {
+			v := part(kind, s.out)
+			b.storeRaw(oStorePtr, list, int64(offCursorCur), at(6), e)
+			b.push(v)
+			b.way(pc+1, s.jumped > 2 && s.stayed == 0)
+			return
+		}
+		// what the three instructions do, without the array
+		vals := []*value{part(0, b.fr.sites[pc+2].parts[0])}
+		if unpack.a > 1 {
+			vals = append(vals, part(1, b.fr.sites[pc+2].parts[1]))
+		}
+		b.storeRaw(oStorePtr, list, int64(offCursorCur), at(6), e)
+		b.add(&value{op: oTry, imm: int64(try.a), aux: int64(len(b.stack)) + 1})
+		for len(vals) < int(unpack.a) {
+			vals = append(vals, b.constant(Undefined))
+		}
+		for _, v := range slices.Backward(vals) {
+			b.push(v)
+		}
+		b.way(pc+3, s.jumped > 2 && s.stayed == 0)
+	}, func() {
+		over := b.address(int64(uintptr(unsafe.Pointer(&mapOver))), nil)
+		if own { // (the record is for the next loop)
+			b.storeRaw(oStorePtr, it, int64(offIterOwn+offCursorMap), at(6), b.null())
+			b.storeRaw(oStorePtr, it, int64(offIterOwn+offCursorCur), at(6), b.null())
+			b.storeRaw(oStorePtr, it, int64(offIterList), at(4), b.null())
+			b.storeRaw(oStoreInt, it, int64(offIterKind), at(5), b.int(0))
+			b.storeRaw(oStorePtr, b.state0, int64(offSpareIter), at(3), it)
+		} else {
+			b.storeRaw(oStorePtr, list, int64(offCursorCur), at(6), over)
+		}
+		b.way(in.b, s.stayed > 2 && s.jumped == 0)
+	})
+	return true
 }
 
 // storeRaw stores the integer or address v.
@@ -1907,7 +2051,7 @@ func (b *builder) intrinsic(id intrinsic, s *feedback, fn, this *value, args []*
 		if p == nil || x == nil || b.isFunction(fn, s) == nil {
 			return nil
 		}
-		size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, p, nil, 0, int64(offStringN), place2{})
+		size := b.stringLen(p)
 		if !s.out.only(sawInt) {
 			return nil
 		}

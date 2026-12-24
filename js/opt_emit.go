@@ -957,12 +957,31 @@ func (e *optEmitter) run(m *mop) {
 		a.Br64Mem(masm.GE, jT0, arg(0), offObjArr+2*ptrSize, out)
 		a.Bind(back)
 		e.help(m, 1<<m.args[0], exitRoom, int32(m.args[0]), out, back)
-	case oGuardBare:
+	case oTry:
+		out, back := a.NewLabel(), a.NewLabel()
+		a.Bind(back)
+		a.Ld64(jT0, jFrame, offFrameTries+ptrSize)
+		a.Br64Mem(masm.GE, jT0, jFrame, offFrameTries+2*ptrSize, out)
+		a.Ld64(jT1, jFrame, offFrameTries)
+		a.AddMul8(jT1, jT1, jT0)
+		a.AddMul8(jT1, jT1, jT0)
+		a.St64Imm(jT1, offTryPC, int32(v.imm))
+		a.St64Imm(jT1, offTrySP, int32(v.aux))
+		a.AddImm(jT0, jT0, 1)
+		a.St64(jFrame, offFrameTries+ptrSize, jT0)
+		e.help(m, 0, exitTries, 0, out, back)
+	case oGuardBare, oGuardPlain:
+		stub := jitStubs.bare
+		if op == oGuardPlain {
+			if stub = jitStubs.plain; v.args[0].op == oState {
+				stub = jitStubs.plainAll
+			}
+		}
 		// the stub changes T2 and T3
 		a.MovFR(jF0, jT2)
 		a.MovFR(jF1, jT3)
 		a.Mov(jT0, arg(0))
-		a.CallAbs(jitStubs.bare)
+		a.CallAbs(stub)
 		a.MovRF(jT2, jF0)
 		a.MovRF(jT3, jF1)
 		a.Br64Imm(masm.EQ, jT0, 0, e.exit(m))
@@ -1248,7 +1267,7 @@ func (e *optEmitter) cond(v *value, args []regID, neg bool, yes masm.Label) {
 			// (out of the way of the code that follows)
 			e.outOfLine(func() {
 				a.Bind(str)
-				a.BrMem64Imm(masm.NE, p.gp(), offStringN, 0, isTrue)
+				a.BrMem32Imm(masm.NE, p.gp(), offStringN, 0, isTrue)
 				a.Jmp(isFalse)
 				a.Bind(big)
 				a.BrMem64Imm(masm.NE, p.gp(), offBigLen, 0, isTrue)
@@ -1275,8 +1294,8 @@ func (e *optEmitter) sameString(m *mop, out masm.R) {
 	x, y := m.args[0].gp(), m.args[1].gp()
 	yes, no, done, look := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 	a.Br64(masm.EQ, x, y, yes)
-	a.Ld64(jT0, x, offStringN)
-	a.Br64Mem(masm.EQ, jT0, y, offStringN, look)
+	a.Ld32(jT0, x, offStringN)
+	a.Br32Mem(masm.EQ, jT0, y, offStringN, look)
 	a.Bind(no)
 	a.MovImm(out, 0)
 	a.Bind(done)
@@ -1290,7 +1309,7 @@ func (e *optEmitter) sameString(m *mop, out masm.R) {
 		a.MovFR(jF1, jT3)
 		a.Mov(jT1, y)
 		a.Mov(jT0, x)
-		a.Ld64(jT2, x, offStringN)
+		a.Ld32(jT2, x, offStringN)
 		a.CallAbs(jitStubs.same)
 		a.MovRF(jT2, jF0)
 		a.MovRF(jT3, jF1)
@@ -1405,7 +1424,7 @@ func (e *optEmitter) call(m *mop) {
 		a.JmpAbs(jitStubs.construct)
 		e.outOfLine(func() {
 			a.Bind(slow)
-			genLeaveCall(a)
+			genLeaveCall(a, exitOp)
 		})
 	} else {
 		a.MovImm(jT0, uint64(argc))

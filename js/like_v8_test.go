@@ -13,12 +13,14 @@ import (
 // character classes, loops, conditions and updates. They also exercise
 // numeric shortcuts, compiled builtins, reads of arguments.length and
 // arguments[i], the scopes of parameters and evals, operands of kinds that
-// compiled code sees rarely, and array functions that call others.
+// compiled code sees rarely, array functions that call others, and loops
+// over collections and array patterns.
 // The math fixture compares Math and ** with Node 22 (V8 12.4) down to
 // the last digit. Other V8 versions can differ.
 func TestLikeV8(t *testing.T) {
 	for _, name := range []string{"forin", "arraymove", "arguments", "classes", "statements", "numbers", "intrinsics", "argcount", "math",
-		"argreads", "forinshapes", "paramfunctions", "paramscope", "evalvars", "fewerexits", "generators", "literals", "shapes", "loops", "regexps", "arraycallbacks"} {
+		"argreads", "forinshapes", "paramfunctions", "paramscope", "evalvars", "fewerexits", "generators", "literals", "shapes", "loops", "regexps", "arraycallbacks",
+		"iteration", "iterationcounts", "patterns"} {
 		src, err := os.ReadFile("testdata/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)

@@ -859,9 +859,11 @@ func (r *Runtime) isPlainArrayCtor(o *Object) bool {
 	return j >= 0 && r.arrayCtor.slots[j].isAccessor() && r.arrayCtor.slots[j].accessor().get == r.arraySpecies
 }
 
-func (r *Runtime) arrayHasHoles(o *Object) bool {
-	for _, v := range o.arr {
-		if v.isEmpty() {
+func (r *Runtime) arrayHasHoles(o *Object) bool { return hasHoles(o.arr) }
+
+func hasHoles(vals []Value) bool {
+	for i := range vals {
+		if vals[i].isEmpty() {
 			return true
 		}
 	}

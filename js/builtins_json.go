@@ -315,10 +315,10 @@ func (p *jsonParser[C]) expected(s *Shape) *Shape {
 		return nil
 	}
 	k := p.r.atoms.entry(s.trans1Key.key).str
-	if k == nil || k.isWide() || p.i+1+k.n >= len(p.s) || p.s[p.i+1+k.n] != '"' {
+	if k == nil || k.isWide() || p.i+1+k.Len() >= len(p.s) || p.s[p.i+1+k.Len()] != '"' {
 		return nil
 	}
-	at := p.s[p.i+1 : p.i+1+k.n]
+	at := p.s[p.i+1 : p.i+1+k.Len()]
 	if b, ok := any(at).([]byte); ok {
 		if string(b) != k.ascii() {
 			return nil
@@ -334,7 +334,7 @@ func (p *jsonParser[C]) expected(s *Shape) *Shape {
 	if !k.plainJSON() {
 		return nil
 	}
-	p.i += k.n + 2
+	p.i += k.Len() + 2
 	return next
 }
 
@@ -432,7 +432,7 @@ func (p *jsonParser[C]) parseNumber() Value {
 }
 
 // asciiBytes returns the characters of an ASCII string.
-func asciiBytes(s *String) []byte { return unsafe.Slice((*byte)(s.p), s.n) }
+func asciiBytes(s *String) []byte { return unsafe.Slice((*byte)(s.p), s.Len()) }
 
 // plainJSON returns how many bytes s begins with that a JSON string has as
 // they are.
@@ -457,7 +457,7 @@ func plainJSON(s string) int {
 }
 
 // plainJSON says that the ASCII string s needs no escapes.
-func (s *String) plainJSON() bool { return plainJSON(s.ascii()) == s.n }
+func (s *String) plainJSON() bool { return plainJSON(s.ascii()) == s.Len() }
 
 func (p *jsonParser[C]) parseString() *String {
 	p.i++ // opening quote

@@ -221,6 +221,7 @@ type builder struct {
 	base   *value
 	frame  *value
 	state0 *value
+	dep    *value // see value.dep, for all loads
 }
 
 const (
@@ -1642,6 +1643,9 @@ func (b *builder) loadTo(v *value, base, index *value, scale uint8, off int64, a
 		v.scale = scale
 	}
 	v.imm, v.at = off, at
+	if v.dep == nil {
+		v.dep = b.dep
+	}
 }
 
 func (b *builder) remember(k memKey2, v *value) { b.facts.mem[k] = v }

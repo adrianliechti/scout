@@ -89,10 +89,28 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 		j.base, j.frame = base, fr
 		masm.Call(unsafe.Pointer(r), jitStubs.enter)
 		fr = r.frames[len(r.frames)-1]
-		for j.reason == exitMath {
+		// what needs little of Go comes first
+	again:
+		switch j.reason {
+		case exitMath:
 			j.frame, j.x = fr, intrinsic(j.math).compute(j.x, j.y)
 			masm.Call(unsafe.Pointer(r), jitStubs.enter)
 			fr = r.frames[len(r.frames)-1]
+			goto again
+		case exitNative:
+			exit, left = *(**jitExit)(unsafe.Pointer(&j.exit)), fr
+			if !r.callDirect(fr, exit) {
+				j.reason = exitOp
+				break
+			}
+			if exit.next == 0 || r.optim.watching > 0 || jitReplaced.Load() != replaced || j.off || Trace != nil {
+				continue
+			}
+			j.target = uintptr(unsafe.Pointer(&exit.next)) + uintptr(exit.next)
+			j.base, j.frame, exit = base, fr, nil
+			masm.Call(unsafe.Pointer(r), jitStubs.enter)
+			fr = r.frames[len(r.frames)-1]
+			goto again
 		}
 		switch j.reason {
 		case exitOp:
@@ -191,6 +209,10 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 		case exitRoom:
 			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
 			(*Object)(r.optim.ptrs[rec.id]).makeRoom(1)
+			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
+		case exitTries:
+			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
+			fr.tries = slices.Grow(fr.tries, 1)
 			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
 		case exitGaveUp:
 			r.gaveUp(fr, *(**optRecord)(unsafe.Pointer(&j.exit)))
@@ -381,6 +403,31 @@ func (r *Runtime) jitRefuel() bool {
 		return false
 	}
 	r.jit.fuel = optFuel
+	return true
+}
+
+// callDirect performs a call that compiled code has left for with exitNative.
+// This is what jitCall does, with less to look at. It returns false if that is
+// to do it.
+func (r *Runtime) callDirect(fr *frame, exit *jitExit) bool {
+	j := &r.jit
+	vals := unsafe.Slice(*(**Value)(unsafe.Pointer(&j.args)), j.argc+2)
+	f := (*Object)(vals[1].p)
+	nf := &(*nativeObject)(unsafe.Pointer(f)).fn
+	// (what calls getters has another instruction)
+	if exit.in.op != OpCall || exit.in.c == callOfCall || nf.realm != r.realm || r.interrupted.Load() || Trace != nil {
+		return false
+	}
+	r.pushNativeFrame(f, vals[0], nil)
+	v := nf.fn(r, vals[0], vals[2:])
+	r.popFrame()
+	for i := range vals[1:] { // (not kept from the collector)
+		vals[i+1].n, vals[i+1].p = 0, nil
+	}
+	vals[0] = v
+	if exit.inl == 0 {
+		fr.pc, fr.sp = int(exit.pc)+1, int(exit.sp)-int(exit.in.a)-1
+	}
 	return true
 }
 

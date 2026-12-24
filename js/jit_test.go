@@ -411,6 +411,7 @@ Point.prototype.sum = function () { return this.x + this.y; };
 Point.prototype.kind = 'point';
 class Counter { constructor(n) { this.n = n; } next(d) { this.n += d; return this.n; } get twice() { return this.n * 2; } set twice(v) { this.n = v / 2; } }
 class Loud extends Counter { constructor(n) { super(n); this.loud = true; } next(d) { return super.next(d) + 1; } }
+var map0 = new Map([[1, 'one'], ['s', 2], [0.5, 'half'], [NaN, 3]]), set0 = new Set([1, 's', 2.5, 7]), pairs = [[1, 2], ['a', 'b'], [0.5, null, 3]];
 var g0 = 1, g1 = 'g', g2 = [1, 2.5, 'x', null, , 7], g3 = { a: 1, b: { c: 'deep' }, length: 3 };
 let l0 = 5; const l1 = -0;
 var buf = new ArrayBuffer(40), i8 = new Int8Array(buf, 3, 9), u8 = new Uint8Array(buf), c8 = new Uint8ClampedArray(6), i16 = new Int16Array(buf, 2),
@@ -440,7 +441,7 @@ function detach() { gone.buffer.transfer(); return gone.length + ' ' + gone[0]; 
 		fmt.Fprintf(&p.b, "for (let i = 0; i < %d; i++) { try { note(%s); } catch (e) { note('caught ' + e); } }\n", 5+p.IntN(30), p.call("i"))
 	}
 	p.b.WriteString("note([].slice.call(u8)); note([].slice.call(c8)); note([].slice.call(f32)); note([].slice.call(f64)); note(t8.length);\n")
-	p.b.WriteString("note(g0); note(g1); note(g2); note(g3); note(l0);\nlog.join('\\n');\n")
+	p.b.WriteString("note(g0); note(g1); note(g2); note(g3); note(l0); note([...map0].join(';')); note([...set0].join());\nlog.join('\\n');\n")
 	return p.b.String()
 }
 
@@ -515,7 +516,46 @@ func (p *programmer) statement() {
 	}
 	p.depth++
 	defer func() { p.depth-- }()
-	switch p.IntN(12) {
+	switch p.IntN(15) {
+	case 12:
+		if p.loops > 1 {
+			break
+		}
+		p.loops++
+		vars := p.vars
+		x, y := p.name(), p.name()
+		if p.IntN(2) == 0 {
+			fmt.Fprintf(&p.b, "for (%s [%s, %s] of %s) {\n", p.pick("const", "let", "var"), x, y,
+				p.pick("map0", "map0", "map0.entries()", "set0.entries()", "pairs", "Object.entries(g3)", "row.entries()", "new Map([["+p.expr(1)+", "+p.expr(1)+"], [3, 4]])"))
+			p.vars = append(append([]string(nil), vars...), x, y)
+		} else {
+			fmt.Fprintf(&p.b, "for (%s %s of %s) {\n", p.pick("const", "let", "var"), x,
+				p.pick("set0", "set0", "map0.keys()", "map0.values()", "set0.values()", "g2", "pairs", "map0", "'abc'", "i8", "g2.keys()", "new Set([1, "+p.expr(1)+"])"))
+			p.vars = append(append([]string(nil), vars...), x)
+		}
+		p.b.WriteString("if (--budget < 0) break;\n")
+		fmt.Fprintf(&p.b, "%s = calm(%s);\n", p.pick(vars...), p.expr(2))
+		p.vars = vars // (x and y may be constants)
+		p.block(1 + p.IntN(2))
+		if p.IntN(3) == 0 {
+			fmt.Fprintf(&p.b, "if (%s) %s;\n", p.expr(2), p.pick("break", "continue"))
+		}
+		p.b.WriteString("calmAll();\n")
+		for _, v := range vars[3:] {
+			fmt.Fprintf(&p.b, "%s = calm(%s);\n", v, v)
+		}
+		p.b.WriteString("}\n")
+		p.loops--
+	case 13:
+		to := func() string {
+			return p.pick(p.pick(p.vars...), p.pick(p.vars...), p.pick(p.vars...), "g2["+p.pick("1", "3", p.pick(p.vars...)+" % 9")+"]", "g3.a")
+		}
+		from := p.pick("["+p.expr(1)+", "+p.expr(1)+"]", "["+p.expr(1)+", "+p.expr(1)+"]", "g2", "pairs["+p.pick("0", "1", "2")+"]", "row", "set0", "'xy'", "["+p.expr(1)+"]", "["+p.expr(1)+", , "+p.expr(0)+"]")
+		fmt.Fprintf(&p.b, p.pick("[%s, %s] = %s;\n", "[%s, %s] = %s;\n", "[%s = 5, %s = 'none'] = %s;\n", "[, %s, %s] = %s;\n", "[%s, ...[%s]] = %s;\n"), to(), to(), from)
+	case 14:
+		k, v := p.expr(1), p.expr(1)
+		p.b.WriteString(p.pick("map0.set("+k+", calm("+v+"));\n", "set0.add("+k+");\n", "map0.delete("+k+");\n", "set0.delete("+k+");\n", "if (map0.size > 40) map0.clear();\n", "if (set0.size > 40) set0.clear();\n",
+			"note(map0.get("+k+"));\n", "note(map0.has("+k+"));\n"))
 	case 0, 1:
 		fmt.Fprintf(&p.b, "if (%s) {\n", p.expr(2))
 		p.block(1 + p.IntN(2))
@@ -635,7 +675,11 @@ func (p *programmer) expr(n int) string {
 		}
 		return p.pick("0", "1", "-1", "2", "7", "0.5", "-0", "1e10", "4294967296", "2147483647", "NaN", "Infinity", "'s'", "'10'", "''", "true", "false", "null", "undefined", "l1", "g3", "g2", "10n")
 	}
-	switch p.IntN(35) {
+	switch p.IntN(37) {
+	case 35:
+		return p.pick("map0.get(", "map0.has(", "set0.has(") + p.expr(n-1) + ")"
+	case 36:
+		return p.pick("map0.size", "set0.size", "map0.set("+p.expr(0)+", 1).size", "set0.add("+p.expr(n-1)+").size")
 	case 24, 25:
 		return p.callback(n - 1)
 	case 26:

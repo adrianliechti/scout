@@ -5,7 +5,8 @@ package js
 import (
 	"strings"
 	"sync"
-	_ "unsafe" // for go:linkname
+	"unsafe"
+	// for go:linkname
 
 	"github.com/adrianliechti/scout/js/internal/codemem"
 	"github.com/adrianliechti/scout/js/internal/masm"
@@ -49,6 +50,14 @@ var jitStubs struct {
 	// it is Array.prototype as it was made in this respect. T0 is 0 if not.
 	// It changes T0, T2 and T3.
 	bare uintptr
+	// plain sets T0 to 0 unless iterating the object T0 is iterating a fast
+	// array as it is by default. plainAll does unless that is what it is for
+	// any array without methods of its own. They change T0 to T3.
+	plain, plainAll uintptr
+	// listNext takes the next step of the iterRecord T0, which has a list: T0
+	// is the entry then, 0 at the end, or 1 if Go is to do it. It changes T0
+	// to T3.
+	listNext uintptr
 	// same compares the strings T0 and T1, which have the same length T2.
 	// T0 is 0 then if they are equal, 1 if not, and 2 if Go is to find out.
 	// It changes T0 to T3.
@@ -89,6 +98,11 @@ func initJITStubs() bool {
 		genBareStub(a)
 		a.Bind(same)
 		genSameStub(a)
+		plain, plainAll, listNext := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		a.Bind(plain)
+		genPlainStub(a, plainAll)
+		a.Bind(listNext)
+		genListStub(a)
 		sin, cos := a.NewLabel(), a.NewLabel()
 		a.Bind(sin)
 		genTrigStub(a, false)
@@ -112,12 +126,13 @@ func initJITStubs() bool {
 		at := func(l masm.Label) uintptr { return base + uintptr(a.Offset(l)) }
 		if jitPerf != "" {
 			var marks []perfMark
-			for i, l := range []masm.Label{enter, call, construct, shade, shadeF, get, put, bare, same, sin, cos, shadeKeep, giveUp, returned} {
-				marks = append(marks, perfMark{a.Offset(l), "stub:" + strings.Fields("enter call construct shade shadeF get put bare same sin cos shadeKeep giveUp returned")[i]})
+			for i, l := range []masm.Label{enter, call, construct, shade, shadeF, get, put, bare, same, plain, plainAll, listNext, sin, cos, shadeKeep, giveUp, returned} {
+				marks = append(marks, perfMark{a.Offset(l), "stub:" + strings.Fields("enter call construct shade shadeF get put bare same plain plainAll listNext sin cos shadeKeep giveUp returned")[i]})
 			}
 			writePerf(base, len(code), "stub", marks)
 		}
 		s.construct, s.bare, s.same = at(construct), at(bare), at(same)
+		s.plain, s.plainAll, s.listNext = at(plain), at(plainAll), at(listNext)
 		s.sin, s.cos = at(sin), at(cos)
 		s.shadeKeep, s.giveUp, s.returned = at(shadeKeep), at(giveUp), at(returned)
 		s.enter, s.call, s.shade, s.shadeF, s.get, s.put, s.ok = at(enter), at(call), at(shade), at(shadeF), at(get), at(put), true
@@ -182,6 +197,56 @@ func genBareStub(a *masm.Asm) {
 	a.Ret() // (Object.prototype inherits nothing)
 	a.Bind(no)
 	a.MovImm(T0, 0)
+	a.Ret()
+}
+
+func genPlainStub(a *masm.Asm, all masm.Label) {
+	const T0, T1, T2, T3, State = masm.T0, masm.T1, masm.T2, masm.T3, masm.State
+	no := a.NewLabel()
+	a.Ld16(T1, T0, offObjFlags)
+	a.BrBits(masm.EQ, T1, uint32(objFastArray), no)
+	a.BrBits(masm.NE, T1, uint32(objExotic), no)
+	a.BrMem8Imm(masm.NE, T0, offObjClass, int32(classArray), no)
+	a.Ld64(T1, T0, offObjShape)
+	a.BrMem8Imm(masm.NE, T1, offShapeHasIter, 0, no)
+	a.Ld64(T2, State, offRealm)
+	a.Ld64(T1, T0, offObjProto)
+	a.Br64Mem(masm.NE, T1, T2, offRealmArrayProto, no)
+	a.Bind(all)
+	a.Ld64(T2, State, offRealm)
+	for _, x := range [2][4]int32{{offRealmArrayProto, offPlainArray, offPlainValues, offRealmValues}, {offRealmArrayIter, offPlainIter, offPlainNext, offRealmNext}} {
+		a.Ld64(T1, T2, x[0])
+		a.Ld64(T3, T1, offObjShape)
+		a.Br64Mem(masm.NE, T3, T2, x[1], no)
+		a.Ld64(T1, T1, offObjSlots)
+		a.Ld64(T3, T2, x[2])
+		a.AddMul16(T1, T1, T3)
+		a.Ld64(T3, T1, offP)
+		a.Br64Mem(masm.NE, T3, T2, x[3], no)
+	}
+	a.Ret()
+	a.Bind(no)
+	a.MovImm(T0, 0)
+	a.Ret()
+}
+
+func genListStub(a *masm.Asm) {
+	const T0, T1, T2, T3, State = masm.T0, masm.T1, masm.T2, masm.T3, masm.State
+	leave, end := a.NewLabel(), a.NewLabel()
+	a.BrMem32Imm(masm.NE, State, offJitBarrier, 0, leave)
+	a.Ld64(T2, T0, offIterList)
+	a.Ld64(T3, T2, offCursorCur)
+	a.BrMem8Imm(masm.NE, T3, offEntryDeleted, 0, leave)
+	a.Ld64(T0, T3, offEntryNext)
+	a.Br64Imm(masm.EQ, T0, 0, end)
+	a.St64(T2, offCursorCur, T0)
+	a.Ret()
+	a.Bind(end)
+	a.MovImm(T1, uint64(uintptr(unsafe.Pointer(&mapOver))))
+	a.St64(T2, offCursorCur, T1)
+	a.Ret()
+	a.Bind(leave)
+	a.MovImm(T0, 1)
 	a.Ret()
 }
 
@@ -329,11 +394,11 @@ const protoSlot = 2
 
 // genLeaveCall leaves for Go to perform the call that the frame has gone
 // away for: its jitExit is in front of where the call returns to.
-func genLeaveCall(a *masm.Asm) {
+func genLeaveCall(a *masm.Asm, reason int32) {
 	a.Ld64(masm.T0, masm.Frame, offFrameRet)
 	a.AddImm(masm.T0, masm.T0, -exitSize)
 	a.St64(masm.State, offJitExit, masm.T0)
-	a.St32Imm(masm.State, offJitReason, exitOp)
+	a.St32Imm(masm.State, offJitReason, reason)
 	a.Leave(offJitLR)
 }
 
@@ -344,8 +409,17 @@ func genCallStub(a *masm.Asm, construct bool) {
 	slow, setup, ready, push := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 
 	if !construct {
+		script := a.NewLabel()
 		a.BrMem64Imm(masm.NE, T1, valSize+offN, int32(KindObject), slow)
 		a.Ld64(T2, T1, valSize+offP)
+		a.Ld16(P3, T2, offObjFlags)
+		a.BrBits(masm.EQ, P3, uint32(objNative), script)
+		a.BrMem8Imm(masm.EQ, T2, offObjDirect, 0, slow)
+		a.DecMem32(State, offJitFuel, slow)
+		a.St64(State, offJitArgs, T1)
+		a.St64(State, offJitArgc, T0)
+		genLeaveCall(a, exitNative)
+		a.Bind(script)
 	}
 	a.BrMem32Imm(masm.NE, State, offJitBarrier, 0, slow)
 	a.DecMem32(State, offJitFuel, slow) // (recursion may take long too)
@@ -530,5 +604,5 @@ func genCallStub(a *masm.Asm, construct bool) {
 	a.Jmp(ready)
 
 	a.Bind(slow)
-	genLeaveCall(a)
+	genLeaveCall(a, exitOp)
 }

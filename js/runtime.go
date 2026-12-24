@@ -248,7 +248,17 @@ type Runtime struct {
 
 // realm holds the per-realm state (ECMA-262 §9.3 Realm Records): the
 // intrinsics, the global object and the module map.
+// plainArrays notes that iterating arrays is what it was from the start
+// (Runtime.plainArrays), for as long as these are the shapes of Array.prototype
+// and %ArrayIteratorPrototype%, and the functions are in their slots values and
+// next.
+type plainArrays struct {
+	array, iter  *Shape
+	values, next int
+}
+
 type realm struct {
+	plain     plainArrays
 	rt        *Runtime
 	global    *Object
 	thisValue *Object // [[GlobalThisValue]] (nil: the global object)
@@ -314,6 +324,7 @@ type realm struct {
 	throwTypeErrorFn                                                 *Object
 	objectProtoToString, errorProtoToString                          *Object // for noSideEffectsToString
 	arrayProtoValues, arrayIterNext, arraySpecies                    *Object
+	mapEntries, mapIterNextFn, setValues, setIterNextFn              *Object
 	inJS                                                             map[string]*Object // see callJS
 	hasInstance                                                      *Object            // Function.prototype[Symbol.hasInstance]
 	promiseResolveFn, promiseThenFn                                  *Object

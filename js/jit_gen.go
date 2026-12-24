@@ -16,7 +16,7 @@ func (r *Runtime) stepInto(fr *frame, in *instr) bool {
 		switch in.op {
 		case OpIterNext, OpYieldStar:
 			it := (*iterRecord)(fr.regs[in.a].p)
-			if it.iter == nil || it.arr != nil {
+			if it.iter == nil || it.arr != nil || it.list != nil {
 				return entered
 			}
 			next, iter = it.next, objVal(it.iter)

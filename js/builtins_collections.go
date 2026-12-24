@@ -30,9 +30,20 @@ type orderedMap struct {
 	// there are more than mapScan.
 	table      []*mapEntry
 	used       int // the table's slots that are not nil
-	head, tail *mapEntry
-	size       int
+	tail, head *mapEntry
+	size       uint32
+	_          bool // false (see front)
 }
+
+// front returns what a cursor is at before the first entry: the map itself,
+// whose head is where an entry has next, and which is not deleted.
+func (m *orderedMap) front() *mapEntry { return (*mapEntry)(unsafe.Pointer(m)) }
+
+var (
+	_ = [1]struct{}{}[unsafe.Offsetof(orderedMap{}.head)-unsafe.Offsetof(mapEntry{}.next)]
+	_ = [1]struct{}{}[unsafe.Offsetof(orderedMap{}.size)+4-unsafe.Offsetof(mapEntry{}.deleted)]
+	_ = [1]struct{}{}[unsafe.Sizeof(orderedMap{})-unsafe.Sizeof(mapEntry{})]
+)
 
 // mapScan is how many entries are looked through one by one: most maps are
 // small, and a table takes longer to make than to do without.
@@ -125,7 +136,7 @@ func (m *orderedMap) insert(e *mapEntry) {
 // rebuild makes the table anew, at most half full.
 func (m *orderedMap) rebuild(hashed bool) {
 	n := 4 * mapScan
-	for n < 2*m.size {
+	for n < 2*int(m.size) {
 		n *= 2
 	}
 	m.table, m.used = make([]*mapEntry, n), 0
@@ -222,37 +233,30 @@ func (m *orderedMap) clear() {
 
 // mapCursor iterates an orderedMap tolerating concurrent modification.
 type mapCursor struct {
-	m       *orderedMap
-	cur     *mapEntry
-	started bool
-	done    bool
+	m   *orderedMap
+	cur *mapEntry // the last one, front before the first, or mapOver
 }
 
+// mapOver is what a cursor is at when it has been through all.
+var mapOver = mapEntry{deleted: true}
+
+func (m *orderedMap) cursor() mapCursor { return mapCursor{m, m.front()} }
+
 func (c *mapCursor) next() *mapEntry {
-	if c.done {
+	p := c.cur
+	if p == &mapOver {
 		return nil
 	}
-	var e *mapEntry
-	if !c.started {
-		c.started = true
-		e = c.m.head
-	} else {
-		p := c.cur
-		for p != nil && p.deleted {
-			p = p.prev
-		}
-		if p == nil {
-			e = c.m.head
-		} else {
-			e = p.next
-		}
+	for p != nil && p.deleted {
+		p = p.prev
 	}
-	if e == nil {
-		c.done = true
-		c.cur = nil
-		return nil
+	if p == nil {
+		p = c.m.front()
 	}
-	c.cur = e
+	e := p.next
+	if c.cur = e; e == nil {
+		c.cur = &mapOver
+	}
 	return e
 }
 
@@ -355,7 +359,7 @@ func (r *Runtime) initMapSet() {
 	r.defineFunc(mp, "forEach", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classMap, "forEach")
 		f := r.callbackArg(args, "Map.prototype.forEach")
-		c := mapCursor{m: m}
+		c := m.cursor()
 		for e := c.next(); e != nil; e = c.next() {
 			r.call(f, arg(args, 1), e.value, e.key, this)
 		}
@@ -367,7 +371,7 @@ func (r *Runtime) initMapSet() {
 	mip := r.newObjectProto(r.iteratorProto, classObject)
 	r.mapIteratorProto = mip
 	r.setOwn(mip, symToStringTag, StringValue("Map Iterator"), propConfigurable)
-	r.defineNext(mip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
+	r.mapIterNextFn = r.defineNext(mip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
 		var st *mapIterState
 		if this.IsObject() && this.obj().proto != nil {
 			st, _ = this.obj().internal().(*mapIterState)
@@ -380,7 +384,7 @@ func (r *Runtime) initMapSet() {
 	newMapIter := func(this Value, kind int, class classID, proto *Object, method string) Value {
 		m := r.thisMap(this, class, method)
 		o := r.newObjectProto(proto, classIterator)
-		o.extend().internal = &mapIterState{c: mapCursor{m: m}, kind: kind}
+		o.extend().internal = &mapIterState{c: m.cursor(), kind: kind}
 		return objVal(o)
 	}
 	r.defineFunc(mp, "keys", 0, func(r *Runtime, this Value, args []Value) Value {
@@ -392,6 +396,7 @@ func (r *Runtime) initMapSet() {
 	entries := r.defineFunc(mp, "entries", 0, func(r *Runtime, this Value, args []Value) Value {
 		return newMapIter(this, iterKindEntries, classMap, mip, "entries")
 	})
+	r.mapEntries = entries
 	r.setOwn(mp, symIterator, objVal(entries), propHidden)
 	r.setOwn(mp, symToStringTag, StringValue("Map"), propConfigurable)
 
@@ -454,7 +459,7 @@ func (r *Runtime) initMapSet() {
 	r.defineFunc(sp, "forEach", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "forEach")
 		f := r.callbackArg(args, "Set.prototype.forEach")
-		c := mapCursor{m: m}
+		c := m.cursor()
 		for e := c.next(); e != nil; e = c.next() {
 			r.call(f, arg(args, 1), e.key, e.key, this)
 		}
@@ -466,7 +471,7 @@ func (r *Runtime) initMapSet() {
 	sip := r.newObjectProto(r.iteratorProto, classObject)
 	r.setIteratorProto = sip
 	r.setOwn(sip, symToStringTag, StringValue("Set Iterator"), propConfigurable)
-	r.defineNext(sip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
+	r.setIterNextFn = r.defineNext(sip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
 		var st *mapIterState
 		if this.IsObject() {
 			st, _ = this.obj().internal().(*mapIterState)
@@ -480,6 +485,7 @@ func (r *Runtime) initMapSet() {
 		return newMapIter(this, iterKindKeys, classSet, sip, "values")
 	})
 	r.setOwn(sp, r.atoms.internGo("keys"), objVal(values), propHidden)
+	r.setValues = values
 	r.setOwn(sp, symIterator, objVal(values), propHidden)
 	r.defineFunc(sp, "entries", 0, func(r *Runtime, this Value, args []Value) Value {
 		return newMapIter(this, iterKindEntries, classSet, sip, "entries")
@@ -604,7 +610,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		rec := r.getSetRecord(arg(args, 0))
 		res := newOrderedMap()
 		if float64(m.size) <= rec.size {
-			c := mapCursor{m: m}
+			c := m.cursor()
 			for e := c.next(); e != nil; e = c.next() {
 				k := e.key
 				if toBoolean(r.call(rec.has, objVal(rec.obj), k)) {
@@ -631,7 +637,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		rec := r.getSetRecord(arg(args, 0))
 		res := copyMap(m)
 		if float64(m.size) <= rec.size {
-			c := mapCursor{m: m}
+			c := m.cursor()
 			for e := c.next(); e != nil; e = c.next() {
 				k := e.key
 				if toBoolean(r.call(rec.has, objVal(rec.obj), k)) {
@@ -675,7 +681,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		if float64(m.size) > rec.size {
 			return False
 		}
-		c := mapCursor{m: m}
+		c := m.cursor()
 		for e := c.next(); e != nil; e = c.next() {
 			if !toBoolean(r.call(rec.has, objVal(rec.obj), e.key)) {
 				return False
@@ -705,7 +711,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		m := r.thisMap(this, classSet, "isDisjointFrom")
 		rec := r.getSetRecord(arg(args, 0))
 		if float64(m.size) <= rec.size {
-			c := mapCursor{m: m}
+			c := m.cursor()
 			for e := c.next(); e != nil; e = c.next() {
 				if toBoolean(r.call(rec.has, objVal(rec.obj), e.key)) {
 					return False

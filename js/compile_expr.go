@@ -1093,6 +1093,9 @@ func (fs *funcState) emitSimpleAssign(target, value parser.Expr, at int, sc *sco
 		fs.curPos = at // V8 places stores at the =
 		fs.emitRefPut(t, needValue)
 	case *parser.ObjectPattern, *parser.ArrayPattern:
+		if !needValue && fs.emitSwap(target, value, sc, false) {
+			return
+		}
 		fs.emitExpr(value, sc)
 		if needValue {
 			fs.op(OpDup)
@@ -1306,21 +1309,193 @@ func (fs *funcState) emitObjectPattern(t *parser.ObjectPattern, sc *scope, decl 
 	}
 }
 
-func (fs *funcState) emitArrayPattern(t *parser.ArrayPattern, sc *scope, decl bool) {
-	desc := int32(0)
-	if fs.patSrc != nil {
-		desc = fs.calleeAtom(fs.patSrc)
-		fs.patSrc = nil // (not for the patterns nested in this one)
+// unpackMax is how many variables of an array pattern OpUnpack has values for.
+const unpackMax = 8
+
+// unpacks says that nothing can tell when an array pattern takes the elements
+// of an array: it only has variables of functions and blocks, and defaults that
+// are constant.
+func (fs *funcState) unpacks(t *parser.ArrayPattern, sc *scope) bool {
+	if len(t.Elems) == 0 || len(t.Elems) > unpackMax {
+		return false
 	}
-	fs.emit(OpGetIter, 0, desc)
-	iter := fs.newReg()
-	fs.emit(OpPutLoc, int32(iter), 0)
-	catchL := fs.newLabel()
-	ti := fs.emit(OpTry, 0, 0)
-	fs.labelRef(ti, catchL, 0)
-	for _, el := range t.Elems {
+	for _, e := range t.Elems {
+		if e != nil && fs.unpacksTo(e, sc) == nil {
+			return false
+		}
+	}
+	return t.Rest == nil || fs.unpacksTo(t.Rest, sc) != nil
+}
+
+// unpacksTo returns the variable that an element of such a pattern is for.
+func (fs *funcState) unpacksTo(e parser.Expr, sc *scope) *variable {
+	switch p := e.(type) {
+	case *parser.RestElement:
+		e = p.Target
+	case *parser.AssignPattern:
+		if isLiteral(p.Default) {
+			e = p.Target
+		}
+	}
+	id, ok := e.(*parser.Identifier)
+	if !ok {
+		return nil
+	}
+	res := fs.resolve(id.Name, sc)
+	if len(res.dyn) > 0 {
+		return nil
+	}
+	return res.v
+}
+
+// plainRef says that an expression is a short one that has no functions, whose
+// code can be there twice.
+func plainRef(e parser.Expr) bool {
+	switch x := e.(type) {
+	case nil, *parser.Identifier, *parser.ThisExpr, *parser.NumberLit, *parser.StringLit:
+		return true
+	case *parser.MemberExpr:
+		return plainRef(x.Obj) && plainRef(x.Prop)
+	case *parser.BinaryExpr:
+		return plainRef(x.L) && plainRef(x.R)
+	case *parser.UnaryExpr:
+		return plainRef(x.X)
+	case *parser.UpdateExpr:
+		return plainRef(x.X)
+	}
+	return false
+}
+
+// emitSwap is for an array pattern whose value is an array literal, as in
+// [a, b] = [b, a]. It reports whether it could do without the array, which only
+// the pattern would see.
+func (fs *funcState) emitSwap(target, value parser.Expr, sc *scope, decl bool) bool {
+	t, ok := target.(*parser.ArrayPattern)
+	lit, ok2 := value.(*parser.ArrayLit)
+	if !ok || !ok2 || t.Rest != nil || len(lit.Elems) == 0 || len(lit.Elems) > unpackMax || len(t.Elems) > unpackMax {
+		return false
+	}
+	// any says that nobody can tell in which order the values are assigned
+	any, seen := true, map[*variable]bool{nil: true}
+	for _, e := range t.Elems {
+		if p, ok := e.(*parser.AssignPattern); ok {
+			if e = p.Target; !isLiteral(p.Default) {
+				return false
+			}
+		}
+		switch x := e.(type) {
+		case nil:
+		case *parser.Identifier:
+			res := fs.resolve(x.Name, sc)
+			v := res.v
+			if len(res.dyn) > 0 || seen[v] || !decl && (v.isConst || v.kind == vkFuncName || v.tdz && !v.ready) {
+				any = false
+			}
+			seen[v] = true
+		case *parser.MemberExpr:
+			if any = false; decl || !plainRef(x) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	for _, e := range lit.Elems {
+		if _, spread := e.(*parser.SpreadElement); spread || e == nil {
+			return false
+		}
+	}
+	d, m := fs.depth, len(lit.Elems)
+	for _, e := range lit.Elems {
+		fs.emitExpr(e, sc)
+	}
+	slow, end := fs.newLabel(), fs.newLabel()
+	fs.labelRef(fs.emit(OpUnpackable, int32(m), 0), slow, 1)
+	if any {
+		for range m - len(t.Elems) {
+			fs.op(OpPop)
+		}
+		for i, e := range slices.Backward(t.Elems) {
+			switch {
+			case e == nil && i < m:
+				fs.op(OpPop)
+			case e != nil:
+				if i >= m {
+					fs.op(OpUndef)
+				}
+				fs.emitPattern(e, sc, decl)
+			}
+		}
+	} else {
+		from := make([]int32, m)
+		for i := range slices.Backward(from) {
+			from[i] = int32(fs.newReg())
+			fs.emit(OpPutLoc, from[i], 0)
+		}
+		fs.emitElems(t.Elems, sc, decl, func(i int) {
+			if i < m {
+				fs.emit(OpGetLoc, from[i], 0)
+			} else {
+				fs.op(OpUndef)
+			}
+		})
+	}
+	fs.jump(OpJmp, end, 0)
+	fs.bindDepth(slow, d+1)
+	fs.emitIterPattern(t, sc, decl)
+	fs.bind(end)
+	return true
+}
+
+func isLiteral(e parser.Expr) bool {
+	switch e.(type) {
+	case *parser.NumberLit, *parser.StringLit, *parser.BoolLit, *parser.NullLit:
+		return true
+	}
+	return false
+}
+
+// emitUnpacked assigns the elements of a plain array to the variables of a
+// pattern (see unpacks). For anything else the code after it goes on, with that
+// on the stack, and ends at the label.
+func (fs *funcState) emitUnpacked(t *parser.ArrayPattern, sc *scope, decl bool) *label {
+	slow, end := fs.newLabel(), fs.newLabel()
+	d, rest := fs.depth, int32(0)
+	if t.Rest != nil {
+		rest = 1
+	}
+	fs.labelRef(fs.emit3(OpUnpack, int32(len(t.Elems)), 0, rest), slow, 1)
+	for _, e := range t.Elems {
+		if e == nil {
+			fs.op(OpPop)
+			continue
+		}
+		fs.emitPattern(e, sc, decl)
+	}
+	if t.Rest != nil {
+		fs.emitPattern(t.Rest, sc, decl)
+	}
+	fs.jump(OpJmp, end, 0)
+	fs.bindDepth(slow, d)
+	return end
+}
+
+func (fs *funcState) emitArrayPattern(t *parser.ArrayPattern, sc *scope, decl bool) {
+	if !fs.unpacks(t, sc) {
+		fs.emitIterPattern(t, sc, decl)
+		return
+	}
+	end := fs.emitUnpacked(t, sc, decl)
+	fs.emitIterPattern(t, sc, decl)
+	fs.bind(end)
+}
+
+// emitElems assigns to the elements of an array pattern what next puts on the
+// stack for them.
+func (fs *funcState) emitElems(elems []parser.Expr, sc *scope, decl bool, next func(i int)) {
+	for i, el := range elems {
 		if el == nil {
-			fs.emit(OpIterStep, int32(iter), 0)
+			next(i)
 			fs.op(OpPop)
 			continue
 		}
@@ -1332,14 +1507,14 @@ func (fs *funcState) emitArrayPattern(t *parser.ArrayPattern, sc *scope, decl bo
 		}
 		if m, ok := target.(*parser.MemberExpr); ok && !decl {
 			fs.emitMemberRef(m, sc, true)
-			fs.emit(OpIterStep, int32(iter), 0)
+			next(i)
 			if def != nil {
 				fs.emitDefault(def, sc, "")
 			}
 			fs.emitRefPut(m, false)
 			continue
 		}
-		fs.emit(OpIterStep, int32(iter), 0)
+		next(i)
 		if def != nil {
 			name := ""
 			if id, ok := target.(*parser.Identifier); ok {
@@ -1349,6 +1524,22 @@ func (fs *funcState) emitArrayPattern(t *parser.ArrayPattern, sc *scope, decl bo
 		}
 		fs.emitPattern(target, sc, decl)
 	}
+}
+
+// emitIterPattern is an array pattern for any iterable.
+func (fs *funcState) emitIterPattern(t *parser.ArrayPattern, sc *scope, decl bool) {
+	desc := int32(0)
+	if fs.patSrc != nil {
+		desc = fs.calleeAtom(fs.patSrc)
+		fs.patSrc = nil // (not for the patterns nested in this one)
+	}
+	fs.emit(OpGetIter, 0, desc)
+	iter := fs.newReg()
+	fs.emit(OpPutLoc, int32(iter), 0)
+	catchL := fs.newLabel()
+	ti := fs.emit(OpTry, 0, 0)
+	fs.labelRef(ti, catchL, 0)
+	fs.emitElems(t.Elems, sc, decl, func(int) { fs.emit(OpIterStep, int32(iter), 0) })
 	if t.Rest != nil {
 		target := t.Rest
 		if r, ok := target.(*parser.RestElement); ok {

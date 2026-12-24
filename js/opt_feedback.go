@@ -193,8 +193,12 @@ type feedback struct {
 	gaveUp   uint32   // the code that had to for another one
 	full     bool     // there was no room for another property
 	elems    elemSet
-	array    taKind // of typed arrays
-	offset   bool   // some of these begin in the middle of their buffer
+	// parts are what the first two that OpUnpack gets are, and lists the
+	// kinds of iterations over maps and sets (1 << iterKind).
+	parts  [2]kindSet
+	lists  uint8
+	array  taKind // of typed arrays
+	offset bool   // some of these begin in the middle of their buffer
 
 	// fnIs is the function that a call called, if always the same (and fn is
 	// too, in an optJob), clo has its code and nothing that it knows.
@@ -205,7 +209,7 @@ type feedback struct {
 }
 
 // An elemSet says what the elements that an instruction accessed were of.
-type elemSet uint8
+type elemSet uint16
 
 const (
 	elemArray elemSet = 1 << iota
@@ -217,6 +221,9 @@ const (
 	elemHeld // it was there already
 	elemHole // there was none in its place
 	elemNew  // it was added at the end
+	// and of iterations:
+	elemList // a map or set
+	elemIter // an iterator of one
 )
 
 const (
@@ -239,7 +246,14 @@ type watched struct {
 // watchPut notes the object o that may get another property.
 func (s *feedback) watchPut(r *Runtime, o Value) {
 	r.optim.last.shape = shapeOf(o)
-	s.full = s.full || o.IsObject() && len(o.obj().slots) == cap(o.obj().slots)
+	if !o.IsObject() {
+		return
+	}
+	p := o.obj()
+	s.full = s.full || len(p.slots) == cap(p.slots)
+	if p.shape.hasIter || p == r.arrayIteratorProto {
+		s.odd = true // (see oGuardPlain; no other object has the shape of that)
+	}
 }
 
 func (r *Runtime) feedbackOf(fr *frame) []feedback {
@@ -306,9 +320,28 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 		s.watchElem(st[sp-3], st[sp-2], true)
 	case OpIn:
 		s.watchElem(st[sp-1], st[sp-2], false)
+	case OpUnpack:
+		if v := st[sp-1]; !v.IsObject() || !r.isPlainArrayIteration(v.obj()) || v.obj().flags&objFastArray == 0 || len(v.obj().arr) < int(in.a) || hasHoles(v.obj().arr[:in.a]) {
+			s.elems |= elemOdd
+		} else {
+			s.elems |= elemArray
+			for _, x := range v.obj().arr[:in.a] {
+				s.out |= kindOf(x)
+			}
+			for i := range min(2, in.a) {
+				s.parts[i] |= kindOf(v.obj().arr[i])
+			}
+		}
 	case OpIterNext:
 		if it := (*iterRecord)(fr.regs[in.a].p); it.arr != nil && it.iter == nil && it.arr.flags&objFastArray != 0 {
 			s.elems |= elemArray
+		} else if it.list != nil {
+			s.lists |= 1 << it.kind
+			if it.iter != nil {
+				s.elems |= elemIter
+			} else {
+				s.elems |= elemList
+			}
 		} else {
 			s.elems |= elemOdd
 		}
@@ -461,7 +494,7 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 			// (which has the shape be another one if that changes)
 			s.seen = []seenAccess{access{shape: c.shape, holder: g, idx: c.idx}.seen()}
 		}
-	case OpForInNext, OpIterNext, OpIterResult:
+	case OpForInNext, OpIterNext, OpUnpack, OpUnpackable, OpIterResult:
 		if fr.pc == int(in.b) {
 			s.jumped++
 		} else {

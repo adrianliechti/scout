@@ -167,7 +167,8 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   Compiled code uses the interpreter's frames, so it can leave at any
   instruction for the rest: Go code performs that one instruction, or the
   interpreter takes over where an expectation (that a variable is a number,
-  say) did not hold. Beside each place where it leaves is a record of what Go
+  say) did not hold. A call of a builtin leaves with nothing but where its
+  operands are, and Go calls that at once (`callDirect`). Beside each place where it leaves is a record of what Go
   needs to know, and of where to go on (`jitExit`). Exceptions, stack traces,
   `Interrupt` and the depth of recursion are the same either way.
   `Runtime.SetInterpret` turns it off for a runtime, the environment variable
@@ -234,7 +235,12 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 - **Generators and iteration**: loops over builtin iterators and generators
   take the values without result objects, unless a script changed what they
   go through. A generator that compiled code steps runs on top of the loop's
-  frame, as a call does.
+  frame, as a call does. Compiled loops over arrays, maps and sets stay in
+  compiled code: the entries of a map are a list with a cursor, and one that
+  only a pattern `[k, v]` gets is never made into an array.
+- **Array patterns** of up to eight elements take them from an array directly
+  while nobody has changed how arrays are iterated (`plainArrays`), and
+  `[a, b] = [b, a]` makes no array at all.
 - **Promises** are one object each, and jobs are entries of the queue instead
   of functions. A reaction says what is waiting (a handler, a coroutine, an
   element of `Promise.all`) rather than being a closure, and is allocated

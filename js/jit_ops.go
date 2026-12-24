@@ -293,13 +293,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		s := c.slow(pc)
 		a.Ld64(jT0, jFrame, offFrameTries+ptrSize)
 		a.Br64Mem(masm.GE, jT0, jFrame, offFrameTries+2*ptrSize, s.label())
-		a.Ld64(jT1, jFrame, offFrameTries)
-		a.AddMul8(jT1, jT1, jT0)
-		a.AddMul8(jT1, jT1, jT0)
-		a.St64Imm(jT1, offTryPC, in.a)
-		a.St64Imm(jT1, offTrySP, int32(len(c.stack)))
-		a.AddImm(jT0, jT0, 1)
-		a.St64(jFrame, offFrameTries+ptrSize, jT0)
+		c.enterTry(in, len(c.stack))
 	case OpEndTry:
 		a.Ld64(jT0, jFrame, offFrameTries+ptrSize)
 		a.AddImm(jT0, jT0, -1)
@@ -420,6 +414,24 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 
 	case OpIterNext:
 		c.iterNext(pc, in)
+	case OpGetIter:
+		if in.a != 0 {
+			return c.step(pc, in)
+		}
+		c.getIter(pc)
+	case OpIterStep:
+		c.iterStep(pc, in)
+	case OpIterClose:
+		c.iterClose(pc, in)
+	case OpUnpack:
+		if in.c != 0 {
+			return c.step(pc, in)
+		}
+		c.unpack(pc, in)
+	case OpUnpackable:
+		leave := c.slow(pc).label()
+		a.CallAbs(jitStubs.plainAll)
+		a.Br64Imm(masm.EQ, jT0, 0, leave)
 	case OpClosure:
 		if fc := c.fc.funcs[in.a]; fc.isGen || len(fc.captures) > maxCaptures {
 			return c.step(pc, in)
@@ -592,16 +604,50 @@ func (c *jitCompiler) newCell(pc int, in *instr) {
 	}
 }
 
-// iterNext compiles OpIterNext for loops over arrays (iterStep).
+// iterNext compiles OpIterNext for loops over arrays, maps and sets (iterStep).
 func (c *jitCompiler) iterNext(pc int, in *instr) {
 	a := c.a
 	c.flush()
 	c.reserve(1, 0)
 	leave := c.slow(pc).label()
-	p, end := c.allocP(), a.NewLabel()
+	p, end, list, value := c.allocP(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 	a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
 	a.Ld64(p, jT0, offIterArr)
-	a.Br64Imm(masm.EQ, p, 0, leave)
+	a.Br64Imm(masm.EQ, p, 0, list)
+	c.iterArray(p, leave, end)
+	a.Bind(value)
+	to := c.target(in.b)
+	c.outOfLine(func() {
+		a.Bind(end)
+		c.iterFree(leave)
+		a.Jmp(to)
+	})
+	var pair func()
+	if in.c != 0 && c.labels[pc+3] >= 0 {
+		pair = c.iterPair(pc, leave, to)
+	}
+	c.outOfLine(func() {
+		a.Bind(list)
+		a.BrMem64Imm(masm.EQ, jT0, offIterList, 0, leave)
+		a.Ld64(p, jT0, offIterKind)
+		if pair != nil {
+			pair()
+		}
+		a.Br64Imm(masm.EQ, p, iterKindEntries, leave)
+		a.CallAbs(jitStubs.listNext)
+		a.Br64Imm(masm.EQ, jT0, 1, leave)
+		a.AddMul16(p, jT0, p)
+		a.Br64Imm(masm.NE, jT0, 0, value)
+		a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
+		c.listFree(to)
+	})
+	c.push(entry{how: inMemory, reg: uint8(p)})
+}
+
+// iterArray has p be where the next element is of the array p, which the
+// iterRecord T0 is for.
+func (c *jitCompiler) iterArray(p masm.R, leave, end masm.Label) {
+	a := c.a
 	a.BrMem8Imm(masm.NE, jT0, offIterDone, 0, leave)
 	a.Ld16(jT1, p, offObjFlags)
 	a.BrBits(masm.EQ, jT1, uint32(objFastArray), leave)
@@ -612,17 +658,170 @@ func (c *jitCompiler) iterNext(pc int, in *instr) {
 	c.kindAt(masm.EQ, p, 0, kindEmpty, leave)
 	a.AddImm(jT1, jT1, 1)
 	a.St64(jT0, offIterIndex, jT1)
-	to := c.target(in.b)
-	c.outOfLine(func() { // the record is for the next loop
-		a.Bind(end)
-		a.BrMem64Imm(masm.NE, jT0, offIterIter, 0, leave)
-		a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
-		a.St64Imm(jT0, offIterArr, 0)
-		a.St64Imm(jT0, offIterIndex, 0)
-		a.St64(jState, offSpareIter, jT0)
+}
+
+// iterFree leaves the iterRecord T0, of an array, for the next loop.
+func (c *jitCompiler) iterFree(leave masm.Label) {
+	a := c.a
+	a.BrMem64Imm(masm.NE, jT0, offIterIter, 0, leave)
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+	a.St64Imm(jT0, offIterArr, 0)
+	a.St64Imm(jT0, offIterIndex, 0)
+	a.St64(jState, offSpareIter, jT0)
+}
+
+// listFree is iterFree for one of a map or set that is at its end, and then
+// jumps. The collector does not mark.
+func (c *jitCompiler) listFree(to masm.Label) {
+	a := c.a
+	a.BrMem64Imm(masm.NE, jT0, offIterIter, 0, to)
+	a.Clear(jT0, offIterOwn, int(unsafe.Sizeof(mapCursor{})/8))
+	a.St64Imm(jT0, offIterList, 0)
+	a.St64Imm(jT0, offIterKind, 0)
+	a.St64(jState, offSpareIter, jT0)
+	a.Jmp(to)
+}
+
+// iterPair is for the key and value of a map's entry that OpUnpack gets, after
+// OpTry: this does what the three instructions do. The kind of the iteration is
+// in p, and T0 is the iterRecord.
+func (c *jitCompiler) iterPair(pc int, leave, end masm.Label) func() {
+	a, code := c.a, c.fc.code
+	in, try, unpack := &code[pc], &code[pc+1], &code[pc+2]
+	if unpack.c != 0 {
+		return nil
+	}
+	n, base := int(unpack.a), len(c.stack)
+	to := c.target(int32(pc) + 3)
+	return func() {
+		other, over := a.NewLabel(), a.NewLabel()
+		a.BrMem64Imm(masm.NE, jT0, offIterKind, iterKindEntries, other)
+		a.CallAbs(jitStubs.plainAll)
+		a.Br64Imm(masm.EQ, jT0, 0, leave)
+		a.Ld64(jT0, jFrame, offFrameTries+ptrSize)
+		a.Br64Mem(masm.GE, jT0, jFrame, offFrameTries+2*ptrSize, leave)
+		a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
+		a.CallAbs(jitStubs.listNext)
+		a.Br64Imm(masm.EQ, jT0, 0, over)
+		a.Br64Imm(masm.EQ, jT0, 1, leave)
+		for i := range n {
+			at := c.slotOff(base + n - 1 - i)
+			if i >= 2 {
+				a.St64Imm(c.home(), at+offN, int32(KindUndefined))
+				a.St64Imm(c.home(), at+offP, 0)
+				continue
+			}
+			a.Ld64(jT1, jT0, int32(i)*valSize+offN)
+			a.Ld64(jT2, jT0, int32(i)*valSize+offP)
+			a.St64(c.home(), at+offN, jT1)
+			a.St64(c.home(), at+offP, jT2)
+		}
+		c.enterTry(try, base+1) // (the entry was there)
 		a.Jmp(to)
+		a.Bind(over)
+		a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
+		c.listFree(end)
+		a.Bind(other)
+	}
+}
+
+// enterTry adds to the frame's tries, which have the room.
+func (c *jitCompiler) enterTry(in *instr, sp int) {
+	a := c.a
+	a.Ld64(jT0, jFrame, offFrameTries+ptrSize)
+	a.Ld64(jT1, jFrame, offFrameTries)
+	a.AddMul8(jT1, jT1, jT0)
+	a.AddMul8(jT1, jT1, jT0)
+	a.St64Imm(jT1, offTryPC, in.a)
+	a.St64Imm(jT1, offTrySP, int32(sp))
+	a.AddImm(jT0, jT0, 1)
+	a.St64(jFrame, offFrameTries+ptrSize, jT0)
+}
+
+// iterStep compiles OpIterStep for arrays.
+func (c *jitCompiler) iterStep(pc int, in *instr) {
+	a := c.a
+	c.reserve(1, 0)
+	leave := c.slow(pc).label()
+	p, end, on := c.allocP(), a.NewLabel(), a.NewLabel()
+	a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
+	a.Ld64(p, jT0, offIterArr)
+	a.Br64Imm(masm.EQ, p, 0, leave)
+	c.iterArray(p, leave, end)
+	a.Bind(on)
+	c.outOfLine(func() {
+		a.Bind(end)
+		a.MovImm(jT1, 1)
+		a.St8(jT0, offIterDone, jT1)
+		a.MovImm(p, uint64(uintptr(unsafe.Pointer(&undefinedValue))))
+		a.Jmp(on)
 	})
 	c.push(entry{how: inMemory, reg: uint8(p)})
+}
+
+// iterClose compiles OpIterClose for arrays.
+func (c *jitCompiler) iterClose(pc int, in *instr) {
+	a := c.a
+	leave := c.slow(pc).label()
+	a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
+	a.BrMem64Imm(masm.EQ, jT0, offIterArr, 0, leave)
+	c.iterFree(leave)
+	a.MovImm(jT1, 0)
+	a.St8(jT0, offIterDone, jT1)
+}
+
+// getIter compiles OpGetIter for arrays.
+func (c *jitCompiler) getIter(pc int) {
+	a, s := c.a, c.slow(pc)
+	leave := s.label()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+	c.object(jT0, c.pop(), s)
+	a.CallAbs(jitStubs.plain)
+	a.Br64Imm(masm.EQ, jT0, 0, leave)
+	a.Ld64(jT1, jState, offSpareIter)
+	a.Br64Imm(masm.EQ, jT1, 0, leave)
+	a.St64Imm(jState, offSpareIter, 0)
+	a.St64(jT1, offIterArr, jT0)
+	a.Mov(jT0, jT1)
+	c.storeKind(c.home(), c.slotOff(len(c.stack)), kindInternal)
+	c.push(entry{})
+}
+
+// unpack compiles OpUnpack for the elements of arrays.
+func (c *jitCompiler) unpack(pc int, in *instr) {
+	a, s, n := c.a, c.slow(pc), int(in.a)
+	leave := s.label()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+	c.object(jT0, c.pop(), s)
+	a.CallAbs(jitStubs.plain)
+	a.Br64Imm(masm.EQ, jT0, 0, leave)
+	a.Ld64(jT3, jT0, offObjArr+ptrSize)
+	a.Ld64(jT0, jT0, offObjArr)
+	base, done := len(c.stack), a.NewLabel()
+	short := make([]masm.Label, n)
+	for i := range n {
+		short[i] = a.NewLabel()
+		a.Br64Imm(masm.LE, jT3, int32(i), short[i])
+		at, from := c.slotOff(base+n-1-i), int32(i)*valSize
+		c.kindAt(masm.EQ, jT0, from, kindEmpty, leave)
+		a.Ld64(jT1, jT0, from+offN)
+		a.Ld64(jT2, jT0, from+offP)
+		a.St64(c.home(), at+offN, jT1)
+		a.St64(c.home(), at+offP, jT2)
+	}
+	a.Bind(done)
+	c.outOfLine(func() {
+		for i := range n {
+			a.Bind(short[i])
+			at := c.slotOff(base + n - 1 - i)
+			a.St64Imm(c.home(), at+offN, int32(KindUndefined))
+			a.St64Imm(c.home(), at+offP, 0)
+		}
+		a.Jmp(done)
+	})
+	for range n {
+		c.push(entry{})
+	}
 }
 
 // noted says that the instruction did not get what it is compiled for.
@@ -884,7 +1083,7 @@ func (c *jitCompiler) getField(pc int, in *instr) {
 			c.kindAt(masm.NE, b, off, KindString, s.label())
 			if Atom(in.a) == atomLength { // (see length)
 				a.Ld64(jT0, b, off+offP)
-				a.Ld64(jT1, jT0, offStringN)
+				a.Ld32(jT1, jT0, offStringN)
 				a.Bind(count)
 				a.CvtF(jF0, jT1)
 				c.store(c.home(), slot, entry{how: inFloat, num: true, reg: uint8(jF0)}, false)
@@ -1092,7 +1291,7 @@ func (c *jitCompiler) length(pc int, in *instr) bool {
 	c.outOfLine(func() {
 		a.Bind(str)
 		a.Br64Imm(masm.NE, jT1, int32(KindString), s.label())
-		a.Ld64(jT1, jT0, offStringN)
+		a.Ld32(jT1, jT0, offStringN)
 		a.Jmp(conv)
 
 		// a typed array has it from a getter that its prototypes have
@@ -1506,7 +1705,8 @@ func (c *jitCompiler) stringElem(o masm.R, e entry, i masm.R, height int, keep b
 		c.kindAt(masm.NE, b, off, KindString, s.label())
 		a.Ld64(jT0, b, off+offP)
 		a.BrMem8Imm(masm.EQ, jT0, offStringForm, int32(stringRope), s.label())
-		a.Br64Mem(masm.HS, i, jT0, offStringN, s.label())
+		a.Ld32(jT2, jT0, offStringN)
+		a.Br64(masm.HS, i, jT2, s.label())
 		a.Ld64(jT2, jT0, offStringP)
 		a.Add(jT2, jT2, i)
 		a.BrMem8Imm(masm.EQ, jT0, offStringForm, int32(stringWide), wide)
@@ -2326,7 +2526,7 @@ func (c *jitCompiler) truthy(e entry, s *slowPath) test {
 		a.Jmp(yes)
 		a.Bind(str)
 		a.Ld64(jT0, b, o+offP)
-		a.BrMem64Imm(masm.EQ, jT0, offStringN, 0, no)
+		a.BrMem32Imm(masm.EQ, jT0, offStringN, 0, no)
 		a.Jmp(yes)
 		a.Bind(obj)
 		a.Ld64(jT0, b, o+offP)
@@ -2557,8 +2757,8 @@ func (c *jitCompiler) equal(x, y entry, loose bool, s *slowPath) test {
 	}
 	strings := func(yes, no masm.Label) { // T0 and T1
 		a.Br64(masm.EQ, jT0, jT1, yes)
-		a.Ld64(jT2, jT0, offStringN)
-		a.Br64Mem(masm.NE, jT2, jT1, offStringN, no)
+		a.Ld32(jT2, jT0, offStringN)
+		a.Br32Mem(masm.NE, jT2, jT1, offStringN, no)
 		a.CallAbs(jitStubs.same)
 		a.Br64Imm(masm.EQ, jT0, 0, yes)
 		a.Br64Imm(masm.EQ, jT0, 1, no)

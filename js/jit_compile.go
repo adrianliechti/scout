@@ -314,7 +314,7 @@ func jumps(in *instr) (a, b, next bool) {
 		return true, false, true
 	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume, OpFieldInit:
 		return true, false, true
-	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpIterResult, OpAsyncIterClose, OpYieldStar:
+	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpUnpack, OpUnpackable, OpIterResult, OpAsyncIterClose, OpYieldStar:
 		return false, true, true
 	case OpYieldStarResult:
 		return true, true, true
@@ -367,6 +367,10 @@ func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
 		return 2, sp - 1, 0, sp - 2
 	case OpForInNext, OpIterNext:
 		return 0, sp + 1, 0, sp
+	case OpUnpack:
+		return 1, sp - 1 + n + in.c, 0, sp
+	case OpUnpackable:
+		return n, sp, 0, sp - n + 1
 	case OpIterResult:
 		return 1, sp, 0, sp - 1
 	case OpAsyncIterClose:
@@ -435,6 +439,10 @@ func (c *jitCompiler) analyze() bool {
 			reach(pc+1, sn, in.op == OpGosub)
 		}
 		switch in.op {
+		case OpIterNext:
+			if in.c != 0 { // (see iterPair)
+				reach(pc+3, sn-1+code[pc+2].a+code[pc+2].c, true)
+			}
 		case OpJmpFalseKeep, OpJmpTrueKeep:
 			if to, keep := c.thread(in.a, in.op == OpJmpTrueKeep); !keep {
 				reach(to, sa-1, true)

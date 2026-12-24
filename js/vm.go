@@ -838,7 +838,7 @@ func (r *Runtime) getPrimitiveField(v Value, key Atom, c *propCache) Value {
 	switch v.Kind() {
 	case KindString:
 		if key == atomLength {
-			return Number(float64(v.str().n))
+			return Number(float64(v.str().Len()))
 		}
 		proto = r.stringProto
 	case KindNumber:
@@ -1075,7 +1075,7 @@ func (r *Runtime) getElem(obj, key Value) Value {
 	}
 	if obj.IsString() && key.IsNumber() {
 		s := obj.str()
-		if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < s.n {
+		if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < s.Len() {
 			return strVal(r.charString(s.At(i)))
 		}
 	}

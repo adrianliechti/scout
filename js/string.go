@@ -19,7 +19,8 @@ import (
 type String struct {
 	p     unsafe.Pointer // *byte, *uint16 or *String (what a rope has left)
 	right *String        // of a rope
-	n     int            // length in code units
+	size  uint32         // length in code units
+	hash  uint32         // mapHash, or 0 if that is unknown
 	atom  Atom           // cached atom, 0 if unknown
 	form  stringForm
 	// shared strings are package-level constants used by every Runtime; they
@@ -36,15 +37,15 @@ const (
 )
 
 // ascii returns the content of an ASCII string.
-func (s *String) ascii() string { return unsafe.String((*byte)(s.p), s.n) }
+func (s *String) ascii() string { return unsafe.String((*byte)(s.p), s.Len()) }
 
 // units returns the content of a wide string.
-func (s *String) units() []uint16 { return unsafe.Slice((*uint16)(s.p), s.n) }
+func (s *String) units() []uint16 { return unsafe.Slice((*uint16)(s.p), s.Len()) }
 
 func (s *String) isWide() bool { return s.form == stringWide }
 
 func wideString(u []uint16) *String {
-	return &String{p: unsafe.Pointer(unsafe.SliceData(u)), n: len(u), form: stringWide}
+	return &String{p: unsafe.Pointer(unsafe.SliceData(u)), size: uint32(len(u)), form: stringWide}
 }
 
 // newASCII makes an ASCII string of n characters, for the caller to fill in.
@@ -56,18 +57,18 @@ func newASCII(n int) (*String, []byte) {
 			String
 			b [16]byte
 		})
-		s.p, s.n = unsafe.Pointer(&s.b), n
+		s.p, s.size = unsafe.Pointer(&s.b), uint32(n)
 		return &s.String, s.b[:n]
 	case n <= 32:
 		s := new(struct {
 			String
 			b [32]byte
 		})
-		s.p, s.n = unsafe.Pointer(&s.b), n
+		s.p, s.size = unsafe.Pointer(&s.b), uint32(n)
 		return &s.String, s.b[:n]
 	}
 	b := make([]byte, n)
-	return &String{p: unsafe.Pointer(&b[0]), n: n}, b
+	return &String{p: unsafe.Pointer(&b[0]), size: uint32(n)}, b
 }
 
 // copyASCII makes a string of a copy of b.
@@ -86,7 +87,7 @@ var emptyString = &String{shared: true}
 
 // sharedString creates a package-level constant string.
 func sharedString(s string) *String {
-	return &String{p: unsafe.Pointer(unsafe.StringData(s)), n: len(s), shared: true}
+	return &String{p: unsafe.Pointer(unsafe.StringData(s)), size: uint32(len(s)), shared: true}
 }
 
 // NewString creates a string from a Go string (UTF-8 or WTF-8).
@@ -101,7 +102,7 @@ func NewString(s string) *String {
 }
 
 func asciiString(s string) *String {
-	return &String{p: unsafe.Pointer(unsafe.StringData(s)), n: len(s)}
+	return &String{p: unsafe.Pointer(unsafe.StringData(s)), size: uint32(len(s))}
 }
 
 // newStringU16 creates a string from UTF-16 code units (taking ownership).
@@ -122,7 +123,7 @@ func newStringU16(u []uint16) *String {
 }
 
 // Len returns the length in UTF-16 code units.
-func (s *String) Len() int { return s.n }
+func (s *String) Len() int { return int(s.size) }
 
 func (s *String) isASCII() bool {
 	s.flatten()
@@ -151,7 +152,7 @@ func (s *String) join() {
 		}
 	}
 	if ascii {
-		b := make([]byte, 0, s.n)
+		b := make([]byte, 0, s.Len())
 		stack = append(stack[:0], s)
 		for len(stack) > 0 {
 			n := stack[len(stack)-1]
@@ -164,7 +165,7 @@ func (s *String) join() {
 		}
 		s.p, s.form = unsafe.Pointer(unsafe.SliceData(b)), stringASCII
 	} else {
-		u := make([]uint16, 0, s.n)
+		u := make([]uint16, 0, s.Len())
 		stack = append(stack[:0], s)
 		for len(stack) > 0 {
 			n := stack[len(stack)-1]
@@ -195,7 +196,7 @@ func (s *String) U16() []uint16 {
 	if s.isWide() {
 		return s.units()
 	}
-	return appendU16(make([]uint16, 0, s.n), s)
+	return appendU16(make([]uint16, 0, s.Len()), s)
 }
 
 // String converts to a Go UTF-8 string; lone surrogates become U+FFFD.
@@ -221,7 +222,7 @@ func (s *String) Equals(o *String) bool {
 	if s == o {
 		return true
 	}
-	if s.n != o.n {
+	if s.Len() != o.Len() {
 		return false
 	}
 	s.flatten()
@@ -242,9 +243,9 @@ func (s *String) Compare(o *String) int {
 	if !s.isWide() && !o.isWide() {
 		return strings.Compare(s.ascii(), o.ascii())
 	}
-	n := s.n
-	if o.n < n {
-		n = o.n
+	n := s.Len()
+	if o.Len() < n {
+		n = o.Len()
 	}
 	for i := 0; i < n; i++ {
 		a, b := s.At(i), o.At(i)
@@ -256,9 +257,9 @@ func (s *String) Compare(o *String) int {
 		}
 	}
 	switch {
-	case s.n < o.n:
+	case s.Len() < o.Len():
 		return -1
-	case s.n > o.n:
+	case s.Len() > o.Len():
 		return 1
 	}
 	return 0
@@ -272,7 +273,7 @@ var maxStringLength = 1<<29 - 24
 // concat is concatStrings for script: a result longer than maxStringLength
 // throws RangeError.
 func (r *Runtime) concat(a, b *String) *String {
-	if a.n+b.n > maxStringLength {
+	if a.Len()+b.Len() > maxStringLength {
 		panic(r.newRangeError("Invalid string length"))
 	}
 	return concatStrings(a, b)
@@ -288,22 +289,22 @@ func (r *Runtime) room(b *stringBuilder, n int) {
 
 // concatStrings concatenates two strings.
 func concatStrings(a, b *String) *String {
-	if a.n == 0 {
+	if a.Len() == 0 {
 		return b
 	}
-	if b.n == 0 {
+	if b.Len() == 0 {
 		return a
 	}
-	n := a.n + b.n
+	n := a.Len() + b.Len()
 	if n >= ropeThreshold {
-		return &String{p: unsafe.Pointer(a), right: b, n: n, form: stringRope}
+		return &String{p: unsafe.Pointer(a), right: b, size: uint32(n), form: stringRope}
 	}
 	a.flatten()
 	b.flatten()
 	if !a.isWide() && !b.isWide() {
 		s, to := newASCII(n)
 		copy(to, a.ascii())
-		copy(to[a.n:], b.ascii())
+		copy(to[a.Len():], b.ascii())
 		return s
 	}
 	u := make([]uint16, 0, n)
@@ -325,7 +326,7 @@ func appendU16(u []uint16, s *String) []uint16 {
 
 // Substring returns s[i:j].
 func (s *String) Substring(i, j int) *String {
-	if i == 0 && j == s.n {
+	if i == 0 && j == s.Len() {
 		return s
 	}
 	if i >= j {
@@ -349,13 +350,13 @@ func (s *String) IndexOf(sub *String, from int) int {
 	if from < 0 {
 		from = 0
 	}
-	if sub.n == 0 {
-		if from > s.n {
-			return s.n
+	if sub.Len() == 0 {
+		if from > s.Len() {
+			return s.Len()
 		}
 		return from
 	}
-	if from+sub.n > s.n {
+	if from+sub.Len() > s.Len() {
 		return -1
 	}
 	s.flatten()
@@ -371,12 +372,12 @@ func (s *String) IndexOf(sub *String, from int) int {
 		return -1
 	}
 	first := sub.At(0)
-	for i := from; i+sub.n <= s.n; i++ {
+	for i := from; i+sub.Len() <= s.Len(); i++ {
 		if s.At(i) != first {
 			continue
 		}
 		match := true
-		for j := 1; j < sub.n; j++ {
+		for j := 1; j < sub.Len(); j++ {
 			if s.At(i+j) != sub.At(j) {
 				match = false
 				break
@@ -391,12 +392,12 @@ func (s *String) IndexOf(sub *String, from int) int {
 
 // LastIndexOf finds the last occurrence of sub at or before from.
 func (s *String) LastIndexOf(sub *String, from int) int {
-	if from > s.n-sub.n {
-		from = s.n - sub.n
+	if from > s.Len()-sub.Len() {
+		from = s.Len() - sub.Len()
 	}
 	for i := from; i >= 0; i-- {
 		match := true
-		for j := 0; j < sub.n; j++ {
+		for j := 0; j < sub.Len(); j++ {
 			if s.At(i+j) != sub.At(j) {
 				match = false
 				break
@@ -412,7 +413,7 @@ func (s *String) LastIndexOf(sub *String, from int) int {
 // codePointAt returns the code point at i and its length in code units.
 func (s *String) codePointAt(i int) (rune, int) {
 	c := s.At(i)
-	if c >= 0xd800 && c <= 0xdbff && i+1 < s.n {
+	if c >= 0xd800 && c <= 0xdbff && i+1 < s.Len() {
 		d := s.At(i + 1)
 		if d >= 0xdc00 && d <= 0xdfff {
 			return 0x10000 + (rune(c)-0xd800)<<10 + rune(d-0xdc00), 2
@@ -539,7 +540,7 @@ func (b *stringBuilder) String() *String {
 // take is String for a builder that is not used again.
 func (b *stringBuilder) take() *String {
 	if n := len(b.a); !b.wide && n > 32 && cap(b.a)-n <= n/4 {
-		return &String{p: unsafe.Pointer(&b.a[0]), n: n}
+		return &String{p: unsafe.Pointer(&b.a[0]), size: uint32(n)}
 	}
 	return b.String()
 }
@@ -568,7 +569,7 @@ func isWhiteSpaceOrLT(c uint16) bool {
 
 // trimString trims whitespace; mode 1 = start, 2 = end, 3 = both.
 func trimString(s *String, mode int) *String {
-	i, j := 0, s.n
+	i, j := 0, s.Len()
 	if mode&1 != 0 {
 		for i < j && isWhiteSpaceOrLT(s.At(i)) {
 			i++

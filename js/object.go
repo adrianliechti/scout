@@ -1328,10 +1328,10 @@ func (r *Runtime) getV(v Value, key Atom) Value {
 	case KindString:
 		s := v.str()
 		if key == atomLength {
-			return Number(float64(s.n))
+			return Number(float64(s.Len()))
 		}
 		if key.isIndex() {
-			if i := int(key.index()); i < s.n {
+			if i := int(key.index()); i < s.Len() {
 				return strVal(r.charString(s.At(i)))
 			}
 		}

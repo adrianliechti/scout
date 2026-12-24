@@ -1,5 +1,7 @@
 package js
 
+import "slices"
+
 // stepOp performs in, the instruction of fr at fr.pc: any that neither leaves
 // the function nor suspends it. sp is the height of the operand stack; it
 // returns the next instruction and the new height. The interpreter's loop
@@ -690,12 +692,43 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		} else {
 			pc = int(in.b)
 		}
-	case OpGetIter:
-		if v := stack[sp-1]; in.a != 1 && v.IsObject() && r.isPlainArrayIteration(v.obj()) {
-			it := r.spareIter
-			if r.spareIter = nil; it == nil {
-				it = &iterRecord{}
+	case OpUnpackable:
+		if n := int(in.a); !r.plainArrays() {
+			sp -= n - 1
+			stack[sp-1] = objVal(r.newArrayFrom(slices.Clone(stack[sp-1 : sp-1+n])))
+			pc = int(in.b)
+		}
+	case OpUnpack:
+		v, n := stack[sp-1], int(in.a)
+		if !v.IsObject() || !r.isPlainArrayIteration(v.obj()) || v.obj().flags&objFastArray == 0 {
+			pc = int(in.b)
+			break
+		}
+		list := v.obj().arr
+		if had := list; hasHoles(had[:min(n, len(had))]) || in.c != 0 && hasHoles(had) {
+			pc = int(in.b)
+			break
+		}
+		sp--
+		if in.c != 0 {
+			stack[sp] = objVal(r.newArrayFrom(slices.Clone(list[min(n, len(list)):])))
+			sp++
+		}
+		for i := n - 1; i >= 0; i-- {
+			if stack[sp] = Undefined; i < len(list) {
+				stack[sp] = list[i]
 			}
+			sp++
+		}
+	case OpGetIter:
+		if in.c != 0 && stack[sp-1].IsObject() {
+			if it := r.listIteration(stack[sp-1].obj()); it != nil {
+				stack[sp-1] = ptrVal(it)
+				break
+			}
+		}
+		if v := stack[sp-1]; in.a != 1 && v.IsObject() && r.isPlainArrayIteration(v.obj()) {
+			it := r.newIterRecord()
 			it.arr = v.obj()
 			stack[sp-1] = ptrVal(it)
 			break
@@ -707,14 +740,16 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		stack[sp-1] = ptrVal(r.getIteratorDesc(stack[sp-1], in.a == 1, desc))
 	case OpIterNext:
 		it := (*iterRecord)(regs[in.a].p)
+		if in.c != 0 && it.kind == iterKindEntries {
+			it.reuse = r.plainArrays()
+		}
 		if v, ok := r.iterStep(it); ok {
 			stack[sp] = v
 			sp++
 		} else {
 			pc = int(in.b)
-			if it.iter == nil { // the loop's alone, which is over
-				*it = iterRecord{}
-				r.spareIter = it
+			if it.list != nil || it.iter == nil { // the loop's alone, which is over
+				r.freeIterRecord(it)
 			}
 		}
 	case OpIterNextR:
@@ -744,6 +779,9 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpIterClose:
 		it := (*iterRecord)(regs[in.a].p)
 		r.iteratorClose(it)
+		if it.iter == nil {
+			r.freeIterRecord(it)
+		}
 	case OpIterCloseQ:
 		it := (*iterRecord)(regs[in.a].p)
 		r.iteratorCloseQuiet(it)

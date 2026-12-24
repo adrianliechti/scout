@@ -139,8 +139,10 @@ const (
 
 	OpForInStart
 	OpForInNext      // A=loc B=label: -> key | jump
-	OpGetIter        // A=0 sync 1 async: obj -> iter
-	OpIterNext       // A=loc B=label: -> v | jump
+	OpGetIter        // A=0 sync 1 async; C=1 for a loop's OpIterNext: obj -> iter
+	OpIterNext       // A=loc B=label; C=1 if OpUnpack gets v: -> v | jump
+	OpUnpack         // A=n B=label; C=1 with the rest: array -> (rest) vn..v1 | jump with it
+	OpUnpackable     // A=n B=label: v1..vn -> v1..vn | jump with an array of them
 	OpIterNextR      // A=loc: -> result (raw, for await)
 	OpIterResult     // B=label: result -> v | jump
 	OpIterStep       // A=loc: -> v
@@ -248,7 +250,7 @@ var opNames = [...]string{
 	"closure", "class", "set_field_init", "init_fields", "call", "new", "apply", "super_call", "eval", "return", "return_undef", "derived_return",
 	"jmp", "jmp_false", "jmp_true", "jmp_false_keep", "jmp_true_keep", "jmp_not_nullish_keep", "jmp_nullish",
 	"try", "end_try", "throw", "gosub", "ret", "throw_error",
-	"for_in_start", "for_in_next", "get_iter", "iter_next", "iter_next_raw", "iter_result", "iter_step", "iter_rest", "iter_close", "iter_close_quiet", "async_iter_close", "check_object",
+	"for_in_start", "for_in_next", "get_iter", "iter_next", "unpack", "unpackable", "iter_next_raw", "iter_result", "iter_step", "iter_rest", "iter_close", "iter_close_quiet", "async_iter_close", "check_object",
 	"initial_yield", "yield", "resume", "await", "yield_star", "yield_raw", "yield_star_result",
 	"typeof", "not", "neg", "plus", "bit_not", "inc", "dec", "to_numeric",
 	"add", "sub", "mul", "div", "mod", "pow", "shl", "sar", "shr", "bit_and", "bit_or", "bit_xor",

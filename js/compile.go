@@ -534,6 +534,9 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 		fs.adjust(1 - int(a))
 	case OpBuiltin:
 		fs.adjust(1 - int(b))
+	case OpUnpack:
+		fs.adjust(int(a) + int(c) - 1)
+	case OpUnpackable:
 	case OpSuperCall:
 		fs.adjust(-int(a) - 1)
 	case OpCopyDataProps:
@@ -724,7 +727,7 @@ func markShared(c *compiler, fc *funcCode) {
 			return
 		}
 		s.flatten()
-		if !s.isWide() && s.n <= 32 && s.atom == 0 {
+		if !s.isWide() && s.Len() <= 32 && s.atom == 0 {
 			// (only one there is: a text that is no name, such as ")", would
 			// clash with the local atom of a runtime that met it before)
 			if a, ok := gatoms.lookup(s.ascii()); ok && !a.isIndex() {
@@ -1994,6 +1997,9 @@ func (fs *funcState) emitVarDecl(n *parser.VarDecl, sc *scope) {
 		if id, ok := d.Target.(*parser.Identifier); ok {
 			name = id.Name
 		}
+		if fs.emitSwap(d.Target, d.Init, sc, true) {
+			continue
+		}
 		fs.emitExprNamed(d.Init, sc, name)
 		if n.Kind == parser.DeclUsing || n.Kind == parser.DeclAwaitUsing {
 			fs.emitUsing(n.Kind == parser.DeclAwaitUsing, sc)
@@ -2163,7 +2169,7 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 	if n.Await {
 		async = 1
 	}
-	fs.emit(OpGetIter, async, fs.calleeAtom(n.Right))
+	fs.emit3(OpGetIter, async, fs.calleeAtom(n.Right), 1-async)
 	iter := fs.newReg()
 	fs.emit(OpPutLoc, int32(iter), 0)
 	e := fs.loopEntry(labels)
@@ -2177,6 +2183,7 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 	} else {
 		fs.setPos(n.Left)
 	}
+	next := -1
 	if n.Await {
 		fs.emit(OpIterNextR, int32(iter), 0)
 		fs.op(OpAwait)
@@ -2184,8 +2191,8 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 		fs.labelRef(i, e.breakL, 1)
 		fs.adjust(0)
 	} else {
-		i := fs.emit(OpIterNext, int32(iter), 0)
-		fs.labelRef(i, e.breakL, 1)
+		next = fs.emit(OpIterNext, int32(iter), 0)
+		fs.labelRef(next, e.breakL, 1)
 		fs.adjust(1)
 	}
 	// the body runs inside an implicit try that closes the iterator on
@@ -2200,6 +2207,9 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 		ds = fs.beginDisposeAlways(d.Kind == parser.DeclAwaitUsing)
 	}
 	fs.emitForTarget(n.Left, inner)
+	if next >= 0 && fs.insts[ti+1].op == OpUnpack {
+		fs.insts[next].c = 1
+	}
 	fs.emitStmt(n.Body, inner)
 	fs.endDispose(ds)
 	fs.popCtrl()

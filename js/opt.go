@@ -39,6 +39,8 @@ const (
 	optRewind = 200  // after code gave up
 	optFails  = 3    // how often code may do so
 	optTries  = 12   // how often a function is compiled
+
+	optEntered = 3 // see fromStart
 )
 
 // How warm a function has to be to be watched, and how often it is then.
@@ -130,9 +132,11 @@ type optCode struct {
 	fails  int
 	// missed counts samples of the function in code that is not optimized.
 	missed int
-	ninstr int
-	keep   []any // what the code has the addresses of
-	gone   bool
+	// entered counts how often a loop went on in it (see fromStart).
+	entered int
+	ninstr  int
+	keep    []any // what the code has the addresses of
+	gone    bool
 }
 
 const (
@@ -205,6 +209,9 @@ func (r *Runtime) sample(fr *frame, called bool) uintptr {
 	}
 	if !called {
 		if c := x.codes[int32(fr.pc)]; c != nil {
+			if x.codes[0] == nil && x.job == nil {
+				r.fromStart(fr, c)
+			}
 			return r.growFrame(fr, c.total, c.entry)
 		}
 	}
@@ -239,6 +246,22 @@ func (r *Runtime) sample(fr *frame, called bool) uintptr {
 		r.optimize(fr, int32(fr.pc))
 	}
 	return 0
+}
+
+// fromStart is for when a loop of fr goes on in c. If that happens again and
+// again, the function is called often, and is to have code for all of it.
+func (r *Runtime) fromStart(fr *frame, c *optCode) {
+	x := fr.inst.opt
+	switch {
+	case x.started:
+		r.optimize(fr, 0)
+	case x.wanted:
+	default:
+		if c.entered++; c.entered > optEntered {
+			x.wanted = true
+			fr.code.jitAt.Store(0)
+		}
+	}
 }
 
 // calledOptimizing is for a call that Go has made the frame fr for.

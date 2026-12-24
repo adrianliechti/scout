@@ -141,8 +141,20 @@ const (
 	offIterDone  = int32(unsafe.Offsetof(iterRecord{}.done))
 	offIterArr   = int32(unsafe.Offsetof(iterRecord{}.arr))
 	offIterIndex = int32(unsafe.Offsetof(iterRecord{}.index))
-	offSpareIter = int32(unsafe.Offsetof(Runtime{}.spareIter))
+	offIterList  = int32(unsafe.Offsetof(iterRecord{}.list))
+	offIterKind  = int32(unsafe.Offsetof(iterRecord{}.kind))
+	offIterOwn   = int32(unsafe.Offsetof(iterRecord{}.own))
+
+	offCursorMap    = int32(unsafe.Offsetof(mapCursor{}.m))
+	offCursorCur    = int32(unsafe.Offsetof(mapCursor{}.cur))
+	offEntryNext    = int32(unsafe.Offsetof(mapEntry{}.next))
+	offEntryDeleted = int32(unsafe.Offsetof(mapEntry{}.deleted))
+	offSpareIter    = int32(unsafe.Offsetof(Runtime{}.spareIter))
 )
+
+// (what iterNext relies on)
+var _ = [1]struct{}{}[unsafe.Offsetof(mapEntry{}.key)+iterKindKeys]
+var _ = [1]struct{}{}[unsafe.Offsetof(mapEntry{}.value)-iterKindValues*unsafe.Sizeof(Value{})]
 
 // (newArray finds the list for a number by adding it twice, times 16)
 var _ = [1]struct{}{}[madeObjectsSize-32]

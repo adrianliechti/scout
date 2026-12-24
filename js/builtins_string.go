@@ -742,7 +742,7 @@ func (r *Runtime) getSubstitution(matched, str *String, position int, captures [
 // mappings for the common special cases.
 func (r *Runtime) caseConvert(s *String, upper bool) *String {
 	s.flatten()
-	if !s.isWide() && s.n == 1 {
+	if !s.isWide() && s.Len() == 1 {
 		ch := s.ascii()[0]
 		if upper && ch >= 'a' && ch <= 'z' || !upper && ch >= 'A' && ch <= 'Z' {
 			return r.charString(uint16(ch ^ 0x20))

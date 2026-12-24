@@ -155,7 +155,7 @@ func (o *Object) PeekLength() (int, bool) {
 	}
 	switch d := o.internal().(type) {
 	case *orderedMap:
-		return d.size, true
+		return int(d.size), true
 	case *typedArray:
 		return d.length(o.shape.rt), true
 	case *arrayBuffer:

@@ -1,0 +1,37 @@
+order {"a":2,"b":1} get o.b,get o.a,set o.a=2,set o.b=1,get o.toJSON,get o.a,get o.b
+index 2 get o.2,get o.0,set o.0=3,set o.1=1,set o.2=0
+defaults {"a":1,"b":5,"c":null} set o.a=1,set o.b=5,set o.c=null,get o.toJSON,get o.a,get o.b,get o.c
+short [1,null] set o.a=1,set o.b=undefined,get o.a
+long {"a":1} two,set o.a=1,get o.toJSON,get o.a
+empty target {} 
+null target TypeError: Cannot set properties of null (setting 'b') 
+null target 2 [2,"TypeError: Cannot set properties of null (setting 'b')"] 
+null target 3 [1,"TypeError: Cannot set properties of null (setting 'b')"] x
+frozen [2,"TypeError: Cannot assign to read only property 'a' of object '#<Object>'"] 
+alias 5 
+alias 2 [1,[1,9]] 
+setter 123 
+setter changes [9,0] 
+captured 21 
+private 21 
+super [1,2] 
+computed fn {"k":1} 
+call target {"x":1,"y":2} 
+generator ["p","q"] 
+nested [1,2,3] 
+object in it [1,3] 
+sort [1,2,3,4,5] 
+shuffle [4,2,1,5,3] 
+grow [1,1,null,5] 
+order of iterators {"a":1,"b":1} iter,next,set o.a=1,next,set o.b=1,return,get o.toJSON,get o.a,get o.b
+throw in it TypeError: Assignment to constant variable. next,next,return
+2 1
+2 1
+1 7 3
+1 7
+5 ReferenceError: Cannot access 'zz' before initialization
+8 ReferenceError: undefinedName is not defined
+patched {"a":"<2>","b":"<1>","c":4} get o.b,get o.a,set o.a=<2>,set o.b=<1>,set o.c=4,get o.toJSON,get o.a,get o.b,get o.c
+patched 2 ["<2>","<1>"] 
+restored {"a":2,"b":1,"c":4} get o.b,get o.a,set o.a=2,set o.b=1,set o.c=4,get o.toJSON,get o.a,get o.b,get o.c
+patched 3 ["p","q","p","q"] 
