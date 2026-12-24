@@ -20,6 +20,7 @@ import (
 type Settings struct {
 	General   General   `json:"general"`
 	Privacy   Privacy   `json:"privacy"`
+	Passwords Passwords `json:"passwords"`
 	Developer Developer `json:"developer"`
 }
 
@@ -29,6 +30,12 @@ type General struct {
 	NewTabs     string `json:"new_tabs"`
 	HistoryDays int    `json:"history_days"`
 	Downloads   string `json:"downloads"`
+}
+
+// Passwords says where the logins that sign-in forms offer come from.
+type Passwords struct {
+	Provider string   `json:"provider"` // "" for none, or proton
+	Vaults   []string `json:"vaults"`   // the IDs of those to use, none for all
 }
 
 type Developer struct {
@@ -96,6 +103,17 @@ func (s *Settings) Validate() error {
 			}
 		}
 		g.Homepage = u.String()
+	}
+	if s.Passwords.Provider != "" && s.Passwords.Provider != "proton" {
+		return errors.New("choose a valid password manager")
+	}
+	if len(s.Passwords.Vaults) == 0 {
+		s.Passwords.Vaults = nil
+	}
+	for _, id := range s.Passwords.Vaults {
+		if id == "" || len(id) > 1024 {
+			return errors.New("choose valid vaults")
+		}
 	}
 	for _, option := range []string{g.NewWindows, g.NewTabs} {
 		switch option {

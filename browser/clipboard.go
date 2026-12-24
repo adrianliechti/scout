@@ -412,6 +412,9 @@ func (c *Context) deleteCut(t *html.Node, quiet bool) {
 // The data stays local to this action. Other tabs cannot read it through
 // navigator.clipboard.
 func (c *Context) Paste(item ClipboardItem) {
+	if c.popupInput(func(pc *Context) { pc.Paste(item) }) {
+		return
+	}
 	c = c.focusedContext()
 	t := c.keyTarget()
 	if t == nil || len(item) == 0 {

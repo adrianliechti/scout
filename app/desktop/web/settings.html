@@ -20,6 +20,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11V4a1.5 1.5 0 0 1 3 0v7-8a1.5 1.5 0 0 1 3 0v8-6.5a1.5 1.5 0 0 1 3 0v9l2.2-3.3a1.6 1.6 0 0 1 2.8 1.5l-3.5 7a6.8 6.8 0 0 1-6.1 3.7h-.8A6.6 6.6 0 0 1 5 15.8V6a1.5 1.5 0 0 1 3 0"/></svg>
         Privacy
       </button>
+      <button type="button" role="tab" id="passwords" aria-controls="passwords-panel" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="6.6" cy="6.6" r=".6"/><path d="m12 12 9 9v-3.6h-3v-3h-3L12.6 12"/></svg>
+        Passwords
+      </button>
       <button type="button" role="tab" id="developer" aria-controls="developer-panel" aria-selected="false" tabindex="-1">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.2a5 5 0 0 1 6-4l-3.1 3.1.5 2.7 2.7.5 2-2a5 5 0 0 1-6.6 5l-1.2 1.2M9.5 14l-6.9 6.9a1.8 1.8 0 0 0 2.5 2.5l6.9-6.9M2.4 2.2l3.8 1.6 8.3 8.3-2.5 2.5-8.3-8.3-1.3-4.1zM10.8 15.8l5-5m-4 4 7 7a2.1 2.1 0 0 0 3-3l-7-7"/></svg>
         Developer
@@ -76,6 +80,20 @@
           <div class="updates">
             <p id="list-status">Filters update automatically. Reload open pages after changes.</p>
             <button type="button" id="update" disabled>Update Now</button>
+          </div>
+        </section>
+        <section id="passwords-panel" role="tabpanel" aria-labelledby="passwords" hidden>
+          <label for="provider">Fill logins from:</label>
+          <select id="provider" aria-describedby="provider-help">
+            <option value="">Off</option><option value="proton">Proton Pass</option>
+          </select>
+          <p class="under" id="provider-help">Click a username or password field to choose a login. Scout reads your logins with Proton’s command-line tool, pass-cli. Sign in to it in a terminal first.</p>
+          <div class="group-title gap" id="vaults-title">Vaults:</div>
+          <div class="gap" id="vaults" role="group" aria-labelledby="vaults-title">
+            <label><input type="checkbox" id="all_vaults">All vaults</label>
+            <div id="vault-list"></div>
+            <p id="vault-status" role="status"></p>
+            <button type="button" id="vault-retry" hidden>Try Again</button>
           </div>
         </section>
         <section id="developer-panel" role="tabpanel" aria-labelledby="developer" hidden>

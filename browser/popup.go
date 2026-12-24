@@ -16,7 +16,8 @@ import (
 )
 
 // The popups of form controls: a select's options, the calendar of a date
-// input, a color's picker, the suggestions of a datalist. As in Chrome
+// input, a color's picker, the suggestions of a datalist, the saved logins
+// for a sign-in field (login.go). As in Chrome
 // (WebPagePopup) a popup is a small document of its own (popup/popup.html),
 // which the page's scripts never see. A Compositor's frames show it as
 // their last layer, and the input over it goes to it. Pages have popups
@@ -34,7 +35,7 @@ type popup struct {
 	page   *Page // the popup's own
 	owner  *Context
 	target *html.Node // the control
-	kind   string     // select, list or the input's type
+	kind   string     // select, list, login or the input's type
 	before string     // the control's value as it opened
 	picks  []*html.Node
 	// where it shows, with the shadow's margin (CSS px of the top-level
@@ -44,6 +45,7 @@ type popup struct {
 	above     bool
 	held      bool // a press in the popup has the mouse
 	key       bool // a list's suggestion is picked with the keys
+	login     *loginPopup
 
 	// what was painted last, for a Compositor's layer
 	tree      *layout.Tree
@@ -140,10 +142,14 @@ type popupData struct {
 	Required   bool        `json:"required"`
 	Today      string      `json:"today"`
 	Time       string      `json:"time"`
+	Search     bool        `json:"search,omitempty"` // logins: with a search field
 }
 
 type popupItem struct {
+	Key     string `json:"key,omitempty"` // of a login, which it is picked by
 	Label   string `json:"label"`
+	Sub     string `json:"sub,omitempty"` // a second line
+	Note    bool   `json:"note,omitempty"`
 	Hint    string `json:"hint,omitempty"`
 	Style   string `json:"style,omitempty"`
 	Group   bool   `json:"group,omitempty"`
@@ -154,14 +160,17 @@ type popupItem struct {
 }
 
 func (c *Context) showPopup(n *html.Node, kind string) bool {
-	p := c.page
+	return c.showPopupOf(&popup{owner: c, target: n, kind: kind, before: c.controlValue(n)})
+}
+
+func (c *Context) showPopupOf(u *popup) bool {
+	p, n, kind := c.page, u.target, u.kind
 	b := c.lyBox(n)
 	if b == nil || b.Style == nil || !c.isConnected(n) {
 		return false
 	}
-	u := &popup{owner: c, target: n, kind: kind, before: c.controlValue(n)}
 	d := c.popupData(u, b)
-	if kind == "list" && len(d.Items) == 0 {
+	if (kind == "list" || kind == "login") && len(d.Items) == 0 {
 		return false
 	}
 	p.closePopup()
@@ -175,6 +184,10 @@ func (c *Context) showPopup(n *html.Node, kind string) bool {
 	if kind == "select" || kind == "list" {
 		d.Height = math.Max(80, math.Min(math.Max(below, above)-8, 480))
 		d.Width = math.Min(u.anchor.W, d.Room)
+	}
+	if kind == "login" {
+		d.Height = math.Max(80, math.Min(math.Max(below, above)-8, 340))
+		d.Width = math.Min(math.Max(280, math.Min(u.anchor.W, 420)), d.Room)
 	}
 	u.page = p.b.newPage(p.BrowserContextID, false, popupHTML)
 	u.page.SetViewport(int(vw+24), int(vh+20))
@@ -275,6 +288,9 @@ func (c *Context) popupData(u *popup, b *layout.Box) popupData {
 		c.selectItems(u, &d)
 	case "list":
 		d.Items, u.picks = c.suggestions(n)
+	case "login":
+		d.Font = fmt.Sprintf("%gpx system-ui, sans-serif", math.Max(12, math.Min(st.FontSize, 15)))
+		d.Items, d.Search = c.loginItems(u), u.login.search
 	case "color":
 		if l := c.datalistOf(n); l != nil {
 			for _, o := range c.datalistOptions(l) {
@@ -396,6 +412,9 @@ func (p *Page) closePopup() {
 		return
 	}
 	p.popup = nil
+	if u.login != nil {
+		u.login.close()
+	}
 	go u.page.Close()
 	if c := u.owner; !c.disposed {
 		if u.kind == "color" && c.isConnected(u.target) && c.controlValue(u.target) != u.before {
@@ -410,6 +429,10 @@ func (u *popup) picked(what, v string) {
 	c, n, p := u.owner, u.target, u.owner.page
 	if c.disposed || !c.isConnected(n) || c.isDisabled(n) {
 		p.closePopup()
+		return
+	}
+	if u.login != nil {
+		u.loginPicked(what, v)
 		return
 	}
 	c.notifyActivation()
@@ -511,6 +534,26 @@ func (c *Context) popupMouse(kind string, m MouseInit) bool {
 	return true
 }
 
+// besideField reports whether the user goes on typing in the field while the
+// popup shows: only the keys that pick from it are the popup's.
+func (u *popup) besideField() bool {
+	return u.kind == "list" || u.login != nil && !u.login.search
+}
+
+// popupInput gives text to the popup, if that has the keyboard.
+func (c *Context) popupInput(fn func(pc *Context)) bool {
+	u := c.page.popup
+	if u == nil || u.besideField() {
+		return false
+	}
+	_ = u.page.Do(func(pc *Context) {
+		if pc != nil {
+			fn(pc)
+		}
+	})
+	return true
+}
+
 // popupKey gives a key to the popup. The suggestions of a field take only
 // the keys that pick one: the others go on to the field.
 func (c *Context) popupKey(k KeyInit, down bool) bool {
@@ -518,7 +561,10 @@ func (c *Context) popupKey(k KeyInit, down bool) bool {
 	if u == nil {
 		return false
 	}
-	if u.kind == "list" {
+	if u.login != nil && u.login.picked != "" && k.Key != "Escape" {
+		return true // (it fills in in a moment)
+	}
+	if u.besideField() {
 		if !down || k.Modifiers != 0 {
 			return false
 		}
@@ -569,7 +615,7 @@ func (c *Context) popupPress(target *html.Node, m MouseInit) {
 			return
 		case "":
 			if isTextLike(n) {
-				if p.popupClosed != n && c.focused == n {
+				if p.popupClosed != n && c.focused == n && !c.offerLogins(n) {
 					c.suggest(n, true)
 				}
 				return
@@ -646,14 +692,26 @@ func (c *Context) suggest(n *html.Node, open bool) {
 		}
 		return
 	}
-	b := c.lyBox(n)
-	items, picks := c.suggestions(n)
-	if len(items) == 0 || b == nil {
+	if u.kind == "login" {
+		return
+	}
+	u.key = false
+	u.update()
+}
+
+// update shows what is left of a list, and closes it when nothing is.
+func (u *popup) update() {
+	c, p := u.owner, u.owner.page
+	b := c.lyBox(u.target)
+	if b == nil || b.Style == nil {
 		p.closePopup()
 		return
 	}
-	u.picks, u.key = picks, false
 	d := c.popupData(u, b)
+	if len(d.Items) == 0 {
+		p.closePopup()
+		return
+	}
 	_ = u.page.Do(func(pc *Context) {
 		if pc != nil {
 			u.call(pc, "update", d)

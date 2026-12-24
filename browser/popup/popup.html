@@ -21,6 +21,18 @@ button:disabled { opacity: .35; background: none; }
 .list .active { background: var(--accent) !important; color: var(--on) !important; }
 .list .active small { color: inherit; }
 
+/* logins: two lines each, and a field to search them */
+.login .opt { display: flex; align-items: center; gap: 16px; padding: 5px 12px; line-height: 1.35; }
+.login .opt > span { flex: 1; min-width: 0; }
+.login .opt b, .login .opt i { display: block; overflow: hidden; text-overflow: ellipsis; font-style: normal; font-weight: 500; }
+.login .opt i { font-size: .88em; font-weight: normal; color: var(--dim); }
+.login .opt small { float: none; margin: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.login .active i { color: inherit; opacity: .85; }
+.login .note { padding: 5px 12px; min-height: 0; line-height: 1.35; font-size: .92em; color: var(--dim); white-space: normal; overflow-wrap: break-word; }
+.login input { box-sizing: border-box; display: block; width: calc(100% - 16px); margin: 4px 8px 6px; padding: 5px 8px; font: inherit; color: inherit; background: light-dark(#fff, #26282b); border: 1px solid var(--line); border-radius: 4px; outline: none; }
+.login input:focus { border-color: var(--accent); }
+.login #rows { padding: 0; min-height: 0; overflow: hidden auto; }
+
 .pane { display: flex; }
 .cal { padding: 8px; }
 .head { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
@@ -64,7 +76,7 @@ td.on { background: var(--accent); color: var(--on); }
 // size, update shows other suggestions; both take JSON. post(kind, value)
 // tells the page what the user picked. ready is set once the mouse moved or
 // went down here: the release of the press that opened the popup picks
-// nothing.
+// nothing. Logins are picked by their key, as the list can change meanwhile.
 let data, ready = false, keys = () => {};
 const box = document.getElementById('box');
 const make = (tag, props, ...kids) => {
@@ -85,14 +97,14 @@ function init(json) {
   document.body.style.font = data.font;
   box.style.minWidth = data.width + 'px';
   box.style.maxHeight = data.height + 'px';
-  ({ select: list, list, color, date: calendar, week: calendar, 'datetime-local': calendar, month: months, time })[data.kind]();
+  ({ select: list, list, login, color, date: calendar, week: calendar, 'datetime-local': calendar, month: months, time })[data.kind]();
   return size();
 }
 
 function update(json) {
-  data = JSON.parse(json);
+  data = { ...JSON.parse(json), width: data.width, height: data.height };
   box.scrollTop = 0;
-  list();
+  data.kind === 'login' ? login() : list();
   return size();
 }
 
@@ -115,19 +127,38 @@ const pick = (el, sel, fn) => {
 };
 
 // ---------------------------------------------------------------------------
-// A select's options, or the suggestions of a datalist
+// A select's options, the suggestions of a datalist, or logins
 
-let active = null, opts = [];
-function activate(el, scroll) {
+let active = null, opts = [], rows = box;
+function activate(el, scroll, quiet) {
+  const same = el === active;
   active?.classList.remove('active');
   active = el;
   if (!el) return;
   el.classList.add('active');
   if (scroll) el.scrollIntoView({ block: 'nearest' });
+  // the user's own move: its password is on the way while they decide
+  if (data.kind === 'login' && !quiet && !same) post('active', id(el));
+}
+const id = el => data.items[el.index].key || String(el.index);
+
+function login() {
+  box.style.width = data.width + 'px';
+  if (data.search && rows === box) {
+    const field = make('input', { type: 'text', spellcheck: false, placeholder: 'Search logins' });
+    field.oninput = () => post('search', field.value);
+    rows = make('div', { id: 'rows' });
+    rows.style.maxHeight = data.height - 50 + 'px';
+    box.replaceChildren(field, rows);
+    active = null;
+    list();
+    field.focus();
+  } else list();
 }
 
 function list() {
-  box.className = 'list';
+  const was = data.kind === 'login' && active ? active.key : null;
+  box.className = data.kind === 'login' ? 'list login' : 'list';
   if (data.background) box.style.background = data.background;
   if (data.color) box.style.color = data.color;
   opts = [];
@@ -136,30 +167,38 @@ function list() {
   let checked = null;
   data.items.forEach((it, i) => {
     if (it.rule) return frag.append(document.createElement('hr'));
-    const el = make('div', { index: i }, it.label || '\u00a0');
+    const el = make('div', { index: i, key: it.key });
+    if (it.key) el.append(make('span', {}, make('b', {}, it.label), ...it.sub ? [make('i', {}, it.sub)] : []));
+    else el.append(it.label || '\u00a0');
     if (it.style) el.style.cssText = it.style;
     if (it.hint) el.append(make('small', {}, it.hint));
-    el.className = it.group ? 'group' : it.off ? 'off' : 'opt';
+    el.className = it.group ? 'group' : it.note ? 'note' : it.off ? 'off' : 'opt';
     if (it.in) el.classList.add('in');
     if (it.checked) { el.classList.add('checked'); checked = el; }
-    if (!it.group && !it.off) opts.push(el);
+    if (el.className.startsWith('opt')) opts.push(el);
     frag.append(el);
   });
-  box.replaceChildren(frag);
+  rows.replaceChildren(frag);
+  if (data.kind === 'login') {
+    const same = was && opts.find(o => o.key === was);
+    if (same || data.search && opts.length) activate(same || opts[0], true, true);
+  }
   if (data.kind === 'select') activate(opts.includes(checked) ? checked : opts[0]);
   checked?.scrollIntoView({ block: 'center' });
   box.onmousemove = e => {
     const el = e.target.closest('.opt');
     if (el && ready) activate(el);
   };
-  pick(box, '.opt', el => post('pick', String(el.index)));
+  pick(box, '.opt', el => post('pick', id(el)));
   let typed = '', last = 0;
   keys = e => {
     const i = opts.indexOf(active), n = opts.length;
     const page = Math.max(1, Math.floor(box.clientHeight / (opts[0]?.offsetHeight || 20)) - 1);
     let to = null;
+    // the caret's keys and the space are the search field's
+    if (data.search && ['Home', 'End', ' '].includes(e.key)) return;
     switch (e.key) {
-    case 'ArrowDown': to = data.kind === 'list' && i === n - 1 ? 0 : i + 1; break;
+    case 'ArrowDown': to = data.kind !== 'select' && i === n - 1 ? 0 : i + 1; break;
     case 'ArrowUp': to = i < 0 ? n - 1 : i - 1; break;
     case 'PageDown': to = i + page; break;
     case 'PageUp': to = i - page; break;
@@ -168,7 +207,7 @@ function list() {
     case 'Enter': case 'Tab': case ' ':
       if (e.key !== ' ' || !typed || e.timeStamp - last > 1000) {
         e.preventDefault();
-        return active ? post('pick', String(active.index)) : post('cancel', '');
+        return active ? post('pick', id(active)) : data.kind === 'login' || post('cancel', '');
       }
     }
     if (to !== null) {

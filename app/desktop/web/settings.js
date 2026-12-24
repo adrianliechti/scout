@@ -3,6 +3,7 @@ const form = document.querySelector('form');
 const tabs = [...document.querySelectorAll('[role=tab]')];
 const included = ['ads', 'cookie_banners', 'social'];
 let saved, privacy, currentURL, busy;
+let vaults, vaultsOf = ''; // those of the password manager vaultsOf, once listed
 let sizing = Promise.resolve();
 
 function select(tab) {
@@ -15,6 +16,7 @@ function select(tab) {
     $(button.getAttribute('aria-controls')).hidden = !on;
   }
   document.querySelector('h1').textContent = tab.textContent.trim();
+  if (tab.id === 'passwords' && saved) listVaults();
   if (compact !== wasCompact) {
     // Preserve the order of quick keyboard switches between tabs.
     sizing = sizing.then(() => request(compact ? '/size?compact' : '/size', {})).catch(() => {});
@@ -71,6 +73,61 @@ $('privacy-panel').onchange = e => {
   filters();
 };
 
+// List the vaults only when the user gets to them: it runs the password
+// manager's tool, and takes a moment.
+async function listVaults(again) {
+  const provider = $('provider').value;
+  $('vaults-title').hidden = $('vaults').hidden = !provider;
+  if (!provider || (provider === vaultsOf && !again)) return;
+  vaultsOf = provider;
+  vaults = undefined;
+  $('vault-list').replaceChildren();
+  $('vault-retry').hidden = true;
+  vaultStatus('Looking for vaults…');
+  try {
+    const list = await request('/vaults?provider=' + encodeURIComponent(provider));
+    if (provider !== $('provider').value) return;
+    vaults = list;
+    $('vault-list').replaceChildren(...vaults.map(({ id, name }) => {
+      const label = document.createElement('label'), box = document.createElement('input');
+      Object.assign(box, { type: 'checkbox', value: id });
+      label.append(box, name);
+      return label;
+    }));
+    chooseVaults(saved.passwords.vaults);
+    vaultStatus('');
+  } catch (e) {
+    if (provider !== $('provider').value) return;
+    vaultStatus(e.message, true);
+    $('vault-retry').hidden = false;
+  }
+}
+
+function vaultStatus(text, error = false) {
+  $('vault-status').classList.toggle('error', error);
+  $('vault-status').textContent = text;
+}
+
+// With all vaults, new ones are included too.
+function chooseVaults(ids) {
+  for (const box of $('vault-list').querySelectorAll('input')) {
+    box.disabled = $('all_vaults').checked;
+    box.checked = $('all_vaults').checked || ids.includes(box.value);
+  }
+}
+
+$('provider').onchange = () => { vaultsOf = ''; listVaults(); };
+$('all_vaults').onchange = () => chooseVaults(vaults?.map(v => v.id) ?? []);
+$('vault-retry').onclick = () => listVaults(true);
+
+function passwords() {
+  const chosen = [...$('vault-list').querySelectorAll('input:checked')].map(box => box.value);
+  return {
+    provider: $('provider').value,
+    vaults: $('all_vaults').checked ? [] : vaults ? chosen : saved.passwords.vaults,
+  };
+}
+
 async function currentPage() {
   try {
     currentURL = await request('/current');
@@ -102,6 +159,12 @@ async function submit(refresh) {
   const body = { revision: saved.revision };
   if (!refresh) {
     body.privacy = privacy;
+    body.passwords = passwords();
+    if (body.passwords.provider && !$('all_vaults').checked && !body.passwords.vaults.length) {
+      select($('passwords'));
+      message('Choose at least one vault.', true);
+      return;
+    }
     body.developer = Object.fromEntries(Object.keys(saved.developer).map(key => [key, $(key).checked]));
     body.general = Object.fromEntries(Object.keys(saved.general).map(key => [key, $(key).value.trim()]));
     body.general.history_days = Number(body.general.history_days);
@@ -151,7 +214,10 @@ try {
   for (const [key, value] of Object.entries(saved.general)) $(key).value = value;
   for (const [key, value] of Object.entries(saved.developer)) $(key).checked = value;
   privacy = { ...saved.privacy };
+  $('provider').value = saved.passwords.provider;
+  $('all_vaults').checked = !saved.passwords.vaults.length;
   filters();
+  if (!$('passwords-panel').hidden) listVaults();
   lock(false);
   message(saved.warning || (saved.temporary ? 'Changes last until you quit Scout.' : ''), !!saved.warning);
   if (saved.warning) select($('privacy'));

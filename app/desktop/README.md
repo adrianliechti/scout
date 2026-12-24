@@ -105,6 +105,45 @@ an update finishes. Requests check an in-memory index before going to
 the network. The cookie responder checks the initial page in batches and
 then processes changes without polling.
 
+### Passwords
+
+Scout can fill the logins of your password manager into sign-in forms.
+This starts off. [Proton Pass](https://proton.me/pass) is supported,
+through its command-line tool
+[pass-cli](https://github.com/protonpass/pass-cli) 2.0.3 or later.
+Install the tool, sign in with `pass-cli login` in a terminal and choose
+**Proton Pass** under **Fill logins from**. Scout offers the logins of all
+vaults, or of those you select.
+
+Click a username, password or one-time code field, or press ↓ in it, to
+see the logins for the site. Pick one with the mouse or with ↑, ↓ and
+Enter. Typing in the username field narrows the list. **Search all
+logins…** finds a login saved for another site. If you use pass-cli's
+session lock, run `pass-cli session unlock` in a terminal when Scout says
+that Proton Pass is locked.
+
+- Scout goes by the address it loaded the page from and by the website
+  rules of the login (exact, pattern, never and so on). Without a rule, a
+  login is for all subdomains of a site. One saved for HTTPS is never
+  offered on an HTTP page. A frame gets logins only if it has the same
+  origin as the page in the window.
+- A page learns nothing before you pick a login. The list is a popup that
+  its scripts cannot see.
+- pass-cli can list website addresses only together with the rest of a
+  login. Scout drops passwords, one-time code secrets, notes and passkeys
+  as it reads the list. It keeps titles, usernames, email addresses and
+  website rules in memory, and writes none of them to disk.
+- Resting on a login in the list fetches its password, so that it is there
+  when you pick it. Scout forgets it if you don't. On Proton's Business
+  plans, listing and fetching logins count as reading them.
+- Scout reads the list when it starts. It reads it again when you go to a
+  sign-in field and the list is more than five minutes old, or has nothing
+  for the site.
+
+Private windows offer logins too. Scout doesn't save new logins, use
+passkeys or fill custom fields. Items shared with you one by one, outside
+of a vault, are not listed.
+
 ### Developer
 
 Both switches start off. They affect all desktop windows, including
@@ -139,12 +178,20 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
     "cookie_banners": true,
     "cookie_consent": false
   },
+  "passwords": {
+    "provider": "proton",
+    "vaults": []
+  },
   "developer": {
     "disable_local_file_restrictions": false,
     "disable_cors": false
   }
 }
 ```
+
+`passwords.provider` is `proton`, or empty for none. `passwords.vaults`
+has the share IDs of the vaults to use (`pass-cli vault list`). Leave it
+empty for all of them, including new ones.
 
 ## How it works
 
@@ -201,7 +248,7 @@ The profile keeps what you would expect a browser to remember, in
   when Scout quits, as in Chrome when it doesn't restore the session.
   Changes are written within a second and when Scout quits.
 - `History`: the browsing history ([History](#history)).
-- `settings.json` holds the [General, Privacy and Developer settings](#settings).
+- `settings.json` holds the [settings](#settings).
 
 Set `SCOUT_PROFILE` to use another directory, or `SCOUT_PROFILE=off` to
 keep nothing on disk. Only one Scout should use a profile at a time.
@@ -324,6 +371,17 @@ parent. Canceling keeps the previous selection.
 Scout loads selected files into memory. Each selection is limited to
 10,000 files and 128 MiB in total. This feature does not enable `file:`
 navigation or grant the page ongoing access to the filesystem.
+
+### Sign-in forms
+
+`browser.Options.Logins` takes a `browser.LoginProvider`, which finds
+logins for a page and fetches their secrets. The engine recognizes the
+sign-in fields, shows the popup and fills it in
+([`login.go`](../../browser/login.go)).
+[`internal/passwords`](../../internal/passwords) is the provider the app
+uses. It keeps the list of logins, matches them with pages and talks to
+the password manager through a small `Provider` interface, which Proton
+Pass implements.
 
 ### Downloads
 
