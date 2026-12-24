@@ -126,6 +126,7 @@ const (
 	locNone locKind = iota
 	locReg
 	locSlot
+	locHome // where a function in place has it (see optPlace), for an optExit
 	locConst
 )
 

@@ -21,6 +21,8 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			panic(wrapPanic(rec))
 		}
 	}()
+	views := r.optim.viewing
+	defer func() { r.optim.viewing = views }()
 	j := &r.jit
 	if j.flag == nil {
 		j.flag = (*uint32)(unsafe.Pointer(&runtimeWriteBarrier))
@@ -35,6 +37,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 	replaced := jitReplaced.Load()
 	var enter uintptr // where optimized code goes on
 	for {
+		r.optim.viewing = views
 		if r.optim.watching > 0 && enter == 0 && r.frames[len(r.frames)-1].opt == 0 {
 			if v, done := r.watchRun(base); done {
 				return v, false, nil
@@ -95,6 +98,10 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 		case exitOp:
 			exit, left = *(**jitExit)(unsafe.Pointer(&j.exit)), fr
 			fr.pc, fr.sp = int(exit.pc), int(exit.sp)
+			if exit.inl != 0 {
+				fr.inl, fr.pc = exit.inl, r.optim.codes[fr.opt-1].pcAt(exit.inl)
+				fr = r.inPlace(fr)
+			}
 			in := &exit.in
 			switch in.op {
 			case OpCall:
@@ -142,7 +149,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				}
 				return v, true, nil
 			case OpIterNext, OpYieldStar:
-				if fr.opt != 0 { // (for when the generator has yielded)
+				if left.opt != 0 { // (for when the generator has yielded)
 					fr.ret = uintptr(unsafe.Pointer(exit)) + uintptr(exitSize)
 				}
 				if r.stepInto(fr, in) {
@@ -154,7 +161,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				fr.sp--
 				fr.stack[fr.sp-1], fr.stack[fr.sp] = fr.stack[fr.sp], Undefined
 			}
-			if fr.inst.news && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
+			if fr.inst.news && !fr.inPlace && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
 				r.jitCompile(fr)
 			}
 		case exitReturn:
@@ -212,7 +219,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 // been compiled.
 func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	sample := r.jitRefuel()
-	if sample {
+	if sample && !fr.inPlace {
 		r.jitSites(fr)
 	}
 	if r.interrupted.Load() { // (a loop that calls would not get to exitFuel)
@@ -244,13 +251,13 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 		if nf.fn == nil {
 			return false
 		}
-		if f == r.generatorNext && in.c != callOfCall && r.stepInto(fr, in) {
+		if f == r.generatorNext && in.c != callOfCall && !fr.inPlace && r.stepInto(fr, in) {
 			return true
 		}
 		if nf.intr != 0 {
 			if fr.inst.noteCall(fr.code, fr.pc, nf.intr) {
 				fr.inst.news = true
-			} else if fr.inst.news && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
+			} else if fr.inst.news && !fr.inPlace && fr.code.jit.Load().gaveUp.Add(1)%50 == 0 {
 				r.jitCompile(fr)
 			}
 		}
@@ -451,6 +458,9 @@ func (r *Runtime) jitReturn(v Value) {
 // v.
 func (r *Runtime) jitResult(v Value) {
 	fr := r.frames[len(r.frames)-1]
+	if fr.inl != 0 {
+		fr = r.inPlace(fr)
+	}
 	in := &fr.code.code[fr.pc]
 	if in.op == OpGetField || in.op == OpGetField2 { // of a getter
 		if in.op == OpGetField {

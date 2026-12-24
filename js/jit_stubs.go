@@ -407,6 +407,10 @@ func genCallStub(a *masm.Asm, construct bool) {
 			a.Jmp(made)
 		}()
 	} else {
+		// (also if the frame was this function's last: that may have been for
+		// an object that it made)
+		a.Ld16(P3, T2, offObjFlags)
+		a.BrBits(masm.NE, P3, uint32(objClassCtor|objWebCtor|objIllegalCtor), slow)
 		bind, bound := a.NewLabel(), a.NewLabel()
 		a.Ld64(P3, T1, offP)
 		a.BrMem8Imm(masm.NE, P2, offCodeBind, 0, bind)
@@ -485,8 +489,6 @@ func genCallStub(a *masm.Asm, construct bool) {
 	if construct {
 		// (P1 has the new.target)
 		a.St64(State, offJitTarget, P1)
-	} else {
-		a.BrBits(masm.NE, P2, uint32(objClassCtor|objWebCtor|objIllegalCtor), slow)
 	}
 	a.AddImm(P1, T2, offObjClosure)
 	a.Ld64(P2, P1, offCloCode)

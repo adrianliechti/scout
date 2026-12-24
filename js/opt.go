@@ -95,6 +95,8 @@ type optimState struct {
 	last     watched
 	watching int // how many more instructions to watch
 	codes    []*optCode
+	views    []*frame // see inPlace
+	viewing  int      // how many of them are in use
 	jobs     []*optJob
 	// What was in the registers when optimized code left. Those with addresses
 	// that the collector does not know from elsewhere are in ptrs too.
@@ -107,15 +109,17 @@ type optimState struct {
 // optCode is optimized code of a function, that begins with the instruction
 // pc.
 type optCode struct {
-	fc    *funcCode
-	inst  *codeInst
-	pc    int32
-	entry uintptr
-	total int // the Values that the frame needs
-	exits []*optExit
-	fails int
-	keep  []any // what the code has the addresses of
-	gone  bool
+	fc     *funcCode
+	inst   *codeInst
+	pc     int32
+	entry  uintptr
+	base   int // where the slots are in the frame
+	total  int // the Values that the frame needs
+	exits  []*optExit
+	places []optPlace
+	fails  int
+	keep   []any // what the code has the addresses of
+	gone   bool
 }
 
 const (
@@ -125,6 +129,7 @@ const (
 	offOptKeep   = int32(unsafe.Offsetof(Runtime{}.optim) + unsafe.Offsetof(optimState{}.keep))
 	offInstID    = int32(unsafe.Offsetof(codeInst{}.optID))
 	offFrameOpt  = int32(unsafe.Offsetof(frame{}.opt))
+	offFrameInl  = int32(unsafe.Offsetof(frame{}.inl))
 	offCodeBase  = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.jitBase))
 )
 
@@ -150,7 +155,7 @@ type optJob struct {
 	// end this.
 	start     []kindSet
 	sites     map[*codeInst][]feedback
-	seen      []uint8 // see jitJob
+	seen      map[*codeInst][]uint8 // see jitJob
 	levels    map[*codeInst]map[loopVarKey]uint8
 	refused   map[callSite]string
 	global    *Object
@@ -226,12 +231,71 @@ func (r *Runtime) calledOptimizing(fr *frame) {
 	}
 }
 
+// An optPlace is an instruction of a function that was compiled in place of
+// its call, for which others need to know where its variables and operands
+// are: from at on, as in a frame. In front of these are its this, and the
+// function.
+type optPlace struct {
+	code *funcCode
+	inst *codeInst
+	at   int32
+	pc   int32
+	up   int32 // the place of the call, if that is in such a function too
+	// framePC is where the frame's own function is, if not.
+	framePC int32
+}
+
+// pcAt returns where the function that c is for is at the place.
+func (c *optCode) pcAt(place int32) int {
+	for c.places[place-1].up != 0 {
+		place = c.places[place-1].up
+	}
+	return int(c.places[place-1].framePC)
+}
+
+// inPlace returns a view of the function that runs in place of a call in fr,
+// at the instruction that it is at, as if it had a frame. It is there until
+// runJIT goes on.
+func (r *Runtime) inPlace(fr *frame) *frame {
+	o := &r.optim
+	if o.viewing == len(o.views) {
+		o.views = append(o.views, &frame{inPlace: true})
+	}
+	v := o.views[o.viewing]
+	o.viewing++
+	r.viewPlace(v, fr, fr.inl)
+	return v
+}
+
+func (r *Runtime) viewPlace(v, fr *frame, place int32) (up int32) {
+	p := &r.optim.codes[fr.opt-1].places[place-1]
+	at, nl := int(p.at), p.code.nlocals
+	all := at + nl + p.code.maxStack
+	fn := fr.buf[at-1].obj()
+	v.code, v.inst, v.fnObj, v.clo, v.this = p.code, p.inst, fn, fn.closure(), fr.buf[at-2]
+	v.buf, v.regs, v.stack = fr.buf[at:all:all], fr.buf[at:at+nl:at+nl], fr.buf[at+nl:all:all]
+	v.pc, v.sp = int(p.pc), fr.sp
+	return p.up
+}
+
+// appendPlaces adds views of what runs in place of calls in fr to frames.
+func (r *Runtime) appendPlaces(frames []*frame, fr *frame, place int32) []*frame {
+	n := len(frames)
+	for place != 0 {
+		v := &frame{inPlace: true}
+		place = r.viewPlace(v, fr, place)
+		frames = append(frames, v)
+	}
+	slices.Reverse(frames[n:])
+	return frames
+}
+
 // notOptimized has fr go on in other code, with what is in the frame.
 func (fr *frame) notOptimized() {
 	if fr.opt != 0 {
 		clear(fr.buf[fr.code.frameSize:])
 		fr.buf = fr.buf[:fr.code.frameSize]
-		fr.opt = 0
+		fr.opt, fr.inl = 0, 0
 	}
 }
 
@@ -262,12 +326,12 @@ func (r *Runtime) optimize(fr *frame, pc int32) {
 		j.global = v
 	}
 	j.typeNames = map[string]Value{"number": r.jit.types[KindNumber], "string": r.jit.types[KindString], "boolean": r.jit.types[KindBool], "object": r.jit.types[KindNull]}
-	j.collect(fr.inst, 0)
+	j.seen = map[*codeInst][]uint8{}
+	j.collect(fr.inst, fr.code, 0)
 	if j.sites[fr.inst] == nil {
 		return
 	}
 	j.start = make([]kindSet, fr.code.nlocals+1)
-	j.seen = fr.inst.seenIn(r.realm, fr.code)
 	if pc == 0 {
 		if x.params != nil {
 			copy(j.start, x.params[1:])
@@ -292,10 +356,14 @@ func (r *Runtime) optimize(fr *frame, pc int32) {
 }
 
 // collect copies the feedback of ci's function, and of those that it calls.
-func (j *optJob) collect(ci *codeInst, depth int) {
+func (j *optJob) collect(ci *codeInst, fc *funcCode, depth int) {
 	if ci.opt == nil || ci.opt.sites == nil || j.sites[ci] != nil || depth > optInlineDepth || len(j.sites) > 60 {
 		return
 	}
+	if ci.caches == nil {
+		ci.caches = make([]propCache, max(1, fc.ncache))
+	}
+	j.seen[ci] = ci.seenIn(j.realm, fc)
 	sites := slices.Clone(ci.opt.sites)
 	j.sites[ci] = sites
 	j.levels[ci] = maps.Clone(ci.opt.levels)
@@ -303,7 +371,7 @@ func (j *optJob) collect(ci *codeInst, depth int) {
 		s := &sites[i]
 		s.accesses = slices.Clone(s.accesses)
 		if s.clo != nil && !s.other {
-			j.collect(s.clo.inst, depth+1)
+			j.collect(s.clo.inst, s.clo.code, depth+1)
 		}
 	}
 }
@@ -365,7 +433,7 @@ func (j *optJob) compile() {
 	defer jitAsms.Put(a)
 	a.Reset()
 	e := &optEmitter{a: a, al: al, job: j}
-	e.emit(j.number)
+	e.emit(j.number, g.homes)
 	code, err := a.Finish()
 	if err != nil {
 		j.why = err.Error()
@@ -380,7 +448,7 @@ func (j *optJob) compile() {
 		writePerf(base, len(code), "opt:"+perfName(j.fc), e.marks)
 	}
 	(&jitCode{size: len(code), mem: mem}).freeWith(j.fc)
-	j.code = &optCode{fc: j.fc, inst: j.inst, pc: j.pc, entry: base, total: int(e.total), exits: e.exits, keep: g.keep}
+	j.code = &optCode{fc: j.fc, inst: j.inst, pc: j.pc, entry: base, base: int(e.base), total: int(e.total), exits: e.exits, places: e.places, keep: g.keep}
 }
 
 func optPrints(what string, j *optJob) bool {
@@ -453,7 +521,7 @@ func (c *optCode) discard() {
 func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 	c := r.optim.codes[fr.opt-1]
 	e := c.exits[rec.id]
-	base := fr.code.frameSize
+	base := c.base
 	word := func(l loc) uint64 {
 		switch l.how {
 		case locReg:
@@ -463,6 +531,8 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 			return r.optim.regs[l.r]
 		case locSlot:
 			return fr.buf[base+int(l.n)].n
+		case locHome:
+			return fr.buf[l.n].n
 		}
 		if l.v.op == oFloat {
 			return math.Float64bits(l.v.f)
@@ -475,6 +545,8 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 			return r.optim.ptrs[l.r]
 		case locSlot:
 			return fr.buf[base+int(l.n)].p
+		case locHome:
+			return fr.buf[l.n].p
 		}
 		at := uintptr(l.v.imm)
 		return *(*unsafe.Pointer)(unsafe.Pointer(&at)) // (c.keep has it)
@@ -516,10 +588,10 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 			fns[i] = [2]Value{value(f.this), value(f.fn)}
 		}
 	}
-	clear(fr.buf[base:])
-	fr.buf = fr.buf[:base]
+	clear(fr.buf[fr.code.frameSize:])
+	fr.buf = fr.buf[:fr.code.frameSize]
 	clear(r.optim.ptrs[:])
-	fr.opt = 0
+	fr.opt, fr.inl = 0, 0
 	for i, f := range e.frames {
 		if i > 0 {
 			up := r.frames[len(r.frames)-1]

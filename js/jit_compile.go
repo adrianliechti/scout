@@ -152,6 +152,9 @@ type jitFunc struct {
 	jumps []jump
 
 	inl          *inlined // it is compiled in place
+	at           int32    // where the variables and operands are in the frame
+	place        int32    // the optPlace of what is compiled, or 0
+	framePC      int32    // where the frame's own function is then
 	heldF, heldP uint32   // registers that are not its to change
 }
 
@@ -482,7 +485,7 @@ func (c *jitCompiler) localOff(i int32) int32 {
 	if c.inl != nil {
 		return offJitInline + (c.inl.at+i)*valSize
 	}
-	return i * valSize
+	return (c.at + i) * valSize
 }
 
 func (c *jitCompiler) slotOff(i int) int32 { return c.localOff(int32(c.fc.nlocals + i)) }
@@ -1246,7 +1249,7 @@ func (c *jitCompiler) exitData(pc, sp int) { c.exitDataOf(&c.fc.code[pc], pc, sp
 func (c *jitCompiler) exitDataOf(in *instr, pc, sp int) {
 	a := c.a
 	a.Word(uint32(in.op) | uint32(in.dispatch)<<16)
-	for _, v := range []int32{in.a, in.b, in.c, int32(pc), int32(sp)} {
+	for _, v := range []int32{in.a, in.b, in.c, int32(pc), int32(sp), c.place} {
 		a.Word(uint32(v))
 	}
 	next := pc + 1

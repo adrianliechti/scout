@@ -1699,7 +1699,12 @@ func (c *jitCompiler) typedElems(o, i masm.R, put bool, v entry, s *slowPath, do
 func (c *jitCompiler) away(pc, sp int) (back masm.Label) {
 	a := c.a
 	back = a.NewLabel()
-	a.St64Imm(jFrame, offFramePC, int32(pc))
+	if c.place != 0 {
+		a.St64Imm(jFrame, offFramePC, c.framePC)
+		a.St32Imm(jFrame, offFrameInl, c.place)
+	} else {
+		a.St64Imm(jFrame, offFramePC, int32(pc))
+	}
 	a.St64Imm(jFrame, offFrameSP, int32(sp))
 	a.LeaLabel(jT0, back)
 	a.St64(jFrame, offFrameRet, jT0)

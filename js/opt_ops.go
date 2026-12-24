@@ -1377,7 +1377,7 @@ func (b *builder) step(in *instr) {
 		b.giveUp(noteReached)
 		return
 	}
-	if b.fr.up != nil {
+	if b.fr.up != nil && !stepsInPlace(in.op) {
 		b.refuse(in.op.String())
 	}
 	b.stack = b.then
@@ -1387,9 +1387,22 @@ func (b *builder) step(in *instr) {
 	b.stack = b.stack[:len(b.stack)-int(pops)]
 	b.away(len(b.stack))
 	for len(b.stack) < int(height) {
-		i := len(b.locals) + len(b.stack)
-		b.push(b.fromHome(i, b.site().out))
+		b.push(b.fromHome(b.fr.at+len(b.locals)+len(b.stack), b.site().out))
 	}
+}
+
+// stepsInPlace says that step can do op in a function in place: it needs no
+// more of a frame than its operands.
+func stepsInPlace(op Op) bool {
+	switch op {
+	case OpGetField, OpGetField2, OpPutField, OpGetElem, OpGetElem2, OpPutElem, OpDefineField, OpGetPrivate, OpGetPrivate2, OpPutPrivate, OpDefPrivate,
+		OpHasPrivate, OpGetGlobal, OpPutGlobal, OpObject, OpObjectLit, OpArray, OpArrayPush, OpArrayHole, OpDefineElem, OpRegExp, OpTemplateObject,
+		OpInstanceof, OpIn, OpTypeof, OpToString, OpToPropKey, OpToPropKeyRef, OpToObject, OpRequireObjectCoercible, OpDeleteField, OpDeleteElem,
+		OpAdd, OpSub, OpMul, OpDiv, OpMod, OpPow, OpBitAnd, OpBitOr, OpBitXor, OpBitNot, OpShl, OpSar, OpShr, OpNeg, OpInc, OpDec,
+		OpEq, OpNe, OpStrictEq, OpStrictNe, OpLt, OpLe, OpGt, OpGe, OpCall:
+		return true
+	}
+	return false
 }
 
 // stepJump is step for an instruction that may go on at to.
@@ -1476,7 +1489,7 @@ func (b *builder) storeRaw(op oop, base *value, off int64, at place2, v *value) 
 // from the nth on are not in the frame as they were.
 func (b *builder) away(n int) {
 	b.kill(kills{all: true}, nil)
-	for i := len(b.locals) + n; i < len(b.facts.home); i++ {
+	for i := b.fr.at + len(b.locals) + n; i < len(b.facts.home); i++ {
 		if b.facts.home[i] != nil {
 			b.setHome(i, nil)
 		}
@@ -1514,17 +1527,12 @@ func (b *builder) callOp(in *instr) {
 					return
 				}
 				b.stack = b.then
-				if b.fr.up == nil {
-					b.step(in) // (the other compiler may know it)
-					return
-				}
+				b.step(in) // (the other compiler may know it)
+				return
 			}
 		} else if s.clo != nil && b.inline(s, base, argc, fn) {
 			return
 		}
-	}
-	if b.fr.up != nil {
-		b.refuse("a call")
 	}
 	b.calling(base, argc, 0)
 }
@@ -1533,9 +1541,6 @@ func (b *builder) newOp(in *instr) {
 	if b.unseen() {
 		b.giveUp(noteReached)
 		return
-	}
-	if b.fr.up != nil {
-		b.refuse(in.op.String())
 	}
 	b.calling(len(b.stack)-int(in.a)-1, int(in.a), 1)
 }
@@ -1591,7 +1596,7 @@ func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
 		return false
 	}
 	sites := b.job.sites[s.clo.inst]
-	if sites == nil || fc.isGen || fc.isAsync || fc.isDerived || fc.ncells > 0 || fc.isProgram || fc.isModule || fc.isEvalCode {
+	if sites == nil || fc.isClassCtor || fc.isGen || fc.isAsync || fc.isDerived || fc.ncells > 0 || fc.isProgram || fc.isModule || fc.isEvalCode {
 		return false
 	}
 	n := len(fc.code)
@@ -1626,8 +1631,8 @@ func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
 		}
 	}
 	fr := &inlineFrame{fc: fc, inst: s.clo.inst, sites: sites, info: info, up: b.fr, call: b.stateNow(), this: this, fn: at,
-		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack}
-	b.slotsN = max(b.slotsN, fr.at+fc.nlocals+fc.maxStack-b.job.fc.nlocals-b.job.fc.maxStack)
+		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2}
+	b.keep = append(b.keep, s.clo.inst)
 	locals, stack, pc, path, up := b.locals, b.stack[:base], b.pc, b.path, b.fr
 	b.locals, b.stack = make([]*value, fc.nlocals), nil
 	for i := range b.locals {

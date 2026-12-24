@@ -123,6 +123,7 @@ const (
 type jitExit struct {
 	in     instr
 	pc, sp int32
+	inl    int32 // the optPlace that it is of, or 0
 	next   int32 // where the code goes on at pc+1, relative to this field; 0: not known
 }
 

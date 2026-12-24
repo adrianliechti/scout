@@ -32,8 +32,8 @@ type inlineFrame struct {
 	info  *codeInfo
 	up    *inlineFrame
 	call  *state // of up, at the call
-	// at is where its variables and operands are among those of the graph's
-	// function when the code gives up.
+	// at is where its variables and operands are in the frame, if any have to
+	// be there. Before them are its this, and the function.
 	at       int
 	this, fn *value
 	args     []*value
@@ -100,6 +100,13 @@ type memKey2 struct {
 	base  *value
 	index *value
 	off   int64
+}
+
+func (f facts) homeAt(i int) *value {
+	if i >= len(f.home) {
+		return nil
+	}
+	return f.home[i]
 }
 
 func (f facts) clone() facts {
@@ -208,7 +215,6 @@ type builder struct {
 	base   *value
 	frame  *value
 	state0 *value
-	slotsN int // of the functions in place
 }
 
 const (
@@ -295,7 +301,7 @@ func (b *builder) build() {
 // fromHome returns the variable or operand i, which has been hint so far.
 func (b *builder) fromHome(i int, hint kindSet) *value {
 	v := b.loadPair(b.base, nil, 0, int64(i)*int64(valSize), hint)
-	b.facts.home[i] = v
+	b.setHome(i, v)
 	return v
 }
 
@@ -706,6 +712,15 @@ func (a vtype) hintOf() kindSet {
 	return a.hint
 }
 
+// mayBeNumber says that coerce can have v checked for being a number.
+func (v *value) mayBeNumber() bool {
+	if v.rep == repPair {
+		_, known := v.kind()
+		return !known
+	}
+	return v.isNum()
+}
+
 // coerce returns v as a value of type t, which it is or may be expected to
 // be: note is for when it is not.
 func (b *builder) coerce(v *value, t vtype, note uint8) *value {
@@ -876,7 +891,7 @@ func (b *builder) merge(edges []edge, pc int32) edge {
 			}
 		}
 		for i, v := range f.home {
-			if x.facts.home[i] != v {
+			if x.facts.homeAt(i) != v {
 				f.home[i] = nil
 			}
 		}
@@ -978,7 +993,8 @@ func (b *builder) openLoop(r *region) {
 		t := x.typ
 		if t.rep == repNone {
 			t = expected(typeOf(v), x.level)
-		} else if t.rep == repPair {
+		} else if number := t.rep == repInt || t.rep == repFloat; !number || !v.mayBeNumber() {
+			// (it may have been found when what is around the loop was known less)
 			t = t.join(typeOf(v))
 		}
 		x.typ = t
@@ -1212,11 +1228,12 @@ func killKinds(ks ...memKind) kills {
 
 // storeHome stores v as the variable or operand i of the frame.
 func (b *builder) storeHome(i int, v *value) {
-	if h := b.facts.home[i]; h != nil && h.root() == v.root() {
+	h := b.facts.homeAt(i)
+	if h != nil && h.root() == v.root() {
 		return
 	}
 	x := &value{op: oHome, imm: int64(i), args: b.parts(v)}
-	if h := b.facts.home[i]; h != nil && h.rep != repPair {
+	if h != nil && h.rep != repPair {
 		x.aux = 1 // (there is no address to clear)
 	}
 	b.add(x)
@@ -1224,9 +1241,12 @@ func (b *builder) storeHome(i int, v *value) {
 }
 
 func (b *builder) setHome(i int, v *value) {
+	for len(b.facts.home) <= i {
+		b.facts.home = append(b.facts.home, nil)
+	}
 	b.facts.home[i] = v
 	for l := b.loop; l != nil; l = l.parent {
-		h := l.facts.home[i]
+		h := l.facts.homeAt(i)
 		l.notes.stores[i] = true
 		if h != nil && (v == nil || h.root() != v.root()) {
 			l.notes.again[i], b.again = true, true
@@ -1262,24 +1282,44 @@ func (b *builder) stateNow() *state {
 	for i, v := range b.then {
 		s.vals[len(b.locals)+i] = b.best(v)
 	}
-	if b.fr.up == nil {
-		s.home = make([]bool, len(s.vals))
-		for i, v := range s.vals {
-			h := b.facts.home[i]
-			s.home[i] = v != nil && h != nil && h.root() == v.root()
-		}
+	s.home = make([]bool, len(s.vals))
+	for i, v := range s.vals {
+		h := b.facts.homeAt(b.fr.at + i)
+		s.home[i] = v != nil && h != nil && h.root() == v.root()
 	}
 	b.before = s
 	return s
 }
 
 // materialize stores the variables and operands to the frame, for others to
-// see them there.
+// see them there. Of a function in place these are its operands, and what
+// stack traces show; and for exceptions the variables of the function that has
+// the handler.
 func (b *builder) materialize() {
 	s := b.stateNow()
-	for i, v := range s.vals {
-		if v != nil {
-			b.storeHome(i, v)
+	first := 0
+	if b.fr.up != nil {
+		first = len(b.locals)
+		for f := b.fr; f.up != nil; f = f.up {
+			b.storeHome(f.at-2, f.this)
+			b.storeHome(f.at-1, b.objectValue(f.fn))
+			b.homes = max(b.homes, f.at+f.fc.nlocals+f.fc.maxStack-b.job.fc.frameSize)
+		}
+		up := s.up
+		for up.up != nil {
+			up = up.up
+		}
+		if t := up.fr.info.tries; t != nil && t[up.pc] != nil {
+			for i, v := range up.vals {
+				if v != nil {
+					b.storeHome(i, v)
+				}
+			}
+		}
+	}
+	for i := first; i < len(s.vals); i++ {
+		if v := s.vals[i]; v != nil {
+			b.storeHome(b.fr.at+i, v)
 		}
 	}
 }

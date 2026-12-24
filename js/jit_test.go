@@ -800,3 +800,17 @@ func TestSharedSlots(t *testing.T) {
 		}
 	}
 }
+
+// TestClassIsNotCalled calls classes that have made an object just before.
+func TestClassIsNotCalled(t *testing.T) {
+	likeInterpreted(t, "calls of classes", `
+class P { constructor() { this.a = 1; } } class Q { constructor() {} } class D extends P {}
+function make(C) { return new C(1); } function call(C) { return C(1); }
+const lines = [];
+for (const C of [P, Q, D]) {
+	const seen = {};
+	for (let i = 0; i < 500; i++) { make(C); let s; try { s = 'returned ' + call(C); } catch (e) { s = e.message; } seen[s] = (seen[s] || 0) + 1; }
+	lines.push(JSON.stringify(seen));
+}
+lines.join('\n');`)
+}

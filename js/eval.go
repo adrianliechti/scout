@@ -122,8 +122,9 @@ func (r *Runtime) indirectEval(x Value) Value {
 // builtin's), the one V8 credits with an indirect eval or a Function
 // constructor call.
 func (r *Runtime) scriptFrame() *frame {
-	for i := len(r.frames) - 1; i >= 0; i-- {
-		if fr := r.frames[i]; fr.code != nil && fr.code.source != nil && !fr.code.source.builtin {
+	frames := r.allFrames()
+	for i := len(frames) - 1; i >= 0; i-- {
+		if fr := frames[i]; fr.code != nil && fr.code.source != nil && !fr.code.source.builtin {
 			return fr
 		}
 	}

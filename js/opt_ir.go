@@ -360,8 +360,9 @@ type graph struct {
 	blocks []*block
 	loops  []*loop
 	nvals  int32
-	// slots is how many Values the frame needs behind the function's.
-	slots int
+	// homes is how many Values of the frame, behind its own, functions in
+	// place have (see optPlace).
+	homes int
 	keep  []any // what the code has the addresses of
 }
 

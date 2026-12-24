@@ -12,6 +12,8 @@ type optimState struct{}
 
 func (fr *frame) notOptimized() {}
 
+func (r *Runtime) appendPlaces(frames []*frame, _ *frame, _ int32) []*frame { return frames }
+
 func (r *Runtime) jitCompile(fr *frame) bool { return false }
 
 func machineEntry(*MachineFunc) uintptr { return 0 }

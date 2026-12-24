@@ -60,8 +60,13 @@ func (a *allocator) exitOf(v *value) *optExit {
 	for s := v.state; s != nil; s = s.up {
 		f := optFrame{fr: s.fr, pc: s.pc, vals: make([]optLoc, len(s.vals)), sp: int32(len(s.vals) - s.fr.fc.nlocals)}
 		for i, v := range s.vals {
-			if v != nil && (s.home == nil || !s.home[i]) {
+			switch {
+			case v == nil:
+			case s.home == nil || !s.home[i]:
 				f.vals[i] = locate(v)
+			case s.fr.up != nil:
+				l := loc{how: locHome, n: int32(s.fr.at + i)}
+				f.vals[i] = optLoc{rep: repPair, n: l, p: l}
 			}
 		}
 		if s.fr.up != nil {
@@ -97,18 +102,53 @@ type optEmitter struct {
 
 	// for fragments
 	leaders []bool
-	seen    []uint8
+	seen    map[*codeInst][]uint8
 	out     masm.Label // leaves with the jitExit in T0
 	left    bool       // that is there
+
+	places  []optPlace
+	placeAt map[placeKey]int32
+}
+
+type placeKey struct {
+	fr *inlineFrame
+	pc int32
+}
+
+// place returns which optPlace the instruction at pc of fr is, or 0 if fr is
+// the function that the code is for.
+func (e *optEmitter) place(fr *inlineFrame, pc int32) int32 {
+	if fr.up == nil {
+		return 0
+	}
+	k := placeKey{fr, pc}
+	if e.placeAt[k] == 0 {
+		up := e.place(fr.up, fr.call.pc)
+		e.places = append(e.places, optPlace{code: fr.fc, inst: fr.inst, at: int32(fr.at), pc: pc, up: up, framePC: fr.call.pc})
+		if e.placeAt == nil {
+			e.placeAt = map[placeKey]int32{}
+		}
+		e.placeAt[k] = int32(len(e.places))
+	}
+	return e.placeAt[k]
+}
+
+// framePC returns where the function that the code is for is at the
+// instruction at pc of fr.
+func framePC(fr *inlineFrame, pc int32) int32 {
+	for ; fr.up != nil; fr = fr.up {
+		pc = fr.call.pc
+	}
+	return pc
 }
 
 func (e *optEmitter) outOfLine(f func()) { e.later = append(e.later, f) }
 
 // emit emits all code. The numbers of the job's code and instance are what
 // frames and closures have to say that it is for them.
-func (e *optEmitter) emit(number uint32) {
+func (e *optEmitter) emit(number uint32, homes int) {
 	a := e.a
-	e.base = int32(e.job.fc.frameSize)
+	e.base = int32(e.job.fc.frameSize + homes)
 	e.total = e.base + max(e.al.slots[0], e.al.slots[1])
 	e.ret, e.entry = a.NewLabel(), a.NewLabel()
 	a.Bind(e.entry)
@@ -1256,10 +1296,10 @@ func (fr *inlineFrame) outer(pc int32) int32 {
 }
 
 // exitData is jitCompiler.exitData, for the instruction in.
-func (e *optEmitter) exitData(in *instr, pc, sp int32, next masm.Label) {
+func (e *optEmitter) exitData(in *instr, pc, sp, place int32, next masm.Label) {
 	a := e.a
 	a.Word(uint32(in.op) | uint32(in.dispatch)<<16)
-	for _, v := range []int32{in.a, in.b, in.c, pc, sp} {
+	for _, v := range []int32{in.a, in.b, in.c, pc, sp, place} {
 		a.Word(uint32(v))
 	}
 	a.WordTo(next)
@@ -1269,15 +1309,18 @@ func (e *optEmitter) exitData(in *instr, pc, sp int32, next masm.Label) {
 func (e *optEmitter) call(m *mop) {
 	a, v := e.a, m.v
 	base, argc := int32(v.imm), int32(v.aux)
-	slot := func(i int32) int32 { return (int32(e.job.fc.nlocals) + base + i) * valSize }
-	in := &e.job.fc.code[v.pc]
+	slot := func(i int32) int32 { return (int32(v.fr.at+v.fr.fc.nlocals) + base + i) * valSize }
+	in, place := &v.fr.fc.code[v.pc], e.place(v.fr, v.pc)
 	sp := base + argc + 2
 	if v.cc != 0 {
 		sp--
 	}
 	back, after, done := a.NewLabel(), a.NewLabel(), a.NewLabel()
-	a.St64Imm(jFrame, offFramePC, v.pc)
+	a.St64Imm(jFrame, offFramePC, framePC(v.fr, v.pc))
 	a.St64Imm(jFrame, offFrameSP, sp)
+	if place != 0 {
+		a.St32Imm(jFrame, offFrameInl, place)
+	}
 	a.LeaLabel(jT0, back)
 	a.St64(jFrame, offFrameRet, jT0)
 	if v.cc != 0 {
@@ -1298,12 +1341,15 @@ func (e *optEmitter) call(m *mop) {
 		a.AddImm(jT1, jBase, slot(0))
 		a.JmpAbs(jitStubs.call)
 	}
-	e.exitData(in, v.pc, sp, after)
+	e.exitData(in, v.pc, sp, place, after)
 	a.Bind(back)
 	if v.cc != 0 { // (the new object is in its place)
 		a.Br64Imm(masm.NE, jT1, int32(KindObject), after)
 	}
 	a.Bind(done)
+	if place != 0 {
+		a.St32Imm(jFrame, offFrameInl, 0)
+	}
 	e.outOfLine(func() {
 		// Go has performed it.
 		a.Bind(after)
@@ -1317,21 +1363,23 @@ func (e *optEmitter) call(m *mop) {
 // v.pc: all variables and operands are in the frame before and after it.
 func (e *optEmitter) fragment(m *mop) {
 	a, pc := e.a, int(m.v.pc)
-	fc, info := e.job.fc, m.v.fr.info
+	fr := m.v.fr
+	fc, info := fr.fc, fr.info
 	n := len(fc.code)
-	if e.leaders == nil {
-		e.out = a.NewLabel()
-		e.leaders = make([]bool, n)
-		for i := range e.leaders {
-			e.leaders[i] = true // (for the instruction to be by itself)
-		}
-		seen := slices.Clone(e.job.seen)
-		if seen == nil {
+	if e.seen == nil {
+		e.out, e.seen = a.NewLabel(), map[*codeInst][]uint8{}
+	}
+	seen := e.seen[fr.inst]
+	if seen == nil {
+		if seen = slices.Clone(e.job.seen[fr.inst]); seen == nil {
 			seen = make([]uint8, n)
 		}
-		e.seen = seen
+		e.seen[fr.inst] = seen
 	}
-	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: e.seen, leader: e.leaders, depth: info.depth, flow: make([]flow, n),
+	for len(e.leaders) < n {
+		e.leaders = append(e.leaders, true) // (for the instruction to be by itself)
+	}
+	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: seen, leader: e.leaders[:n], at: int32(fr.at), depth: info.depth, flow: make([]flow, n),
 		labels: make([]masm.Label, n), entry: make([]masm.Label, n), locals: make([]local, fc.nlocals), stack: make([]entry, m.v.state.sp())}}
 	c.out, c.interp, c.ret = e.out, a.NewLabel(), a.NewLabel()
 	for i := range c.entry {
@@ -1349,11 +1397,16 @@ func (e *optEmitter) fragment(m *mop) {
 	if jb {
 		c.labels[fc.code[pc].b] = jumped
 	}
-	if e.seen[pc] == 0 {
+	if seen[pc] == 0 {
 		// (what Go does may have any result)
-		e.seen[pc] = seenOther
+		seen[pc] = seenOther
 	}
-	a.Ld64(jT0, jFrame, offFrameInst)
+	if c.place = e.place(fr, m.v.pc); c.place != 0 {
+		c.framePC = framePC(fr, m.v.pc)
+		a.MovImm(jT0, uint64(addressOf(fr.inst))) // (sites are kept)
+	} else {
+		a.Ld64(jT0, jFrame, offFrameInst)
+	}
 	a.Ld64(jCaches, jT0, offInstCaches)
 	c.pc = pc + 1
 	if c.instr(pc, &fc.code[pc]) {
@@ -1373,6 +1426,9 @@ func (e *optEmitter) fragment(m *mop) {
 		a.Bind(done)
 	} else {
 		a.Bind(next)
+		if c.place != 0 {
+			a.St32Imm(jFrame, offFrameInl, 0)
+		}
 	}
 	e.outOfLine(func() {
 		c.done = true
