@@ -319,6 +319,9 @@ type Func struct {
 	// InferredName names an anonymous function in stack traces as V8
 	// would ("o.f" for o.f = function () {}); see infer.go.
 	InferredName string
+	// Dropped is set if the function has no parameters and body here: they
+	// were checked and dropped (Options.Drop).
+	Dropped *Dropped
 }
 
 // ClassMemberKind classifies class elements.

@@ -118,7 +118,7 @@ var evalSeed = maphash.MakeSeed()
 // the Function constructor (with parameters of the length dynParams, else
 // -1) called in caller. Scripts that eval a text often do it again; the
 // code is there as long as one of its functions.
-func (r *Runtime) compileEval(src string, caller *frame, ev *evalContext, dynParams int, parse func() (*parser.Program, error)) (*funcCode, error) {
+func (r *Runtime) compileEval(src string, caller *frame, ev *evalContext, dynParams int, parse func(*sourceInfo) (*parser.Program, error)) (*funcCode, error) {
 	si := r.evalSource(src, caller, dynParams >= 0)
 	k := codeKey{size: len(src), eval: evalKey{maphash.String(evalSeed, src), si.origin, si.referrer, nil, dynParams + 1}}
 	if ev != nil {
@@ -127,7 +127,7 @@ func (r *Runtime) compileEval(src string, caller *frame, ev *evalContext, dynPar
 	if sc, _ := r.evals.find(k, src); sc != nil {
 		return sc.fc, nil
 	}
-	prog, err := parse()
+	prog, err := parse(si)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,8 @@ func (r *Runtime) compileEval(src string, caller *frame, ev *evalContext, dynPar
 // compiled before for another realm or now.
 func (r *Runtime) compileOnce(si *sourceInfo, module, strict bool) (*scriptCode, error) {
 	k := codeKey{file: si.file, size: len(si.src), module: module, strict: strict, lineOff: si.lineOff, colOff: si.colOff, colLine: si.colLine}
-	cached := len(si.src) >= codeCacheMin && !si.eval && !si.dynFn && !si.builtin && si.handler == ""
+	ordinary := !si.eval && !si.dynFn && !si.builtin && si.handler == ""
+	cached := ordinary && len(si.src) >= codeCacheMin
 	seen := false
 	if cached {
 		var sc *scriptCode
@@ -157,7 +158,11 @@ func (r *Runtime) compileOnce(si *sourceInfo, module, strict bool) (*scriptCode,
 			return sc, nil
 		}
 	}
-	prog, err := parser.Parse(si.src, parser.Options{File: si.file, Strict: strict, Module: module})
+	opts := parser.Options{File: si.file, Strict: strict, Module: module}
+	if ordinary {
+		opts.Drop = dropFrom(si)
+	}
+	prog, err := parser.Parse(si.src, opts)
 	if err != nil {
 		if se, ok := err.(*parser.SyntaxError); ok && se.Line > 0 {
 			c := *se

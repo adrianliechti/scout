@@ -272,6 +272,17 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 - **Loading scripts**: the lexer scans in place, scopes have a map only when
   they are large, and code that `eval` or `Function` compiled is used again
   for the same text in the same place while one of its functions is alive.
+- **Functions compiled when they are called** (`lazy_code.go`,
+  `parser/drop.go`): pages call few of the functions in their scripts. Those
+  longer than 200 characters are parsed with the script, which finds their
+  errors and the variables that they use of the functions around them. Then
+  what was parsed of them is dropped again. The first call parses the function
+  once more and compiles it; the functions in it that were dropped are skipped,
+  so none is parsed more than twice. The nodes of the syntax tree come from
+  blocks (`parser/nodes.go`), and those of a dropped function are used again
+  for the next one. Compiled with the script are functions that are called at
+  once, `(function () {...})()`, constructors, those with a direct `eval` or a
+  `with` statement around them, and all of `js.Compile`.
 - **RegExp**: compiled to a flat program for a backtracking VM with an
   explicit stack (no recursion, no closures, no allocation per exec).
   Literal merging, auto-possessive quantifiers, and prefilters: literal
@@ -344,6 +355,7 @@ change to a compiler, also run the tests with `SCOUT_JS_COMPILE=always` or
 often, and random programs find less), and on the other architecture:
 
     SCOUT_JS_COMPILE=always go test ./js
+    SCOUT_JS_LAZY=always go test ./js      # after a change to the parser or scopes; never: the opposite
     SCOUT_JS_COMPILE=opt GOGC=off go test ./js -run 'Random|Compiled' -programs 200 -first 5000
     GOARCH=arm64 CGO_ENABLED=0 go test -c -o js.test ./js && cd js && qemu-aarch64-static ../js.test -test.short
 
