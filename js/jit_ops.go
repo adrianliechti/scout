@@ -990,7 +990,7 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 		a.JmpAbs(jitStubs.call)
 		c.comeBack(back, pc, n)
 		c.storeReturned(this)
-		a.Jmp(c.entry[pc+1])
+		c.goOn(pc + 1)
 	})
 	return l
 }
@@ -1753,7 +1753,16 @@ func (c *jitCompiler) callAnyway(s *slowPath) {
 		c.jumpToCall(s.pc, argc, base)
 		c.storeReturned(base)
 	}
-	c.a.Jmp(c.entry[s.pc+1]) // (where stepOp goes on too)
+	c.goOn(s.pc + 1)
+}
+
+// goOn has the code go on at pc where it does after stepOp. The frame has to
+// be there too, as then: if what the code expects does not hold there the
+// interpreter takes over from the frame, and would do again what is done.
+func (c *jitCompiler) goOn(pc int) {
+	c.a.St64Imm(jFrame, offFramePC, int32(pc))
+	c.a.St64Imm(jFrame, offFrameSP, c.depth[pc])
+	c.a.Jmp(c.entry[pc])
 }
 
 // construct compiles OpNew, or OpSuperCall if super: base is the entry of the
@@ -2164,7 +2173,7 @@ func (c *jitCompiler) jump(q, first int, neg bool, s *slowPath, val *entry, t te
 			panic("js: a tested value has been performed")
 		}
 		a.BrMem64Imm(cc, c.home(), c.slotOff(h)+offN, int32(kindTrue), l)
-		a.Jmp(c.entry[after])
+		c.goOn(after)
 		a.Bind(l)
 		if keep {
 			c.store(c.home(), c.slotOff(h), entry{how: isConst, val: Bool(truth)}, false)
@@ -2172,7 +2181,7 @@ func (c *jitCompiler) jump(q, first int, neg bool, s *slowPath, val *entry, t te
 		if int(to) < after {
 			c.fuel(to)
 		}
-		a.Jmp(c.entry[to])
+		c.goOn(int(to))
 	})
 }
 
