@@ -5,6 +5,7 @@ package js
 import (
 	"math"
 	"math/bits"
+	"slices"
 	"unsafe"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
@@ -239,6 +240,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 
 	case OpJmp:
 		c.flush()
+		c.enterLoop(int(in.a))
 		a.Jmp(c.target(in.a))
 		return false
 	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep:
@@ -346,6 +348,19 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		a.St64(jT0, offForInPos, jT1)
 		c.push(entry{how: inMemory, reg: uint8(p)})
 
+	case OpIterNext:
+		c.iterNext(pc, in)
+	case OpClosure:
+		if fc := c.fc.funcs[in.a]; fc.isGen || len(fc.captures) > maxCaptures {
+			return c.step(pc, in)
+		}
+		c.closure(pc, in)
+	case OpNewCell, OpCopyCell:
+		if in.op == OpNewCell && in.c >= cellGroups {
+			return c.step(pc, in)
+		}
+		c.newCell(pc, in)
+
 	case OpThrow, OpThrowError, OpThrowConst:
 		if c.inl == nil {
 			return c.step(pc, in)
@@ -357,6 +372,126 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		return c.step(pc, in)
 	}
 	return true
+}
+
+// maxCaptures is up to how many variables of a closure are filled in here.
+const maxCaptures = 24
+
+// closure compiles OpClosure: it takes a function that Go has made ahead.
+func (c *jitCompiler) closure(pc int, in *instr) {
+	a, captures := c.a, c.fc.funcs[in.a].captures
+	c.reserve(2, 0)
+	leave := c.slow(pc).label()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+	own := false
+	for _, cp := range captures {
+		if cp.fromCell {
+			if !own {
+				own = true
+				a.Ld64(jT2, jFrame, offFrameCells)
+			}
+			a.BrMem64Imm(masm.EQ, jT2, int32(cp.idx)*ptrSize, 0, leave)
+		}
+	}
+	p, q := c.allocP(), masm.R(0)
+	c.pinP |= 1 << p
+	q = c.allocP()
+	a.Ld64(p, jFrame, offFrameInst)
+	a.BrMem64Imm(masm.EQ, p, offInstChildren+ptrSize, 0, leave)
+	a.Ld64(p, p, offInstChildren)
+	a.Ld64(p, p, in.a*ptrSize)
+	a.Br64Imm(masm.EQ, p, 0, leave)
+	a.Ld64(p, p, offInstMade)
+	a.Br64Imm(masm.EQ, p, 0, leave)
+	c.take(p, 0, offMadeList, offMadeN, leave)
+	if len(captures) > 0 {
+		a.Ld64(p, jT0, offObjClosure+offCloCells)
+		a.Ld64(q, jFrame, offFrameClo)
+		a.Ld64(q, q, offCloCells)
+		for i, cp := range captures {
+			from := q
+			if cp.fromCell {
+				from = jT2
+			}
+			a.Ld64(jT1, from, int32(cp.idx)*ptrSize)
+			a.St64(p, int32(i)*ptrSize, jT1)
+		}
+	}
+	c.pushObject()
+}
+
+// take puts the last of a list of what Go has made ahead in T0. It uses T1
+// and T3. The list is at p+list, where the pointer that it takes is cleared:
+// the collector must not be marking.
+func (c *jitCompiler) take(p masm.R, at, list, n int32, leave masm.Label) {
+	a := c.a
+	a.Ld64(jT1, p, at+n)
+	a.Br64Imm(masm.EQ, jT1, 0, leave)
+	a.AddImm(jT1, jT1, -1)
+	a.St64(p, at+n, jT1)
+	a.Ld64(jT3, p, at+list)
+	a.AddMul8(jT3, jT3, jT1)
+	a.Ld64(jT0, jT3, 0)
+	a.St64Imm(jT3, 0, 0)
+}
+
+// newCell compiles OpNewCell and OpCopyCell.
+func (c *jitCompiler) newCell(pc int, in *instr) {
+	a, n := c.a, int32(1)
+	if in.op == OpNewCell {
+		n += in.c
+	}
+	leave := c.slow(pc).label()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+	c.take(jState, offJitCells+(n-1)*madeCellsSize, offCellsList, offCellsN, leave)
+	a.Ld64(jT2, jFrame, offFrameCells)
+	for i := range n {
+		at := (in.a + i) * ptrSize
+		if in.op == OpCopyCell {
+			a.Ld64(jT3, jT2, at)
+			a.Ld64(jT1, jT3, offN)
+			a.Ld64(jT3, jT3, offP)
+			a.St64(jT0, offN, jT1)
+			a.St64(jT0, offP, jT3)
+		} else if in.b != 1 {
+			a.St64Imm(jT0, i*valSize+offN, int32(kindUninit))
+		}
+		a.AddImm(jT1, jT0, i*valSize)
+		a.St64(jT2, at, jT1)
+	}
+}
+
+// iterNext compiles OpIterNext for loops over arrays (iterStep).
+func (c *jitCompiler) iterNext(pc int, in *instr) {
+	a := c.a
+	c.flush()
+	c.reserve(1, 0)
+	leave := c.slow(pc).label()
+	p, end := c.allocP(), a.NewLabel()
+	a.Ld64(jT0, c.home(), c.localOff(in.a)+offP)
+	a.Ld64(p, jT0, offIterArr)
+	a.Br64Imm(masm.EQ, p, 0, leave)
+	a.BrMem8Imm(masm.NE, jT0, offIterDone, 0, leave)
+	a.Ld16(jT1, p, offObjFlags)
+	a.BrBits(masm.EQ, jT1, uint32(objFastArray), leave)
+	a.Ld64(jT1, jT0, offIterIndex)
+	a.Br64Mem(masm.HS, jT1, p, offObjArr+ptrSize, end)
+	a.Ld64(p, p, offObjArr)
+	a.AddMul16(p, p, jT1)
+	c.kindAt(masm.EQ, p, 0, kindEmpty, leave)
+	a.AddImm(jT1, jT1, 1)
+	a.St64(jT0, offIterIndex, jT1)
+	to := c.target(in.b)
+	c.outOfLine(func() { // the record is for the next loop
+		a.Bind(end)
+		a.BrMem64Imm(masm.NE, jT0, offIterIter, 0, leave)
+		a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+		a.St64Imm(jT0, offIterArr, 0)
+		a.St64Imm(jT0, offIterIndex, 0)
+		a.St64(jState, offSpareIter, jT0)
+		a.Jmp(to)
+	})
+	c.push(entry{how: inMemory, reg: uint8(p)})
 }
 
 // noted says that the instruction did not get what it is compiled for.
@@ -1642,23 +1777,37 @@ func always(v bool) test { return func(_, _ masm.Label, _ bool) bool { return v 
 // target is where to jump to for the instruction at pc, with all values in
 // memory.
 func (c *jitCompiler) target(pc int32) masm.Label {
+	j := jump{to: pc, locals: slices.Clone(c.locals)}
 	if int(pc) >= c.pc {
+		c.jumps = append(c.jumps, j)
 		return c.labels[pc]
 	}
 	// a loop
-	a := c.a
-	l, out := a.NewLabel(), a.NewLabel()
+	j.back = new([]local)
+	c.jumps = append(c.jumps, j)
+	l := c.a.NewLabel()
 	c.outOfLine(func() {
-		a.Bind(l)
-		a.DecMem32(jState, offJitFuel, out)
-		a.Jmp(c.labels[pc])
+		c.a.Bind(l)
+		c.fuel(pc)
+		c.reload(*j.back, c.flow[pc].locals)
+		c.a.Jmp(c.flow[pc].loop)
+	})
+	return l
+}
+
+// fuel emits the count of the iterations of the loop at pc, with all values
+// in memory.
+func (c *jitCompiler) fuel(pc int32) {
+	a := c.a
+	out := a.NewLabel()
+	a.DecMem32(jState, offJitFuel, out)
+	c.outOfLine(func() {
 		a.Bind(out)
 		a.St64Imm(jFrame, offFramePC, pc)
 		a.St64Imm(jFrame, offFrameSP, c.depth[pc])
 		a.St32Imm(jState, offJitReason, exitFuel)
 		a.Leave(offJitLR)
 	})
-	return l
 }
 
 // outcome uses the outcome of t (the opposite if neg), which the
@@ -1760,16 +1909,20 @@ func (c *jitCompiler) jump(q, first int, neg bool, s *slowPath, val *entry, t te
 		if jumps {
 			cc = masm.EQ
 		}
-		l := taken
+		l := a.NewLabel()
 		if keep && val != nil {
 			panic("js: a tested value has been performed")
 		}
 		a.BrMem64Imm(cc, c.home(), c.slotOff(h)+offN, int32(kindTrue), l)
-		if c.leader[after] {
-			a.Jmp(c.labels[after])
-		} else {
-			a.Jmp(c.entry[after])
+		a.Jmp(c.entry[after])
+		a.Bind(l)
+		if keep {
+			c.store(c.home(), c.slotOff(h), entry{how: isConst, val: Bool(truth)}, false)
 		}
+		if int(to) < after {
+			c.fuel(to)
+		}
+		a.Jmp(c.entry[to])
 	})
 }
 

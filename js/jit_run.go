@@ -92,6 +92,12 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				}
 				r.jitReturn(v)
 				continue
+			case OpClosure:
+				r.closuresAhead(fr, int(in.a))
+			case OpNewCell:
+				r.cellsAhead(int(in.c) + 1)
+			case OpCopyCell:
+				r.cellsAhead(1)
 			case OpInitialYield, OpYield, OpAwait, OpYieldRaw: // (as runInner)
 				v := Undefined
 				if in.op != OpInitialYield {

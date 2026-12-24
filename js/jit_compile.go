@@ -65,6 +65,10 @@ type jitCompiler struct {
 	sites []*inlineSite
 	size  int  // the instructions of the functions compiled in place
 	fails bool // the function being compiled in place can't be
+
+	written uint32   // the floating-point registers that the instruction changes
+	not     notLoops // what loops turned out not to keep
+	again   bool     // that was news: this code is not right
 }
 
 // A jitFunc is the state of a function that is being compiled: of the one
@@ -81,6 +85,11 @@ type jitFunc struct {
 	stack  []entry
 	locals []local
 	pc     int
+
+	// flow has what is known where code paths meet (jit_flow.go), and jumps
+	// are those of the instruction so far.
+	flow  []flow
+	jumps []jump
 
 	inl          *inlined // it is compiled in place
 	heldF, heldP uint32   // registers that are not its to change
@@ -163,13 +172,21 @@ func (j jitJob) compile() bool {
 	defer fc.jitBusy.Store(false)
 	a := jitAsms.Get().(*masm.Asm)
 	defer jitAsms.Put(a)
-	a.Reset()
-	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: j.seen, calls: j.calls}}
-	if !c.analyze() {
-		fc.jitTries.Store(-1)
-		return false
+	var c *jitCompiler
+	for round, not := 0, (notLoops{}); ; round++ {
+		a.Reset()
+		c = &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: j.seen, calls: j.calls}, not: not}
+		if round == loopRounds {
+			c.not = nil // (nothing is expected of loops)
+		}
+		if !c.analyze() {
+			fc.jitTries.Store(-1)
+			return false
+		}
+		if c.compile(); !c.again {
+			break
+		}
 	}
-	c.compile()
 	code, err := c.a.Finish()
 	if err != nil {
 		fc.jitTries.Store(-1)
@@ -279,27 +296,38 @@ func (c *jitCompiler) analyze() bool {
 	n := len(code)
 	c.leader = make([]bool, n)
 	c.depth = make([]int32, n)
+	c.flow = make([]flow, n)
 	for i := range c.depth {
 		c.depth[i] = -1
 	}
 	ok := true
 	todo := []int32{0}
+	var from int32
+	var own bool
 	reach := func(pc, sp int32, jump bool) {
 		if int(pc) >= n || sp < 0 || int(sp) > c.fc.maxStack || c.depth[pc] >= 0 && c.depth[pc] != sp {
 			ok = false
 			return
 		}
-		c.leader[pc] = c.leader[pc] || jump
+		if jump {
+			c.leader[pc] = true
+			f := &c.flow[pc]
+			f.wild = f.wild || !own
+			if pc <= from {
+				f.end = max(f.end, from)
+			}
+		}
 		if c.depth[pc] < 0 {
 			c.depth[pc] = sp
 			todo = append(todo, pc)
 		}
 	}
-	c.depth[0], c.leader[0] = 0, true
+	c.depth[0], c.leader[0], c.flow[0].wild = 0, true, true
 	for len(todo) > 0 && ok {
 		pc := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
 		in := &code[pc]
+		from, own = pc, ownJumps(in.op)
 		a, b, next := jumps(in)
 		pop, sn, sa, sb := stackEffect(in, c.depth[pc])
 		if c.depth[pc] < pop {
@@ -393,8 +421,7 @@ func (c *jitCompiler) compile() {
 	for pc := range code {
 		c.entry[pc], c.labels[pc] = -1, -1
 		if c.leader[pc] {
-			c.labels[pc] = a.NewLabel()
-			c.entry[pc] = c.labels[pc]
+			c.labels[pc], c.entry[pc] = a.NewLabel(), a.NewLabel()
 		}
 	}
 	flows := false // the code before goes on here
@@ -406,23 +433,13 @@ func (c *jitCompiler) compile() {
 			continue
 		}
 		if c.leader[pc] {
-			if flows {
-				c.flush()
-			}
-			a.Bind(c.labels[pc])
-			c.stack = c.stack[:0]
-			for range c.depth[pc] {
-				c.stack = append(c.stack, entry{})
-			}
-			for i := range c.locals {
-				c.locals[i] = local{freg: noReg}
-			}
+			c.meet(pc, flows)
 		} else if c.resumes {
 			c.resume(pc)
 		}
 		c.resumes, c.pinF, c.pinP = false, 0, 0
 		c.pc++
-		flows = c.instr(pc, &code[pc])
+		flows = c.instrAt(pc)
 		if flows && c.pc < n && c.depth[c.pc] != int32(len(c.stack)) {
 			panic("js: the compiler lost track of the operand stack at " + code[pc].op.String())
 		}
@@ -565,6 +582,7 @@ func (c *jitCompiler) allocF() masm.F {
 		}
 	}
 	c.pinF |= 1 << pick
+	c.written |= 1 << pick
 	return masm.F(pick)
 }
 

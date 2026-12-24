@@ -82,6 +82,7 @@ type jitState struct {
 	// types has the results of typeof by the kind of the value, and after
 	// KindObject that of functions.
 	types [KindObject + 2]Value
+	cells [cellGroups]madeCells // variables of closures (jit_ahead.go)
 	// inline has the variables and operands of functions that are compiled
 	// in place of their calls. The collector does not look at it, and need
 	// not: what is there is in use elsewhere too, and is not used any more
@@ -397,6 +398,7 @@ const (
 	offJitMath    = offJit + int32(unsafe.Offsetof(jitState{}.math))
 	offJitX       = offJit + int32(unsafe.Offsetof(jitState{}.x))
 	offJitY       = offJit + int32(unsafe.Offsetof(jitState{}.y))
+	offJitCells   = offJit + int32(unsafe.Offsetof(jitState{}.cells))
 	offJitInline  = offJit + int32(unsafe.Offsetof(jitState{}.inline))
 	offJitFloats  = offJit + int32(unsafe.Offsetof(jitState{}.floats))
 

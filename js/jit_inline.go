@@ -285,6 +285,13 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		args[i] = value(base + 2 + i)
 	}
 
+	// what the caller has of its variables in registers stays too
+	for i := range c.locals {
+		if f := c.locals[i].freg; f >= 0 && !hold(&heldF, uint8(f), mostF) {
+			c.locals[i].freg = noReg
+		}
+	}
+
 	var s *slowPath
 	if c.inl == nil {
 		s, inl.bail = c.slowCall(pc), a.NewLabel()
@@ -313,7 +320,7 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		}
 	}
 	for i := range masm.NumF {
-		if r := uint8(masm.FP(i)); c.heldF&(1<<r) == 0 && t.result == resultNum {
+		if r := uint8(masm.FP(i)); heldF&(1<<r) == 0 && t.result == resultNum {
 			inl.reg = r
 			break
 		}
@@ -353,7 +360,6 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		})
 	}
 	c.stack = c.stack[:base]
-	c.dropFloats()
 	c.pinF, c.pinP = 0, 0
 	e := entry{}
 	switch t.result {
@@ -419,13 +425,10 @@ func (c *jitCompiler) inlineCode(args []entry) {
 		}
 		c.store(c.home(), c.localOff(int32(i)), e, false)
 	}
-	know := func() {
-		for i := range c.locals {
-			p := &inl.params[i]
-			c.locals[i] = local{freg: noReg, num: p.num, set: p.how != inStack}
-		}
+	for i := range c.locals {
+		p := &inl.params[i]
+		c.locals[i] = local{freg: noReg, num: p.num, set: p.how != inStack}
 	}
-	know()
 	flows := false
 	for c.pc = 0; c.pc < n; {
 		pc := c.pc
@@ -434,20 +437,12 @@ func (c *jitCompiler) inlineCode(args []entry) {
 			c.pc++
 			continue
 		}
-		if c.leader[pc] {
-			if flows {
-				c.flush()
-			}
-			a.Bind(c.labels[pc])
-			c.stack = c.stack[:0]
-			for range c.depth[pc] {
-				c.stack = append(c.stack, entry{})
-			}
-			know()
+		if c.leader[pc] && pc > 0 {
+			c.meet(pc, flows)
 		}
 		c.pinF, c.pinP = 0, 0
 		c.pc++
-		flows = c.instr(pc, &code[pc])
+		flows = c.instrAt(pc)
 		if c.fails {
 			return
 		}

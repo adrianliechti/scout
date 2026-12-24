@@ -187,7 +187,8 @@ type codeInst struct {
 	targets      map[int]callTarget // the functions that calls called (noteClosure)
 	news         bool               // seen has calls that the machine code does not know
 	fresh        freshObjects
-	fnSlots      []Value // the first slots of its functions
+	fnSlots      []Value       // the first slots of its functions
+	made         *madeClosures // some of its functions, for compiled code
 }
 
 // freshObjects are for the instances that a constructor makes.

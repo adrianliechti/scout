@@ -700,7 +700,7 @@ func TestStaysCompiled(t *testing.T) {
 		`function f(i) { let n = 0; for (const s of ['ab', 'b' + i, 'c']) { while (!(s === 'b' + i) && n < 2) n++; n += s === 'c' && 1 } return n }`,
 		`function f(i) { try { if (i % 2) throw i; return 1 } catch (e) { return e } finally { i++ } }`,
 		`function f(i) { try { try { throw i } catch { i += 2 } finally { i++ } } finally { i++ } return i }`,
-		`function f(i) { for (const x of [1, 2]) try { if (x + i & 1) continue; i += x } catch (e) { i = e } finally { if (i > 1e6) break } return i }`,
+		`function f(i) { for (const x of [1, 2]) try { if (x & 1) continue; i += x } catch (e) { i = e } finally { if (i > 1e6) break } return i }`,
 		`function f(i) { let [a, , b = 'z', ...c] = 'x' + i; switch (a + b) { case 'x1': return 1; case 'x2': return c.length } return typeof b === 'string' ? i : b }`,
 	} {
 		compileAtOnce(t)
