@@ -212,3 +212,33 @@ func TestNativeShared(t *testing.T) {
 		wg.Wait()
 	}
 }
+
+// TestNativeMissing has patterns that try exponentially many ways to match an
+// input that lacks a character which every match has.
+func TestNativeMissing(t *testing.T) {
+	defer func(was int32) { CompileAfter = was }(CompileAfter)
+	CompileAfter = 0
+	for _, src := range []string{`^(?:\w+\s?)*!$`, `(?:a|a)*b`, `(?:a|a)*é`} {
+		re, err := Compile(utf16.Encode([]rune(src)), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range []int{40, 400} {
+			for _, sticky := range []bool{false, true} {
+				for _, wide := range []bool{false, true} {
+					s, u := strings.Repeat("a", n), []uint16(nil)
+					if wide {
+						s, u = "", utf16.Encode([]rune(s+"日"))
+					}
+					var m Machine
+					if got := m.Exec(re, s, u, 0, sticky, func() { panic("it takes long") }); got != nil {
+						t.Errorf("%s: %v", src, got)
+					}
+					if re.code[0].native.Load() == nil && re.code[1].native.Load() == nil {
+						t.Errorf("%s is not compiled", src)
+					}
+				}
+			}
+		}
+	}
+}

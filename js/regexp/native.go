@@ -1345,8 +1345,12 @@ func (m *Machine) execNative(re *Regexp, c *native, s string, u []uint16, start 
 	if start > m.n {
 		return nil
 	}
-	// (that something is missing may save a lot of tries)
-	if l := &re.required; len(l.u) > 0 && !sticky && m.n-start > nativeNear && !m.contains(l, start) {
+	// That something is missing may save a lot of tries. But it is only looked
+	// for in all of a long input at first if there may be as many; otherwise
+	// when it takes long.
+	missing := func() bool { l := &re.required; return len(l.u) > 0 && !m.contains(l, start) }
+	looked := !sticky && !re.anchored && m.n-start > nativeNear
+	if looked && missing() {
 		return nil
 	}
 	st := &m.native
@@ -1400,6 +1404,11 @@ func (m *Machine) execNative(re *Regexp, c *native, s string, u []uint16, start 
 		case leftNone:
 			return nil
 		case leftFuel:
+			if !looked {
+				if looked = true; missing() {
+					return nil
+				}
+			}
 			if check != nil {
 				check()
 			}
