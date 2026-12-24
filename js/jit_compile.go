@@ -349,6 +349,8 @@ func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
 		return 0, sp + 2, 0, 0
 	case OpCall, OpSuperCall, OpEval:
 		return n + 2, sp - n - 1, 0, 0
+	case OpCallSpread:
+		return n + 3, sp - n - 2, 0, 0
 	case OpNew:
 		return n + 1, sp - n, 0, 0
 	case OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep:

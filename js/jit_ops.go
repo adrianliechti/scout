@@ -261,7 +261,13 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		}
 		c.construct(pc, len(c.stack)-int(in.a)-1, int(in.a), false)
 	case OpSuperCall:
+		if in.b != 0 {
+			c.callSpread(pc, in)
+			break
+		}
 		c.construct(pc, len(c.stack)-int(in.a)-2, int(in.a), true)
+	case OpCallSpread:
+		c.callSpread(pc, in)
 	case OpApply:
 		if in.a != 0 && in.a != 2 {
 			return c.step(pc, in)
@@ -2215,6 +2221,92 @@ func (c *jitCompiler) jumpToConstruct(pc, base, argc int, super bool) {
 		c.exitCall()
 	})
 	c.comeBack(back, pc, sp)
+}
+
+// callSpread compiles OpCallSpread, and OpSuperCall with the function's own
+// arguments. If there are not many elements, of an ordinary array, the
+// arguments are put above the operands, for a call as any other. The operands
+// stay for Go, which does it otherwise.
+func (c *jitCompiler) callSpread(pc int, in *instr) {
+	n, src := masm.P(2), masm.P(3)
+	c.flush()
+	a, sp, mode := c.a, len(c.stack), in.c
+	base, end := sp-int(in.a)-3, sp-1
+	if in.op == OpSuperCall {
+		base, end, mode = sp-2, sp, spreadSuper
+	}
+	back, leave := c.away(pc, sp), a.NewLabel()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+	for i := range 2 {
+		if mode != spreadCall {
+			c.kindAt(masm.NE, jBase, c.slotOff(base+i), KindObject, leave)
+		}
+	}
+	if in.op == OpSuperCall {
+		a.Ld64(src, jFrame, offFrameArgs)
+		a.Ld64(n, jFrame, offFrameArgs+ptrSize)
+	} else {
+		c.kindAt(masm.NE, jBase, c.slotOff(end), KindObject, leave)
+		a.Ld64(jT0, jBase, c.slotOff(end)+offP)
+		a.CallAbs(jitStubs.plain)
+		a.Br64Imm(masm.EQ, jT0, 0, leave)
+		a.Ld64(src, jT0, offObjArr)
+		a.Ld64(n, jT0, offObjArr+ptrSize)
+	}
+	a.Br64Imm(masm.GT, n, spreadRoom, leave)
+	from, to := base, sp
+	if mode != spreadCall {
+		from += 2
+	}
+	for ; from < end; from, to = from+1, to+1 {
+		for off := int32(0); off < valSize; off += 8 {
+			a.Ld64(jT0, jBase, c.slotOff(from)+off)
+			a.St64(jBase, c.slotOff(to)+off, jT0)
+		}
+	}
+	loop, done := a.NewLabel(), a.NewLabel()
+	a.AddImm(jT2, jBase, c.slotOff(to))
+	a.Mov(jT3, n)
+	a.Bind(loop)
+	a.Br64Imm(masm.EQ, jT3, 0, done)
+	a.Ld64(jT1, src, offN)
+	a.Br64Imm(masm.EQ, jT1, int32(kindEmpty), leave)
+	a.Ld64(jT0, src, offP)
+	a.St64(jT2, offN, jT1)
+	a.St64(jT2, offP, jT0)
+	a.AddImm(src, src, valSize)
+	a.AddImm(jT2, jT2, valSize)
+	a.AddImm(jT3, jT3, -1)
+	a.Jmp(loop)
+	a.Bind(done)
+	a.Mov(jT0, n)
+	a.AddImm(jT0, jT0, in.a)
+	a.AddImm(jT1, jBase, c.slotOff(sp))
+	if mode == spreadCall {
+		a.JmpAbs(jitStubs.call)
+	} else {
+		a.Ld64(jT2, jBase, c.slotOff(base)+offP)
+		if mode == spreadSuper {
+			a.Ld16(jT3, jT2, offObjFlags)
+			a.BrBits(masm.NE, jT3, uint32(objExotic), leave)
+			a.Ld64(jT2, jT2, offObjProto)
+			a.Br64Imm(masm.EQ, jT2, 0, leave)
+		}
+		a.Ld64(masm.P(1), jBase, c.slotOff(base+1)+offP)
+		a.AddImm(jT3, jBase, c.slotOff(base))
+		a.JmpAbs(jitStubs.construct)
+	}
+	c.outOfLine(func() {
+		a.Bind(leave)
+		c.exitCall()
+	})
+	c.comeBack(back, pc, sp)
+	if mode == spreadCall {
+		c.storeReturned(base)
+		c.returned(base)
+		return
+	}
+	c.constructed(base)
 }
 
 // apply compiles OpApply, a call with an array of arguments. Go pushes the

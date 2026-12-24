@@ -436,21 +436,8 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		a.arr = appendElem(a.arr, empty)
 	case OpArraySpread:
 		sp--
-		if v := stack[sp]; (v.IsUndefined() || v.IsNull()) && in.b != 0 {
-			// V8's message names the spread expression; a call's
-			// spread (a=1) adds its own odd suffix
-			desc := r.exprRefText(in.b, consts)
-			if in.a == 1 {
-				panic(r.newTypeError("%s is not iterable (cannot read property %s)", desc, r.safeToString(v)))
-			}
-			panic(r.notIterable(v, desc))
-		}
-		if !r.arraySpread(stack[sp-1].obj(), stack[sp]) {
-			if in.a == 1 {
-				panic(r.newTypeError("Spread syntax requires ...iterable[Symbol.iterator] to be a function"))
-			}
-			panic(r.notIterable(stack[sp], r.exprRefText(in.b, consts)))
-		}
+		a := stack[sp-1].obj()
+		a.arr = r.spread(a.arr, stack[sp], in.a == 1, func() string { return r.exprRefText(in.b, consts) })
 	case OpObjectLit:
 		n := int(in.a)
 		pc := &fr.inst.caches[in.c]
@@ -617,11 +604,33 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		case 3:
 			stack[sp-1] = r.evalCall(fr, a, b, args, int(in.b))
 		}
+	case OpCallSpread:
+		base := sp - int(in.a) - 3
+		args := r.spread(slices.Clone(stack[base+2:sp-1]), stack[sp-1], true, func() string { return r.exprRefText(in.b, consts) })
+		a, b := stack[base], stack[base+1]
+		switch in.c {
+		case spreadCall:
+			if !b.IsObject() || b.obj().flags&objCallable == 0 {
+				r.throwNotFunction(b, 0, nil)
+			}
+			stack[base] = r.callObj(b.obj(), a, args)
+		case spreadNew:
+			if !a.IsObject() || a.obj().flags&objConstructor == 0 {
+				r.throwNotConstructor(a, 0, nil)
+			}
+			stack[base] = r.construct(a.obj(), args, b.obj())
+		case spreadSuper:
+			stack[base] = r.superCall(a, b, args)
+		}
+		sp = base + 1
 	case OpSuperCall:
 		argc := int(in.a)
 		base := sp - argc - 2
 		args := make([]Value, argc)
 		copy(args, stack[base+2:sp])
+		if in.b != 0 {
+			args = slices.Clone(fr.args)
+		}
 		res := r.superCall(stack[base], stack[base+1], args)
 		stack[base] = res
 		sp = base + 1

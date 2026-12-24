@@ -246,6 +246,7 @@ type feedback struct {
 	parts  [2]kindSet
 	lists  uint8
 	array  taKind // of typed arrays
+	count  int32  // how many elements OpCallSpread gets
 	offset bool   // some of these begin in the middle of their buffer
 
 	// fnIs is the function that a call called, if always the same (and fn is
@@ -320,7 +321,7 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 	if w := &r.optim.last; w.fr == fr && w.pc == fr.pc-1 && sp > 0 {
 		sites[w.pc].out |= kindOf(st[sp-1])
 	} else if fr.pc > 0 && sp > 0 && w.fr != nil && w.fr != fr {
-		if op := fr.code.code[fr.pc-1].op; op == OpCall || op == OpNew || op == OpGetField || op == OpGetField2 { // it has returned
+		if op := fr.code.code[fr.pc-1].op; op == OpCall || op == OpNew || op == OpCallSpread || op == OpGetField || op == OpGetField2 { // it has returned
 			sites[fr.pc-1].out |= kindOf(st[sp-1])
 		}
 	}
@@ -403,6 +404,20 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 		s.watchCall(r, st[sp-int(in.a)-1])
 	case OpNew:
 		s.watchCall(r, st[sp-int(in.a)-1])
+	case OpCallSpread:
+		if in.c == spreadCall {
+			s.watchCall(r, st[sp-int(in.a)-2])
+		}
+		v := st[sp-1]
+		if !v.IsObject() || !r.isPlainArrayIteration(v.obj()) || v.obj().flags&objFastArray == 0 || hasHoles(v.obj().arr) {
+			s.elems |= elemOdd
+			break
+		}
+		if s.elems |= elemArray; s.n == 1 {
+			s.count = int32(min(len(v.obj().arr), spreadRoom+1))
+		} else if int(s.count) != len(v.obj().arr) {
+			s.elems |= elemOdd
+		}
 	}
 }
 

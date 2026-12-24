@@ -540,7 +540,14 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 		fs.adjust(2)
 	case OpUnpackable:
 	case OpSuperCall:
+		if b != 0 {
+			fs.maxDepth = max(fs.maxDepth, fs.depth+spreadRoom)
+		}
 		fs.adjust(-int(a) - 1)
+	case OpCallSpread:
+		// (compiled code puts the arguments in front of the new frame)
+		fs.maxDepth = max(fs.maxDepth, fs.depth+int(a)+2+spreadRoom)
+		fs.adjust(-int(a) - 2)
 	case OpCopyDataProps:
 		fs.adjust(-int(a) - 1)
 	case OpDispose:
@@ -1700,8 +1707,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			// default derived constructor: super(...args)
 			fs.emitGetVar(sc.get("<func>"))
 			fs.emitGetVar(sc.get("new.target"))
-			fs.emit(OpRestArgs, 0, 0)
-			fs.emit(OpApply, 2, 0)
+			fs.emit(OpSuperCall, 0, 1)
 			fs.emitSuperBind(sc)
 			fs.op(OpPop)
 		}

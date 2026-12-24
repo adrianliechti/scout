@@ -719,6 +719,24 @@ func hasSpread(args []parser.Expr) bool {
 	return false
 }
 
+// emitSpreadCall emits a call whose arguments are spread, with what comes in
+// front of these on the stack.
+func (fs *funcState) emitSpreadCall(n parser.Node, args []parser.Expr, mode int32, sc *scope) {
+	if last := len(args) - 1; !hasSpread(args[:last]) {
+		for _, a := range args[:last] {
+			fs.emitExpr(a, sc)
+		}
+		x := args[last].(*parser.SpreadElement).X
+		fs.emitExpr(x, sc)
+		fs.setPos(n)
+		fs.emit3(OpCallSpread, int32(last), fs.calleeAtom(x), mode)
+		return
+	}
+	fs.emitArgsArray(args, sc)
+	fs.setPos(n)
+	fs.emit(OpApply, mode, 0)
+}
+
 // emitArgsArray builds an array from call arguments (with spread).
 func (fs *funcState) emitArgsArray(args []parser.Expr, sc *scope) {
 	fs.emit(OpArray, 0, 0)
@@ -755,13 +773,13 @@ func (fs *funcState) emitCall(n *parser.CallExpr, sc *scope) {
 		evalIdx = fs.makeEvalScope(sc)
 	}
 	if hasSpread(n.Args) {
-		fs.emitArgsArray(n.Args, sc)
-		fs.setPos(n)
 		if isEval {
+			fs.emitArgsArray(n.Args, sc)
+			fs.setPos(n)
 			fs.emit(OpApply, 3, evalIdx)
-		} else {
-			fs.emit(OpApply, 0, 0)
+			return
 		}
+		fs.emitSpreadCall(n, n.Args, spreadCall, sc)
 		return
 	}
 	for _, a := range n.Args {
@@ -840,9 +858,7 @@ func (fs *funcState) emitNew(n *parser.NewExpr, sc *scope) {
 	fs.emitExpr(n.Callee, sc)
 	if hasSpread(n.Args) {
 		fs.op(OpDup)
-		fs.emitArgsArray(n.Args, sc)
-		fs.setPos(n) // V8 reports the position of the new token
-		fs.emit(OpApply, 1, 0)
+		fs.emitSpreadCall(n, n.Args, spreadNew, sc) // (V8 reports the position of the new token)
 		return
 	}
 	for _, a := range n.Args {
@@ -857,8 +873,7 @@ func (fs *funcState) emitSuperCall(n *parser.CallExpr, sc *scope) {
 	fs.emitPseudo("new.target", sc)
 	fs.setPos(n)
 	if hasSpread(n.Args) {
-		fs.emitArgsArray(n.Args, sc)
-		fs.emit(OpApply, 2, 0)
+		fs.emitSpreadCall(n, n.Args, spreadSuper, sc)
 	} else {
 		for _, a := range n.Args {
 			fs.emitExpr(a, sc)

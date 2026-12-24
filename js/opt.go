@@ -715,7 +715,7 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 			fn := fns[i][1].obj()
 			argc := 0
 			switch in := &up.code.code[up.pc]; in.op {
-			case OpGetField, OpGetField2:
+			case OpGetField, OpGetField2, OpCallSpread: // (nothing asks for the latter's)
 			case OpPutField:
 				argc = 1
 			default:
@@ -829,6 +829,11 @@ func (r *Runtime) watchRun(base int) (ret Value, done bool) {
 			case OpNew:
 				fr.ret = jitStubs.returned
 				if r.jitNew(fr, in) {
+					continue
+				}
+			case OpCallSpread:
+				fr.ret = jitStubs.returned
+				if r.jitSuper(fr, in) {
 					continue
 				}
 			case OpGetField, OpGetField2, OpPutField:

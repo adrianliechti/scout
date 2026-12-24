@@ -1560,9 +1560,10 @@ func (s *Shape) allDefault() bool {
 	return true
 }
 
-// arraySpread appends the elements of an iterable to a literal array. It
-// reports whether it is one.
-func (r *Runtime) arraySpread(a *Object, iterable Value) bool {
+// spread appends the elements of an iterable to list, for a literal array or
+// the arguments of a call. desc returns the iterable's expression as V8 names
+// it.
+func (r *Runtime) spread(list []Value, iterable Value, call bool, desc func() string) []Value {
 	if iterable.IsObject() {
 		src := iterable.obj()
 		if r.isPlainArrayIteration(src) {
@@ -1570,28 +1571,40 @@ func (r *Runtime) arraySpread(a *Object, iterable Value) bool {
 			// length each step and reads holes and sparse arrays with Get
 			it := iterRecord{arr: src}
 			if src.flags&objFastArray != 0 {
-				a.arr = slices.Grow(a.arr, len(src.arr))
+				if list = slices.Grow(list, len(src.arr)); !hasHoles(src.arr) {
+					return append(list, src.arr...)
+				}
 			}
 			for {
 				v, ok := r.iterStep(&it)
 				if !ok {
-					return true
+					return list
 				}
-				a.arr = append(a.arr, v)
+				list = append(list, v)
 			}
+		}
+	}
+	if iterable.IsNullish() {
+		if s := desc(); s != "" && call {
+			panic(r.newTypeError("%s is not iterable (cannot read property %s)", s, r.safeToString(iterable)))
+		} else if s != "" {
+			panic(r.notIterable(iterable, s))
 		}
 	}
 	m := r.getV(iterable, symIterator)
 	if !m.isCallable() {
-		return false
+		if call {
+			panic(r.newTypeError("Spread syntax requires ...iterable[Symbol.iterator] to be a function"))
+		}
+		panic(r.notIterable(iterable, desc()))
 	}
 	it := r.getIteratorFromMethod(iterable, m)
 	for {
 		v, ok := r.iterStep(it)
 		if !ok {
-			return true
+			return list
 		}
-		a.arr = append(a.arr, v)
+		list = append(list, v)
 	}
 }
 

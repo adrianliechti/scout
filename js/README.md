@@ -221,7 +221,11 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   properties of its own with `Realm.NewLazyGroup`, and `ShareNames` keeps a
   script that it compiles later shareable.
 - **Calls** of ordinary functions reuse pooled frames and register buffers;
-  native calls reuse pooled `Call` records.
+  native calls reuse pooled `Call` records. Where only the last argument is
+  spread, `f(x, ...list)`, no array of the arguments is made: compiled code
+  puts up to 8 elements above the operands, and the optimizer gives them to a
+  function in place as if they had been written there. A class without a
+  constructor passes on its arguments in the same way.
 - **Constructors** make their objects with room for as many properties as
   the earlier instances got, in a single allocation. Machine code cannot
   allocate, so Go makes up to 32 at a time in advance for a constructor that

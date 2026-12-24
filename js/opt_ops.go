@@ -270,6 +270,8 @@ func (b *builder) instr(in *instr) {
 		b.iterNext(in)
 	case OpListNext:
 		b.listNext(in)
+	case OpCallSpread:
+		b.callSpread(in)
 	case OpUnpack:
 		b.unpack(in)
 	case OpUnpackable:
@@ -941,13 +943,24 @@ func (b *builder) unpack(in *instr) {
 		b.stepJump(in, in.b)
 		return
 	}
+	vals := b.elements(o, int(in.a), math.MaxInt32)
+	b.pop()
+	for _, v := range slices.Backward(vals) {
+		b.push(v)
+	}
+}
+
+// elements returns the first n elements of the object o, which is expected to
+// be an array of at most most, all there, that is iterated over as usual.
+func (b *builder) elements(o *value, n int, most int64) []*value {
+	s := b.site()
 	b.plain(o)
 	o = b.fastArray(o)
 	size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
 	// (none of what follows can be in front of this, which has no other use)
-	b.dep = b.inRange(size, int64(in.a), math.MaxInt32, noteIndex)
+	b.dep = b.inRange(size, int64(n), most, noteIndex)
 	at := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjArr), place2{what: memArray})
-	vals := make([]*value, in.a)
+	vals := make([]*value, n)
 	for i := range vals {
 		hint := s.out
 		if i < len(s.parts) {
@@ -960,10 +973,32 @@ func (b *builder) unpack(in *instr) {
 		vals[i] = v
 	}
 	b.dep = nil
-	b.pop()
-	for _, v := range slices.Backward(vals) {
-		b.push(v)
+	return vals
+}
+
+// callSpread compiles OpCallSpread. A function that is called with as many
+// elements each time gets them in place.
+func (b *builder) callSpread(in *instr) {
+	s := b.site()
+	if b.unseen() {
+		b.giveUp(noteReached)
+		return
 	}
+	n := len(b.stack)
+	base := n - int(in.a) - 3
+	if in.c == spreadCall && !s.other && s.clo != nil && s.elems == elemArray && s.count <= spreadRoom && s.notes&(noteShape|noteIndex) == 0 && b.canInline(s) {
+		if o := b.object(b.stack[n-1]); o != nil {
+			this, fn, args := b.stack[base], b.best(b.stack[base+1]), slices.Clone(b.stack[base+2:n-1])
+			for _, v := range b.elements(o, int(s.count), int64(s.count)) {
+				args = append(args, v)
+			}
+			if b.inline(s, base, this, fn, args) {
+				return
+			}
+			b.stack = b.then
+		}
+	}
+	b.step(in)
 }
 
 // mapOf returns the orderedMap of the object o, which is expected to be of that
@@ -2083,10 +2118,15 @@ const (
 	optInlineOften = 0.15 // as often as the function that has the call
 )
 
-// inline has the function s.clo, which fn is expected to be, in place of its
-// call with this and args. The result takes the place of the operands from the
-// base-th on.
-func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value) bool {
+// often returns how often the instruction is performed for each call of the
+// function that is compiled.
+func (b *builder) often() float64 {
+	return b.fr.often * float64(max(b.site().n, 1)) / float64(max(b.fr.sites[0].n, 1))
+}
+
+// canInline reports whether the function s.clo is one to compile in place of
+// its call.
+func (b *builder) canInline(s *feedback) bool {
 	fc := s.clo.code
 	site := callSite{b.fr.inst, b.pc}
 	if b.job.refused[site] != "" || s.clo.realm != b.job.realm {
@@ -2097,7 +2137,7 @@ func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value) 
 		return false
 	}
 	n := len(fc.code)
-	often := b.fr.often * float64(max(b.site().n, 1)) / float64(max(b.fr.sites[0].n, 1))
+	often := b.often()
 	large := n > optInlineSmall && b.loop == nil && !fc.ofEngine() // (these have a loop)
 	if n > optInlineLarge || large || b.size+n > optInlineTotal || often < optInlineOften && n > optInlineTiny {
 		return false
@@ -2108,10 +2148,19 @@ func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value) 
 			return false
 		}
 	}
-	info := infoOf(fc)
-	if info == nil {
+	return infoOf(fc) != nil
+}
+
+// inline has the function s.clo, which fn is expected to be, in place of its
+// call with this and args. The result takes the place of the operands from the
+// base-th on.
+func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value) bool {
+	if !b.canInline(s) {
 		return false
 	}
+	fc := s.clo.code
+	sites, info := b.job.sites[s.clo.inst], infoOf(fc)
+	often := b.often()
 	at := b.isFunction(fn, s)
 	if at == nil {
 		return false

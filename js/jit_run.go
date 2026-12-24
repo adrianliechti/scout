@@ -130,7 +130,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				if r.jitNew(fr, in) {
 					continue
 				}
-			case OpSuperCall, OpApply:
+			case OpSuperCall, OpApply, OpCallSpread:
 				if r.jitSuper(fr, in) {
 					continue
 				}
@@ -454,7 +454,8 @@ func (r *Runtime) callDirect(fr *frame, exit *jitExit) bool {
 	f := (*Object)(vals[1].p)
 	nf := &(*nativeObject)(unsafe.Pointer(f)).fn
 	// (what calls getters has another instruction)
-	if exit.in.op != OpCall || exit.in.c == callOfCall || nf.realm != r.realm || r.interrupted.Load() || Trace != nil {
+	ordinary := exit.in.op == OpCall && exit.in.c != callOfCall || exit.in.op == OpCallSpread && exit.in.c == spreadCall
+	if !ordinary || nf.realm != r.realm || r.interrupted.Load() || Trace != nil {
 		return false
 	}
 	r.pushNativeFrame(f, vals[0], nil)
@@ -464,23 +465,44 @@ func (r *Runtime) callDirect(fr *frame, exit *jitExit) bool {
 		vals[i+1].n, vals[i+1].p = 0, nil
 	}
 	vals[0] = v
+	n := int(exit.in.a) + 1
+	if exit.in.op == OpCallSpread { // (the operands are below)
+		n++
+		vals[0] = Undefined
+		below := unsafe.Slice((*Value)(unsafe.Add(unsafe.Pointer(&vals[0]), -int(valSize)*(n+1))), n+1)
+		clear(below)
+		below[0] = v
+	}
 	if exit.inl == 0 {
-		fr.pc, fr.sp = int(exit.pc)+1, int(exit.sp)-int(exit.in.a)-1
+		fr.pc, fr.sp = int(exit.pc)+1, int(exit.sp)-n
 	}
 	return true
 }
 
-// jitSuper is jitCall for OpSuperCall, and for OpApply that calls with an
-// array of arguments, in particular super(...args) as in a constructor that
-// a class does not have.
+// jitSuper is jitCall for OpSuperCall, and for calls with an array of
+// arguments.
 func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 	r.jitRefuel()
 	if r.interrupted.Load() {
 		r.checkInterrupt()
 	}
-	base, super := fr.sp-int(in.a)-2, true
+	base, super, construct := fr.sp-int(in.a)-2, true, false
 	var args []Value
-	if in.op == OpApply {
+	switch in.op {
+	case OpSuperCall:
+		if args = fr.args; in.b == 0 {
+			// (the slots are cleared when the frame returns)
+			args = fr.stack[base+2 : fr.sp]
+		}
+	case OpCallSpread:
+		base--
+		list := fr.stack[fr.sp-1]
+		if !list.IsObject() || !r.isPlainArrayIteration(list.obj()) || list.obj().flags&objFastArray == 0 || hasHoles(list.obj().arr) {
+			return false
+		}
+		super, construct = in.c == spreadSuper, in.c == spreadNew
+		args = slices.Concat(fr.stack[base+2:fr.sp-1], list.obj().arr)
+	case OpApply:
 		base = fr.sp - 3
 		list := fr.stack[base+2].obj()
 		if in.a != 0 && in.a != 2 || list.isExotic() || list.flags&objFastArray == 0 {
@@ -507,7 +529,12 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 			return false
 		}
 	}
-	if !fn.IsObject() || !super && fn.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
+	if construct {
+		if fn, nt = this, fn.Object(); !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
+			return false
+		}
+	}
+	if !fn.IsObject() || !super && !construct && fn.obj().flags&(objWebCtor|objIllegalCtor|objClassCtor) != 0 {
 		return false
 	}
 	f := fn.obj()
@@ -516,19 +543,15 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		return false
 	}
 	switch {
-	case !super:
+	case !super && !construct:
 		this = r.callThis(c, this)
 	case c.code.isDerived:
 		this = uninit
 	default:
 		this = objVal(r.takeFresh(nt))
 	}
-	if in.op == OpSuperCall {
-		// (the slots are cleared when the frame returns)
-		args = fr.stack[base+2 : fr.sp]
-	}
 	nf := r.newPooledFrame(f, c, this, args, nt)
-	if super && this.IsObject() {
+	if nt != nil && this.IsObject() {
 		fr.stack[base] = this
 	}
 	r.jitPush(nf)
@@ -592,6 +615,8 @@ func (r *Runtime) jitResult(v Value) {
 		base++
 	case OpApply:
 		base, made = fr.sp-3, in.a == 2
+	case OpCallSpread:
+		base, made = base-1, in.c != spreadCall
 	}
 	if made && !v.IsObject() {
 		v = fr.stack[base]

@@ -117,7 +117,8 @@ const (
 	OpCall         // A=argc: this fn args... -> v
 	OpNew          // A=argc: fn args... -> v
 	OpApply        // A=mode: this fn arr -> v  (mode 1: fn newTarget arr; 2: super)
-	OpSuperCall    // A=argc: func newTarget args... -> this
+	OpSuperCall    // A=argc: func newTarget args... -> this  (B=1: the function's own arguments)
+	OpCallSpread   // A=n B=atom C=spread*: this fn v1..vn iterable -> v, with the elements as arguments too
 	OpEval         // A=argc B=eval scope: this fn args... -> v
 	OpReturn
 	OpReturnUndef
@@ -236,6 +237,16 @@ const (
 	OpLast
 )
 
+// what OpCallSpread does with the arguments
+const (
+	spreadCall  = iota
+	spreadNew   // construct: fn newTarget ...
+	spreadSuper // super(): func newTarget ...
+
+	// spreadRoom is how many elements there is room for above its operands.
+	spreadRoom = 8
+)
+
 var opNames = [...]string{
 	"nop", "pop", "dup", "dup2", "swap", "rot3l", "rot3r", "insert2", "insert3", "insert4",
 	"undef", "null", "true", "false", "int", "const", "this_raw", "new_target_raw", "callee_raw", "home_raw", "uninit", "arg_count", "get_arg",
@@ -248,7 +259,7 @@ var opNames = [...]string{
 	"get_super", "get_super2", "put_super", "get_private", "get_private2", "put_private", "def_private", "has_private", "private_sym", "to_prop_key", "to_prop_key_ref",
 	"object", "array", "array_push", "array_hole", "array_spread", "define_field", "define_elem", "define_method", "define_method_e",
 	"set_proto", "copy_data_props", "set_func_name", "set_home", "set_private_method", "define_var_obj",
-	"closure", "class", "set_field_init", "init_fields", "call", "new", "apply", "super_call", "eval", "return", "return_undef", "derived_return",
+	"closure", "class", "set_field_init", "init_fields", "call", "new", "apply", "super_call", "call_spread", "eval", "return", "return_undef", "derived_return",
 	"jmp", "jmp_false", "jmp_true", "jmp_false_keep", "jmp_true_keep", "jmp_not_nullish_keep", "jmp_nullish",
 	"try", "end_try", "throw", "gosub", "ret", "throw_error",
 	"for_in_start", "for_in_next", "get_iter", "iter_next", "unpack", "unpackable", "iter_next_raw", "iter_result", "iter_step", "iter_rest", "iter_close", "iter_close_quiet", "async_iter_close", "check_object",
