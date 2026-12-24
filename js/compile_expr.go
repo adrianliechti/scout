@@ -288,6 +288,7 @@ type templateSite struct {
 func (fs *funcState) emitTaggedTemplate(n *parser.TaggedTemplate, sc *scope) {
 	fs.emitCalleeRef(n.Tag, sc)
 	site := &templateSite{}
+	fs.c.templates = true
 	for _, q := range n.Quasi.Quasis {
 		if q.CookedOK {
 			site.cooked = append(site.cooked, StringValue(q.Cooked))
@@ -1536,7 +1537,7 @@ func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) 
 			if m.Computed {
 				fs.emitExpr(m.KeyExpr, csc)
 				fs.op(OpToPropKey)
-				v := csc.vars[fieldKeyName(fieldKey)]
+				v := csc.get(fieldKeyName(fieldKey))
 				fs.emitInitVar(v)
 			}
 		}
@@ -1567,7 +1568,7 @@ func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) 
 	// class name binding
 	if cd.Name != nil {
 		fs.emit(OpGetLoc, int32(ctorReg), 0)
-		fs.emitInitVar(csc.vars[cd.Name.Name])
+		fs.emitInitVar(csc.get(cd.Name.Name))
 	}
 	// static initialization
 	if stat != nil {

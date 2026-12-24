@@ -83,8 +83,12 @@ type scope struct {
 	kind   scopeKind
 	parent *scope
 	fn     *funcState
-	vars   map[string]*variable
 	order  []*variable
+	vars   map[string]*variable // the variables by name if they are many
+	// implicit is set in the scope of a function that has this, new.target
+	// and so on, and args if it has an arguments object: they are declared
+	// when something refers to them (get)
+	implicit, args bool
 	// withVar holds the with-object (scWith).
 	withVar *variable
 	// varObj is the eval variable object of a function scope whose function
@@ -106,11 +110,11 @@ type scope struct {
 }
 
 func newScope(kind scopeKind, parent *scope, fn *funcState) *scope {
-	return &scope{kind: kind, parent: parent, fn: fn, vars: map[string]*variable{}}
+	return &scope{kind: kind, parent: parent, fn: fn}
 }
 
 func (s *scope) declare(name string, kind varKind) *variable {
-	if v, ok := s.vars[name]; ok {
+	if v := s.get(name); v != nil {
 		// redeclaration (var/function/param duplicates) keeps the first
 		// binding but upgrades function declarations
 		if kind == vkFunc && (v.kind == vkVar || v.kind == vkFunc) {
@@ -129,13 +133,62 @@ func (s *scope) declare(name string, kind varKind) *variable {
 	if kind == vkConst || kind == vkUsing || kind == vkImport {
 		v.isConst = true
 	}
-	s.vars[name] = v
-	s.order = append(s.order, v)
+	s.add(v)
 	return v
 }
 
-func (s *scope) lookupLocal(name string) *variable {
-	return s.vars[name]
+func (s *scope) add(v *variable) {
+	s.order = append(s.order, v)
+	if s.vars != nil {
+		s.vars[v.name] = v
+	} else if len(s.order) > 8 {
+		s.vars = make(map[string]*variable, 16)
+		for _, v := range s.order {
+			s.vars[v.name] = v
+		}
+	}
+}
+
+// find returns the variable name of the scope, or nil.
+func (s *scope) find(name string) *variable {
+	if s.vars != nil {
+		return s.vars[name]
+	}
+	for _, v := range s.order {
+		if v.name == name {
+			return v
+		}
+	}
+	return nil
+}
+
+// get is find for a reference: it declares an implicit binding.
+func (s *scope) get(name string) *variable {
+	v := s.find(name)
+	if v == nil && s.implicit {
+		switch name {
+		case "this", "new.target", "<home>", "<func>":
+			return s.declareImplicit(name, vkHidden)
+		case "arguments":
+			if s.args {
+				return s.declareImplicit(name, vkArguments)
+			}
+		}
+	}
+	return v
+}
+
+func (s *scope) declareImplicit(name string, kind varKind) *variable {
+	v := &variable{name: name, kind: kind, sc: s, cloIdx: -1, modCell: -1}
+	s.add(v)
+	return v
+}
+
+// declareAll declares the implicit bindings: an eval may refer to them.
+func (s *scope) declareAll() {
+	for _, name := range [...]string{"this", "new.target", "<home>", "<func>", "arguments"} {
+		s.get(name)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +244,7 @@ func (s *scope) paramsInRegisters() bool {
 			return false
 		}
 		names[id.Name] = true
-		if v := s.vars[id.Name]; v == nil || v.kind != vkParam || v.captured {
+		if v := s.get(id.Name); v == nil || v.kind != vkParam || v.captured {
 			return false
 		}
 	}
@@ -245,10 +298,10 @@ func (rs *resolver) resolveArgReads() {
 	own := rs.argReads[:0]
 	for _, r := range rs.argReads {
 		s := r.sc
-		for s != nil && s.withVar == nil && s.varObj == nil && s.vars["arguments"] == nil {
+		for s != nil && s.withVar == nil && s.varObj == nil && s.get("arguments") == nil {
 			s = s.parent
 		}
-		if s != nil && s.withVar == nil && s.varObj == nil && s.fn == r.sc.fn && s.vars["arguments"].kind == vkArguments &&
+		if s != nil && s.withVar == nil && s.varObj == nil && s.fn == r.sc.fn && s.get("arguments").kind == vkArguments &&
 			!s.fn.f.IsAsync && !s.fn.f.IsGenerator { // (whose frames move)
 			own = append(own, r)
 		} else {
@@ -257,10 +310,10 @@ func (rs *resolver) resolveArgReads() {
 	}
 	for _, r := range own {
 		s := r.sc
-		for s.vars["arguments"] == nil {
+		for s.get("arguments") == nil {
 			s = s.parent
 		}
-		if s.vars["arguments"].used {
+		if s.get("arguments").used {
 			continue
 		}
 		if r.n.Computed && s.fn.mapsArguments() && !s.paramsInRegisters() {
@@ -273,14 +326,6 @@ func (rs *resolver) resolveArgReads() {
 		rs.c.argReads[r.n] = true
 	}
 	rs.argReads = nil
-}
-
-// declarePseudoVars declares the implicit bindings of a non-arrow function.
-func (rs *resolver) declarePseudoVars(fs *funcState, sc *scope) {
-	sc.declare("this", vkHidden)
-	sc.declare("new.target", vkHidden)
-	sc.declare("<home>", vkHidden)
-	sc.declare("<func>", vkHidden)
 }
 
 // collectVarNames walks statements (not entering functions) and reports
@@ -472,7 +517,7 @@ func (rs *resolver) declareLexicalStmt(s parser.Stmt, sc *scope, topLevel bool) 
 		}
 		for _, d := range n.List {
 			parser.WalkPatternNames(d.Target, func(id *parser.Identifier) {
-				if old, ok := sc.vars[id.Name]; ok && old.kind != vkHidden {
+				if old := sc.get(id.Name); old != nil && old.kind != vkHidden {
 					rs.c.syntaxErrorAt(id.Pos(), "Identifier '"+id.Name+"' has already been declared")
 				}
 				sc.declare(id.Name, kind)
@@ -480,16 +525,16 @@ func (rs *resolver) declareLexicalStmt(s parser.Stmt, sc *scope, topLevel bool) 
 		}
 	case *parser.ClassDecl:
 		if n.C.Name != nil {
-			if old, ok := sc.vars[n.C.Name.Name]; ok && old.kind != vkHidden {
+			if old := sc.get(n.C.Name.Name); old != nil && old.kind != vkHidden {
 				rs.c.syntaxErrorAt(n.Pos(), "Identifier '"+n.C.Name.Name+"' has already been declared")
 			}
 			sc.declare(n.C.Name.Name, vkClass)
 		}
 	case *parser.FuncDecl:
 		if !topLevel {
-			if old, ok := sc.vars[n.F.Name.Name]; ok && old.kind != vkFunc {
+			if old := sc.get(n.F.Name.Name); old != nil && old.kind != vkFunc {
 				rs.c.syntaxErrorAt(n.Pos(), "Identifier '"+n.F.Name.Name+"' has already been declared")
-			} else if ok && (sc.fn.strict || n.F.IsAsync || n.F.IsGenerator) {
+			} else if old != nil && (sc.fn.strict || n.F.IsAsync || n.F.IsGenerator) {
 				rs.c.syntaxErrorAt(n.Pos(), "Identifier '"+n.F.Name.Name+"' has already been declared")
 			}
 			v := sc.declare(n.F.Name.Name, vkFunc)
@@ -555,7 +600,7 @@ func (rs *resolver) checkVarConflicts(stmts any, sc *scope) {
 		list = []parser.Stmt{s}
 	}
 	collectVarNames(list, func(id *parser.Identifier) {
-		if _, ok := sc.vars[id.Name]; ok {
+		if sc.get(id.Name) != nil {
 			rs.c.syntaxErrorAt(id.Pos(), "Identifier '"+id.Name+"' has already been declared")
 		}
 	}, nil)
@@ -885,7 +930,7 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	}
 	isArrow := f.Kind == parser.FuncArrow
 	if !isArrow {
-		rs.declarePseudoVars(fs, sc)
+		sc.implicit = true
 	}
 	// parameters
 	for i, p := range f.Params {
@@ -900,7 +945,7 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	// (FunctionDeclarationInstantiation, step 18; a class cannot be named
 	// arguments)
 	if !isArrow && f.Kind != parser.FuncClassFieldInit && f.Kind != parser.FuncStaticBlock {
-		if _, isParam := sc.vars["arguments"]; !isParam {
+		if sc.get("arguments") == nil {
 			shadowed := false
 			for _, st := range f.Body {
 				if body != sc {
@@ -920,18 +965,18 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 				}
 			}
 			if !shadowed {
-				sc.declare("arguments", vkArguments)
+				sc.args = true
 			}
 		}
 	}
 	rs.c.checkRedeclarations(f.Body)
 	// var declarations
 	declareVar := func(name string) {
-		if _, ok := body.vars[name]; ok {
+		if body.get(name) != nil {
 			return
 		}
 		v := body.declare(name, vkVar)
-		if o, ok := sc.vars[name]; ok && o != v {
+		if o := sc.get(name); o != nil && o != v {
 			v.outer = o
 			rs.addRef(name, sc)
 		}
@@ -940,7 +985,7 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 		declareVar(id.Name)
 	}, func(fd *parser.FuncDecl) {
 		if !fs.strict && !fd.F.IsAsync && !fd.F.IsGenerator {
-			if v, ok := sc.vars[fd.F.Name.Name]; ok && v.kind == vkParam {
+			if v := sc.get(fd.F.Name.Name); v != nil && v.kind == vkParam {
 				return // B.3.2.1: F is not a parameter name
 			}
 			declareVar(fd.F.Name.Name)
@@ -968,11 +1013,10 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	}
 	// lexical declarations of the body
 	declared := func(name string) bool {
-		if v, ok := sc.vars[name]; ok && v.kind != vkHidden && v.kind != vkArguments {
+		if v := sc.get(name); v != nil && v.kind != vkHidden && v.kind != vkArguments {
 			return true
 		}
-		_, ok := body.vars[name]
-		return ok && body != sc
+		return body != sc && body.get(name) != nil
 	}
 	for _, st := range f.Body {
 		switch n := st.(type) {
@@ -999,7 +1043,7 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	if f.Name != nil && !f.IsDecl && f.Kind != parser.FuncArrow {
 		if f.Name.Name == rs.c.src.handler && !rs.c.handler {
 			rs.c.handler = true
-		} else if _, ok := sc.vars[f.Name.Name]; !ok {
+		} else if sc.get(f.Name.Name) == nil {
 			v := sc.declare(f.Name.Name, vkFuncName)
 			v.isConst = true
 		}
@@ -1164,6 +1208,7 @@ func (rs *resolver) resolve() {
 	rs.refs, rs.nrefs = nil, 0
 	for _, es := range rs.evalSites {
 		for s := es.sc; s != nil; s = s.parent {
+			s.declareAll()
 			for _, v := range s.order {
 				v.used = true
 				v.captured = true
@@ -1186,7 +1231,7 @@ func (rs *resolver) resolve() {
 func (rs *resolver) privateVisible(r privateRef) bool {
 	for s := r.sc; s != nil; s = s.parent {
 		if s.kind == scEvalOuter {
-			if _, ok := s.vars[r.name]; ok {
+			if s.get(r.name) != nil {
 				return true
 			}
 			continue
@@ -1194,7 +1239,7 @@ func (rs *resolver) privateVisible(r privateRef) bool {
 		if s.kind == scClass && slices.Contains(r.skip, s) {
 			continue
 		}
-		if _, ok := s.vars[r.name]; ok {
+		if s.get(r.name) != nil {
 			return true
 		}
 	}
@@ -1216,7 +1261,7 @@ func (rs *resolver) resolveRef(name string, sc *scope) *variable {
 				s.varObj.captured = true
 			}
 		}
-		if v, ok := s.vars[name]; ok {
+		if v := s.get(name); v != nil {
 			v.used = true
 			if v.sc.fn != fn {
 				v.captured = true

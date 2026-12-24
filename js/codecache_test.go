@@ -101,3 +101,53 @@ export const o = {}`
 		t.Errorf("%d scripts kept, %d bytes (counted %d)", len(r.code.kept), size, r.code.size)
 	}
 }
+
+// TestEvalCache: the code of a text that is evaluated again in the same
+// place is there, what evaluating it makes is new.
+func TestEvalCache(t *testing.T) {
+	r := New()
+	v, err := r.RunScript("https://a.test/e.js", `
+var out = [], made = []
+function same(name, make) {
+	var a = make(), b = make()
+	out.push(name + ":" + (a !== b) + "," + a(1) + "," + a(1) + "," + b(1))
+	made.push(a, b)
+}
+same("indirect", () => (0, eval)("(function () { var n = 0; return x => n += x })()"))
+same("function", () => new Function("a, b", "return this.k = (this.k | 0) + a"))
+for (var k = 0; k < 2; k++) {
+	var f = (function (n) { return eval("(function (x) { return n += x })") })(k * 10)
+	out.push(f(1) + "," + f(1))
+	made.push(f)
+	;(function () { eval("var hidden = " + "k"); out.push(hidden, typeof k) })()
+}
+var tag = s => s
+var site = () => eval("tag`+"`a`"+`")
+out.push(site() !== site(), Object.isFrozen(site()))
+function strict(s) { "use strict"; return s() }
+out.push((function () { return eval("typeof this") }).call(1), (function () { "use strict"; return eval("typeof this") }).call(1))
+// where it comes from is part of it
+var stacks = ["", ""].map((_, i) => i ? eval("new Error('e').stack") : eval("new Error('e').stack"))
+out.push(stacks[0] === stacks[1], stacks[0].split("\n")[1])
+// so are the parameters, which must be some on their own
+try { new Function("/*", "*/){"); out.push("no error") } catch (e) { out.push(e.name) }
+new Function("/*\n) {\n*/", "return 1")
+var bad = 0
+for (var i = 0; i < 2; i++) try { eval("1 +") } catch (e) { bad++ }
+out.push(bad)
+out.join(" ")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `indirect:true,1,2,1 function:true,1,2,3 1,2 0 number 11,12 1 number true true object number false     at eval (eval at <anonymous> (https://a.test/e.js:22:72), <anonymous>:1:1) SyntaxError 2`
+	if got := v.String(); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	n := len(r.evals.m)
+	if _, err := r.RunScript("", `for (var i = 0; i < 100; i++) (0, eval)("function again() { return 1 }")`); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.evals.m) != n+1 {
+		t.Errorf("%d texts for one", len(r.evals.m)-n)
+	}
+}
