@@ -80,7 +80,11 @@ const (
 	oStore32
 	oStoreF32
 	oStoreF64
-	oHome // a Value to its place in the frame, imm
+	oStoreInt // 64 bits
+	oStorePtr
+	oEndTry
+	oAddSlot // the object args[0] gets the property args[1:], in slot aux, and the shape imm
+	oHome    // a Value to its place in the frame, imm
 
 	// Guards give up if what they check does not hold. Those that return
 	// something return their first argument, about which they say it, and have
@@ -92,6 +96,7 @@ const (
 	oGuardPtr   // args[0] is the address imm
 	oGuardMem   // the cc bits at args[0]+imm are aux
 	oGuardMask  // the 16 bits at args[0]+imm have the bits aux of those aux>>32
+	oGuardRoom  // the 64 bits at args[0]+imm are more than aux
 	oGuardIndex // args[0] is at least 0 and less than args[1]
 	oGuardRange // args[0] is lo to hi
 	oGuardBool  // args[0] is the word of a boolean, and the result that as a repBool
@@ -144,8 +149,8 @@ const (
 
 	oPoll   // at the end of a loop
 	oCall   // the call at pc; imm: the place of its this
-	oStep   // Go performs the instruction at pc
-	oResult // what a call returned: the word, or if imm the address
+	oStep   // the instruction at pc as the other compiler has it, or performed by Go
+	oResult // what a call returned: the word, or if imm the address; or if a oStep goes on at the next instruction, for a repBool
 
 	// the ends of blocks
 	oJump
@@ -155,8 +160,8 @@ const (
 
 var oopNames = [...]string{"none", "int", "float", "bool", "word", "ptr", "const", "pair", "phi", "base", "frame", "state",
 	"loadptr", "loadword", "loadnum", "loadobj", "loadint", "load8", "load8s", "load16", "load16s", "load32", "load32s", "loadf32", "loadf64",
-	"store", "store8", "store16", "store32", "storef32", "storef64", "home",
-	"guardkind", "guardnum", "guardnot", "guardshape", "guardptr", "guardmem", "guardmask", "guardindex", "guardrange", "guardbool", "giveup",
+	"store", "store8", "store16", "store32", "storef32", "storef64", "storeint", "storeptr", "endtry", "addslot", "home",
+	"guardkind", "guardnum", "guardnot", "guardshape", "guardptr", "guardmem", "guardmask", "guardroom", "guardindex", "guardrange", "guardbool", "giveup",
 	"unbox", "number", "box", "intfloat", "toint", "trunc", "low", "boolint",
 	"add", "sub", "mul", "mod", "neg", "and", "or", "xor", "shl", "sar", "shr", "addf", "subf", "mulf", "divf", "negf", "absf", "sqrtf", "roundf",
 	"minf", "maxf", "abs", "min", "max", "less", "lessf", "same", "not", "truthy", "nonan", "samestring", "stringitem",
@@ -281,6 +286,7 @@ const (
 	memCell  // a variable of a closure
 	memLex   // a global one
 	memOwn   // the cells of the frame
+	memIter  // of an iteration; key: which
 	memFrame // its variables and operands, which other code leaves results in
 )
 

@@ -604,6 +604,33 @@ func (e *optEmitter) run(m *mop) {
 		default:
 			a.St32(b, off, r)
 		}
+	case oStoreInt:
+		b, off := e.address(m, v)
+		if n, ok := constant(int(v.cc)); ok {
+			a.St64Imm(b, off, int32(n))
+		} else {
+			a.St64(b, off, e.whole(v.args[v.cc], m.args[v.cc], jT1))
+		}
+	case oStorePtr:
+		b, off := e.address(m, v)
+		if m.args[v.cc] >= numIDs { // (nil)
+			e.shade(b, off, func() { a.MovImm(jT1, 0) })
+			a.St64Imm(b, off, 0)
+			break
+		}
+		e.storePtr(b, off, arg(int(v.cc)))
+	case oAddSlot:
+		next := func() { a.MovImm(jT1, uint64(v.imm)) }
+		e.shade(arg(0), offObjShape, next)
+		next()
+		a.St64(arg(0), offObjShape, jT1)
+		a.St64Imm(arg(0), offObjSlots+ptrSize, int32(v.aux)+1)
+		a.Ld64(jT0, arg(0), offObjSlots)
+		e.store(jT0, int32(v.aux)*valSize, v.args[1:], m.args[1:], false)
+	case oEndTry:
+		a.Ld64(jT0, jFrame, offFrameTries+ptrSize)
+		a.AddImm(jT0, jT0, -1)
+		a.St64(jFrame, offFrameTries+ptrSize, jT0)
 	case oStoreF32:
 		b, off := e.address(m, v)
 		a.StF32(b, off, argF(int(v.cc)))
@@ -618,6 +645,9 @@ func (e *optEmitter) run(m *mop) {
 	case oGuardNot:
 		a.Br64Imm(masm.EQ, arg(0), int32(v.imm), e.exit(m))
 	case oGuardShape:
+		if v.state == nil { // (known)
+			break
+		}
 		a.MovImm(jT0, uint64(v.imm))
 		a.Br64Mem(masm.NE, jT0, arg(0), offObjShape, e.exit(m))
 	case oGuardPtr:
@@ -640,6 +670,8 @@ func (e *optEmitter) run(m *mop) {
 		a.Ld16(jT0, arg(0), int32(v.imm))
 		a.And32Imm(jT0, jT0, int32(v.aux>>32))
 		a.Br32Imm(masm.NE, jT0, int32(uint32(v.aux)), e.exit(m))
+	case oGuardRoom:
+		a.BrMem64Imm(masm.LE, arg(0), int32(v.imm), int32(v.aux), e.exit(m))
 	case oGuardIndex:
 		x := v.args[0]
 		n, isConst := constant(1)
@@ -836,7 +868,7 @@ func (e *optEmitter) run(m *mop) {
 	case oStep:
 		e.fragment(m)
 	case oResult:
-		if v.imm != 0 {
+		if v.imm != 0 || v.rep == repBool {
 			a.Mov(out, jT0)
 		} else {
 			a.Mov(out, jT1)
@@ -1308,8 +1340,15 @@ func (e *optEmitter) fragment(m *mop) {
 	for i := range c.locals {
 		c.locals[i].freg = noReg
 	}
-	next := a.NewLabel()
+	next, jumped, goOn := a.NewLabel(), a.NewLabel(), a.NewLabel()
 	c.entry[pc+1] = next
+	ja, jb, _ := jumps(&fc.code[pc])
+	if ja {
+		c.labels[fc.code[pc].a] = jumped
+	}
+	if jb {
+		c.labels[fc.code[pc].b] = jumped
+	}
 	if e.seen[pc] == 0 {
 		// (what Go does may have any result)
 		e.seen[pc] = seenOther
@@ -1320,7 +1359,21 @@ func (e *optEmitter) fragment(m *mop) {
 	if c.instr(pc, &fc.code[pc]) {
 		c.flush()
 	}
-	a.Bind(next)
+	if ja || jb {
+		// the oResult that follows says which way it goes on
+		done := a.NewLabel()
+		a.Jmp(goOn)
+		a.Bind(next) // (Go says it in the frame)
+		a.BrMem64Imm(masm.NE, jFrame, offFramePC, int32(pc)+1, jumped)
+		a.Bind(goOn)
+		a.MovImm(jT0, 1)
+		a.Jmp(done)
+		a.Bind(jumped)
+		a.MovImm(jT0, 0)
+		a.Bind(done)
+	} else {
+		a.Bind(next)
+	}
 	e.outOfLine(func() {
 		c.done = true
 		c.emitLater()

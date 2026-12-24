@@ -295,18 +295,21 @@ func (v *value) folds(i int) bool {
 			return i == 1
 		case oLess, oMod:
 			return i == 1 && v.op == oLess
-		case oGuardIndex, oStore, oHome, oReturn:
+		case oGuardIndex, oStore, oHome, oAddSlot, oReturn:
 			return true
 		case oStore8, oStore16, oStore32:
 			return i == int(v.cc) || i == 1
 		}
+		if v.op == oStoreInt && i == int(v.cc) {
+			return true
+		}
 		return (v.op.isLoad() || v.op.isStore()) && i == 1 && small(x.imm<<v.scale+v.imm)
 	case oWord:
-		return v.op == oStore || v.op == oHome || v.op == oReturn || v.op == oSame && i == 1 && small(x.imm)
+		return v.op == oStore || v.op == oHome || v.op == oAddSlot || v.op == oReturn || v.op == oSame && i == 1 && small(x.imm)
 	case oPtr:
-		return x.imm == 0 && (v.op == oSame && i == 1 || (v.op == oStore || v.op == oHome) && i > 0) || v.op == oHome || v.op == oReturn
+		return x.imm == 0 && (v.op == oSame && i == 1 || (v.op == oStore || v.op == oHome || v.op == oAddSlot || v.op == oStorePtr) && i > 0) || v.op == oHome || v.op == oReturn
 	case oFloat, oBool, oConst:
-		return v.op == oStore || v.op == oHome || v.op == oReturn
+		return v.op == oStore || v.op == oHome || v.op == oAddSlot || v.op == oReturn
 	}
 	return false
 }
@@ -338,16 +341,20 @@ func (v *value) parts(do func(*value)) {
 	}
 }
 
-// findUses finds what the blocks use of values from before them.
+// findUses finds what the blocks use of values from before them. How far away
+// that is only matters for what to keep in registers, and is good enough
+// after some rounds: a call behind one path and none behind the other can have
+// it change forever.
 func (a *allocator) findUses() {
-	for again := true; again; {
+	const enough = 10
+	for again, round := true, 0; again; round++ {
 		again = false
 		for i := len(a.order) - 1; i >= 0; i-- {
 			b := a.order[i]
 			in := a.usesOf(b)
 			same := len(in) == len(b.regs.in)
 			for v, n := range in {
-				if was, ok := b.regs.in[v]; !ok || was != n {
+				if was, ok := b.regs.in[v]; !ok || was != n && round < enough {
 					same = false
 					break
 				}

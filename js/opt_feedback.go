@@ -65,6 +65,7 @@ type access struct {
 	idx    int32
 	epoch  uint32
 	getter getterKind
+	atom   Atom // of a private name
 }
 
 type getterKind uint8
@@ -95,6 +96,7 @@ type feedback struct {
 
 	accesses []access
 	odd      bool // there were others, that have no such place
+	full     bool // there was no room for another property
 	elems    elemSet
 	array    taKind // of typed arrays
 	offset   bool   // some of these begin in the middle of their buffer
@@ -131,6 +133,12 @@ type watched struct {
 	fr    *frame
 	pc    int
 	shape *Shape
+}
+
+// watchPut notes the object o that may get another property.
+func (s *feedback) watchPut(r *Runtime, o Value) {
+	r.optim.last.shape = shapeOf(o)
+	s.full = s.full || o.IsObject() && len(o.obj().slots) == cap(o.obj().slots)
 }
 
 func (r *Runtime) feedbackOf(fr *frame) []feedback {
@@ -179,16 +187,26 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 			s.watchLength(st[sp-1])
 		}
 	case OpPutField, OpDefineField:
-		r.optim.last.shape = shapeOf(st[sp-2])
+		s.watchPut(r, st[sp-2])
 	case OpGetPrivate, OpGetPrivate2:
 		r.optim.last.shape = shapeOf(st[sp-2])
 	case OpPutPrivate:
 		r.optim.last.shape = shapeOf(st[sp-3])
+	case OpDefPrivate:
+		if in.a == 0 {
+			s.watchPut(r, st[sp-3])
+		}
 	case OpGetElem, OpGetElem2:
 		s.watchElem(st[sp-2], st[sp-1], false)
 	case OpPutElem:
 		s.a |= kindOf(st[sp-2])
 		s.watchElem(st[sp-3], st[sp-2], true)
+	case OpIterNext:
+		if it := (*iterRecord)(fr.regs[in.a].p); it.arr != nil && it.iter == nil && it.arr.flags&objFastArray != 0 {
+			s.elems |= elemArray
+		} else {
+			s.elems |= elemOdd
+		}
 	case OpCall:
 		s.watchCall(r, st[sp-int(in.a)-1])
 	case OpNew:
@@ -312,13 +330,19 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 			// (which has the shape be another one if that changes)
 			s.accesses = []access{{shape: c.shape, holder: g, idx: c.idx}}
 		}
-	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish:
+	case OpForInNext, OpIterNext, OpIterResult:
+		if fr.pc == int(in.b) {
+			s.jumped++
+		} else {
+			s.stayed++
+		}
+	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpFieldInit:
 		if fr.pc == int(in.a) {
 			s.jumped++
 		} else {
 			s.stayed++
 		}
-	case OpGetField, OpGetField2, OpPutField, OpDefineField, OpGetPrivate, OpGetPrivate2, OpPutPrivate:
+	case OpGetField, OpGetField2, OpPutField, OpDefineField, OpGetPrivate, OpGetPrivate2, OpPutPrivate, OpDefPrivate:
 		if len(r.frames) == 0 || r.frames[len(r.frames)-1] != fr {
 			return
 		}
@@ -328,6 +352,18 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 			return
 		}
 		at := access{shape: c.shape, holder: c.holder, proto: c.proto, next: c.next, idx: c.idx, epoch: c.epoch}
+		if at.next != nil {
+			at.idx = int32(len(at.shape.entries))
+			if len(at.next.entries) != int(at.idx)+1 {
+				s.odd = true
+				return
+			}
+			if in.op == OpDefPrivate {
+				at.atom = Atom(c.idx)
+			}
+		} else if in.op == OpGetPrivate || in.op == OpGetPrivate2 || in.op == OpPutPrivate {
+			at.atom = Atom(c.epoch)
+		}
 		if h := at.holder; h != nil && h != absent && h.slots[at.idx].isAccessor() {
 			at.getter = aGetter
 			if g := h.slots[at.idx].accessor().get; g != nil && g.flags&objLengthGetter != 0 {

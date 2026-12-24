@@ -46,6 +46,7 @@ type codeInfo struct {
 	depth  []int32
 	spans  []*span
 	live   [][]uint64
+	tries  []*handler // nil if there are none
 }
 
 // A span is a loop in the bytecode: from its first instruction to the last
@@ -342,8 +343,63 @@ func infoOf(fc *funcCode) *codeInfo {
 			}
 		}
 	}
+	if !in.findTries(fc) {
+		return nil
+	}
 	in.findLive(fc)
 	return in
+}
+
+// A handler is where an exception goes, and the one around it.
+type handler struct {
+	pc int32
+	up *handler
+}
+
+// findTries finds the innermost handler of each instruction. It reports false
+// if an instruction can have several.
+func (in *codeInfo) findTries(fc *funcCode) bool {
+	if !slices.ContainsFunc(fc.code, func(op instr) bool { return op.op == OpTry }) {
+		return true
+	}
+	in.tries = make([]*handler, len(fc.code))
+	seen := make([]bool, len(fc.code))
+	ok := true
+	todo := []int32{0}
+	reach := func(pc int32, h *handler) {
+		if seen[pc] {
+			ok = ok && in.tries[pc] == h
+			return
+		}
+		seen[pc], in.tries[pc] = true, h
+		todo = append(todo, pc)
+	}
+	seen[0] = true
+	for len(todo) > 0 && ok {
+		pc := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		op, h := &fc.code[pc], in.tries[pc]
+		a, b, next := jumps(op)
+		if a {
+			reach(op.a, h)
+		}
+		if b {
+			reach(op.b, h)
+		}
+		switch op.op {
+		case OpTry:
+			h = &handler{op.a, h}
+		case OpEndTry:
+			if h == nil {
+				return false
+			}
+			h = h.up
+		}
+		if next {
+			reach(pc+1, h)
+		}
+	}
+	return ok
 }
 
 // findLive finds the variables whose values are used, by instruction.
@@ -403,6 +459,9 @@ func (in *codeInfo) findLive(fc *funcCode) {
 				for i := range fc.nlocals {
 					set(int32(i))
 				}
+			}
+			if in.tries != nil && in.tries[pc] != nil {
+				each(in.live[in.tries[pc].pc]) // (it may throw)
 			}
 			or(next)
 		}
@@ -1590,10 +1649,13 @@ func (b *builder) ofKind(v *value, kind Kind) *value {
 }
 
 func kindSetOf(k Kind) kindSet {
-	if k == KindString {
+	switch k {
+	case KindString:
 		return sawString
+	case KindObject:
+		return sawObject
 	}
-	return sawObject
+	return sawOther
 }
 
 // shaped returns the object o, whose shape is expected to be s.

@@ -10,6 +10,8 @@ type optInst struct{}
 
 type optimState struct{}
 
+func (fr *frame) notOptimized() {}
+
 func (r *Runtime) jitCompile(fr *frame) bool { return false }
 
 func machineEntry(*MachineFunc) uintptr { return 0 }

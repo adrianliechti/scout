@@ -115,6 +115,10 @@ func (b *builder) instr(in *instr) {
 		b.getField(in)
 	case OpPutField:
 		b.putField(in)
+	case OpDefineField, OpPutPrivate, OpDefPrivate:
+		b.putField(in)
+	case OpGetPrivate, OpGetPrivate2:
+		b.getPrivate(in)
 	case OpGetElem, OpGetElem2:
 		b.getElem(in)
 	case OpPutElem:
@@ -198,8 +202,8 @@ func (b *builder) instr(in *instr) {
 		b.callOp(in)
 	case OpNew:
 		b.newOp(in)
-	case OpObject, OpObjectLit, OpArray, OpArrayPush, OpClosure, OpDefineField, OpInstanceof, OpIn, OpRegExp, OpToString,
-		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal, OpGetPrivate, OpGetPrivate2, OpPutPrivate,
+	case OpObject, OpObjectLit, OpArray, OpArrayPush, OpClosure, OpInstanceof, OpIn, OpRegExp, OpToString,
+		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal,
 		OpPow, OpToObject, OpRequireObjectCoercible, OpArrayHole:
 		b.step(in)
 	case OpToPropKeyRef:
@@ -222,10 +226,23 @@ func (b *builder) instr(in *instr) {
 		}
 		b.step(in)
 	case OpNewTargetRaw, OpCalleeRaw, OpHomeRaw, OpArgCount, OpGetArg, OpRestArgs, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
-		OpCheckThisInit, OpGetSuper, OpGetSuper2, OpPutSuper, OpDefPrivate, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
+		OpCheckThisInit, OpGetSuper, OpGetSuper2, OpPutSuper, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
 		OpDefineMethodE, OpSetProto, OpCopyDataProps, OpSetFuncName, OpSetHome, OpSetPrivateMethod, OpClass, OpSetFieldInit, OpApply, OpSuperCall,
 		OpImportMeta, OpImportCall:
 		b.step(in)
+	case OpTry, OpGetIter, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQ, OpForInStart, OpCheckObject:
+		b.step(in)
+	case OpEndTry:
+		if b.fr.up != nil {
+			b.refuse(in.op.String())
+		}
+		b.add(&value{op: oEndTry})
+	case OpIterNext:
+		b.iterNext(in)
+	case OpForInNext, OpIterResult:
+		b.stepJump(in, in.b)
+	case OpFieldInit:
+		b.stepJump(in, in.a)
 	case OpThrow, OpThrowError, OpThrowConst:
 		b.giveUp(0)
 	default:
@@ -343,12 +360,11 @@ func (b *builder) getField(in *instr) {
 			return
 		}
 	}
-	if len(s.accesses) != 1 || s.odd {
+	if len(s.accesses) == 0 || s.odd || slices.ContainsFunc(s.accesses, func(x access) bool { return x.getter != noGetter }) {
 		b.step(in)
 		return
 	}
-	x := &s.accesses[0]
-	if x.shape == primitiveShape {
+	if x := &s.accesses[0]; x.shape == primitiveShape && len(s.accesses) == 1 {
 		p := b.ofKind(top, KindString)
 		if p == nil {
 			b.step(in)
@@ -358,25 +374,69 @@ func (b *builder) getField(in *instr) {
 		return
 	}
 	o := b.object(top)
-	if o == nil {
+	if o == nil || slices.ContainsFunc(s.accesses, func(x access) bool { return x.shape == primitiveShape }) {
 		b.step(in)
 		return
 	}
-	o = b.shaped(o, x.shape)
-	if x.holder == nil {
-		slots := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjSlots), place2{what: memSlots})
-		v := b.loadValue(slots, nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, s.out)
-		b.notLazy(v)
-		put(v)
+	b.eachShape(o, s.accesses, func(x *access, o *value) {
+		if x.holder == nil {
+			v := b.loadValue(b.slots(o), nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, s.out)
+			b.notLazy(v)
+			put(v)
+			return
+		}
+		b.keep = append(b.keep, x.proto)
+		b.memIs(o, offObjProto, 64, addressOf(x.proto), place2{what: memProto}, noteShape)
+		put(b.inherited(x, s, o))
+	})
+}
+
+// slots returns where the object o has its properties.
+func (b *builder) slots(o *value) *value {
+	return b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjSlots), place2{what: memSlots})
+}
+
+// eachShape compiles what do does for each of the shapes that o has had, of
+// which it is told which it is. They have to leave as many operands.
+func (b *builder) eachShape(o *value, xs []access, do func(x *access, o *value)) {
+	key := func(x *access) memKey2 { return memKey2{place2{memShape, addressOf(x.shape)}, o.plain(), nil, 0} }
+	for i := range xs {
+		if at := b.facts.mem[key(&xs[i])]; at != nil { // (it is known)
+			do(&xs[i], at)
+			return
+		}
+	}
+	if len(xs) == 1 {
+		do(&xs[0], b.shaped(o, xs[0].shape))
 		return
 	}
-	if x.getter != noGetter {
-		b.step(in)
-		return
+	shape := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjShape), place2{what: memShape})
+	var ends []edge
+	arm := func(x *access, o *value) {
+		if do(x, o); b.cur != nil {
+			ends = append(ends, b.edge())
+			b.cur = nil
+		}
 	}
-	b.keep = append(b.keep, x.proto)
-	b.memIs(o, offObjProto, 64, addressOf(x.proto), place2{what: memProto}, noteShape)
-	put(b.inherited(x, s, o))
+	var from func(i int)
+	from = func(i int) {
+		x := &xs[i]
+		if i == len(xs)-1 {
+			arm(x, b.shaped(o, x.shape))
+			return
+		}
+		b.branch(b.cond(oSame, uint8(masm.EQ), shape, b.address(addressOf(x.shape), x.shape)), func() {
+			at := b.add(&value{op: oGuardShape, args: []*value{o}, imm: addressOf(x.shape), rep: repPtr, at: key(x).place2}) // (which it is here)
+			b.remember(key(x), at)
+			arm(x, at)
+		}, func() { from(i + 1) })
+	}
+	from(0)
+	if len(ends) > 0 {
+		pc := b.pc
+		b.enter(b.merge(ends, pc+1))
+		b.pc = pc // (which is what comes next)
+	}
 }
 
 // inherited returns the property that x says the prototype chain has.
@@ -432,21 +492,94 @@ func (b *builder) putField(in *instr) {
 		return
 	}
 	n := len(b.stack)
-	if len(s.accesses) != 1 || s.odd || s.accesses[0].holder != nil || s.accesses[0].next != nil {
+	private := in.op == OpPutPrivate || in.op == OpDefPrivate
+	at, left := n-2, n-2
+	if in.op == OpDefineField {
+		left++
+	} else if private {
+		if at--; in.op == OpPutPrivate {
+			left--
+		}
+	}
+	if len(s.accesses) == 0 || s.odd || in.op == OpDefPrivate && in.a != 0 ||
+		slices.ContainsFunc(s.accesses, func(x access) bool {
+			return x.holder != nil || x.next != nil && (s.full || s.notes&noteIndex != 0) || x.next == nil && in.op == OpDefineField
+		}) {
 		b.step(in)
 		return
 	}
-	x := &s.accesses[0]
-	o := b.object(b.stack[n-2])
-	if o == nil {
+	o := b.object(b.stack[at])
+	if o == nil || private && !b.privateName(b.stack[n-2], s) {
 		b.step(in)
 		return
 	}
-	o = b.shaped(o, x.shape)
-	slots := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjSlots), place2{what: memSlots})
-	v := b.pop()
-	b.pop()
-	b.storeValue(slots, nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, v)
+	b.eachShape(o, s.accesses, func(x *access, o *value) {
+		v := b.best(b.stack[n-1])
+		if x.next == nil {
+			b.storeValue(b.slots(o), nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, v)
+		} else {
+			b.addSlot(o, x, v)
+		}
+		b.stack = b.stack[:left]
+	})
+}
+
+// addSlot gives the object o, which has the shape for that, a property as x
+// says.
+func (b *builder) addSlot(o *value, x *access, v *value) {
+	b.keep = append(b.keep, x.proto, x.next)
+	b.memIs(o, offObjProto, 64, addressOf(x.proto), place2{what: memProto}, noteShape)
+	b.memIs(b.state0, offProtoEpoch, 32, int64(x.epoch), place2{what: memEpoch}, noteShape)
+	flags := memKey2{place2{what: memProto}, o.plain(), nil, int64(offObjFlags)}
+	if b.facts.mem[flags] == nil {
+		b.remember(flags, b.add(&value{op: oGuardMask, args: []*value{o}, imm: int64(offObjFlags), aux: int64(objExtensible|objIsProto)<<32 | int64(objExtensible),
+			rep: repPtr, at: flags.place2, state: b.stateNow(), note: noteShape}))
+	}
+	b.add(&value{op: oGuardRoom, args: []*value{o}, imm: int64(offObjSlots + 2*ptrSize), aux: int64(x.idx), rep: repPtr, at: place2{what: memSlots}, state: b.stateNow(), note: noteIndex})
+	b.add(&value{op: oAddSlot, args: append([]*value{o}, b.parts(v)...), imm: addressOf(x.next), aux: int64(x.idx)})
+	b.kill(kills{shapes: map[int64]bool{0: true, addressOf(x.shape): true}}, nil)
+	b.remember(memKey2{place2{memShape, addressOf(x.next)}, o.plain(), nil, 0}, o)
+	b.remember(memKey2{place2{memSlot, int64(x.idx)}, b.slots(o).plain(), nil, int64(x.idx) * int64(valSize)}, v)
+}
+
+// privateName has the code go on only if v is the private name that s has
+// seen.
+func (b *builder) privateName(v *value, s *feedback) bool {
+	name := s.accesses[0].atom
+	if name == 0 || slices.ContainsFunc(s.accesses, func(x access) bool { return x.atom != name }) {
+		return false
+	}
+	p := b.ofKind(v, KindSymbol)
+	if p == nil {
+		return false
+	}
+	b.memIs(p, offSymbolAtom, 32, int64(int32(name)), place2{}, noteShape)
+	return true
+}
+
+// getPrivate compiles OpGetPrivate and OpGetPrivate2.
+func (b *builder) getPrivate(in *instr) {
+	s := b.site()
+	if b.unseen() {
+		b.giveUp(noteReached)
+		return
+	}
+	n := len(b.stack)
+	var o *value
+	if len(s.accesses) > 0 && !s.odd && !slices.ContainsFunc(s.accesses, func(x access) bool { return x.holder != nil || x.next != nil }) {
+		o = b.object(b.stack[n-2])
+	}
+	if o == nil || !b.privateName(b.stack[n-1], s) {
+		b.step(in)
+		return
+	}
+	b.eachShape(o, s.accesses, func(x *access, o *value) {
+		v := b.loadValue(b.slots(o), nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, s.out)
+		if b.stack = b.stack[:n-2]; in.op == OpGetPrivate2 {
+			b.stack = b.stack[:n-1]
+		}
+		b.push(v)
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -1257,6 +1390,86 @@ func (b *builder) step(in *instr) {
 		i := len(b.locals) + len(b.stack)
 		b.push(b.fromHome(i, b.site().out))
 	}
+}
+
+// stepJump is step for an instruction that may go on at to.
+func (b *builder) stepJump(in *instr, to int32) {
+	if b.unseen() {
+		b.stack = b.then
+		b.giveUp(noteReached)
+		return
+	}
+	if b.fr.up != nil {
+		b.refuse(in.op.String())
+	}
+	if to <= b.pc {
+		b.fail("does " + in.op.String() + " that goes back")
+	}
+	s := b.site()
+	b.stack = b.then
+	b.materialize()
+	v := b.add(&value{op: oStep, state: b.before})
+	pops, next, ha, hb := stackEffect(in, int32(len(b.stack)))
+	if to == in.a && in.op == OpFieldInit {
+		hb = ha
+	}
+	b.stack = b.stack[:len(b.stack)-int(pops)]
+	b.away(len(b.stack))
+	on := b.add(&value{op: oResult, rep: repBool, args: []*value{v}})
+	goOn := func(pc, height int32, cold bool) {
+		b.stack = b.stack[:min(len(b.stack), int(height))]
+		for len(b.stack) < int(height) {
+			b.push(b.fromHome(len(b.locals)+len(b.stack), s.out))
+		}
+		b.way(pc, cold)
+	}
+	at := b.pc
+	b.branch(on, func() { goOn(at+1, next, s.jumped > 2 && s.stayed == 0) }, func() { goOn(to, hb, s.stayed > 2 && s.jumped == 0) })
+}
+
+// iterNext compiles the next step of an iteration: of one over an array it
+// takes the next element itself.
+func (b *builder) iterNext(in *instr) {
+	s := b.site()
+	if s.elems != elemArray || s.notes&(noteShape|noteIndex) != 0 || b.unseen() || b.fr.up != nil {
+		b.stepJump(in, in.b)
+		return
+	}
+	it := b.ptr(b.best(b.locals[in.a]))
+	at := func(k int64) place2 { return place2{memIter, k} }
+	list := b.load(&value{op: oLoadPtr, rep: repPtr}, it, nil, 0, int64(offIterArr), at(0))
+	b.guard(&value{op: oGuardNot, args: []*value{list}}, noteShape)
+	o := b.fastArray(list)
+	i := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, it, nil, 0, int64(offIterIndex), at(1))
+	size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
+	pc := b.pc
+	b.branch(b.cond(oLess, uint8(masm.LT), i, size), func() {
+		p := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjArr), place2{what: memArray})
+		v := b.loadValue(p, i, 4, 0, place2{what: memItem}, s.out)
+		if _, ok := v.kind(); !ok {
+			b.guard(&value{op: oGuardNot, args: []*value{v.args[0]}, imm: int64(kindEmpty)}, noteIndex)
+		}
+		b.storeRaw(oStoreInt, it, int64(offIterIndex), at(1), b.addInts(oAdd, i, b.int(1), i.lo+1, i.hi+1))
+		b.push(v)
+		b.way(pc+1, s.jumped > 2 && s.stayed == 0)
+	}, func() {
+		// (the record is for the next loop)
+		b.memIs(it, offIterIter, 64, 0, at(2), noteShape)
+		b.storeRaw(oStorePtr, it, int64(offIterArr), at(0), b.address(0, nil))
+		b.storeRaw(oStoreInt, it, int64(offIterIndex), at(1), b.int(0))
+		b.storeRaw(oStorePtr, b.state0, int64(offSpareIter), at(3), it)
+		b.way(in.b, s.stayed > 2 && s.jumped == 0)
+	})
+}
+
+// storeRaw stores the integer or address v.
+func (b *builder) storeRaw(op oop, base *value, off int64, at place2, v *value) {
+	s := &value{op: op}
+	b.loadTo(s, base, nil, 0, off, at)
+	s.cc = uint8(len(s.args))
+	s.args = append(s.args, v)
+	b.add(s)
+	b.kill(killKinds(at.what), nil)
 }
 
 // away is for after what other code may have done anything in: the operands

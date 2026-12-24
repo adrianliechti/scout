@@ -180,7 +180,7 @@ func (r *Runtime) sample(fr *frame, called bool) uintptr {
 	if x.never != "" {
 		return 0
 	}
-	if !called && len(fr.tries) == 0 {
+	if !called {
 		if c := x.codes[int32(fr.pc)]; c != nil {
 			return r.growFrame(fr, c.total, c.entry)
 		}
@@ -209,7 +209,7 @@ func (r *Runtime) sample(fr *frame, called bool) uintptr {
 		fr.code.jitAt.Store(0)
 	case x.wait > 0:
 		x.wait--
-	case len(fr.tries) == 0:
+	default:
 		r.optimize(fr, int32(fr.pc))
 	}
 	return 0
@@ -223,6 +223,15 @@ func (r *Runtime) calledOptimizing(fr *frame) {
 	if x := fr.inst.opt; x != nil && x.wanted {
 		x.wanted, x.started = false, true
 		r.optim.watching = optWatch
+	}
+}
+
+// notOptimized has fr go on in other code, with what is in the frame.
+func (fr *frame) notOptimized() {
+	if fr.opt != 0 {
+		clear(fr.buf[fr.code.frameSize:])
+		fr.buf = fr.buf[:fr.code.frameSize]
+		fr.opt = 0
 	}
 }
 

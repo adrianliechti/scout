@@ -142,6 +142,9 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				}
 				return v, true, nil
 			case OpIterNext, OpYieldStar:
+				if fr.opt != 0 { // (for when the generator has yielded)
+					fr.ret = uintptr(unsafe.Pointer(exit)) + uintptr(exitSize)
+				}
 				if r.stepInto(fr, in) {
 					continue
 				}
