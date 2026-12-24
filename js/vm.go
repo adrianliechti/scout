@@ -755,9 +755,11 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 				// An object that has getters itself, as the exports of a module
 				// do, is cached as what holds them once they are read often:
 				// a dictionary is of one object only.
+				// (That is not made of one with getters of our own, RegExp say:
+				// fastRegExp goes by the shape.)
 				if a := v.accessor(); a.reads < getterReads {
 					a.reads++
-				} else {
+				} else if o.shape.dict || a.get != nil && a.get.closure() != nil {
 					if !o.shape.dict {
 						r.makeDict(o)
 					}
