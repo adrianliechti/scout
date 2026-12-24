@@ -284,15 +284,17 @@ func toInt32f(f float64) int32 {
 	if f > -1<<63 && f < 1<<63 {
 		return int32(int64(f)) // the truncated value modulo 2^32
 	}
-	if f != f || math.IsInf(f, 0) {
+	// It is an integer times a power of two (or no finite number).
+	n := math.Float64bits(f)
+	shift := n>>52&0x7ff - 1075
+	if shift >= 32 {
 		return 0
 	}
-	f = math.Trunc(f)
-	f = math.Mod(f, 4294967296)
+	n = (n&(1<<52-1) | 1<<52) << shift
 	if f < 0 {
-		f += 4294967296
+		n = -n
 	}
-	return int32(uint32(f))
+	return int32(n)
 }
 
 // toUint32 implements §7.1.7 ToUint32.

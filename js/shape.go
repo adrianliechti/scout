@@ -45,6 +45,8 @@ type Shape struct {
 	// enumerable has the names of the enumerable properties, once for-in has
 	// visited an object of this shape (Runtime.enumerated).
 	enumerable []Value
+	// json has the properties that JSON.stringify visits (Runtime.jsonKeys).
+	json []jsonKey
 	// ownCached and missCached say that inline caches rely on where this
 	// dictionary has a property, or on that it does not have one. moves
 	// counts how often they were wrong (dictChanged).

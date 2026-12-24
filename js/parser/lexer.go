@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // SyntaxError is returned by the lexer and parser.
@@ -1143,7 +1144,13 @@ func DecodeWTF8(s string) []uint16 {
 
 // IsASCII reports whether s contains only ASCII bytes.
 func IsASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
+	i := 0
+	for p := unsafe.Pointer(unsafe.StringData(s)); i+8 <= len(s); i += 8 {
+		if *(*uint64)(unsafe.Add(p, i))&0x8080808080808080 != 0 {
+			return false
+		}
+	}
+	for ; i < len(s); i++ {
 		if s[i] >= 0x80 {
 			return false
 		}

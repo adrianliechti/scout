@@ -43,13 +43,7 @@ func (r *Runtime) moduleFromSource(name, src, typ string) (m *moduleRecord, key 
 	key = name + "\x00json"
 	var v Value
 	if exc := r.tryCall(func() {
-		p := &jsonParser{r: r, s: NewString(src).U16()}
-		p.skipWS()
-		v = p.parseValue()
-		p.skipWS()
-		if p.i < len(p.s) {
-			p.fail()
-		}
+		v = r.parseJSON(NewString(src))
 	}); exc != nil {
 		return nil, key, exc
 	}

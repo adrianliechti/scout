@@ -457,7 +457,7 @@ func (r *Runtime) initRegExp() {
 	rsip := r.newObjectProto(r.iteratorProto, classObject)
 	r.regexpStringIteratorProto = rsip
 	r.setOwn(rsip, symToStringTag, StringValue("RegExp String Iterator"), propConfigurable)
-	r.defineFunc(rsip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
+	r.defineNext(rsip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
 		var it *regexpStringIter
 		if this.IsObject() {
 			it, _ = this.obj().internal().(*regexpStringIter)
@@ -466,23 +466,23 @@ func (r *Runtime) initRegExp() {
 			panic(r.newTypeError("not a RegExp String Iterator"))
 		}
 		if it.done {
-			return objVal(r.createIterResult(Undefined, true))
+			return Undefined, stepDone
 		}
 		res := r.regexpExec(it.rx, it.s)
 		if res.IsNull() {
 			it.done = true
-			return objVal(r.createIterResult(Undefined, true))
+			return Undefined, stepDone
 		}
 		if !it.global {
 			it.done = true
-			return objVal(r.createIterResult(res, false))
+			return res, stepValue
 		}
 		m := r.toString(r.getIdx(res.obj(), 0))
 		if m.Len() == 0 {
 			li := r.toLength(r.get(it.rx, atomLastIndex, objVal(it.rx)))
 			r.setLastIndex(it.rx, advanceStringIndex(it.s, li, it.unicode))
 		}
-		return objVal(r.createIterResult(res, false))
+		return res, stepValue
 	})
 	r.defineFuncSym(proto, symReplace, "[Symbol.replace]", 2, func(r *Runtime, this Value, args []Value) Value {
 		if !this.IsObject() {

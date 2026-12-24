@@ -140,6 +140,36 @@ func (r *Runtime) materializeIter(it *iterRecord) {
 	it.arr = nil
 }
 
+// stepFn is what the next method of a builtin iterator does for the argument
+// v. What it returns is not in a result object yet, so that a loop does not
+// need one.
+type stepFn func(r *Runtime, this, v Value) (Value, stepKind)
+
+type stepKind uint8
+
+const (
+	stepValue  stepKind = iota // the iterator goes on with the value
+	stepDone                   // it is done, with the value
+	stepResult                 // the value is the result object of another iterator (yield*)
+)
+
+// defineNext defines the next method of a builtin iterator.
+func (r *Runtime) defineNext(proto *Object, params int, step stepFn) *Object {
+	f := r.defineFunc(proto, "next", params, func(r *Runtime, this Value, args []Value) Value {
+		return r.stepped(step(r, this, arg(args, 0)))
+	})
+	f.native().step = step
+	return f
+}
+
+// stepped returns the result object of a step.
+func (r *Runtime) stepped(v Value, k stepKind) Value {
+	if k == stepResult {
+		return v
+	}
+	return objVal(r.createIterResult(v, k == stepDone))
+}
+
 // iterStep implements IteratorStepValue (§7.4.8).
 func (r *Runtime) iterStep(it *iterRecord) (Value, bool) {
 	if it.arr != nil {
@@ -170,7 +200,22 @@ func (r *Runtime) iterStep(it *iterRecord) (Value, bool) {
 		it.done = true
 		panic(r.newTypeError("iterator next is not a function"))
 	}
-	res := r.callObj(it.next.obj(), objVal(it.iter), nil)
+	var res Value
+	if nf := it.next.obj().native(); nf != nil && nf.step != nil && nf.realm == r.realm && Trace == nil {
+		r.pushNativeFrame(it.next.obj(), objVal(it.iter), nil)
+		v, k := nf.step(r, objVal(it.iter), Undefined)
+		r.popFrame()
+		switch k {
+		case stepValue:
+			return v, true
+		case stepDone:
+			it.done = true
+			return Undefined, false
+		}
+		res = v
+	} else {
+		res = r.callObj(it.next.obj(), objVal(it.iter), nil)
+	}
 	if !res.IsObject() {
 		it.done = true
 		panic(r.newTypeError("iterator result is not an object"))

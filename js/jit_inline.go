@@ -441,6 +441,7 @@ func (c *jitCompiler) inlineCode(args []entry) {
 			c.meet(pc, flows)
 		}
 		c.pinF, c.pinP = 0, 0
+		c.mark(pc, false)
 		c.pc++
 		flows = c.instrAt(pc)
 		if c.fails {

@@ -199,6 +199,11 @@ func (r *Runtime) thisGenerator(v Value, method string) *genState {
 
 // generatorResume implements GeneratorResume / GeneratorResumeAbrupt.
 func (r *Runtime) generatorResume(gs *genState, mode int, v Value) Value {
+	return r.stepped(r.generatorStep(gs, mode, v))
+}
+
+// generatorStep is generatorResume without the result object.
+func (r *Runtime) generatorStep(gs *genState, mode int, v Value) (Value, stepKind) {
 	switch gs.state {
 	case genExecuting:
 		panic(r.newTypeError("cannot invoke a running generator"))
@@ -213,31 +218,29 @@ func (r *Runtime) generatorResume(gs *genState, mode int, v Value) Value {
 		case resumeThrow:
 			panic(r.exception(v))
 		case resumeReturn:
-			return objVal(r.createIterResult(v, true))
+			return v, stepDone
 		}
-		return objVal(r.createIterResult(Undefined, true))
+		return Undefined, stepDone
 	}
 	fr := gs.fr
 	r.resumeFrame(fr, mode, v)
 	gs.state = genExecuting
-	var res Value
-	var susp bool
-	exc := r.tryCall(func() { res, susp = r.exec(fr) })
-	if exc != nil {
-		gs.state = genCompleted
-		gs.fr = nil
-		panic(exc)
-	}
+	defer func() {
+		if gs.state == genExecuting { // it threw
+			gs.state, gs.fr = genCompleted, nil
+		}
+	}()
+	res, susp := r.exec(fr)
 	if susp {
 		gs.state = genSuspendedYield
 		if fr.suspendOp == OpYieldRaw {
-			return res
+			return res, stepResult
 		}
-		return objVal(r.createIterResult(res, false))
+		return res, stepValue
 	}
 	gs.state = genCompleted
 	gs.fr = nil
-	return objVal(r.createIterResult(res, true))
+	return res, stepDone
 }
 
 // ---------------------------------------------------------------------------
@@ -344,8 +347,8 @@ func (r *Runtime) initGenerators() {
 	r.asyncGeneratorProto = r.newObjectProto(r.asyncIteratorProto, classObject)
 
 	gp := r.generatorProto
-	r.defineFunc(gp, "next", 1, func(r *Runtime, this Value, args []Value) Value {
-		return r.generatorResume(r.thisGenerator(this, "next"), resumeNext, arg(args, 0))
+	r.defineNext(gp, 1, func(r *Runtime, this, v Value) (Value, stepKind) {
+		return r.generatorStep(r.thisGenerator(this, "next"), resumeNext, v)
 	})
 	r.defineFunc(gp, "return", 1, func(r *Runtime, this Value, args []Value) Value {
 		return r.generatorResume(r.thisGenerator(this, "return"), resumeReturn, arg(args, 0))

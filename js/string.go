@@ -536,6 +536,14 @@ func (b *stringBuilder) String() *String {
 	return copyASCII(b.a)
 }
 
+// take is String for a builder that is not used again.
+func (b *stringBuilder) take() *String {
+	if n := len(b.a); !b.wide && n > 32 && cap(b.a)-n <= n/4 {
+		return &String{p: unsafe.Pointer(&b.a[0]), n: n}
+	}
+	return b.String()
+}
+
 // goStringToJS is a helper converting a Go UTF-8 string; invalid bytes are
 // replaced.
 func goStringToJS(s string) *String {

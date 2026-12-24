@@ -69,6 +69,8 @@ type jitCompiler struct {
 	written uint32   // the floating-point registers that the instruction changes
 	not     notLoops // what loops turned out not to keep
 	again   bool     // that was news: this code is not right
+
+	marks []perfMark // for profiles (jit_perf.go)
 }
 
 // A jitFunc is the state of a function that is being compiled: of the one
@@ -195,6 +197,9 @@ func (j jitJob) compile() bool {
 	base, mem := jitAlloc(code)
 	if base == 0 {
 		return false
+	}
+	if jitPerf != "" {
+		writePerf(base, len(code), perfName(fc), c.marks)
 	}
 	jc := &jitCode{base: base, size: len(code), mem: mem, entry: make([]int32, len(fc.code)), older: fc.jit.Load(), sites: c.sites}
 	for pc, l := range c.entry {
@@ -438,6 +443,7 @@ func (c *jitCompiler) compile() {
 			c.resume(pc)
 		}
 		c.resumes, c.pinF, c.pinP = false, 0, 0
+		c.mark(pc, false)
 		c.pc++
 		flows = c.instrAt(pc)
 		if flows && c.pc < n && c.depth[c.pc] != int32(len(c.stack)) {
@@ -472,9 +478,11 @@ func (c *jitCompiler) emitLater() {
 func (c *jitCompiler) outOfLine(f func()) {
 	then := c.jitFunc
 	then.locals, then.stack = append([]local(nil), c.locals...), nil
+	at := max(c.pc-1, 0)
 	c.later = append(c.later, func() {
 		now := c.jitFunc
 		c.jitFunc = then
+		c.mark(at, true)
 		f()
 		c.jitFunc = now
 	})
@@ -961,8 +969,29 @@ func (c *jitCompiler) int32Of(e entry, scratch masm.R, slow *slowPath) masm.R {
 		c.a.MovImm(scratch, uint64(uint32(toInt32f(e.val.num()))))
 		return scratch
 	}
-	c.a.TruncF(scratch, c.float(e, slow), slow.label())
-	c.a.Mov32(scratch, scratch)
+	a, f := c.a, c.float(e, slow)
+	if !masm.CanRound {
+		a.TruncF(scratch, f, slow.label())
+		a.Mov32(scratch, scratch)
+		return scratch
+	}
+	huge, done := a.NewLabel(), a.NewLabel()
+	a.TruncF(scratch, f, huge)
+	a.Bind(done)
+	a.Mov32(scratch, scratch)
+	c.outOfLine(func() {
+		// what remains of the division by 2^32 is exact (and of what is no
+		// finite number it is NaN, which NearF makes one that ends in zeros)
+		a.Bind(huge)
+		a.MovFImm(jF0, 1.0/(1<<32))
+		a.MulF(jF0, jF0, f)
+		a.RoundF(jF0, jF0, masm.Truncate)
+		a.MovFImm(jF1, 1<<32)
+		a.MulF(jF0, jF0, jF1)
+		a.SubF(jF1, f, jF0)
+		a.NearF(scratch, jF1)
+		a.Jmp(done)
+	})
 	return scratch
 }
 

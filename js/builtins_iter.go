@@ -47,7 +47,7 @@ func (r *Runtime) initIterators() {
 	// %ArrayIteratorPrototype%
 	aip := r.newObjectProto(ip, classObject)
 	r.arrayIteratorProto = aip
-	r.arrayIterNext = r.defineFunc(aip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
+	r.arrayIterNext = r.defineNext(aip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
 		if !this.IsObject() {
 			panic(r.newTypeError("not an Array Iterator"))
 		}
@@ -56,7 +56,7 @@ func (r *Runtime) initIterators() {
 			panic(r.newTypeError("not an Array Iterator"))
 		}
 		if st.done {
-			return objVal(r.createIterResult(Undefined, true))
+			return Undefined, stepDone
 		}
 		o := st.obj.obj()
 		var n int
@@ -71,18 +71,18 @@ func (r *Runtime) initIterators() {
 		}
 		if st.index >= n {
 			st.done = true
-			return objVal(r.createIterResult(Undefined, true))
+			return Undefined, stepDone
 		}
 		i := st.index
 		st.index++
 		switch st.kind {
 		case iterKindKeys:
-			return objVal(r.createIterResult(Number(float64(i)), false))
+			return Number(float64(i)), stepValue
 		case iterKindValues:
-			return objVal(r.createIterResult(r.get(o, r.indexKey(uint32(i)), st.obj), false))
+			return r.get(o, r.indexKey(uint32(i)), st.obj), stepValue
 		}
 		v := r.get(o, r.indexKey(uint32(i)), st.obj)
-		return objVal(r.createIterResult(objVal(r.newArrayFrom([]Value{Number(float64(i)), v})), false))
+		return objVal(r.newArrayFrom([]Value{Number(float64(i)), v})), stepValue
 	})
 	r.setOwn(aip, symToStringTag, StringValue("Array Iterator"), propConfigurable)
 
@@ -259,13 +259,13 @@ func (r *Runtime) initIteratorHelpers() {
 		}
 		panic(r.newTypeError("not an Iterator Helper"))
 	}
-	r.defineFunc(hp, "next", 0, func(r *Runtime, this Value, args []Value) Value {
+	r.defineNext(hp, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
 		h := thisHelper(this)
 		if h.running {
 			panic(r.newTypeError("iterator helper is already running"))
 		}
 		if h.done {
-			return objVal(r.createIterResult(Undefined, true))
+			return Undefined, stepDone
 		}
 		h.running = true
 		h.started = true
@@ -279,9 +279,9 @@ func (r *Runtime) initIteratorHelpers() {
 		}
 		if done {
 			h.done = true
-			return objVal(r.createIterResult(Undefined, true))
+			return Undefined, stepDone
 		}
-		return objVal(r.createIterResult(v, false))
+		return v, stepValue
 	})
 	r.defineFunc(hp, "return", 0, func(r *Runtime, this Value, args []Value) Value {
 		h := thisHelper(this)

@@ -4,6 +4,7 @@ package js
 
 import (
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -100,6 +101,13 @@ func initJITStubs() bool {
 			return
 		}
 		at := func(l masm.Label) uintptr { return base + uintptr(a.Offset(l)) }
+		if jitPerf != "" {
+			var marks []perfMark
+			for i, l := range []masm.Label{enter, call, construct, shade, shadeF, get, put, bare, same, sin, cos} {
+				marks = append(marks, perfMark{a.Offset(l), "stub:" + strings.Fields("enter call construct shade shadeF get put bare same sin cos")[i]})
+			}
+			writePerf(base, len(code), "stub", marks)
+		}
 		s.construct, s.bare, s.same = at(construct), at(bare), at(same)
 		s.sin, s.cos = at(sin), at(cos)
 		s.enter, s.call, s.shade, s.shadeF, s.get, s.put, s.ok = at(enter), at(call), at(shade), at(shadeF), at(get), at(put), true

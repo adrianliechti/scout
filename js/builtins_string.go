@@ -581,7 +581,7 @@ func (r *Runtime) initString() {
 		pos  int
 		done bool
 	}
-	r.defineFunc(sip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
+	r.defineNext(sip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
 		var it *strIter
 		if this.IsObject() {
 			it, _ = this.obj().internal().(*strIter)
@@ -591,15 +591,15 @@ func (r *Runtime) initString() {
 		}
 		if it.done || it.pos >= it.s.Len() {
 			it.done = true
-			return objVal(r.createIterResult(Undefined, true))
+			return Undefined, stepDone
 		}
 		_, n := it.s.codePointAt(it.pos)
-		v := it.s.Substring(it.pos, it.pos+n)
-		if n == 1 {
-			v = r.charString(it.s.At(it.pos))
-		}
+		pos := it.pos
 		it.pos += n
-		return objVal(r.createIterResult(strVal(v), false))
+		if n == 1 {
+			return strVal(r.charString(it.s.At(pos))), stepValue
+		}
+		return strVal(it.s.Substring(pos, pos+n)), stepValue
 	})
 	r.setOwn(sip, symToStringTag, StringValue("String Iterator"), propConfigurable)
 	r.defineFuncSym(proto, symIterator, "[Symbol.iterator]", 0, func(r *Runtime, this Value, args []Value) Value {

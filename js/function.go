@@ -40,6 +40,7 @@ type nativeFunc struct {
 	comb    *combElem    // a Promise.all element function
 	intr    intrinsic    // which one the compiler knows it as
 	machine *machineFunc // what compiled code calls instead (SetMachineCode)
+	step    stepFn       // the next method of a builtin iterator (iterStep)
 }
 
 // nativeFrame says when a builtin's frame appears in stack traces.

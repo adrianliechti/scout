@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"github.com/adrianliechti/scout/js/parser"
 )
@@ -292,12 +293,51 @@ func (g *globalAtomTable) intern(key string) Atom {
 }
 
 type atomTable struct {
-	m       map[string]Atom // local atoms and cached global lookups
-	entries []atomEntry     // local atoms
+	m       map[string]Atom   // local atoms and cached global lookups
+	recent  [recentAtoms]Atom // where find looks first
+	entries []atomEntry       // local atoms
 	// builtins > 0 while builtins are created: their names go to the
 	// global table, so that shared code (Compile) using them later finds
 	// the same atoms
 	builtins int
+}
+
+const recentAtoms = 1 << 11
+
+// recentAt returns the place in atomTable.recent of a string, which
+// its ends decide.
+func recentAt(key string) uint64 {
+	p, n := unsafe.Pointer(unsafe.StringData(key)), len(key)
+	var h uint64
+	switch {
+	case n >= 8:
+		h = *(*uint64)(p)*0x9e3779b97f4a7c15 ^ *(*uint64)(unsafe.Add(p, n-8))
+	case n >= 4:
+		h = uint64(*(*uint32)(p))<<32 | uint64(*(*uint32)(unsafe.Add(p, n-4)))
+	case n > 0:
+		h = uint64(key[0])<<16 | uint64(key[n/2])<<8 | uint64(key[n-1])
+	}
+	return (h ^ uint64(n)) * 0x9e3779b97f4a7c15 >> (64 - 11)
+}
+
+// find returns the atom of a string (in WTF-8), if there is one: most have
+// been asked for before.
+func (t *atomTable) find(key string) (Atom, bool) {
+	at := &t.recent[recentAt(key)]
+	if a := *at; a != atomInvalid {
+		if s := t.entry(a).str; s.n == len(key) && !s.isWide() && s.ascii() == key {
+			return a, true
+		}
+	}
+	a, ok := t.m[key]
+	if !ok {
+		if a, ok = gatoms.lookup(key); !ok {
+			return 0, false
+		}
+		t.m[gatoms.entry(a).key()] = a // (key may be a part of something large)
+	}
+	*at = a
+	return a, true
 }
 
 // key returns the table key (WTF-8) of a string atom.
@@ -334,7 +374,7 @@ func (t *atomTable) newSymbol(desc *String) *Symbol {
 // isArrayIndexString parses a canonical array index (0..2^32-2).
 func isArrayIndexString(s string) (uint32, bool) {
 	n := len(s)
-	if n == 0 || n > 10 {
+	if n == 0 || n > 10 || s[0] > '9' {
 		return 0, false
 	}
 	if s[0] == '0' {
@@ -369,13 +409,7 @@ func (t *atomTable) intern(s *String) Atom {
 	} else {
 		key = s.WTF8()
 	}
-	if a, ok := t.m[key]; ok {
-		if !s.shared {
-			s.atom = a
-		}
-		return a
-	}
-	if a, ok := gatoms.lookup(key); ok {
+	if a, ok := t.find(key); ok {
 		if !s.shared {
 			s.atom = a
 		}
@@ -407,21 +441,16 @@ func (t *atomTable) lookup(s *String) (Atom, bool) {
 		return s.atom, true
 	}
 	s.flatten()
-	var key string
+	var a Atom
+	var ok bool
 	if !s.isWide() {
-		key = s.ascii()
+		key := s.ascii()
 		if idx, ok := isArrayIndexString(key); ok && idx < uint32(atomIndexBit) {
 			return Atom(idx) | atomIndexBit, true
 		}
+		a, ok = t.find(key)
 	} else {
-		key = s.WTF8()
-	}
-	a, ok := t.m[key]
-	if !ok {
-		a, ok = gatoms.lookup(key)
-		if ok {
-			t.m[key] = a
-		}
+		a, ok = t.find(s.WTF8())
 	}
 	if ok && !s.shared {
 		s.atom = a
@@ -430,10 +459,7 @@ func (t *atomTable) lookup(s *String) (Atom, bool) {
 }
 
 func (t *atomTable) internGo(s string) Atom {
-	if a, ok := t.m[s]; ok {
-		return a
-	}
-	if a, ok := gatoms.lookup(s); ok {
+	if a, ok := t.find(s); ok {
 		return a
 	}
 	if t.builtins > 0 {
