@@ -51,7 +51,7 @@ const (
 	OpSetCell
 	OpGetCellChk
 	OpPutCellChk
-	OpNewCell  // A: fresh uninitialized cell
+	OpNewCell  // A, C=n: fresh cells A to A+n, B=1: undefined, else uninitialized
 	OpCopyCell // A: fresh cell holding the current value
 	OpGetClo
 	OpPutClo

@@ -733,6 +733,11 @@ func (r *Runtime) instanceofOperator(v, target Value) bool {
 		panic(r.newTypeError("Right-hand side of 'instanceof' is not an object"))
 	}
 	h := r.getMethod(target, symHasInstance)
+	if h.IsObject() && h.obj() == r.hasInstance {
+		if is, ok := r.plainInstanceOf(v, target.obj()); ok {
+			return is
+		}
+	}
 	if !h.IsUndefined() {
 		return toBoolean(r.call(h, target, v))
 	}
@@ -740,6 +745,32 @@ func (r *Runtime) instanceofOperator(v, target Value) bool {
 		panic(r.newTypeError("Right-hand side of 'instanceof' is not callable"))
 	}
 	return r.ordinaryHasInstance(target, v)
+}
+
+// plainInstanceOf is ordinaryHasInstance if that runs no script and does not
+// throw.
+func (r *Runtime) plainInstanceOf(v Value, c *Object) (is, ok bool) {
+	if c.flags&(objClosure|objConstructor) != objClosure|objConstructor || c.isExotic() {
+		return false, false
+	}
+	if !v.IsObject() {
+		return false, true
+	}
+	i := c.shape.find(atomPrototype)
+	if i < 0 || !c.slots[i].IsObject() {
+		return false, false
+	}
+	proto := c.slots[i].obj()
+	for o := v.obj(); ; {
+		if o.isExotic() {
+			return false, false
+		}
+		if o = o.proto; o == nil {
+			return false, true
+		} else if o == proto {
+			return true, true
+		}
+	}
 }
 
 // ordinaryHasInstance implements §7.3.21 OrdinaryHasInstance.

@@ -652,8 +652,9 @@ func (r *Runtime) objectDefineProperties(o *Object, props Value) {
 		k Atom
 		d PropertyDescriptor
 	}
-	var list []kd
-	for _, k := range r.ownPropertyKeys(p) {
+	keys := r.ownPropertyKeys(p)
+	list := make([]kd, 0, len(keys))
+	for _, k := range keys {
 		pd, ok := r.getOwnProperty(p, k)
 		if ok && pd.Enumerable {
 			list = append(list, kd{k, r.toPropertyDescriptor(r.get(p, k, objVal(p)))})

@@ -145,7 +145,16 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		sp--
 		c.v = stack[sp]
 	case OpNewCell:
-		if in.b == 1 {
+		if in.c > 0 {
+			// The variables of a scope live as long as each other.
+			block := make([]Cell, in.c+1)
+			for i := range block {
+				if in.b != 1 {
+					block[i].v = uninit
+				}
+				fr.cells[int(in.a)+i] = &block[i]
+			}
+		} else if in.b == 1 {
 			fr.cells[in.a] = &Cell{}
 		} else {
 			fr.cells[in.a] = &Cell{v: uninit}
@@ -659,6 +668,15 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			pc = int(in.b)
 		}
 	case OpGetIter:
+		if v := stack[sp-1]; in.a != 1 && v.IsObject() && r.isPlainArrayIteration(v.obj()) {
+			it := r.spareIter
+			if r.spareIter = nil; it == nil {
+				it = &iterRecord{}
+			}
+			it.arr = v.obj()
+			stack[sp-1] = ptrVal(it)
+			break
+		}
 		desc := ""
 		if in.b != 0 {
 			desc = r.exprRefText(in.b, consts)
@@ -671,6 +689,10 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			sp++
 		} else {
 			pc = int(in.b)
+			if it.iter == nil { // the loop's alone, which is over
+				*it = iterRecord{}
+				r.spareIter = it
+			}
 		}
 	case OpIterNextR:
 		it := (*iterRecord)(regs[in.a].p)

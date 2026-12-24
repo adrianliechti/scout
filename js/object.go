@@ -414,8 +414,11 @@ func (r *Runtime) takeFresh(newTarget *Object) *Object {
 	}
 	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
 	f := &c.inst.fresh
-	if o := f.sample.Value(); o != nil {
-		f.slots = max(f.slots, len(o.slots))
+	if f.sampled {
+		if o := f.sample.Value(); o != nil {
+			f.slots = max(f.slots, len(o.slots))
+		}
+		f.sampled = false
 	}
 	if f.proto != proto || f.n == 0 {
 		size := min(2*len(f.list), freshMax)
@@ -430,7 +433,10 @@ func (r *Runtime) takeFresh(newTarget *Object) *Object {
 			f.list[i] = r.newObjectRoom(proto, f.root, f.slots)
 		}
 		f.n = size
-		f.sample = weak.Make(f.list[size-1])
+		// (weak pointers take time: ever fewer samples)
+		if f.lists++; f.lists < 8 || f.lists&(f.lists-1) == 0 {
+			f.sample, f.sampled = weak.Make(f.list[size-1]), true
+		}
 	}
 	f.n--
 	o := f.list[f.n]

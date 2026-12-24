@@ -180,8 +180,9 @@ func (r *Runtime) coroutineDone(gs *genState, v Value, isThrow bool) {
 
 // createIterResult implements §7.4.14 CreateIterResultObject.
 func (r *Runtime) createIterResult(v Value, done bool) *Object {
-	o := &Object{shape: r.iterResultShape, proto: r.objectProto, flags: objExtensible, slots: []Value{v, Bool(done)}}
-	return o
+	p := &object2{buf: [2]Value{v, Bool(done)}}
+	p.Object = Object{shape: r.iterResultShape, proto: r.objectProto, flags: objExtensible, slots: p.buf[:]}
+	return &p.Object
 }
 
 // ---------------------------------------------------------------------------

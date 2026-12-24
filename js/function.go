@@ -73,6 +73,68 @@ func isConstructorCode(fc *funcCode) bool {
 // newClosure creates a function object for compiled code (§10.2.3
 // OrdinaryFunctionCreate + MakeConstructor where applicable).
 func (r *Runtime) newClosure(fc *funcCode, inst *codeInst, cells []*Cell) *Object {
+	co := &closureObject{}
+	co.closure.cells = cells
+	return r.initClosure(co, fc, inst)
+}
+
+// newClosureObject allocates a function object with room for n cells, in
+// one piece for up to 8.
+func newClosureObject(n int) *closureObject {
+	switch {
+	case n == 0:
+		return &closureObject{}
+	case n == 1:
+		p := &closure1{}
+		p.closure.cells = p.buf[:]
+		return &p.closureObject
+	case n == 2:
+		p := &closure2{}
+		p.closure.cells = p.buf[:]
+		return &p.closureObject
+	case n <= 4:
+		p := &closure4{}
+		p.closure.cells = p.buf[:n:n]
+		return &p.closureObject
+	case n <= 6:
+		p := &closure6{}
+		p.closure.cells = p.buf[:n:n]
+		return &p.closureObject
+	case n <= 8:
+		p := &closure8{}
+		p.closure.cells = p.buf[:n:n]
+		return &p.closureObject
+	}
+	co := &closureObject{}
+	co.closure.cells = make([]*Cell, n)
+	return co
+}
+
+type (
+	closure1 struct {
+		closureObject
+		buf [1]*Cell
+	}
+	closure2 struct {
+		closureObject
+		buf [2]*Cell
+	}
+	closure4 struct {
+		closureObject
+		buf [4]*Cell
+	}
+	closure6 struct {
+		closureObject
+		buf [6]*Cell
+	}
+	closure8 struct {
+		closureObject
+		buf [8]*Cell
+	}
+)
+
+// initClosure makes co, which has its cells, a function of fc.
+func (r *Runtime) initClosure(co *closureObject, fc *funcCode, inst *codeInst) *Object {
 	proto := r.functionProto
 	switch {
 	case fc.isGen && fc.isAsync:
@@ -86,7 +148,7 @@ func (r *Runtime) newClosure(fc *funcCode, inst *codeInst, cells []*Cell) *Objec
 		// The prototype object is created on first access (see lazy.go).
 		inst.fnSlots = []Value{Number(float64(fc.length)), strVal(r.codeName(fc)), lazyVal(lazyFuncProto, nil)}
 	}
-	co := &closureObject{closure: closure{code: fc, inst: inst, cells: cells, realm: r.realm}}
+	co.closure.code, co.closure.inst, co.closure.realm = fc, inst, r.realm
 	o := &co.Object
 	*o = Object{proto: proto, class: classFunction, flags: objExtensible | objCallable | objClosure | objSharedSlots}
 	if isConstructorCode(fc) {
@@ -307,6 +369,7 @@ func (r *Runtime) initFunction() {
 		return Bool(r.ordinaryHasInstance(this, arg(args, 0)))
 	})
 	r.setOwn(fp, symHasInstance, objVal(f), 0)
+	r.hasInstance = f
 	// %ThrowTypeError%
 	tte := r.newNativeFunc("", 0, func(r *Runtime, this Value, args []Value) Value {
 		panic(r.newTypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))

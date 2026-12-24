@@ -1,7 +1,9 @@
 package js
 
 import (
+	"hash/maphash"
 	"math"
+	"math/bits"
 	"runtime"
 	"slices"
 	"sync"
@@ -14,81 +16,181 @@ import (
 // Map, Set (§24.1, §24.2), WeakMap, WeakSet (§24.3, §24.4), WeakRef and
 // FinalizationRegistry (§26.1, §26.2).
 
-type mapKey struct {
-	k Kind
-	n float64
-	p unsafe.Pointer
-	s string
-}
-
 type mapEntry struct {
 	key, value Value
 	prev, next *mapEntry
+	hash       uint32
 	deleted    bool
 }
 
 // orderedMap is an insertion-ordered hash map keyed by SameValueZero.
 // Deleted entries keep their prev pointer so live iterators can resume.
 type orderedMap struct {
-	index      map[mapKey]*mapEntry
+	// table finds the entries by hash, with linear probing. It is nil until
+	// there are more than mapScan.
+	table      []*mapEntry
+	used       int // the table's slots that are not nil
 	head, tail *mapEntry
 	size       int
 }
 
-func newOrderedMap() *orderedMap { return &orderedMap{index: map[mapKey]*mapEntry{}} }
+// mapScan is how many entries are looked through one by one: most maps are
+// small, and a table takes longer to make than to do without.
+const mapScan = 8
 
-func keyOfValue(v Value) mapKey {
-	switch v.Kind() {
+// mapGone takes the place of an entry deleted from a table.
+var mapGone = &mapEntry{deleted: true}
+
+func newOrderedMap() *orderedMap { return &orderedMap{} }
+
+var (
+	mapSeed  = maphash.MakeSeed()
+	mapSeed0 = maphash.String(mapSeed, "")
+)
+
+// mapHash is a hash of k that is the same for the values SameValueZero has
+// as one.
+func mapHash(k Value) uint32 {
+	var x uint64
+	switch k.Kind() {
 	case KindNumber:
-		if v.num() != v.num() {
-			return mapKey{k: KindNumber, s: "NaN"}
+		if f := k.num(); f == f && f != 0 { // (NaNs are one, and 0 and -0)
+			x = math.Float64bits(f)
 		}
-		if v.num() == 0 {
-			return mapKey{k: KindNumber}
-		}
-		return mapKey{k: KindNumber, n: v.num()}
 	case KindString:
-		return mapKey{k: KindString, s: v.str().WTF8()}
+		s := k.str()
+		s.flatten()
+		if !s.isWide() {
+			return uint32(maphash.String(mapSeed, s.ascii()))
+		}
+		u := s.units()
+		return uint32(maphash.Bytes(mapSeed, unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(u))), 2*len(u))))
 	case KindBigInt:
-		return mapKey{k: KindBigInt, s: v.big().String()}
-	case KindBool:
-		return mapKey{k: KindBool, n: float64(v.n)}
+		if w := k.big().Bits(); len(w) > 0 {
+			x = uint64(w[0])
+		}
+	default:
+		x = uint64(uintptr(k.p)) ^ k.n
 	}
-	return mapKey{k: v.Kind(), p: v.p}
+	hi, lo := bits.Mul64(x^mapSeed0, 0x9e3779b97f4a7c15)
+	return uint32(hi ^ lo)
+}
+
+// find returns the entry of k, nil if there is none.
+func (m *orderedMap) find(k Value) *mapEntry {
+	if m.table != nil {
+		return m.lookup(k, mapHash(k))
+	}
+	switch k.Kind() {
+	case KindNumber, KindString, KindBigInt:
+		for e := m.head; e != nil; e = e.next {
+			if sameValueZero(e.key, k) {
+				return e
+			}
+		}
+	default:
+		for e := m.head; e != nil; e = e.next {
+			if e.key == k {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+func (m *orderedMap) lookup(k Value, h uint32) *mapEntry {
+	mask := uint32(len(m.table) - 1)
+	for i := h & mask; ; i = (i + 1) & mask {
+		e := m.table[i]
+		if e == nil {
+			return nil
+		}
+		if e.hash == h && !e.deleted && sameValueZero(e.key, k) {
+			return e
+		}
+	}
+}
+
+// insert adds e, which has its hash, to the table.
+func (m *orderedMap) insert(e *mapEntry) {
+	mask := uint32(len(m.table) - 1)
+	i := e.hash & mask
+	for m.table[i] != nil {
+		i = (i + 1) & mask
+	}
+	m.table[i] = e
+	m.used++
+}
+
+// rebuild makes the table anew, at most half full.
+func (m *orderedMap) rebuild(hashed bool) {
+	n := 4 * mapScan
+	for n < 2*m.size {
+		n *= 2
+	}
+	m.table, m.used = make([]*mapEntry, n), 0
+	for e := m.head; e != nil; e = e.next {
+		if !hashed {
+			e.hash = mapHash(e.key)
+		}
+		m.insert(e)
+	}
 }
 
 func (m *orderedMap) get(k Value) (*mapEntry, bool) {
-	e, ok := m.index[keyOfValue(k)]
-	return e, ok
+	e := m.find(k)
+	return e, e != nil
 }
 
 func (m *orderedMap) set(k, v Value) {
-	mk := keyOfValue(k)
-	if e, ok := m.index[mk]; ok {
+	var h uint32
+	var e *mapEntry
+	if m.table != nil {
+		h = mapHash(k)
+		e = m.lookup(k, h)
+	} else {
+		e = m.find(k)
+	}
+	if e != nil {
 		e.value = v
 		return
 	}
 	if k.IsNumber() && k.num() == 0 {
 		k = Number(0) // normalize -0
 	}
-	e := &mapEntry{key: k, value: v, prev: m.tail}
+	e = &mapEntry{key: k, value: v, prev: m.tail, hash: h}
 	if m.tail != nil {
 		m.tail.next = e
 	} else {
 		m.head = e
 	}
 	m.tail = e
-	m.index[mk] = e
 	m.size++
+	switch {
+	case m.table == nil:
+		if m.size > mapScan {
+			m.rebuild(false)
+		}
+	case 4*(m.used+1) > 3*len(m.table):
+		m.rebuild(true)
+	default:
+		m.insert(e)
+	}
 }
 
 func (m *orderedMap) remove(k Value) bool {
-	mk := keyOfValue(k)
-	e, ok := m.index[mk]
-	if !ok {
+	e := m.find(k)
+	if e == nil {
 		return false
 	}
-	delete(m.index, mk)
+	if m.table != nil {
+		mask := uint32(len(m.table) - 1)
+		i := e.hash & mask
+		for m.table[i] != e {
+			i = (i + 1) & mask
+		}
+		m.table[i] = mapGone
+	}
 	m.unlink(e)
 	return true
 }
@@ -115,9 +217,7 @@ func (m *orderedMap) clear() {
 		e.prev = nil
 		e.value = Undefined
 	}
-	m.head, m.tail = nil, nil
-	m.index = map[mapKey]*mapEntry{}
-	m.size = 0
+	*m = orderedMap{}
 }
 
 // mapCursor iterates an orderedMap tolerating concurrent modification.

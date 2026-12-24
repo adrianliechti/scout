@@ -139,11 +139,17 @@ func compileAside(j jitJob) {
 	}()
 }
 
+// jitAsms are assemblers with the buffers of earlier code.
+var jitAsms = sync.Pool{New: func() any { return &masm.Asm{} }}
+
 // compile reports whether there is new code for the function.
 func (j jitJob) compile() bool {
 	fc := j.fc
 	defer fc.jitBusy.Store(false)
-	c := &jitCompiler{a: &masm.Asm{}, fc: fc, seen: j.seen}
+	a := jitAsms.Get().(*masm.Asm)
+	defer jitAsms.Put(a)
+	a.Reset()
+	c := &jitCompiler{a: a, fc: fc, seen: j.seen}
 	if !c.analyze() {
 		fc.jitTries.Store(-1)
 		return false

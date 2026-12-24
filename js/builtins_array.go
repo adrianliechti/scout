@@ -604,6 +604,9 @@ func (r *Runtime) initArray() {
 	intrinsicFunc(r.defineFunc(proto, "push", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
+			if cap(o.arr) == 0 && len(args) < 4 {
+				o.arr = make([]Value, 0, 4) // rather than 1, 2 and 4
+			}
 			o.arr = append(o.arr, args...)
 			return Number(float64(len(o.arr)))
 		}

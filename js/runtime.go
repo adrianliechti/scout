@@ -172,9 +172,12 @@ type Runtime struct {
 	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
-	fnShape2   *Shape
-	checkFn    func() // r.checkInterrupt, allocated once
-	fnShape3   *Shape
+	// spareIter is the record of a loop over an array that has ended, for
+	// the next one.
+	spareIter *iterRecord
+	fnShape2  *Shape
+	checkFn   func() // r.checkInterrupt, allocated once
+	fnShape3  *Shape
 
 	fnShape3Shared *Shape
 	// argumentsShape is that of a mapped arguments object
@@ -299,6 +302,7 @@ type realm struct {
 	throwTypeErrorFn                                                 *Object
 	objectProtoToString, errorProtoToString                          *Object // for noSideEffectsToString
 	arrayProtoValues, arrayIterNext                                  *Object
+	hasInstance                                                      *Object // Function.prototype[Symbol.hasInstance]
 	promiseResolveFn, promiseThenFn                                  *Object
 	setAdd                                                           *Object
 	regexpExecFn                                                     *Object

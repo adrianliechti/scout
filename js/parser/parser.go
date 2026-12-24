@@ -252,7 +252,7 @@ func (p *Parser) next() {
 	p.prev = p.tok
 	if len(p.ahead) > 0 {
 		p.tok = p.ahead[0]
-		p.ahead = p.ahead[1:]
+		p.ahead = p.ahead[:copy(p.ahead, p.ahead[1:])]
 		return
 	}
 	p.tok = p.lex.Next()
@@ -2362,7 +2362,7 @@ func (p *Parser) parseTemplate(tagged bool) *TemplateLit {
 			p.errorAt(p.tok.Pos, "Missing } in template expression")
 		}
 		// continue the template after '}'
-		p.ahead = nil
+		p.ahead = p.ahead[:0]
 		p.tok = p.lex.ContinueTemplate(p.tok.Pos)
 	}
 }
@@ -2401,7 +2401,7 @@ func (p *Parser) parsePrimary() Expr {
 	case Template:
 		return p.parseTemplate(false)
 	case Slash, DivAssign:
-		p.ahead = nil
+		p.ahead = p.ahead[:0]
 		rt := p.lex.RescanRegExp(t.Pos)
 		p.tok = rt
 		p.next()

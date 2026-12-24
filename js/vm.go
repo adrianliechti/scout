@@ -1792,23 +1792,21 @@ func (r *Runtime) withGetValue(o *Object, key Atom, strict bool) Value {
 // makeClosure instantiates a nested function (OpClosure).
 func (r *Runtime) makeClosure(fr *frame, idx int) *Object {
 	fc := fr.code.funcs[idx]
-	var cells []*Cell
-	if len(fc.captures) > 0 {
-		cells = make([]*Cell, len(fc.captures))
-		for i, cp := range fc.captures {
-			if cp.fromCell {
-				c := fr.cells[cp.idx]
-				if c == nil {
-					c = &Cell{v: uninit}
-					fr.cells[cp.idx] = c
-				}
-				cells[i] = c
-			} else {
-				cells[i] = fr.clo.cells[cp.idx]
+	co := newClosureObject(len(fc.captures))
+	cells := co.closure.cells
+	for i, cp := range fc.captures {
+		if cp.fromCell {
+			c := fr.cells[cp.idx]
+			if c == nil {
+				c = &Cell{v: uninit}
+				fr.cells[cp.idx] = c
 			}
+			cells[i] = c
+		} else {
+			cells[i] = fr.clo.cells[cp.idx]
 		}
 	}
-	return r.newClosure(fc, fr.inst.child(fr.code, idx), cells)
+	return r.initClosure(co, fc, fr.inst.child(fr.code, idx))
 }
 
 // createClass implements the core of §15.7.14 ClassDefinitionEvaluation.

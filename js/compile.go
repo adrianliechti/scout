@@ -196,12 +196,14 @@ type freshObjects struct {
 	slots int
 	// list has objects with the prototype proto that nobody has yet, for
 	// compiled code: it takes them from the end, n are left. sample is the
-	// first it took.
-	list   []*Object
-	n      int
-	proto  *Object
-	root   *Shape // childRoot(proto)
-	sample weak.Pointer[Object]
+	// first it took of some of the lists there were.
+	list    []*Object
+	n       int
+	lists   uint
+	proto   *Object
+	root    *Shape // childRoot(proto)
+	sample  weak.Pointer[Object]
+	sampled bool // sample was not looked at
 }
 
 // newCodeInst creates an instance; its caches are allocated when the code
@@ -491,6 +493,12 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 		fs.insts[n-1] = instr{op: OpSetLoc, a: a}
 		fs.adjust(-1)
 		return n - 1
+	}
+	if n := len(fs.insts); op == OpNewCell && n > 0 && fs.bound != n {
+		if l := &fs.insts[n-1]; l.op == OpNewCell && l.b == b && l.a+l.c+1 == a {
+			l.c++
+			return n - 1
+		}
 	}
 	fs.insts = append(fs.insts, instr{op: op, a: a, b: b, c: c})
 	fs.pos = append(fs.pos, int32(fs.curPos))
@@ -1268,28 +1276,35 @@ func (fs *funcState) programPrologue(top *scope) {
 // enterScopeVars allocates storage for the variables of sc and initializes
 // cells / TDZ markers.
 func (fs *funcState) enterScopeVars(sc *scope, isFuncScope bool) {
+	mine := func(v *variable) bool {
+		switch {
+		case v.cloIdx >= 0 || v.kind == vkHidden && !v.used && v.name != "<varobj>",
+			v.kind == vkArguments && !v.used,
+			v.kind == vkParam && isFuncScope, // params are allocated by the function prologue
+			isFuncScope && v.allocated:       // pseudo variables initialized by the prologue
+			return false
+		}
+		return true
+	}
+	// the cells first, of a kind together: one instruction makes them
+	for undef, tdz := range []bool{true, false} {
+		for _, v := range sc.order {
+			if v.tdz != tdz || !v.captured && !v.isCell || !mine(v) {
+				continue
+			}
+			if fs.allocVar(v); v.isCell {
+				v.ready = false
+				fs.emit(OpNewCell, int32(v.idx), int32(undef))
+			}
+		}
+	}
 	for _, v := range sc.order {
-		if v.cloIdx >= 0 || v.kind == vkHidden && !v.used && v.name != "<varobj>" {
+		if v.isCell || !mine(v) {
 			continue
-		}
-		if v.kind == vkArguments && !v.used {
-			continue
-		}
-		if v.kind == vkParam && isFuncScope {
-			continue // params are allocated by the function prologue
-		}
-		if isFuncScope && v.allocated {
-			continue // pseudo variables initialized by the prologue
 		}
 		fs.allocVar(v)
 		v.ready = false
-		if v.isCell {
-			b := int32(1) // undefined
-			if v.tdz {
-				b = 0
-			}
-			fs.emit(OpNewCell, int32(v.idx), b)
-		} else if v.tdz {
+		if v.tdz {
 			fs.op(OpUninit)
 			fs.emit(OpPutLoc, int32(v.idx), 0)
 		} else if !isFuncScope && (v.kind == vkVar || v.kind == vkFunc) {
@@ -1476,23 +1491,28 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		}
 	}
 	// copy captured simple params into cells
-	for i, p := range f.Params {
-		if id, ok := p.(*parser.Identifier); ok {
-			v := sc.vars[id.Name]
-			if v.kind == vkParam && v.isCell && v.cloIdx < 0 {
-				// the last duplicate wins
-				last := true
-				for j := i + 1; j < len(f.Params); j++ {
-					if id2, ok := f.Params[j].(*parser.Identifier); ok && id2.Name == id.Name {
-						last = false
+	for _, op := range []Op{OpNewCell, OpPutCell} {
+		for i, p := range f.Params {
+			if id, ok := p.(*parser.Identifier); ok {
+				v := sc.vars[id.Name]
+				if v.kind == vkParam && v.isCell && v.cloIdx < 0 {
+					// the last duplicate wins
+					last := true
+					for j := i + 1; j < len(f.Params); j++ {
+						if id2, ok := f.Params[j].(*parser.Identifier); ok && id2.Name == id.Name {
+							last = false
+						}
 					}
+					if !last {
+						continue
+					}
+					if op == OpNewCell {
+						fs.emit(OpNewCell, int32(v.idx), 1)
+						continue
+					}
+					fs.emit(OpGetLoc, int32(i), 0)
+					fs.emit(OpPutCell, int32(v.idx), 0)
 				}
-				if !last {
-					continue
-				}
-				fs.emit(OpNewCell, int32(v.idx), 1)
-				fs.emit(OpGetLoc, int32(i), 0)
-				fs.emit(OpPutCell, int32(v.idx), 0)
 			}
 		}
 	}
