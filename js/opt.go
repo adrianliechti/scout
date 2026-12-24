@@ -715,7 +715,7 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 			fn := fns[i][1].obj()
 			argc := 0
 			switch in := &up.code.code[up.pc]; in.op {
-			case OpGetField, OpGetField2, OpCallSpread: // (nothing asks for the latter's)
+			case OpGetField, OpGetField2, OpCallSpread: // (for the latter see callSpread)
 			case OpPutField:
 				argc = 1
 			default:

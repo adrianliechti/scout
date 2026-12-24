@@ -26,6 +26,8 @@ for (const f of [add, count, rest, Math.max, (...a) => add(...a), (...a) => coun
   hot("null", loop, [f, [1]], a => { a[1] = null; });
   hot("undefined", loop1, [f, 1, [1]], a => { a[2] = undefined; });
 }
+{ function n(a, b) { const t = a * 2; return t + ":" + arguments.length; } function nth(a, b) { const t = a * 2; return t + ":" + arguments[1]; } function late(a, b = a * 2, ...r) { return b + ":" + r; }
+  for (const f of [n, nth, late]) for (const x of [1.5, "7", { valueOf: () => 4 }, 2 ** 40]) hot("reads arguments", loop, [f, [1, 2, 3]], a => { a[1][0] = x; }); }
 hot("another function", loop, [add, [1, 2, 3]], a => { a[0] = (a, b, c) => a * b * c; });
 hot("a class", loop, [add, [1, 2, 3]], a => { a[0] = class Q { }; });
 const o = { k: 10, m(a, b) { return this.k + a * b; }, get g() { return this.m; } };

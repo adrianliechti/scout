@@ -977,7 +977,9 @@ func (b *builder) elements(o *value, n int, most int64) []*value {
 }
 
 // callSpread compiles OpCallSpread. A function that is called with as many
-// elements each time gets them in place.
+// elements each time gets them in place, unless it asks for its arguments
+// itself: these are not on the stack, where Go looks for them if the code gives
+// up (Runtime.gaveUp).
 func (b *builder) callSpread(in *instr) {
 	s := b.site()
 	if b.unseen() {
@@ -986,7 +988,7 @@ func (b *builder) callSpread(in *instr) {
 	}
 	n := len(b.stack)
 	base := n - int(in.a) - 3
-	if in.c == spreadCall && !s.other && s.clo != nil && s.elems == elemArray && s.count <= spreadRoom && s.notes&(noteShape|noteIndex) == 0 && b.canInline(s) {
+	if in.c == spreadCall && !s.other && s.clo != nil && s.elems == elemArray && s.count <= spreadRoom && s.notes&(noteShape|noteIndex) == 0 && !s.clo.code.readsArgs && b.canInline(s) {
 		if o := b.object(b.stack[n-1]); o != nil {
 			this, fn, args := b.stack[base], b.best(b.stack[base+1]), slices.Clone(b.stack[base+2:n-1])
 			for _, v := range b.elements(o, int(s.count), int64(s.count)) {
