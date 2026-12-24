@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/adrianliechti/scout/js/internal/codemem"
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
 
@@ -273,7 +274,7 @@ func (j jitJob) compile() bool {
 		fc.jitTries.Store(-1)
 		return false
 	}
-	base, mem := jitAlloc(code)
+	base, mem := codemem.Alloc(code)
 	if base == 0 {
 		return false
 	}
@@ -290,7 +291,7 @@ func (j jitJob) compile() bool {
 			jc.guessed = append(jc.guessed, int32(pc))
 		}
 	}
-	freeWith(fc, jc)
+	codemem.FreeWith(fc, jc.mem)
 	fc.jit.Store(jc)
 	if !fc.isGen && !fc.isAsync {
 		at := base + uintptr(jc.entry[0])

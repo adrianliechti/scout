@@ -8,13 +8,14 @@ import "testing"
 func TestRegExpFastAfterGetters(t *testing.T) {
 	const read = `for (var i = 0, s = ''; i < 500; i++) { /b+/.test('abbc'); s = RegExp.lastMatch + RegExp.rightContext + RegExp.$1 + RegExp.prototype.global + RegExp[Symbol.species].name; } s`
 	for _, c := range []struct {
-		src  string
-		fast bool
+		src         string
+		fast, split bool
 	}{
-		{``, true},
-		{read, true},
-		{read + `; Object.defineProperty(RegExp, 'x', { get() { return 1 } }); RegExp.x`, false},
-		{read + `; RegExp.prototype.exec = function () { return null }`, false},
+		{``, true, true},
+		{read, true, true},
+		{read + `; Object.defineProperty(RegExp, 'x', { get() { return 1 } }); RegExp.x`, true, false}, // (which only split looks at)
+		{read + `; RegExp.prototype.exec = function () { return null }`, false, true},
+		{read + `; RegExp.prototype.x = 1`, false, true},
 	} {
 		rt := New()
 		if _, err := rt.RunScript("test.js", c.src+`; var re = /x/`); err != nil {
@@ -26,6 +27,9 @@ func TestRegExpFastAfterGetters(t *testing.T) {
 		}
 		if got := rt.fastRegExp(v.obj()) != nil; got != c.fast {
 			t.Errorf("%q: fast paths %v, want %v", c.src, got, c.fast)
+		}
+		if got := rt.plainRegExpCtor(); got != c.split {
+			t.Errorf("%q: constructor as it was: %v, want %v", c.src, got, c.split)
 		}
 	}
 }

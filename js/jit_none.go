@@ -4,8 +4,6 @@ package js
 
 // There is no compiler for this platform: all is interpreted.
 
-type jitArena struct{}
-
 type optInst struct{}
 
 type codeInfo struct{}

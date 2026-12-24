@@ -1,5 +1,7 @@
 package regexp
 
+import "slices"
+
 // The matcher is a backtracking virtual machine in the style of QuickJS's
 // libregexp: the pattern tree is compiled into a flat program that runs
 // with an explicit backtrack stack. Capture and register writes push undo
@@ -41,6 +43,8 @@ const (
 	fPossessive
 	fExtra
 	fICase
+
+	fNonEmpty = fExtra // of opRepCheck: no iteration can be empty
 )
 
 type inst struct {
@@ -96,7 +100,40 @@ func (c *compiler) classFor(n *node, f Flags) *class {
 			}
 		}
 	}
-	return newClass(test, hiNone)
+	cl := newClass(test, hiNone)
+	cl.high, cl.highKnown = c.highRanges(n, f, hiNone)
+	return cl
+}
+
+// highRanges returns the ranges of what n matches from 256 on.
+func (c *compiler) highRanges(n *node, f Flags, none bool) ([]rng, bool) {
+	ascii := func(set *charSet) bool {
+		return !slices.ContainsFunc(set.ranges, func(r rng) bool { return r.hi >= 128 })
+	}
+	all := []rng{{256, 0x10ffff}}
+	switch {
+	case none:
+		return nil, true
+	case n.kind == nAny && f.DotAll:
+		return all, true
+	case n.kind == nAny:
+		return []rng{{256, 0x2027}, {0x202a, 0x10ffff}}, true
+	case !f.IgnoreCase:
+		var rs []rng
+		for _, r := range c.rangesOf(n, f) {
+			if r.hi >= 256 {
+				rs = append(rs, rng{max(r.lo, 256), r.hi})
+			}
+		}
+		return rs, true
+	case c.unicode:
+		return nil, false
+	case n.kind == nChar:
+		return nil, n.c < 128 // (nothing else has the upper case of these)
+	case n.set.not != nil:
+		return all, len(n.set.not.strs) == 0 && n.set.not.not == nil && ascii(n.set.not)
+	}
+	return nil, ascii(n.set)
 }
 
 // isSimpleChar reports whether n matches exactly one character.
@@ -330,6 +367,9 @@ func (c *compiler) genRepeat(n *node, f Flags, back bool, follow *node) {
 	if n.greedy {
 		fl = fGreedy
 	}
+	if !canBeEmpty(atom) {
+		fl |= fNonEmpty
+	}
 	head := c.emit(inst{op: opRepCheck, fl: fl, a: r, c: int32(min), d: int32(max)})
 	gf, gl := n.gfirst, n.glast
 	if gl < gf {
@@ -339,6 +379,25 @@ func (c *compiler) genRepeat(n *node, f Flags, back bool, follow *node) {
 	c.gen(atom, f, back)
 	c.emit(inst{op: opRepEnd, a: r, b: int32(head), c: int32(min)})
 	c.prog[head].b = int32(len(c.prog))
+}
+
+// canBeEmpty says whether n may match the empty string.
+func canBeEmpty(n *node) bool {
+	switch n.kind {
+	case nChar, nAny:
+		return false
+	case nSet:
+		return len(n.set.strs) > 0
+	case nSeq:
+		return !slices.ContainsFunc(n.subs, func(s *node) bool { return !canBeEmpty(s) })
+	case nAlt:
+		return slices.ContainsFunc(n.subs, canBeEmpty)
+	case nGroup, nMods:
+		return canBeEmpty(n.subs[0])
+	case nRepeat:
+		return n.min == 0 || canBeEmpty(n.subs[0])
+	}
+	return true
 }
 
 // possessive reports whether a greedy repeat of the single-character atom
@@ -443,6 +502,9 @@ type Machine struct {
 		s     uintptr
 		n, at int
 	}
+	native nativeState
+	// Interpret has nothing compiled to machine code from now on.
+	Interpret bool
 }
 
 func (m *Machine) setInput(re *Regexp, s string, u []uint16, check func()) {

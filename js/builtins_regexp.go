@@ -1,6 +1,7 @@
 package js
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ type regexpData struct {
 	flags  string
 	// parsed flags
 	global, sticky, fullUnicode, hasIndices bool
+	named                                   bool // it has named groups
 	// realm and [[LegacyFeaturesEnabled]] (Annex B legacy RegExp
 	// features: created by the realm's own %RegExp%, not a subclass)
 	realm  *realm
@@ -135,7 +137,7 @@ func (r *Runtime) initLegacyRegExp(ctor *Object) {
 }
 
 func newRegexpData(re *regexp.Regexp, source *String, flags string) *regexpData {
-	return &regexpData{re: re, source: source, flags: flags,
+	return &regexpData{re: re, source: source, flags: flags, named: re.HasNamedGroups(),
 		global:      strings.IndexByte(flags, 'g') >= 0,
 		sticky:      strings.IndexByte(flags, 'y') >= 0,
 		fullUnicode: strings.ContainsAny(flags, "uv"),
@@ -274,7 +276,8 @@ func (r *Runtime) newRegExpFromLiteral(pattern, flags *String) *Object {
 	}{}
 	o.slots[0] = Number(0)
 	o.x.internal = l.d
-	o.Object = Object{shape: r.regexpInstShape, proto: r.regexpProto, class: classRegExp, flags: objExtensible, slots: o.slots[:], ext: &o.x}
+	o.shape, o.proto, o.class, o.flags = r.regexpInstShape, r.regexpProto, classRegExp, objExtensible
+	o.Object.slots, o.ext = o.slots[:], &o.x
 	return &o.Object
 }
 
@@ -320,7 +323,7 @@ func (r *Runtime) initRegExp() {
 			panic(r.newTypeError("Method RegExp.prototype.test called on incompatible receiver %s", r.noSideEffectsToString(this)))
 		}
 		s := r.toString(arg(args, 0))
-		if d := r.fastRegExp(this.obj()); d != nil {
+		if d := r.plainRegExp(this.obj()); d != nil {
 			return Bool(r.fastExec(this.obj(), d, s) != nil)
 		}
 		res := r.regexpExec(this.obj(), s)
@@ -493,7 +496,8 @@ func (r *Runtime) initRegExp() {
 		if !this.IsObject() {
 			panic(r.newTypeError("RegExp.prototype[Symbol.replace] called on non-object"))
 		}
-		return strVal(r.regexpReplace(this.obj(), r.toString(arg(args, 0)), arg(args, 1)))
+		s := r.toString(arg(args, 0))
+		return strVal(r.regexpReplace(this.obj(), r.fastRegExp(this.obj()), s, arg(args, 1)))
 	})
 	r.defineFuncSym(proto, symSearch, "[Symbol.search]", 1, func(r *Runtime, this Value, args []Value) Value {
 		if !this.IsObject() {
@@ -538,27 +542,42 @@ func (r *Runtime) snapshotRegExp() {
 	r.regexpResultShape = r.rootShape.withProp(atomIndex, propDefault).withProp(atomInput, propDefault).withProp(atomGroups, propDefault)
 	r.regexpProtoShape = proto.shape
 	r.regexpProtoSlots = append([]Value(nil), proto.slots...)
+	r.regexpExecSlot = slices.IndexFunc(r.regexpProtoSlots, func(v Value) bool { return v.IsObject() && v.obj() == r.regexpExecFn })
 	r.regexpCtorShape = ctor.shape
 	r.regexpCtorSlots = append([]Value(nil), ctor.slots...)
 }
 
+// plainRegExp returns the data of rx if it is an unmodified RegExp instance
+// of the current realm (only a numeric lastIndex) whose exec method is the
+// original one: what test does depends on no more.
+func (r *Runtime) plainRegExp(rx *Object) *regexpData {
+	if rx.shape != r.regexpInstShape || rx.proto != r.regexpProto || !rx.slots[0].IsNumber() {
+		return nil
+	}
+	if p, i := r.regexpProto, r.regexpExecSlot; p.shape != r.regexpProtoShape || p.slots[i] != r.regexpProtoSlots[i] {
+		return nil
+	}
+	d, _ := rx.internal().(*regexpData)
+	return d
+}
+
 // fastRegExp returns the data of rx when the observable steps of the
-// RegExp algorithms cannot run user code: rx is an unmodified RegExp
-// instance of the current realm (only a numeric lastIndex) and
-// RegExp.prototype and the RegExp constructor are unmodified. The callers
-// then skip property lookups, the flags getters and result arrays.
+// RegExp algorithms cannot run user code: it is a plainRegExp and
+// RegExp.prototype is unmodified. The callers then skip property lookups,
+// the flags getters and result arrays.
 func (r *Runtime) fastRegExp(rx *Object) *regexpData {
-	d, ok := rx.internal().(*regexpData)
-	if !ok || rx.shape != r.regexpInstShape || rx.proto != r.regexpProto || !rx.slots[0].IsNumber() {
-		return nil
-	}
-	if p := r.regexpProto; p.shape != r.regexpProtoShape || !sameSlots(p.slots, r.regexpProtoSlots) {
-		return nil
-	}
-	if c := r.regexpCtor; c.shape != r.regexpCtorShape || !sameSlots(c.slots, r.regexpCtorSlots) {
+	d := r.plainRegExp(rx)
+	if d == nil || !sameSlots(r.regexpProto.slots, r.regexpProtoSlots) {
 		return nil
 	}
 	return d
+}
+
+// plainRegExpCtor says that the RegExp constructor is unmodified, which
+// matters to what makes another RegExp of the same species.
+func (r *Runtime) plainRegExpCtor() bool {
+	c := r.regexpCtor
+	return c.shape == r.regexpCtorShape && sameSlots(c.slots, r.regexpCtorSlots)
 }
 
 func sameSlots(a, b []Value) bool {
@@ -566,6 +585,30 @@ func sameSlots(a, b []Value) bool {
 		return unsafe.String((*byte)(unsafe.Pointer(unsafe.SliceData(v))), len(v)*int(unsafe.Sizeof(Undefined)))
 	}
 	return bytes(a) == bytes(b) // (this is much faster than one by one)
+}
+
+// newMatch allocates the array for a match with n substrings.
+func newMatch(n int) (*Object, []Value) {
+	switch {
+	case n == 1:
+		return newMatchOf(&matchObject[[1]Value]{}, func(b *[1]Value) []Value { return b[:] })
+	case n == 2:
+		return newMatchOf(&matchObject[[2]Value]{}, func(b *[2]Value) []Value { return b[:] })
+	case n <= 4:
+		return newMatchOf(&matchObject[[4]Value]{}, func(b *[4]Value) []Value { return b[:n:n] })
+	}
+	return newMatchOf(&matchObject[[0]Value]{}, func(*[0]Value) []Value { return make([]Value, n) })
+}
+
+type matchObject[B any] struct {
+	Object
+	slotBuf [3]Value
+	vals    B
+}
+
+func newMatchOf[B any](m *matchObject[B], vals func(*B) []Value) (*Object, []Value) {
+	m.slots, m.arr = m.slotBuf[:], vals(&m.vals)
+	return &m.Object, m.arr
 }
 
 // fastMatch is RegExpExec for fastRegExp objects.
@@ -745,25 +788,15 @@ func (r *Runtime) regexpBuiltinExec(rx *Object, s *String) Value {
 // matchResult makes the array that exec returns for a match.
 func (r *Runtime) matchResult(d *regexpData, s *String, caps []int) *Object {
 	n := d.re.NumGroups()
-	o := &struct {
-		Object
-		slots [3]Value
-		vals  [2]Value
-	}{}
-	vals := o.vals[:]
-	if n >= len(vals) {
-		vals = make([]Value, n+1)
-	}
-	vals = vals[: n+1 : n+1]
+	a, vals := newMatch(n + 1)
 	for i := range vals {
 		if caps[2*i] >= 0 {
 			vals[i] = strVal(r.substr(s, caps[2*i], caps[2*i+1]))
 		}
 	}
-	a := &o.Object
-	*a = Object{shape: r.regexpResultShape, proto: r.arrayProto, class: classArray, flags: objExtensible | objFastArray, arr: vals, slots: o.slots[:]}
-	o.slots[0], o.slots[1] = Number(float64(caps[0])), strVal(s)
-	if !d.re.HasNamedGroups() && !d.hasIndices {
+	a.shape, a.proto, a.class, a.flags = r.regexpResultShape, r.arrayProto, classArray, objExtensible|objFastArray
+	a.slots[0], a.slots[1] = Number(float64(caps[0])), strVal(s)
+	if !d.named && !d.hasIndices {
 		return a
 	}
 	names := d.re.GroupNames()
@@ -784,7 +817,7 @@ func (r *Runtime) matchResult(d *regexpData, s *String, caps []int) *Object {
 		}
 		groups = objVal(g)
 	}
-	o.slots[2] = groups
+	a.slots[2] = groups
 	if d.hasIndices {
 		ind := make([]Value, n+1)
 		var gi *Object
@@ -816,15 +849,22 @@ func (r *Runtime) matchResult(d *regexpData, s *String, caps []int) *Object {
 	return a
 }
 
-// regexpReplace implements §22.2.6.11 RegExp.prototype[@@replace].
-func (r *Runtime) regexpReplace(rx *Object, s *String, replaceValue Value) *String {
+// regexpReplace implements §22.2.6.11 RegExp.prototype[@@replace]. d is what
+// fastRegExp returned for rx.
+func (r *Runtime) regexpReplace(rx *Object, d *regexpData, s *String, replaceValue Value) *String {
 	n := s.Len()
 	functional := replaceValue.isCallable()
 	var replStr *String
 	if !functional {
-		replStr = r.toString(replaceValue)
+		if replaceValue.IsObject() && d != nil {
+			// (converting it may modify anything)
+			replStr = r.toString(replaceValue)
+			d = r.fastRegExp(rx)
+		} else {
+			replStr = r.toString(replaceValue)
+		}
 	}
-	if d := r.fastRegExp(rx); d != nil {
+	if d != nil {
 		return r.fastReplace(rx, d, s, replaceValue, replStr)
 	}
 	flags := r.toString(r.get(rx, atomFlags, objVal(rx))).String()
@@ -898,7 +938,7 @@ func (r *Runtime) regexpReplace(rx *Object, s *String, replaceValue Value) *Stri
 
 // regexpSplit implements §22.2.6.14 RegExp.prototype[@@split].
 func (r *Runtime) regexpSplit(rx *Object, s *String, limit Value) Value {
-	if d := r.fastRegExp(rx); d != nil && (limit.IsUndefined() || limit.IsNumber()) {
+	if d := r.fastRegExp(rx); d != nil && r.plainRegExpCtor() && (limit.IsUndefined() || limit.IsNumber()) {
 		lim := uint32(0xffffffff)
 		if !limit.IsUndefined() {
 			lim = r.toUint32(limit)
@@ -1076,7 +1116,7 @@ func hex4(v int) string { return hex2(v>>8) + hex2(v&0xff) }
 // The capture array is only valid until the next match.
 func (r *Runtime) regexpMatch(re *regexp.Regexp, s *String, start int, sticky bool) []int {
 	if r.reMachine == nil {
-		r.reMachine = &regexp.Machine{}
+		r.reMachine = &regexp.Machine{Interpret: r.jit.off}
 	}
 	s.flatten()
 	if !s.isWide() {
@@ -1113,7 +1153,7 @@ func (r *Runtime) fastReplace(rx *Object, d *regexpData, s *String, replaceValue
 		return s
 	}
 	n := s.Len()
-	hasNamed := d.re.HasNamedGroups()
+	hasNamed := d.named
 	simple := replStr != nil && replStr.IndexOf(dollarString, 0) < 0
 	// an ordinary function cannot retain its argument slice (arguments
 	// objects and rest parameters copy it)
@@ -1206,16 +1246,16 @@ func (r *Runtime) namedGroups(d *regexpData, vals []Value) Value {
 // of a sticky splitter tried at every index, the matcher searches.
 func (r *Runtime) fastSplit(d *regexpData, s *String, lim uint32) Value {
 	size := s.Len()
-	var vals []Value
 	if size == 0 {
 		if caps := r.regexpMatch(d.re, s, 0, true); caps != nil {
 			r.legacyUpdate(d, s, caps)
 			return objVal(r.newArrayFrom([]Value{}))
 		}
-		return objVal(r.newArrayFrom([]Value{strVal(s)}))
+		return objVal(r.newArrayOf([]Value{strVal(s)}))
 	}
 	ng := d.re.NumGroups()
 	p, q := 0, 0
+	vals := gathered{units: size}
 	for q < size {
 		caps := r.regexpMatch(d.re, s, q, false)
 		if caps == nil || caps[0] >= size {
@@ -1228,25 +1268,65 @@ func (r *Runtime) fastSplit(d *regexpData, s *String, lim uint32) Value {
 			q = int(advanceStringIndex(s, int64(q), d.fullUnicode))
 			continue
 		}
-		vals = append(vals, strVal(r.substr(s, p, q)))
-		if uint32(len(vals)) == lim {
-			return objVal(r.newArrayFrom(vals))
+		if vals.add(strVal(r.substr(s, p, q)), q) == lim {
+			return objVal(vals.array(r))
 		}
 		for i := 1; i <= ng; i++ {
+			v := Undefined
 			if caps[2*i] >= 0 {
-				vals = append(vals, strVal(r.substr(s, caps[2*i], caps[2*i+1])))
-			} else {
-				vals = append(vals, Undefined)
+				v = strVal(r.substr(s, caps[2*i], caps[2*i+1]))
 			}
-			if uint32(len(vals)) == lim {
-				return objVal(r.newArrayFrom(vals))
+			if vals.add(v, q) == lim {
+				return objVal(vals.array(r))
 			}
 		}
 		p = e
 		q = p
 	}
-	vals = append(vals, strVal(r.substr(s, p, size)))
-	return objVal(r.newArrayFrom(vals))
+	vals.add(strVal(r.substr(s, p, size)), size)
+	return objVal(vals.array(r))
+}
+
+// gathered are the values that a string of so many units is split into: an
+// array of them is a single allocation if there are few.
+type gathered struct {
+	units int
+	n     int
+	few   [16]Value
+	many  []Value
+}
+
+// add adds v, where the string is split up to at, and returns how many there
+// are.
+func (g *gathered) add(v Value, at int) uint32 {
+	if g.n < len(g.few) {
+		g.few[g.n] = v
+	} else {
+		g.addMany(v, at)
+	}
+	g.n++
+	return uint32(g.n)
+}
+
+func (g *gathered) addMany(v Value, at int) {
+	was := g.many
+	if was == nil {
+		was = g.few[:]
+	}
+	if n := len(was); g.many == nil || n == cap(was) {
+		// as many as there will be if the rest is like what was before
+		more := make([]Value, n, min(max(int(float64(n)*float64(g.units)/float64(max(at, 1))), n)+n/8+2, 4*n))
+		copy(more, was)
+		g.many = more
+	}
+	g.many = append(g.many, v)
+}
+
+func (g *gathered) array(r *Runtime) *Object {
+	if g.n > len(g.few) {
+		return r.newArrayFrom(g.many)
+	}
+	return r.newArrayOf(g.few[:g.n])
 }
 
 // substr is s.Substring that reuses the cached one-unit strings.

@@ -3,12 +3,11 @@
 package js
 
 import (
-	"runtime"
 	"strings"
 	"sync"
-	"unsafe"
+	_ "unsafe" // for go:linkname
 
-	"github.com/adrianliechti/scout/internal/host"
+	"github.com/adrianliechti/scout/js/internal/codemem"
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
 
@@ -106,7 +105,7 @@ func initJITStubs() bool {
 		if err != nil {
 			panic(err)
 		}
-		base, _ := jitAlloc(code)
+		base, _ := codemem.Alloc(code)
 		if base == 0 {
 			return
 		}
@@ -532,76 +531,4 @@ func genCallStub(a *masm.Asm, construct bool) {
 
 	a.Bind(slow)
 	genLeaveCall(a)
-}
-
-// jitArena is memory for machine code, which is freed when none of the code
-// in it is used any more.
-type jitArena struct {
-	mem  []byte
-	used int
-	live int // bytes, of code that is still used
-}
-
-const jitArenaSize = 1 << 20
-
-var jitMem struct {
-	sync.Mutex
-	cur    *jitArena
-	failed bool
-}
-
-// jitAlloc makes code runnable and returns where it is (0: it could not).
-func jitAlloc(code []byte) (uintptr, *jitArena) {
-	m := &jitMem
-	m.Lock()
-	defer m.Unlock()
-	if m.failed {
-		return 0, nil
-	}
-	n := (len(code) + 63) &^ 63
-	if m.cur == nil || m.cur.used+n > len(m.cur.mem) {
-		mem, err := host.MapCode(max(jitArenaSize, (n+1<<16-1)&^(1<<16-1)))
-		if err != nil {
-			m.failed = true // a policy forbids it: all is interpreted
-			return 0, nil
-		}
-		old := m.cur
-		m.cur = &jitArena{mem: mem}
-		if old != nil && old.live == 0 {
-			host.UnmapCode(old.mem)
-		}
-	}
-	c := m.cur
-	at := c.mem[c.used : c.used+len(code)]
-	c.used += n
-	c.live += n
-	host.BeginWrite()
-	copy(at, code)
-	host.EndWrite(unsafe.Pointer(&at[0]), len(code))
-	return uintptr(unsafe.Pointer(&at[0])), c
-}
-
-// jitFree gives back code of n bytes.
-func jitFree(c *jitArena, n int) {
-	m := &jitMem
-	m.Lock()
-	defer m.Unlock()
-	c.live -= (n + 63) &^ 63
-	if c.live > 0 {
-		return
-	}
-	if c == m.cur {
-		c.used = 0
-	} else {
-		host.UnmapCode(c.mem)
-	}
-}
-
-// freeWith frees the code jc when of is garbage.
-func freeWith[T any](of *T, jc *jitCode) {
-	type region struct {
-		mem *jitArena
-		n   int
-	}
-	runtime.AddCleanup(of, func(r region) { jitFree(r.mem, r.n) }, region{jc.mem, jc.size})
 }

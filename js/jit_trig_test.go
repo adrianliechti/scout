@@ -8,6 +8,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/adrianliechti/scout/js/internal/codemem"
 	"github.com/adrianliechti/scout/js/internal/fdlibm"
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
@@ -25,7 +26,7 @@ func callStub(t testing.TB, stub uintptr) func(x float64) (y float64, ok bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at, _ := jitAlloc(code)
+	at, _ := codemem.Alloc(code)
 	if at == 0 {
 		t.Skip("no memory for code")
 	}

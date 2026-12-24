@@ -7,7 +7,9 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/adrianliechti/scout/js/internal/codemem"
 	"github.com/adrianliechti/scout/js/internal/fdlibm"
+	"github.com/adrianliechti/scout/js/regexp"
 )
 
 // The compiler to machine code. A function that has run a few times, or
@@ -168,7 +170,7 @@ type jitCode struct {
 	gaveUp atomic.Int32 // how often exitInterp happened
 	older  *jitCode     // the code that this replaced: frames may be in it
 	sites  []*inlineSite
-	mem    *jitArena
+	mem    codemem.Code
 	// guessed are the loops for which it checks what jitCompiler.guess says.
 	guessed []int32
 }
@@ -192,12 +194,23 @@ var jitOff = func() bool {
 	if mode == "now" {
 		jitAside = false
 	}
+	switch mode {
+	case "never", "base":
+		regexp.CompileAfter = -1
+	case "always", "opt", "now":
+		regexp.CompileAfter = 0
+	}
 	return mode == "never"
 }()
 
 // SetInterpret has the runtime interpret all code from now on (or not):
 // none is compiled to machine code.
-func (r *Runtime) SetInterpret(on bool) { r.jit.off = on }
+func (r *Runtime) SetInterpret(on bool) {
+	r.jit.off = on
+	if r.reMachine != nil {
+		r.reMachine.Interpret = on
+	}
+}
 
 // jitEntry returns where fr's compiled code can go on at fr.pc, or 0. (Other
 // code may take the place of that at any moment.)

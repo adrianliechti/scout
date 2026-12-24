@@ -7,6 +7,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/adrianliechti/scout/js/internal/codemem"
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
 
@@ -47,7 +48,7 @@ func machineEntry(m *MachineFunc) uintptr {
 		a := &masm.Asm{}
 		genMachineEntry(a, m.Params, m.Result)
 		if code, err := a.Finish(); err == nil {
-			at, _ = jitAlloc(code)
+			at, _ = codemem.Alloc(code)
 		}
 		if e.m == nil {
 			e.m = map[string]uintptr{}

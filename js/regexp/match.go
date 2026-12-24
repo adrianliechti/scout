@@ -2,6 +2,7 @@ package regexp
 
 import (
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unsafe"
 )
@@ -27,6 +28,47 @@ type Regexp struct {
 	begin    firstInfo  // possible first code units of a match at index 0
 	ahead    *lookahead // more of what a match at index > 0 starts with
 	required lit        // literal every match contains (may be empty)
+
+	code *[2]code // for ASCII inputs, and others
+}
+
+// code is the machine code of a Regexp, if it has been used often enough.
+type code struct {
+	native atomic.Pointer[native]
+	uses   atomic.Int32 // -1: it cannot be compiled
+}
+
+// CompileAfter is how often a regular expression is used before it is
+// compiled to machine code (-1: none is). A use with a long input counts as
+// many.
+var CompileAfter int32 = 50
+
+// nativeCode returns the machine code of re when it is to be used for an
+// input of n characters.
+func (re *Regexp) nativeCode(n int, wide bool) *native {
+	if re.code == nil {
+		return nil
+	}
+	c := &re.code[0]
+	if wide {
+		c = &re.code[1]
+	}
+	if code := c.native.Load(); code != nil {
+		return code
+	}
+	if CompileAfter < 0 || c.uses.Load() < 0 {
+		return nil
+	}
+	if c.uses.Add(int32(1+min(n, 1<<16)/64)) <= CompileAfter {
+		return nil
+	}
+	code := compileNative(re, wide)
+	if code == nil {
+		c.uses.Store(-1)
+		return nil
+	}
+	c.native.Store(code)
+	return code
 }
 
 // A lookahead finds where a match may start by the code units that the first
@@ -192,7 +234,7 @@ func Compile(pattern []uint16, flags string) (*Regexp, error) {
 	c.gen(n, f, false)
 	c.emit(inst{op: opMatch})
 	re := &Regexp{prog: c.prog, classes: c.classes, lits: c.lits, brefs: c.brefs, nregs: c.nregs,
-		ngroups: p.ngroups, names: p.names[:p.ngroups+1], flags: f, unicode: um}
+		ngroups: p.ngroups, names: p.names[:p.ngroups+1], flags: f, unicode: um, code: &[2]code{}}
 	if !f.IgnoreCase {
 		u, _ := c.literalPrefix(n)
 		re.prefix = makeLit(u)
@@ -373,6 +415,9 @@ type class struct {
 	test func(rune) bool
 	// hiNone: no code point >= 256 is a member
 	hiNone bool
+	// high are the ranges of members >= 256 (for compiling, if known)
+	high      []rng
+	highKnown bool
 }
 
 func (cl *class) has(c rune) bool {
@@ -560,6 +605,13 @@ func modFlags(n *node, f Flags) Flags {
 // next use, or nil. check, if non-nil, is called periodically (for
 // interrupts) and may panic to abort.
 func (m *Machine) Exec(re *Regexp, s string, u []uint16, start int, sticky bool, check func()) []int {
+	if !m.Interpret {
+		if c := re.nativeCode(len(s)+len(u), u != nil); c != nil {
+			caps := m.execNative(re, c, s, u, start, sticky, check)
+			m.releaseNative()
+			return caps
+		}
+	}
 	m.setInput(re, s, u, check)
 	defer m.release()
 	n := m.n

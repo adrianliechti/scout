@@ -299,6 +299,7 @@ type realm struct {
 	regexpInstShape, regexpProtoShape, regexpCtorShape               *Shape
 	regexpResultShape                                                *Shape // of what exec returns
 	regexpProtoSlots, regexpCtorSlots                                []Value
+	regexpExecSlot                                                   int // of RegExp.prototype.exec
 	mapProto, setProto, weakMapProto, weakSetProto                   *Object
 	weakRefProto, finRegProto                                        *Object
 	arrayBufferProto, sharedArrayBufferProto, dataViewProto          *Object
