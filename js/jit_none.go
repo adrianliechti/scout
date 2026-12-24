@@ -12,6 +12,8 @@ type codeInfo struct{}
 
 type optimState struct{}
 
+func (*optimState) wipe() {}
+
 func (fr *frame) notOptimized() {}
 
 func (r *Runtime) appendPlaces(frames []*frame, _ *frame, _ int32) []*frame { return frames }

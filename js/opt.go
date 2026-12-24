@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unsafe"
+	"weak"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
 )
@@ -95,12 +97,14 @@ type callSite struct {
 type optimState struct {
 	last     watched
 	watching int // how many more instructions to watch
-	codes    []*optCode
-	// discarded says that some of the codes are.
-	discarded bool
-	views     []*frame // see inPlace
-	viewing   int      // how many of them are in use
-	jobs      []*optJob
+	// codes has all code by its number, and jobs what is being compiled. The
+	// instances of the functions have them: these may be of a page that is
+	// gone. Discarded code that frames are in is in gone.
+	codes   []weak.Pointer[optCode]
+	jobs    []weak.Pointer[optJob]
+	gone    []*optCode
+	views   []*frame // see inPlace
+	viewing int      // how many of them are in use
 	// What was in the registers when optimized code left. Those with addresses
 	// that the collector does not know from elsewhere are in ptrs too.
 	regs   [16]uint64
@@ -112,6 +116,7 @@ type optimState struct {
 // optCode is optimized code of a function, that begins with the instruction
 // pc.
 type optCode struct {
+	number uint32
 	fc     *funcCode
 	inst   *codeInst
 	pc     int32
@@ -280,7 +285,7 @@ func (r *Runtime) inPlace(fr *frame) *frame {
 }
 
 func (r *Runtime) viewPlace(v, fr *frame, place int32) (up int32) {
-	p := &r.optim.codes[fr.opt-1].places[place-1]
+	p := &r.optimized(fr).places[place-1]
 	at, nl := int(p.at), p.code.nlocals
 	all := at + nl + p.code.maxStack
 	fn := fr.buf[at-1].obj()
@@ -355,10 +360,10 @@ func (r *Runtime) optimize(fr *frame, pc int32) {
 		}
 		j.start[fr.code.nlocals] = kindOf(fr.this)
 	}
-	r.optim.codes = append(r.optim.codes, nil)
+	r.optim.codes = append(r.optim.codes, weak.Pointer[optCode]{})
 	j.number = uint32(len(r.optim.codes))
 	x.job = j
-	r.optim.jobs = append(r.optim.jobs, j)
+	r.optim.jobs = append(r.optim.jobs, weak.Make(j))
 	if jitAside {
 		optimizeAside(j)
 		return
@@ -467,8 +472,21 @@ func (j *optJob) compile() {
 	if jitPerf != "" {
 		writePerf(base, len(code), "opt:"+perfName(j.fc), e.marks)
 	}
-	j.code = &optCode{ninstr: int(j.ninstr), fc: j.fc, inst: j.inst, pc: j.pc, entry: base, base: int(e.base), total: int(e.total), exits: e.exits, tables: e.tables, places: e.places, keep: g.keep}
-	freeWith(j.code, &jitCode{size: len(code), mem: mem})
+	j.code = &optCode{number: j.number, ninstr: int(j.ninstr), fc: j.fc, inst: j.inst, pc: j.pc, entry: base, base: int(e.base), total: int(e.total), exits: e.exits, tables: e.tables, places: e.places, keep: g.keep}
+	type region struct {
+		fc    weak.Pointer[funcCode]
+		entry uintptr
+		code  *jitCode
+	}
+	runtime.AddCleanup(j.code, func(r region) {
+		// The page may be gone while others go on with the function, whose
+		// calls have come through here. One might be on its way right now,
+		// but not any more when there has been another collection.
+		if fc := r.fc.Value(); fc != nil {
+			fc.jitAt.CompareAndSwap(r.entry, fc.jitBase.Load())
+		}
+		freeWith(r.code, r.code)
+	}, region{weak.Make(j.fc), base, &jitCode{size: len(code), mem: mem}})
 }
 
 func optPrints(what string, j *optJob) bool {
@@ -491,9 +509,10 @@ func (r *Runtime) installOptimized() {
 	if len(r.optim.jobs) == 0 {
 		return
 	}
-	r.optim.jobs = slices.DeleteFunc(r.optim.jobs, func(j *optJob) bool {
-		if !j.done.Load() {
-			return false
+	r.optim.jobs = slices.DeleteFunc(r.optim.jobs, func(p weak.Pointer[optJob]) bool {
+		j := p.Value()
+		if j == nil || !j.done.Load() {
+			return j == nil
 		}
 		x := j.inst.opt
 		x.job = nil
@@ -514,7 +533,10 @@ func (r *Runtime) installOptimized() {
 			x.never = j.why
 			return true
 		}
-		r.optim.codes[j.number-1] = j.code
+		r.optim.codes[j.number-1] = weak.Make(j.code)
+		if old := x.codes[j.pc]; old != nil {
+			r.discard(old)
+		}
 		x.codes[j.pc] = j.code
 		if j.pc == 0 {
 			j.fc.jitAt.Store(j.code.entry)
@@ -539,31 +561,23 @@ func (c *optCode) failsOften(e *optExit) bool {
 
 // dropDiscarded forgets the discarded code that no frame is in.
 func (r *Runtime) dropDiscarded() {
-	if !r.optim.discarded {
+	if len(r.optim.gone) == 0 {
 		return
 	}
-	r.optim.discarded = false
 	in := map[uint32]bool{}
 	for _, fr := range r.frames {
 		in[fr.opt] = true
 	}
-	for i, c := range r.optim.codes {
-		switch {
-		case c == nil || !c.gone:
-		case in[uint32(i+1)]:
-			r.optim.discarded = true
-		default:
-			r.optim.codes[i] = nil
-		}
-	}
+	r.optim.gone = slices.DeleteFunc(r.optim.gone, func(c *optCode) bool { return !in[c.number] })
 }
 
 // discard has code c not be used any more. Frames may still be in it.
-func (c *optCode) discard() {
+func (r *Runtime) discard(c *optCode) {
 	if c.gone {
 		return
 	}
 	c.gone = true
+	r.optim.gone = append(r.optim.gone, c)
 	x := c.inst.opt
 	if x.codes[c.pc] == c {
 		delete(x.codes, c.pc)
@@ -572,10 +586,22 @@ func (c *optCode) discard() {
 	x.heat = 0
 }
 
+// optimized returns the code that fr is in.
+func (r *Runtime) optimized(fr *frame) *optCode { return r.optim.codes[fr.opt-1].Value() }
+
+// wipe clears what refers to a page that may be gone, when nothing runs.
+func (o *optimState) wipe() {
+	o.last, o.gone = watched{}, nil
+	clear(o.ptrs[:])
+	for _, v := range o.views {
+		*v = frame{inPlace: true}
+	}
+}
+
 // gaveUp puts fr and the functions that were compiled in place of calls
 // where the interpreter goes on, after optimized code of fr left with rec.
 func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
-	c := r.optim.codes[fr.opt-1]
+	c := r.optimized(fr)
 	e := &c.exits[rec.id]
 	base := c.base
 	split := func(l uint32) (locKind, int32) { return locKind(l >> optLocShift), int32(l & (1<<optLocShift - 1)) }
@@ -706,10 +732,10 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 		x.levels[k] = min(levelAny, max(to, x.levels[k]+1))
 	default:
 		s.notes |= e.note
-		if e.note == noteShape && s.gaveUp != c {
+		if e.note == noteShape && s.gaveUp != c.number {
 			// (if again, there may be ever new ones)
-			s.odd = s.odd || s.gaveUp != nil
-			s.gaveUp = c
+			s.odd = s.odd || s.gaveUp != 0
+			s.gaveUp = c.number
 		}
 	}
 	if optPrints("jobs", &optJob{fc: c.fc}) {
@@ -718,8 +744,7 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 	}
 	r.optim.watching = max(r.optim.watching, optRewind)
 	if c.fails++; c.failsOften(e) {
-		c.discard()
-		r.optim.discarded = true
+		r.discard(c)
 	}
 }
 

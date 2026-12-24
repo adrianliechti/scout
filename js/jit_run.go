@@ -99,7 +99,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			exit, left = *(**jitExit)(unsafe.Pointer(&j.exit)), fr
 			fr.pc, fr.sp = int(exit.pc), int(exit.sp)
 			if exit.inl != 0 {
-				fr.inl, fr.pc = exit.inl, r.optim.codes[fr.opt-1].pcAt(exit.inl)
+				fr.inl, fr.pc = exit.inl, r.optimized(fr).pcAt(exit.inl)
 				fr = r.inPlace(fr)
 			}
 			in := &exit.in

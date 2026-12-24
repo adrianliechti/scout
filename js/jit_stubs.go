@@ -469,7 +469,13 @@ func genCallStub(a *masm.Asm, construct bool) {
 	a.AddImm(P2, P2, -1)
 	a.Jmp(loop)
 	a.Bind(done)
-	a.JmpMem(P1, offCodeAt)
+	// (another thread may have set it to 0 by now, see Runtime.sample)
+	base := a.NewLabel()
+	a.Ld64(P2, P1, offCodeAt)
+	a.Br64Imm(masm.EQ, P2, 0, base)
+	a.JmpReg(P2)
+	a.Bind(base)
+	a.JmpMem(P1, offCodeBase)
 
 	// The frame was another function's last (newPooledFrame).
 	a.Bind(setup)
@@ -591,8 +597,7 @@ func jitFree(c *jitArena, n int) {
 	}
 }
 
-// freeWith frees the code jc when of is garbage. (Other goroutines may just
-// be going into it, but not while all of a collection goes on.)
+// freeWith frees the code jc when of is garbage.
 func freeWith[T any](of *T, jc *jitCode) {
 	type region struct {
 		mem *jitArena

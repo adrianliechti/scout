@@ -147,9 +147,9 @@ type feedback struct {
 	lexConst bool
 
 	accesses []access
-	odd      bool     // there were others, that have no such place
-	gaveUp   *optCode // that the last time had another one
-	full     bool     // there was no room for another property
+	odd      bool   // there were others, that have no such place
+	gaveUp   uint32 // the code that had to for another one
+	full     bool   // there was no room for another property
 	elems    elemSet
 	array    taKind // of typed arrays
 	offset   bool   // some of these begin in the middle of their buffer
