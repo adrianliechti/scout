@@ -288,6 +288,7 @@ type templateSite struct {
 func (fs *funcState) emitTaggedTemplate(n *parser.TaggedTemplate, sc *scope) {
 	fs.emitCalleeRef(n.Tag, sc)
 	site := &templateSite{}
+	fs.c.templates = true
 	for _, q := range n.Quasi.Quasis {
 		if q.CookedOK {
 			site.cooked = append(site.cooked, StringValue(q.Cooked))
@@ -347,7 +348,7 @@ func (fs *funcState) emitObjectLit(n *parser.ObjectLit, sc *scope) {
 	// instruction) and its slots filled, without per-property transitions.
 	var keys []Atom
 	for _, p := range n.Props {
-		if p.Computed || p.Kind != parser.PropInit && p.Kind != parser.PropShorthand || len(keys) >= shapeMaxShared-1 {
+		if p.Computed || p.Kind != parser.PropInit && p.Kind != parser.PropShorthand || len(keys) >= shapeMaxNamed-1 {
 			break
 		}
 		k := Atom(fs.atomKey(p.Key))
@@ -619,7 +620,11 @@ func (fs *funcState) emitBinary(n *parser.BinaryExpr, sc *scope) {
 	fs.emitExpr(n.L, sc)
 	fs.emitExpr(n.R, sc)
 	fs.setPos(n)
-	fs.op(binOp(n.Op))
+	op, cache := binOp(n.Op), int32(0)
+	if op == OpInstanceof {
+		cache = fs.newCache()
+	}
+	fs.emit(op, 0, cache)
 }
 
 // emitMember emits obj.prop. When keep is true the object is kept below
@@ -1536,7 +1541,7 @@ func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) 
 			if m.Computed {
 				fs.emitExpr(m.KeyExpr, csc)
 				fs.op(OpToPropKey)
-				v := csc.vars[fieldKeyName(fieldKey)]
+				v := csc.get(fieldKeyName(fieldKey))
 				fs.emitInitVar(v)
 			}
 		}
@@ -1551,7 +1556,7 @@ func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) 
 			doneStatic[m.Key] = true
 			fs.emit(OpGetLoc, int32(ctorReg), 0)
 			fs.emitGetName("#"+m.Key, csc, false)
-			fs.emit(OpDefPrivate, 1, 0)
+			fs.emit(OpDefPrivate, 1, fs.newCache())
 			fs.op(OpPop)
 		}
 	}
@@ -1567,7 +1572,7 @@ func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) 
 	// class name binding
 	if cd.Name != nil {
 		fs.emit(OpGetLoc, int32(ctorReg), 0)
-		fs.emitInitVar(csc.vars[cd.Name.Name])
+		fs.emitInitVar(csc.get(cd.Name.Name))
 	}
 	// static initialization
 	if stat != nil {
@@ -1605,7 +1610,7 @@ func (fs *funcState) emitFieldInit(f *parser.Func, sc *scope) {
 				done[m.Key] = true
 				fs.emitThis(sc)
 				fs.emitGetName("#"+m.Key, sc, false)
-				fs.emit(OpDefPrivate, 1, 0) // install brand methods/accessors
+				fs.emit(OpDefPrivate, 1, fs.newCache()) // install brand methods/accessors
 				fs.op(OpPop)
 			}
 		}

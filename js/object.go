@@ -386,11 +386,15 @@ func (r *Runtime) newObjectRoom(proto *Object, root *Shape, n int) *Object {
 		p := &object16{}
 		o, slots = &p.Object, p.buf[:0]
 	default:
-		o, slots = &Object{}, make([]Value, 0, min(n, shapeMaxShared))
+		o, slots = &Object{}, make([]Value, 0, min(n, shapeMaxNamed))
 	}
 	o.shape, o.slots, o.proto, o.flags = root, slots, proto, objExtensible
 	return o
 }
+
+// freshRoom is for how many properties an object has room at most when it is
+// made.
+const freshRoom = 16
 
 // freshMax is how many objects are made at once for compiled code.
 const freshMax = 32
@@ -448,9 +452,47 @@ func (r *Runtime) takeFresh(newTarget *Object) *Object {
 // are plain data properties) and the given slot values, in one allocation
 // for up to 8 properties.
 func (r *Runtime) newLiteralObject(s *Shape, vals []Value) *Object {
-	var o *Object
-	var slots []Value
-	switch n := len(vals); {
+	o, slots := objectWith(len(vals))
+	copy(slots, vals)
+	o.shape, o.slots, o.proto, o.flags = s, slots, r.objectProto, objExtensible
+	return o
+}
+
+// newArrayOf returns an array of vals, which it copies.
+func (r *Runtime) newArrayOf(vals []Value) *Object {
+	if len(vals) == 0 {
+		return r.newArrayFrom(nil)
+	}
+	o, arr := objectWith(len(vals))
+	copy(arr, vals)
+	o.shape, o.proto, o.class, o.flags, o.arr = r.rootShape, r.arrayProto, classArray, objExtensible|objFastArray, arr
+	return o
+}
+
+// newPlainArray is new Array(...args), or nil for lengths that are better
+// left to the constructor.
+func (r *Runtime) newPlainArray(args []Value) *Object {
+	if len(args) != 1 || !args[0].IsNumber() {
+		return r.newArrayOf(args)
+	}
+	n := args[0].num()
+	if !(n >= 0 && n <= 1<<10) || n != float64(int(n)) {
+		return nil
+	}
+	if n == 0 {
+		return r.newArrayFrom(nil)
+	}
+	o, arr := objectWith(int(n))
+	for i := range arr {
+		arr[i] = empty
+	}
+	o.shape, o.proto, o.class, o.flags, o.arr = r.rootShape, r.arrayProto, classArray, objExtensible|objFastArray, arr
+	return o
+}
+
+// objectWith returns an object and n values for it.
+func objectWith(n int) (o *Object, slots []Value) {
+	switch {
 	case n <= 1:
 		p := &object1{}
 		o, slots = &p.Object, p.buf[:n]
@@ -472,9 +514,7 @@ func (r *Runtime) newLiteralObject(s *Shape, vals []Value) *Object {
 	default:
 		o, slots = &Object{}, make([]Value, n)
 	}
-	copy(slots, vals)
-	o.shape, o.slots, o.proto, o.flags = s, slots, r.objectProto, objExtensible
-	return o
+	return o, slots
 }
 
 func (r *Runtime) newArrayFrom(vals []Value) *Object {
@@ -490,38 +530,30 @@ func (r *Runtime) newArray(n int) *Object {
 
 // addProp appends a new own property (the key must not exist).
 func (r *Runtime) addProp(o *Object, key Atom, v Value, flags propFlags) {
+	r.addPropUpTo(shapeMaxShared, o, key, v, flags)
+}
+
+// addNamed is addProp for a name that is in the program: o does not become a
+// dictionary as soon.
+func (r *Runtime) addNamed(o *Object, key Atom, v Value, flags propFlags) {
+	r.addPropUpTo(shapeMaxNamed, o, key, v, flags)
+}
+
+func (r *Runtime) addPropUpTo(most int, o *Object, key Atom, v Value, flags propFlags) {
 	if o.shape.missCached {
 		o.dictChanged()
 	}
-	s := o.shape
-	if s.dict {
-		s.entries = append(s.entries, shapeEntry{key, flags})
-		if key.isIndex() {
-			s.hasIndex = true
-		}
-		if s.index != nil {
-			s.index[key] = int32(len(s.entries) - 1)
-		} else if len(s.entries) > shapeLinearMax {
-			s.buildIndex()
-		}
-	} else if len(s.entries) >= shapeMaxShared {
-		s = s.cloneDict()
-		s.entries = append(s.entries, shapeEntry{key, flags})
-		if key.isIndex() {
-			s.hasIndex = true
-		}
-		if s.index != nil {
-			s.index[key] = int32(len(s.entries) - 1)
-		} else if len(s.entries) > shapeLinearMax {
-			s.buildIndex()
-		}
-		o.shape = s
-	} else {
-		s = s.withProp(key, flags)
-		o.shape = s
+	switch s := o.shape; {
+	case s.dict:
+		s.add(key, flags)
+	case len(s.entries) >= most:
+		o.shape = s.cloneDict()
+		o.shape.add(key, flags)
+	default:
+		o.shape = s.withProp(key, flags)
 	}
 	if n := len(o.slots); n == cap(o.slots) {
-		o.slots = growSlots(o.slots, s)
+		r.growRoom(o)
 	}
 	o.slots = append(o.slots, v)
 	r.protoChanged(o)
@@ -541,7 +573,7 @@ func (r *Runtime) setOwn(o *Object, key Atom, v Value, flags propFlags) {
 				return
 			}
 			if int(i) == len(o.arr) {
-				o.arr = append(o.arr, v)
+				o.arr = appendElem(o.arr, v)
 				return
 			}
 		}
@@ -590,15 +622,14 @@ func (r *Runtime) removeSlot(o *Object, i int) {
 		s.entries, o.slots, s.index = s.entries[:last], o.slots[:last], nil
 		return
 	}
-	if s.index == nil {
-		s.buildIndex()
-	}
-	delete(s.index, s.entries[i].key)
 	s.entries[i], o.slots[i] = shapeEntry{}, Undefined
 	s.holes++
 	for ; last >= 0 && s.entries[last].key == atomInvalid; last-- {
 		s.entries, o.slots = s.entries[:last], o.slots[:last]
 		s.holes--
+	}
+	if s.index != nil {
+		s.index.n = min(s.index.n, len(s.entries))
 	}
 	if 2*s.holes > len(s.entries) {
 		o.compact()
@@ -778,7 +809,7 @@ func (r *Runtime) createDataProperty(o *Object, key Atom, v Value) bool {
 				return true
 			}
 			if int(i) == len(o.arr) && o.flags&objLengthReadonly == 0 {
-				o.arr = append(o.arr, v)
+				o.arr = appendElem(o.arr, v)
 				return true
 			}
 		} else if !(o.class == classArray && (key == atomLength || key.isIndex())) {
@@ -982,14 +1013,14 @@ func (r *Runtime) putOwnSlot(o *Object, key Atom, v Value, flags propFlags) {
 				return
 			}
 			if i == len(o.arr) {
-				o.arr = append(o.arr, v)
+				o.arr = appendElem(o.arr, v)
 				return
 			}
 			if i < len(o.arr)+1024 && o.class == classArray {
 				for len(o.arr) < i {
 					o.arr = append(o.arr, empty)
 				}
-				o.arr = append(o.arr, v)
+				o.arr = appendElem(o.arr, v)
 				return
 			}
 		}
@@ -1050,7 +1081,7 @@ func (r *Runtime) arrayDefineOwnProperty(o *Object, key Atom, d *PropertyDescrip
 						for len(o.arr) < i {
 							o.arr = append(o.arr, empty)
 						}
-						o.arr = append(o.arr, v)
+						o.arr = appendElem(o.arr, v)
 						return true
 					}
 				}
@@ -1395,7 +1426,7 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 					return false
 				}
 				if i == len(o.arr) {
-					o.arr = append(o.arr, v)
+					o.arr = appendElem(o.arr, v)
 					return true
 				}
 				if i < len(o.arr) {
@@ -1406,7 +1437,7 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 					for len(o.arr) < i {
 						o.arr = append(o.arr, empty)
 					}
-					o.arr = append(o.arr, v)
+					o.arr = appendElem(o.arr, v)
 					return true
 				}
 			}
@@ -1590,6 +1621,32 @@ func isIntegralNumber(f float64) bool {
 	return f == math.Trunc(f) && !math.IsInf(f, 0)
 }
 
+// appendElem is append for the elements of an array: most that get one get
+// more.
+func appendElem(arr []Value, v Value) []Value {
+	if n := len(arr); n == cap(arr) && n < minElems {
+		arr = append(make([]Value, 0, minElems), arr...)
+	}
+	return append(arr, v)
+}
+
+const minElems = 4
+
+// growRoom makes room for one more property of o, whose shape has it
+// already. The constructor that made o, if one did, leaves room for that in
+// the next ones.
+func (r *Runtime) growRoom(o *Object) {
+	n := len(o.slots)
+	o.slots = growSlots(o.slots, o.shape)
+	if p := o.proto; p != nil && n < freshRoom {
+		if i := p.shape.find(atomConstructor); i >= 0 && p.slots[i].IsObject() {
+			if c := p.slots[i].obj().closure(); c != nil && c.inst.fresh.proto == p {
+				c.inst.fresh.slots = max(c.inst.fresh.slots, n+1)
+			}
+		}
+	}
+}
+
 // growSlots enlarges a full slot array. The expected final size is predicted
 // from the transition chain after s (objects built the same way follow it),
 // so objects of a known layout get their slots in one allocation.
@@ -1598,7 +1655,7 @@ func growSlots(slots []Value, s *Shape) []Value {
 	want := n + 1
 	if !s.dict {
 		// follow the chain only while it is unambiguous
-		for t := s; t.trans1 != nil && t.trans == nil && want < shapeMaxShared; t = t.trans1 {
+		for t := s; t.trans1 != nil && t.trans == nil && want < shapeMaxNamed; t = t.trans1 {
 			want++
 		}
 	}

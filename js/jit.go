@@ -3,6 +3,7 @@ package js
 import (
 	"os"
 	"runtime"
+	"slices"
 	"sync/atomic"
 	"unsafe"
 
@@ -88,6 +89,9 @@ type jitState struct {
 	// not: what is there is in use elsewhere too, and is not used any more
 	// once compiled code leaves.
 	inline [inlineValues * 2]uint64
+	loop   int32 // see exitGuess
+	// lookups counts down those in the sharedCache, see lookupsMissed.
+	lookups int32
 }
 
 // jitCalls and jitLoops are how many calls and iterations make a function
@@ -105,6 +109,7 @@ const (
 	exitInterp         // what the code expected does not hold; frame.pc is next
 	exitMath           // Go is to compute a function of numbers
 	exitMachine        // finishMachine is to do the rest of the call at frame.pc
+	exitGuess          // a loop did not begin with the numbers that it was compiled for; frame.pc is next, jitState.loop the loop's
 )
 
 // A jitExit is in the machine code next to where that leaves (exitOp), for
@@ -135,6 +140,9 @@ type jitted struct {
 	frameSize int
 	// bindThis says that calls make this an object (sloppy functions).
 	bindThis bool
+	// unsure are the loops that have begun with other values than numbers
+	// where the compiler had guessed that (jitCompiler.guess).
+	unsure atomic.Pointer[[]int32]
 	// inlines is whether calls can be compiled in place (canInline).
 	inlines atomic.Uint32
 }
@@ -150,6 +158,8 @@ type jitCode struct {
 	older  *jitCode     // the code that this replaced: frames may be in it
 	sites  []*inlineSite
 	mem    *jitArena
+	// guessed are the loops for which it checks what jitCompiler.guess says.
+	guessed []int32
 }
 
 // jitAside has a goroutine compile, while the page goes on interpreting. A
@@ -203,12 +213,14 @@ func (r *Runtime) jitLoop(fr *frame, pc int) bool {
 // What codeInst.seen has of an instruction: seenOther, the intrinsic that a
 // call called, or for an access to an element seenTyped and the kind of the
 // typed array, with seenAny if what it gets is not always a number, or
-// seenMixed: arrays and typed arrays, or several kinds of those.
+// seenMixed: arrays and typed arrays, or several kinds of those. For a global
+// variable that is a property of the global object it is seenObject.
 const (
-	seenOther = 1
-	seenMixed = 2
-	seenTyped = 0x40
-	seenAny   = 0x80
+	seenOther  = 1
+	seenMixed  = 2
+	seenObject = 3
+	seenTyped  = 0x40
+	seenAny    = 0x80
 )
 
 // note remembers that the instruction at pc was not given numbers.
@@ -219,6 +231,34 @@ func (ci *codeInst) note(fc *funcCode, pc int) {
 	ci.seen[pc] = seenOther
 }
 
+// noteLoop remembers that the variables of the loop at pc are not always the
+// numbers that they seemed to be.
+func (fc *funcCode) noteLoop(pc int32) {
+	for {
+		p := fc.unsure.Load()
+		var l []int32
+		if p != nil {
+			l = *p
+		}
+		if slices.Contains(l, pc) {
+			return
+		}
+		l = append(slices.Clip(l), pc)
+		if fc.unsure.CompareAndSwap(p, &l) {
+			return
+		}
+	}
+}
+
+// unsureLoops is how many loops noteLoop was told of: the function may be
+// compiled once more for each.
+func (fc *funcCode) unsureLoops() int32 {
+	if p := fc.unsure.Load(); p != nil {
+		return int32(len(*p))
+	}
+	return 0
+}
+
 // noteResult remembers that the result of the instruction at pc is not what
 // compiled code expected.
 func (ci *codeInst) noteResult(fc *funcCode, pc int) {
@@ -227,6 +267,15 @@ func (ci *codeInst) noteResult(fc *funcCode, pc int) {
 		return
 	}
 	ci.note(fc, pc)
+}
+
+// noteLength remembers that the instruction at pc gets the length of o, if
+// that is an ordinary property.
+func (ci *codeInst) noteLength(fc *funcCode, pc int, o *Object) {
+	if o.class != classArray && o.class != classTypedArray && (ci.seen == nil || ci.seen[pc] != seenOther) {
+		ci.note(fc, pc)
+		ci.news = true
+	}
 }
 
 // noteElem remembers of which object the instruction at pc accesses an
@@ -318,6 +367,7 @@ type inlineTarget struct {
 	result resultKind
 	caches bool // it uses the inline caches
 	inside bool // it does or a function that it calls in place
+	stores bool // it stores something, or one of these does
 }
 
 // A resultKind says how compiled code has what a function returns.
@@ -328,6 +378,7 @@ const (
 	resultBool    resultKind = 1 << iota
 	resultInt                // an int32
 	resultNum
+	resultMem // that it has the address of (inMemory)
 	resultAny // in memory
 )
 
@@ -349,6 +400,7 @@ const (
 	intrAtan2
 	intrCall
 	intrApply
+	intrArray
 	intrClosure // no builtin, but the function in codeInst.targets
 	intrMath    // and up: those of mathFuncs
 )
@@ -391,6 +443,8 @@ const (
 	offJitReason  = offJit + int32(unsafe.Offsetof(jitState{}.reason))
 	offJitRet     = offJit + int32(unsafe.Offsetof(jitState{}.ret))
 	offJitBarrier = offJit + int32(unsafe.Offsetof(jitState{}.barrier))
+	offJitLoop    = offJit + int32(unsafe.Offsetof(jitState{}.loop))
+	offJitLookups = offJit + int32(unsafe.Offsetof(jitState{}.lookups))
 	offJitFlag    = offJit + int32(unsafe.Offsetof(jitState{}.flag))
 	offJitShade   = offJit + int32(unsafe.Offsetof(jitState{}.shade))
 	offJitLR      = offJit + int32(unsafe.Offsetof(jitState{}.lr))
@@ -406,30 +460,33 @@ const (
 	offRealmStringProto = int32(unsafe.Offsetof(realm{}.stringProto))
 	offRealmArrayProto  = int32(unsafe.Offsetof(realm{}.arrayProto))
 	offRealmObjectProto = int32(unsafe.Offsetof(realm{}.objectProto))
+	offRealmArrayCtor   = int32(unsafe.Offsetof(realm{}.arrayCtor))
 	offRealmGlobal      = int32(unsafe.Offsetof(realm{}.global))
 	offRealmSites       = int32(unsafe.Offsetof(realm{}.globalSites))
 	offSiteKey          = int32(unsafe.Offsetof(globalSite{}.key))
 	offSiteIdx          = int32(unsafe.Offsetof(globalSite{}.idx))
 	offSiteLex          = int32(unsafe.Offsetof(globalSite{}.lex))
+	offSiteShape        = int32(unsafe.Offsetof(globalSite{}.shape))
 	offLexV             = int32(unsafe.Offsetof(globalLexBinding{}.v))
 	offLexConst         = int32(unsafe.Offsetof(globalLexBinding{}.isConst))
 
-	offFrameFn        = int32(unsafe.Offsetof(frame{}.fnObj))
-	offFrameClo       = int32(unsafe.Offsetof(frame{}.clo))
-	offFrameCode      = int32(unsafe.Offsetof(frame{}.code))
-	offFrameInst      = int32(unsafe.Offsetof(frame{}.inst))
-	offFramePC        = int32(unsafe.Offsetof(frame{}.pc))
-	offFrameSP        = int32(unsafe.Offsetof(frame{}.sp))
-	offFrameRegs      = int32(unsafe.Offsetof(frame{}.regs))
-	offFrameStack     = int32(unsafe.Offsetof(frame{}.stack))
-	offFrameCells     = int32(unsafe.Offsetof(frame{}.cells))
-	offFrameThis      = int32(unsafe.Offsetof(frame{}.this))
-	offFrameNewTarget = int32(unsafe.Offsetof(frame{}.newTarget))
-	offFrameArgs      = int32(unsafe.Offsetof(frame{}.args))
-	offFrameTries     = int32(unsafe.Offsetof(frame{}.tries))
-	offFrameBuf       = int32(unsafe.Offsetof(frame{}.buf))
-	offFrameCellBuf   = int32(unsafe.Offsetof(frame{}.cellBuf))
-	offFrameRet       = int32(unsafe.Offsetof(frame{}.ret))
+	offFrameFn         = int32(unsafe.Offsetof(frame{}.fnObj))
+	offFrameClo        = int32(unsafe.Offsetof(frame{}.clo))
+	offFrameCode       = int32(unsafe.Offsetof(frame{}.code))
+	offFrameInst       = int32(unsafe.Offsetof(frame{}.inst))
+	offFramePC         = int32(unsafe.Offsetof(frame{}.pc))
+	offFrameSP         = int32(unsafe.Offsetof(frame{}.sp))
+	offFrameRegs       = int32(unsafe.Offsetof(frame{}.regs))
+	offFrameStack      = int32(unsafe.Offsetof(frame{}.stack))
+	offFrameCells      = int32(unsafe.Offsetof(frame{}.cells))
+	offFrameThis       = int32(unsafe.Offsetof(frame{}.this))
+	offFrameNewTarget  = int32(unsafe.Offsetof(frame{}.newTarget))
+	offFrameResumeMode = int32(unsafe.Offsetof(frame{}.resumeMode))
+	offFrameArgs       = int32(unsafe.Offsetof(frame{}.args))
+	offFrameTries      = int32(unsafe.Offsetof(frame{}.tries))
+	offFrameBuf        = int32(unsafe.Offsetof(frame{}.buf))
+	offFrameCellBuf    = int32(unsafe.Offsetof(frame{}.cellBuf))
+	offFrameRet        = int32(unsafe.Offsetof(frame{}.ret))
 
 	offCloRealm = int32(unsafe.Offsetof(closure{}.realm))
 	offCloCode  = int32(unsafe.Offsetof(closure{}.code))
@@ -477,7 +534,8 @@ const (
 	offEntryFlags    = int32(unsafe.Offsetof(shapeEntry{}.flags))
 	entrySize        = int32(unsafe.Sizeof(shapeEntry{}))
 
-	offSymbolAtom = int32(unsafe.Offsetof(Symbol{}.atom))
+	offSymbolAtom   = int32(unsafe.Offsetof(Symbol{}.atom))
+	offSymbolMember = int32(unsafe.Offsetof(Symbol{}.member))
 
 	offStringN    = int32(unsafe.Offsetof(String{}.n))
 	offStringP    = int32(unsafe.Offsetof(String{}.p))

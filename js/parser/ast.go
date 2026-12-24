@@ -9,6 +9,8 @@ type Node interface{ Pos() int }
 type Expr interface {
 	Node
 	exprNode()
+	paren() int // where the parentheses start that it is in, or -1
+	setParen(int)
 }
 
 // Stmt is a statement node.
@@ -17,9 +19,13 @@ type Stmt interface {
 	stmtNode()
 }
 
-type pos struct{ P int }
+// pos is the offset of a node in the low 32 bits, and above them, for an
+// expression in parentheses, the offset of the outermost one, plus 1.
+type pos struct{ at int }
 
-func (p pos) Pos() int { return p.P }
+func (p pos) Pos() int            { return int(uint32(p.at)) }
+func (p pos) paren() int          { return p.at>>32 - 1 }
+func (p *pos) setParen(start int) { p.at = p.Pos() | (start+1)<<32 }
 
 // ---- expressions ----
 

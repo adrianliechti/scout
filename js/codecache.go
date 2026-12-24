@@ -1,6 +1,7 @@
 package js
 
 import (
+	"hash/maphash"
 	"weak"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -29,6 +30,18 @@ type codeKey struct {
 	size                     int
 	module, strict           bool
 	lineOff, colOff, colLine int
+	eval                     evalKey
+}
+
+// evalKey is what the code of eval and the Function constructor depends on
+// besides: where it is called, for stack traces and import(), and the scope
+// of a direct eval. Many texts have the same place and length, so it has a
+// hash of the text.
+type evalKey struct {
+	hash             uint64
+	origin, referrer string
+	scope            *evalScope
+	dynParams        int // the length of the parameters of new Function, plus 1
 }
 
 type codeCache struct {
@@ -99,10 +112,42 @@ func (cc *codeCache) keep(sc *scriptCode) {
 	cc.kept = cc.kept[n:]
 }
 
+var evalSeed = maphash.MakeSeed()
+
+// compileEval returns the code for the source of eval (in ev, if direct) or
+// the Function constructor (with parameters of the length dynParams, else
+// -1) called in caller. Scripts that eval a text often do it again; the
+// code is there as long as one of its functions.
+func (r *Runtime) compileEval(src string, caller *frame, ev *evalContext, dynParams int, parse func() (*parser.Program, error)) (*funcCode, error) {
+	si := r.evalSource(src, caller, dynParams >= 0)
+	k := codeKey{size: len(src), eval: evalKey{maphash.String(evalSeed, src), si.origin, si.referrer, nil, dynParams + 1}}
+	if ev != nil {
+		k.eval.scope = ev.scope
+	}
+	if sc, _ := r.evals.find(k, src); sc != nil {
+		return sc.fc, nil
+	}
+	prog, err := parse()
+	if err != nil {
+		return nil, err
+	}
+	si.sourceURL = prog.SourceURL
+	c := newCompiler(r, prog, si)
+	fc, err := r.compiled(c, progEval, ev)
+	if err != nil {
+		return nil, err
+	}
+	if !c.templates { // (each time it is evaluated they have other objects)
+		si.code = &scriptCode{key: k, fc: fc}
+		r.evals.add(si.code)
+	}
+	return fc, nil
+}
+
 // compileOnce returns the code of the script or module si describes,
 // compiled before for another realm or now.
 func (r *Runtime) compileOnce(si *sourceInfo, module, strict bool) (*scriptCode, error) {
-	k := codeKey{si.file, len(si.src), module, strict, si.lineOff, si.colOff, si.colLine}
+	k := codeKey{file: si.file, size: len(si.src), module: module, strict: strict, lineOff: si.lineOff, colOff: si.colOff, colLine: si.colLine}
 	cached := len(si.src) >= codeCacheMin && !si.eval && !si.dynFn && !si.builtin && si.handler == ""
 	seen := false
 	if cached {

@@ -284,15 +284,17 @@ func toInt32f(f float64) int32 {
 	if f > -1<<63 && f < 1<<63 {
 		return int32(int64(f)) // the truncated value modulo 2^32
 	}
-	if f != f || math.IsInf(f, 0) {
+	// It is an integer times a power of two (or no finite number).
+	n := math.Float64bits(f)
+	shift := n>>52&0x7ff - 1075
+	if shift >= 32 {
 		return 0
 	}
-	f = math.Trunc(f)
-	f = math.Mod(f, 4294967296)
+	n = (n&(1<<52-1) | 1<<52) << shift
 	if f < 0 {
-		f += 4294967296
+		n = -n
 	}
-	return int32(uint32(f))
+	return int32(n)
 }
 
 // toUint32 implements §7.1.7 ToUint32.
@@ -745,6 +747,32 @@ func (r *Runtime) instanceofOperator(v, target Value) bool {
 		panic(r.newTypeError("Right-hand side of 'instanceof' is not callable"))
 	}
 	return r.ordinaryHasInstance(target, v)
+}
+
+// instanceofCached is instanceofOperator with an inline cache, for functions
+// that have the usual [Symbol.hasInstance]: idx says where they have their
+// prototype.
+func (r *Runtime) instanceofCached(v, target Value, c *propCache) bool {
+	if !target.IsObject() || noCaches {
+		return r.instanceofOperator(v, target)
+	}
+	f := target.obj()
+	if f.shape != c.shape || f.proto != c.proto || c.epoch != r.protoEpoch {
+		if f.flags&(objClosure|objConstructor|objExotic) != objClosure|objConstructor || !f.shape.cacheable() || f.shape.find(symHasInstance) >= 0 {
+			return r.instanceofOperator(v, target)
+		}
+		i := f.shape.find(atomPrototype)
+		p, k := r.protoLookup(f, symHasInstance)
+		if i < 0 || p == nil || p.slots[k] != objVal(r.hasInstance) || r.foreign(f.proto) {
+			return r.instanceofOperator(v, target)
+		}
+		f.shape.ownCached, f.shape.missCached = f.shape.dict, f.shape.dict
+		*c = propCache{shape: f.shape, proto: f.proto, idx: int32(i), epoch: r.protoEpoch}
+	}
+	if is, ok := r.plainInstanceOf(v, f); ok {
+		return is
+	}
+	return r.instanceofOperator(v, target)
 }
 
 // plainInstanceOf is ordinaryHasInstance if that runs no script and does not

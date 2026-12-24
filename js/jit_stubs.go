@@ -4,6 +4,7 @@ package js
 
 import (
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -100,6 +101,13 @@ func initJITStubs() bool {
 			return
 		}
 		at := func(l masm.Label) uintptr { return base + uintptr(a.Offset(l)) }
+		if jitPerf != "" {
+			var marks []perfMark
+			for i, l := range []masm.Label{enter, call, construct, shade, shadeF, get, put, bare, same, sin, cos} {
+				marks = append(marks, perfMark{a.Offset(l), "stub:" + strings.Fields("enter call construct shade shadeF get put bare same sin cos")[i]})
+			}
+			writePerf(base, len(code), "stub", marks)
+		}
 		s.construct, s.bare, s.same = at(construct), at(bare), at(same)
 		s.sin, s.cos = at(sin), at(cos)
 		s.enter, s.call, s.shade, s.shadeF, s.get, s.put, s.ok = at(enter), at(call), at(shade), at(shadeF), at(get), at(put), true
@@ -232,14 +240,17 @@ func genSameStub(a *masm.Asm) {
 func genLookup(a *masm.Asm, put bool) {
 	const T0, T1, T2, T3, State = masm.T0, masm.T1, masm.T2, masm.T3, masm.State
 	miss, other, second, found := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
-	try := func(place int32, no masm.Label) { // (see sharedIndex: times 2 here)
+	try := func(place int32, no masm.Label) { // (see sharedIndex)
 		a.Ld64(T1, T0, offObjShape)
-		a.Shift32Imm(masm.Shr, T2, T1, 4)
+		mix := uint32(sharedMix)
+		a.Mul32Imm(T2, T1, int32(mix))
+		a.Shift32Imm(masm.Shr, T2, T2, 32-sharedBits)
 		a.Xor32(T2, T2, T3)
-		a.And32Imm(T2, T2, (1<<sharedBits-1)<<1)
+		a.And32Imm(T2, T2, 1<<sharedBits-1)
 		if place != 0 {
-			a.Xor32Imm(T2, T2, place<<1)
+			a.Xor32Imm(T2, T2, place)
 		}
+		a.Add(T2, T2, T2)
 		a.Ld64(T1, State, offShared)
 		a.Br64Imm(masm.EQ, T1, 0, miss)
 		a.AddMul24(T2, T1, T2)

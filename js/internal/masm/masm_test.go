@@ -147,6 +147,7 @@ func TestIntegerOps(t *testing.T) {
 	}
 	for _, v := range []int32{imm, small, 1, 0xff, 0xf0, -1, 0, math.MinInt32, 0x7ffffffe} {
 		ops = append(ops,
+			op{"mulimm", func(a *Asm, d, x, y R) { a.Mul32Imm(d, x, v) }, func(x, y uint64) uint64 { return uint64(uint32(x) * uint32(v)) }},
 			op{"andimm", func(a *Asm, d, x, y R) { a.And32Imm(d, x, v) }, func(x, y uint64) uint64 { return uint64(uint32(x) & uint32(v)) }},
 			op{"orimm", func(a *Asm, d, x, y R) { a.Or32Imm(d, x, v) }, func(x, y uint64) uint64 { return uint64(uint32(x) | uint32(v)) }},
 			op{"xorimm", func(a *Asm, d, x, y R) { a.Xor32Imm(d, x, v) }, func(x, y uint64) uint64 { return uint64(uint32(x) ^ uint32(v)) }})
@@ -484,6 +485,35 @@ func TestConversions(t *testing.T) {
 			fits := x > -(1<<63) && x < 1<<63
 			if x == x && fits != (s.out == 0) || fits && int64(s.mem[4]) != int64(x) || x != x && s.out == 0 && s.mem[4] != 0 {
 				t.Fatalf("%v truncated: %d, %#x", x, s.out, s.mem[4])
+			}
+		}
+	}
+	for range 30 { // of integers
+		f, d := pick(allF()), pick(allRegs())
+		run := r.build(func(a *Asm) {
+			l := a.NewLabel()
+			a.LdF(f, State, offF)
+			a.Trunc32(d, f)
+			a.St64(State, offMem, d)
+			a.St64Imm(State, offOut, 1)
+			a.TruncWhole(d, f, l)
+			a.St64Imm(State, offOut, 0)
+			a.St64(State, offMem+8, d)
+			a.Bind(l)
+		})
+		for _, x := range []float64{0, math.Copysign(0, -1), 1, -1, math.MaxInt32, math.MinInt32, 1 << 53, -1 << 53, 1 << 62, 1 << 63, -1 << 63, 1e300, -1e300,
+			math.Inf(1), math.Inf(-1), math.NaN(), float64(int32(randInt())), float64(int32(randInt()))} {
+			s := &state{f: [4]float64{x}}
+			run(s)
+			if x == float64(int32(x)) && s.mem[0] != uint64(uint32(int32(x))) {
+				t.Fatalf("%v as an int32: %#x", x, s.mem[0])
+			}
+			if i := int64(s.mem[1]); math.Abs(x) < 1<<63 {
+				if s.out != 0 || i != int64(x) {
+					t.Fatalf("%v as an integer: %d, %#x", x, s.out, i)
+				}
+			} else if s.out == 0 && i >= 0 && i != math.MaxInt64 {
+				t.Fatalf("%v as an integer: %#x", x, i)
 			}
 		}
 	}

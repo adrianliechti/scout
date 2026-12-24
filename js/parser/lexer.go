@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // SyntaxError is returned by the lexer and parser.
@@ -298,16 +299,76 @@ func (l *Lexer) skipLineComment() {
 
 // Next scans the next token. A '/' is scanned as a division punctuator; the
 // parser calls RescanRegExp when it expects an expression.
-func (l *Lexer) Next() Token {
-	nl := l.skipSpace()
-	t := l.scan()
-	t.NewlineBefore = nl
+func (l *Lexer) Next() (t Token) {
+	l.scanNext(&t)
 	return t
+}
+
+func (l *Lexer) scanNext(t *Token) {
+	nl := false
+	if l.pos >= len(l.src) || charClass[l.src[l.pos]]&(classStart|classPlain) == 0 {
+		nl = l.skipSpace()
+	}
+	// most tokens are names and single characters
+	if start := l.pos; start < len(l.src) {
+		switch class := charClass[l.src[start]]; {
+		case class&classStart != 0:
+			i := start + 1
+			for i < len(l.src) && charClass[l.src[i]]&classPart != 0 {
+				i++
+			}
+			if i < len(l.src) && (l.src[i] == '\\' || l.src[i] >= utf8.RuneSelf) {
+				break
+			}
+			l.pos = i
+			name := l.src[start:i]
+			*t = Token{Type: keyword(name), Value: name, Pos: start, End: i, NewlineBefore: nl}
+			return
+		case class&classPlain != 0:
+			l.pos++
+			*t = Token{Type: plainTokens[l.src[start]], Pos: start, End: l.pos, NewlineBefore: nl}
+			return
+		}
+	}
+	*t = l.scan()
+	t.NewlineBefore = nl
+}
+
+// charClass has what an ASCII character may be: the start of a name, a part
+// of one, a decimal digit, or a token that no other character extends.
+var charClass [256]uint8
+
+const (
+	classStart = 1 << iota
+	classPart
+	classDigit
+	classPlain
+)
+
+var plainTokens = [128]Tok{'{': LBrace, '}': RBrace, '(': LParen, ')': RParen, '[': LBracket, ']': RBracket,
+	';': Semicolon, ',': Comma, ':': Colon, '~': BitNot, '@': At}
+
+func init() {
+	for c := range rune(utf8.RuneSelf) {
+		if IsIDStart(c) {
+			charClass[c] |= classStart
+		}
+		if IsIDPart(c) {
+			charClass[c] |= classPart
+		}
+		if c >= '0' && c <= '9' {
+			charClass[c] |= classDigit
+		}
+		if plainTokens[c] != 0 {
+			charClass[c] |= classPlain
+		}
+	}
 }
 
 // Reset moves the lexer to byte offset pos.
 func (l *Lexer) Reset(pos int) { l.pos = pos }
 
+// scan scans a token other than those of plainTokens.
 func (l *Lexer) scan() Token {
 	start := l.pos
 	if l.pos >= len(l.src) {
@@ -325,28 +386,6 @@ func (l *Lexer) scan() Token {
 		return 0
 	}
 	switch c {
-	case '{':
-		return tok(LBrace, 1)
-	case '}':
-		return tok(RBrace, 1)
-	case '(':
-		return tok(LParen, 1)
-	case ')':
-		return tok(RParen, 1)
-	case '[':
-		return tok(LBracket, 1)
-	case ']':
-		return tok(RBracket, 1)
-	case ';':
-		return tok(Semicolon, 1)
-	case ',':
-		return tok(Comma, 1)
-	case ':':
-		return tok(Colon, 1)
-	case '~':
-		return tok(BitNot, 1)
-	case '@':
-		return tok(At, 1)
 	case '.':
 		if at(1) >= '0' && at(1) <= '9' {
 			return l.scanNumber()
@@ -497,11 +536,7 @@ func (l *Lexer) scan() Token {
 	r, _ := l.peekRune(l.pos)
 	if r == '\\' || IsIDStart(r) {
 		name, esc := l.scanIdentName()
-		t := Token{Type: Ident, Value: name, Pos: start, End: l.pos, Escaped: esc}
-		if kw, ok := keywords[name]; ok {
-			t.Type = kw
-		}
-		return t
+		return Token{Type: keyword(name), Value: name, Pos: start, End: l.pos, Escaped: esc}
 	}
 	l.errorAt(start, "Invalid or unexpected token")
 	return Token{}
@@ -634,6 +669,18 @@ func (l *Lexer) scanDigits(start int, base int, allowSep bool) (string, bool) {
 
 func (l *Lexer) scanNumber() Token {
 	start := l.pos
+	// an integer of a few digits
+	if c := l.src[start]; c != '0' {
+		n, i := 0, start
+		for i < len(l.src) && i < start+15 && charClass[l.src[i]]&classDigit != 0 {
+			n = n*10 + int(l.src[i]-'0')
+			i++
+		}
+		if i > start && (i == len(l.src) || l.src[i] < utf8.RuneSelf && l.src[i] != '.' && l.src[i] != '\\' && charClass[l.src[i]]&classPart == 0) {
+			l.pos = i
+			return Token{Type: Number, Num: float64(n), Pos: start, End: i}
+		}
+	}
 	t := Token{Type: Number, Pos: start}
 	c := l.src[l.pos]
 	next := byte(0)
@@ -682,10 +729,10 @@ func (l *Lexer) scanNumber() Token {
 		if j < len(l.src) && l.src[j] == '_' {
 			l.errorAt(j, "Invalid or unexpected token")
 		}
-		t.OctalEscape, t.OctalAt = true, start
-		t.OctalMsg = "Decimals with leading zeros are not allowed in strict mode."
+		t.OctalEscape = true
+		t.Rare = &TokenRare{At: start, Msg: "Decimals with leading zeros are not allowed in strict mode."}
 		if octal {
-			t.OctalMsg = "Octal literals are not allowed in strict mode."
+			t.Rare.Msg = "Octal literals are not allowed in strict mode."
 			t.Num = parseIntDigits(l.src[l.pos:j], 8)
 			l.pos = j
 			if l.pos < len(l.src) && l.src[l.pos] == 'n' {
@@ -796,7 +843,8 @@ func (l *Lexer) scanString(q byte) Token {
 		}
 		i++
 	}
-	var buf []uint16
+	var few [256]uint16
+	buf := few[:0]
 	t := Token{Type: String, Pos: start}
 	for {
 		if l.pos >= len(l.src) {
@@ -822,10 +870,10 @@ func (l *Lexer) scanString(q byte) Token {
 			}
 			if oct != 0 && !t.OctalEscape {
 				// V8 places an octal escape at its digits, \8 at the backslash
-				t.OctalEscape, t.OctalAt = true, bs+1
-				t.OctalMsg = "Octal escape sequences are not allowed in strict mode."
+				t.OctalEscape = true
+				t.Rare = &TokenRare{At: bs + 1, Msg: "Octal escape sequences are not allowed in strict mode."}
 				if oct == 2 {
-					t.OctalAt, t.OctalMsg = bs, "\\8 and \\9 are not allowed in strict mode."
+					t.Rare.At, t.Rare.Msg = bs, "\\8 and \\9 are not allowed in strict mode."
 				}
 			}
 			continue
@@ -939,7 +987,8 @@ func (l *Lexer) scanEscape(buf *[]uint16, template bool) (msg string, octal int)
 // scanTemplate scans template characters after '`' or after the '}' that
 // closes a substitution. start is the offset of the opening character.
 func (l *Lexer) scanTemplate(start int) Token {
-	var cooked []uint16
+	var few [256]uint16
+	cooked := few[:0]
 	cookedOK := true
 	rawStart := l.pos
 	var raw strings.Builder
@@ -1006,11 +1055,11 @@ func (l *Lexer) scanTemplate(start int) Token {
 }
 
 func (l *Lexer) finishTemplate(start int, cooked []uint16, ok bool, raw string, tail bool) Token {
-	t := Token{Type: Template, Pos: start, End: l.pos, Raw: raw, TplTail: tail, CookedOK: ok}
+	t := Token{Type: Template, Pos: start, End: l.pos, TplTail: tail, CookedOK: ok, Rare: &TokenRare{Raw: raw}}
 	if ok {
 		t.Value = EncodeWTF8(cooked)
 	} else {
-		t.EscapeErr, t.EscapeAt = l.tplErr, l.tplErrAt
+		t.Rare.Msg, t.Rare.At = l.tplErr, l.tplErrAt
 	}
 	return t
 }
@@ -1076,7 +1125,7 @@ func (l *Lexer) RescanRegExp(pos int) Token {
 		}
 		l.pos += n
 	}
-	return Token{Type: RegExp, Value: pattern, Raw: l.src[fstart:l.pos], Pos: pos, End: l.pos}
+	return Token{Type: RegExp, Value: pattern, Rare: &TokenRare{Raw: l.src[fstart:l.pos]}, Pos: pos, End: l.pos}
 }
 
 // EncodeWTF8 converts UTF-16 code units to a WTF-8 Go string (surrogate
@@ -1094,7 +1143,7 @@ func EncodeWTF8(u []uint16) string {
 		for i, c := range u {
 			b[i] = byte(c)
 		}
-		return string(b)
+		return unsafe.String(unsafe.SliceData(b), len(b))
 	}
 	b := make([]byte, 0, len(u)*2)
 	for i := 0; i < len(u); i++ {
@@ -1143,7 +1192,13 @@ func DecodeWTF8(s string) []uint16 {
 
 // IsASCII reports whether s contains only ASCII bytes.
 func IsASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
+	i := 0
+	for p := unsafe.Pointer(unsafe.StringData(s)); i+8 <= len(s); i += 8 {
+		if *(*uint64)(unsafe.Add(p, i))&0x8080808080808080 != 0 {
+			return false
+		}
+	}
+	for ; i < len(s); i++ {
 		if s[i] >= 0x80 {
 			return false
 		}

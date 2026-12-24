@@ -29,7 +29,7 @@ func (r *Runtime) runProgramCode(fc *funcCode, this Value) Value {
 func (r *Runtime) runProgramInst(fc *funcCode, ci *codeInst, this Value) Value {
 	fnObj := r.newClosure(fc, ci, nil)
 	c := fnObj.closure()
-	fr := r.newFrame(fnObj, c, this, nil, nil)
+	fr := r.newFrame(fnObj, c, this, nil)
 	v, _ := r.exec(fr)
 	return v
 }
@@ -37,7 +37,7 @@ func (r *Runtime) runProgramInst(fc *funcCode, ci *codeInst, this Value) Value {
 func (r *Runtime) runProgramWithCells(fc *funcCode, this Value, cells []*Cell) Value {
 	fnObj := r.newClosure(fc, newCodeInst(fc), cells)
 	c := fnObj.closure()
-	fr := r.newFrame(fnObj, c, this, nil, nil)
+	fr := r.newFrame(fnObj, c, this, nil)
 	v, _ := r.exec(fr)
 	return v
 }
@@ -71,19 +71,17 @@ func (r *Runtime) evalCall(fr *frame, this, fn Value, args []Value, scopeIdx int
 		}
 	}
 	src := x.str().WTF8()
-	prog, err := parser.Parse(src, parser.Options{
-		File:               "",
-		Strict:             es.strict,
-		AllowNewTarget:     es.allowNewTarget,
-		AllowSuperProperty: es.allowSuperProp,
-		AllowSuperCall:     es.allowSuperCall,
-		InClassFieldInit:   es.inClassField,
-	})
-	if err != nil {
-		panic(r.syntaxErrorFrom(err))
-	}
 	ctx := &evalContext{scope: es, cells: cells, direct: true}
-	fc, err := r.compile(prog, r.evalSource(src, prog, fr, false), progEval, ctx)
+	fc, err := r.compileEval(src, fr, ctx, -1, func() (*parser.Program, error) {
+		return parser.Parse(src, parser.Options{
+			File:               "",
+			Strict:             es.strict,
+			AllowNewTarget:     es.allowNewTarget,
+			AllowSuperProperty: es.allowSuperProp,
+			AllowSuperCall:     es.allowSuperCall,
+			InClassFieldInit:   es.inClassField,
+		})
+	})
 	if err != nil {
 		panic(r.syntaxErrorFrom(err))
 	}
@@ -111,11 +109,9 @@ func (r *Runtime) indirectEval(x Value) Value {
 		return x
 	}
 	src := x.str().WTF8()
-	prog, err := parser.Parse(src, parser.Options{})
-	if err != nil {
-		panic(r.syntaxErrorFrom(err))
-	}
-	fc, err := r.compile(prog, r.evalSource(src, prog, r.scriptFrame(), false), progEval, nil)
+	fc, err := r.compileEval(src, r.scriptFrame(), nil, -1, func() (*parser.Program, error) {
+		return parser.Parse(src, parser.Options{})
+	})
 	if err != nil {
 		panic(r.syntaxErrorFrom(err))
 	}
@@ -137,8 +133,8 @@ func (r *Runtime) scriptFrame() *frame {
 // evalSource describes code that the script running in caller compiles
 // with eval or the Function constructor: V8 names it by its sourceURL, or
 // else by where it came from, as in "eval at f (url:1:2)".
-func (r *Runtime) evalSource(src string, prog *parser.Program, caller *frame, dynFn bool) *sourceInfo {
-	si := &sourceInfo{src: src, eval: true, dynFn: dynFn, sourceURL: prog.SourceURL}
+func (r *Runtime) evalSource(src string, caller *frame, dynFn bool) *sourceInfo {
+	si := &sourceInfo{src: src, eval: true, dynFn: dynFn}
 	if caller == nil {
 		si.origin = "eval at <anonymous>"
 		return si

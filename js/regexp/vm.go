@@ -60,6 +60,7 @@ type compiler struct {
 	lits    []lit
 	brefs   [][]int
 	nregs   int
+	atStart bool // firstOf is about index 0
 }
 
 func (c *compiler) emit(in inst) int {
@@ -436,6 +437,12 @@ type Machine struct {
 	end     int
 	steps   int
 	check   func()
+	// found is where the last literal was that contains looked for
+	found struct {
+		l     *lit
+		s     uintptr
+		n, at int
+	}
 }
 
 func (m *Machine) setInput(re *Regexp, s string, u []uint16, check func()) {

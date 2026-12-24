@@ -254,6 +254,9 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		obj := stack[sp-1]
 		if obj.IsObject() {
 			o := obj.obj()
+			if Atom(in.a) == atomLength {
+				fr.inst.noteLength(code, fr.pc, o)
+			}
 			c := &fr.inst.caches[in.b]
 			if o.shape == c.shape {
 				if c.holder == nil {
@@ -278,6 +281,9 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		obj := stack[sp-1]
 		if obj.IsObject() {
 			o := obj.obj()
+			if Atom(in.a) == atomLength {
+				fr.inst.noteLength(code, fr.pc, o)
+			}
 			c := &fr.inst.caches[in.b]
 			if o.shape == c.shape && c.holder == nil && !o.slots[c.idx].isLazy() {
 				stack[sp] = o.slots[c.idx]
@@ -310,7 +316,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 						if o.flags&objExtensible != 0 {
 							o.shape = c.next
 							if len(o.slots) == cap(o.slots) {
-								o.slots = growSlots(o.slots, o.shape)
+								r.growRoom(o)
 							}
 							o.slots = append(o.slots, stack[sp+1])
 							r.protoChanged(o)
@@ -378,7 +384,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpDefPrivate:
 		if in.a == 1 {
 			sp--
-			r.installPrivateMethods(stack[sp-1], stack[sp])
+			r.installPrivateMethods(stack[sp-1], stack[sp], &fr.inst.caches[in.b])
 		} else {
 			sp -= 2
 			r.definePrivateField(stack[sp-1], stack[sp], stack[sp+1], &fr.inst.caches[in.b])
@@ -412,18 +418,16 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		sp++
 	case OpArray:
 		n := int(in.a)
-		vals := make([]Value, n)
-		copy(vals, stack[sp-n:sp])
 		sp -= n
-		stack[sp] = objVal(r.newArrayFrom(vals))
+		stack[sp] = objVal(r.newArrayOf(stack[sp : sp+n]))
 		sp++
 	case OpArrayPush:
 		sp--
 		a := stack[sp-1].obj()
-		a.arr = append(a.arr, stack[sp])
+		a.arr = appendElem(a.arr, stack[sp])
 	case OpArrayHole:
 		a := stack[sp-1].obj()
-		a.arr = append(a.arr, empty)
+		a.arr = appendElem(a.arr, empty)
 	case OpArraySpread:
 		sp--
 		if v := stack[sp]; (v.IsUndefined() || v.IsNull()) && in.b != 0 {
@@ -504,13 +508,18 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		sp -= 2
 		sym := stack[sp+1].sym()
 		fn := stack[sp].obj()
-		switch in.b & mdKindMask {
-		case mdGetter:
-			sym.privGet = fn
-		case mdSetter:
-			sym.privSet = fn
-		default:
-			sym.privMethod = fn
+		kind := in.b & mdKindMask
+		if kind != mdGetter && kind != mdSetter {
+			sym.member = objVal(fn)
+			break
+		}
+		if !sym.member.isAccessor() {
+			sym.member = accessorVal(&accessor{})
+		}
+		if kind == mdGetter {
+			sym.member.accessor().get = fn
+		} else {
+			sym.member.accessor().set = fn
 		}
 	case OpDefineVarObj:
 		sp--
@@ -563,6 +572,16 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		fn := stack[base]
 		if !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
 			r.throwNotConstructor(fn, in.b, consts)
+		}
+		if fn.obj() == r.arrayCtor {
+			if a := r.newPlainArray(stack[base+1 : sp]); a != nil {
+				for i := base + 1; i < sp; i++ {
+					stack[i] = Undefined
+				}
+				stack[base] = objVal(a)
+				sp = base + 1
+				break
+			}
 		}
 		args := make([]Value, argc)
 		copy(args, stack[base+1:sp])
@@ -701,7 +720,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpIterResult:
 		res := stack[sp-1]
 		if !res.IsObject() {
-			panic(r.newTypeError("iterator result is not an object"))
+			panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(stack[sp-1])))
 		}
 		if toBoolean(r.get(res.obj(), atomDone, res)) {
 			sp--
@@ -735,7 +754,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		}
 	case OpCheckObject:
 		if !stack[sp-1].IsObject() {
-			panic(r.newTypeError("iterator result is not an object"))
+			panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(stack[sp-1])))
 		}
 
 	case OpResume:
@@ -758,7 +777,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpYieldStarResult:
 		res := stack[sp-1]
 		if !res.IsObject() {
-			panic(r.newTypeError("iterator result is not an object"))
+			panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(stack[sp-1])))
 		}
 		ro := res.obj()
 		if toBoolean(r.get(ro, atomDone, res)) {
@@ -868,6 +887,9 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		}
 	case OpPow:
 		sp--
+		if !stack[sp-1].IsNumber() || !stack[sp].IsNumber() {
+			fr.inst.note(code, fr.pc)
+		}
 		stack[sp-1] = r.arith(opPow, stack[sp-1], stack[sp])
 	case OpShl, OpSar, OpShr, OpBitAnd, OpBitOr, OpBitXor:
 		sp--
@@ -933,7 +955,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		}
 	case OpInstanceof:
 		sp--
-		stack[sp-1] = Bool(r.instanceofOperator(stack[sp-1], stack[sp]))
+		stack[sp-1] = Bool(r.instanceofCached(stack[sp-1], stack[sp], &fr.inst.caches[in.b]))
 	case OpIn:
 		sp--
 		obj := stack[sp]

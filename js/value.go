@@ -251,7 +251,8 @@ type accessor struct {
 	get *Object
 	set *Object
 	// lazy makes get and set when one is first needed (nil: they are made).
-	lazy lazyAccessor
+	lazy  lazyAccessor
+	reads uint8 // see getterReads
 }
 
 // A lazyAccessor is a *LazyGroup or a *hostAccessor.

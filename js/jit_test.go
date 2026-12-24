@@ -163,6 +163,25 @@ for (let i = 0; i < 20; i++) { for (const x of [i, 'x' + i, {}]) { t(() => setV(
 	if (i == 10) { delete globalThis.dyn; Object.defineProperty(globalThis, 'v', { writable: false }) } }
 note(v); let late = 1; note(setLate(3)); note(late);`,
 
+	"results": `
+// (that are of another kind than before, of calls that are compiled in place and are made after all:
+// they must not be made again. Each counts how often it is made for a string.)
+let made = 0;
+class P { constructor(x, y) { this.x = x; this.y = y } sum() { return this.x + this.y } get both() { return this.x + this.y } not() { return !(this.x < this.y) }
+	seen() { made += typeof this.y === 'string' ? 1 : 0; return this.x + this.y } get got() { made += typeof this.y === 'string' ? 1 : 0; return this.x * 2 + this.y } }
+function add(a, b) { return a + b } function Made(v) { this.v = v; if (v === 'ab') return { v: 'other' } }
+function whether(v) { let n = 0; for (;;) { n++; if (new P(1, v).sum()) break; if (n > 5) return 'wrong' } return n }
+function through(v) { let n = 0; for (;;) { n++; if (new P(1, v).both) break; if (n > 5) return 'wrong' } return n }
+function plus(v) { const p = new P(1, v); return p.sum() + 1 } function minus(v) { const p = new P(1, v); return p.both - 1 }
+function count(v) { let s = 0; const p = new P(1, v); for (let i = 0; i < 3; i++) s = p.seen() - s; return s } function count2(v) { let s = 0; const p = new P(1, v); for (let i = 0; i < 3; i++) s = p.got - s; return s }
+function free(v) { let r = 0; for (let i = 0; i < 3; i++) r = add(add(1, v), i); return r } function fresh(v) { let s = 0; for (let i = 0; i < 3; i++) s = new Made(v).v; return s }
+function keeps(a, b, c) { let r = 0; for (let i = 0; i < 3; i++) r = !(a < b) && c - i; return r } function either(a, b, c) { let r = 0; for (let i = 0; i < 3; i++) r = !(a < b) || !!(b < a) || c - i; return r }
+const kinds = [2, 'ab', '', undefined, null, { valueOf() { made++; return 5 } }, { toString() { made++; return 'obj' } }, 1.5, NaN, true, [7], 3n];
+for (let round = 0; round < 3; round++) for (const v of kinds) {
+	for (const f of [whether, through, plus, minus, count, count2, free, fresh, x => keeps(1, x, x), x => either(1, x, x)]) {
+		for (let i = 0; i < 12; i++) { made = 0; let r; try { r = f(i < 9 ? i % 4 : v) } catch (e) { r = e.name } if (i > 7) note([typeof r, r, made]) }
+	}
+}`,
 	"typeof": `
 function type(x) { return typeof x } function same(x, y) { return typeof x === typeof y } function num(x) { return typeof (x * 2) + typeof (x < 2) + typeof void x + typeof 'x' }
 const all = [undefined, null, true, 1, 'x', Symbol(), 1n, {}, [], type, class {}, Math.max, new Proxy({}, {}), new Proxy(type, {}), /x/, new Date(0)];

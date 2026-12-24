@@ -22,7 +22,15 @@ var monthNames = [12]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 
 func floorDiv(a, b float64) float64 { return math.Floor(a / b) }
 
+// posMod is a modulo b, for an integer b.
 func posMod(a, b float64) float64 {
+	if n := int64(a); float64(n) == a && n > -1<<62 && n < 1<<62 {
+		m := n % int64(b)
+		if m < 0 {
+			m += int64(b)
+		}
+		return float64(m)
+	}
 	m := math.Mod(a, b)
 	if m < 0 {
 		m += b
@@ -36,13 +44,7 @@ func timeWithinDay(t float64) float64 { return posMod(t, msPerDay) }
 
 // §21.4.1.4 year computations
 func daysInYear(y float64) float64 {
-	if math.Mod(y, 4) != 0 {
-		return 365
-	}
-	if math.Mod(y, 100) != 0 {
-		return 366
-	}
-	if math.Mod(y, 400) != 0 {
+	if posMod(y, 4) != 0 || posMod(y, 100) == 0 && posMod(y, 400) != 0 {
 		return 365
 	}
 	return 366
@@ -52,51 +54,34 @@ func dayFromYear(y float64) float64 {
 	return 365*(y-1970) + math.Floor((y-1969)/4) - math.Floor((y-1901)/100) + math.Floor((y-1601)/400)
 }
 
-func timeFromYear(y float64) float64 { return msPerDay * dayFromYear(y) }
-
-func yearFromTime(t float64) float64 {
-	y := math.Floor(t/(msPerDay*365.2425)) + 1970
-	for timeFromYear(y) > t {
-		y--
-	}
-	for timeFromYear(y+1) <= t {
-		y++
-	}
-	return y
-}
-
-func inLeapYear(t float64) bool { return daysInYear(yearFromTime(t)) == 366 }
-
-func dayWithinYear(t float64) float64 { return day(t) - dayFromYear(yearFromTime(t)) }
-
 var cumDays = [13]float64{0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365}
 
-func monthFromTime(t float64) float64 {
-	d := dayWithinYear(t)
-	leap := 0.0
-	if inLeapYear(t) {
-		leap = 1
+// civil returns the year, month (from 0) and day of the month of a time that
+// is not NaN.
+func civil(t float64) (y, m, d float64) {
+	// Counted in years that begin in March, the leap day comes last, and all
+	// eras of 400 years have the same number of days.
+	const era = 146097
+	n := int64(math.Floor(t/msPerDay)) + 719468 // from 0000-03-01
+	e := n / era
+	if n < 0 {
+		e = (n - era + 1) / era
 	}
-	if d < 31 {
-		return 0
+	n -= e * era
+	yoe := (n - n/1460 + n/36524 - n/146096) / 365
+	n -= 365*yoe + yoe/4 - yoe/100 // of the year
+	mp := (5*n + 2) / 153
+	d = float64(n - (153*mp+2)/5 + 1)
+	yoe += e * 400
+	if mp < 10 {
+		return float64(yoe), float64(mp + 2), d
 	}
-	for m := 1; m < 12; m++ {
-		if d < cumDays[m+1]+leap {
-			return float64(m)
-		}
-	}
-	return 11
+	return float64(yoe + 1), float64(mp - 10), d
 }
 
-func dateFromTime(t float64) float64 {
-	d := dayWithinYear(t)
-	m := int(monthFromTime(t))
-	leap := 0.0
-	if inLeapYear(t) && m >= 2 {
-		leap = 1
-	}
-	return d - cumDays[m] - leap + 1
-}
+func yearFromTime(t float64) float64  { y, _, _ := civil(t); return y }
+func monthFromTime(t float64) float64 { _, m, _ := civil(t); return m }
+func dateFromTime(t float64) float64  { _, _, d := civil(t); return d }
 
 func weekDay(t float64) float64 { return posMod(day(t)+4, 7) }
 
@@ -452,19 +437,19 @@ func dateToString(loc *time.Location, t float64, mode int) string {
 	}
 	off := localTZA(loc, t, true)
 	lt := t + off
-	y := yearFromTime(lt)
+	y, mon, day := civil(lt)
 	ys := pad(y, 4)
 	if y < 0 {
 		ys = "-" + pad(-y, 6)
 	}
-	date := weekDayNames[int(weekDay(lt))] + " " + monthNames[int(monthFromTime(lt))] + " " + pad(dateFromTime(lt), 2) + " " + ys
+	date := weekDayNames[int(weekDay(lt))] + " " + monthNames[int(mon)] + " " + pad(day, 2) + " " + ys
 	offMin := off / msPerMinute
 	sign := "+"
 	if offMin < 0 {
 		sign = "-"
 		offMin = -offMin
 	}
-	tm := pad(hourFromTime(lt), 2) + ":" + pad(minFromTime(lt), 2) + ":" + pad(secFromTime(lt), 2) + " GMT" + sign + pad(math.Floor(offMin/60), 2) + pad(math.Mod(offMin, 60), 2)
+	tm := pad(hourFromTime(lt), 2) + ":" + pad(minFromTime(lt), 2) + ":" + pad(secFromTime(lt), 2) + " GMT" + sign + pad(math.Floor(offMin/60), 2) + pad(posMod(offMin, 60), 2)
 	if mode == 0 || mode == 2 {
 		// V8 names the zone: "GMT+0100 (Central European Standard Time)"
 		tm += " (" + zoneDisplayName(zoneNameOf(loc), off/msPerMinute, time.UnixMilli(int64(t)).In(loc).IsDST()) + ")"
@@ -480,11 +465,11 @@ func dateToString(loc *time.Location, t float64, mode int) string {
 		if h >= 12 {
 			ampm = "PM"
 		}
-		h12 := math.Mod(h, 12)
+		h12 := posMod(h, 12)
 		if h12 == 0 {
 			h12 = 12
 		}
-		ds := pad(monthFromTime(lt)+1, 2) + "/" + pad(dateFromTime(lt), 2) + "/" + ys
+		ds := pad(mon+1, 2) + "/" + pad(day, 2) + "/" + ys
 		ts := pad(h12, 2) + ":" + pad(minFromTime(lt), 2) + ":" + pad(secFromTime(lt), 2) + " " + ampm
 		switch mode {
 		case 4:

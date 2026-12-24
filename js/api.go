@@ -69,7 +69,7 @@ func (r *Runtime) enter(re *realm, fn func()) error {
 	outer := len(r.frames) == 0 && !r.inJobs
 	err := r.try(fn)
 	r.realm = prev
-	if outer && !r.noAutoJobs && len(r.jobs) > 0 {
+	if outer && !r.noAutoJobs && r.jobs.len() > 0 {
 		if _, ok := err.(*InterruptedError); !ok {
 			if jerr := r.checkpoint(); jerr != nil && err == nil {
 				if _, ok := jerr.(*InterruptedError); ok {
@@ -677,6 +677,9 @@ func (o *Object) Snapshot() *Object {
 	*c = *o
 	c.ext = &x
 	c.flags &^= objClosure | objNative // (c is without the data that follows o)
+	if c.class == classPromise {
+		c.class = classObject
+	}
 	c.slots = slices.Clone(o.slots)
 	if c.shape.dict {
 		c.shape = c.shape.cloneDict()

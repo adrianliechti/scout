@@ -3,6 +3,7 @@
 package js
 
 import (
+	"math"
 	"math/bits"
 	"slices"
 	"sync"
@@ -28,12 +29,65 @@ const (
 
 // An entry is what the compiler knows of a value on the operand stack.
 type entry struct {
-	how place
-	num bool // it is a number
-	reg uint8
-	idx int32
-	val Value
-	at  uintptr
+	how   place
+	num   bool // it is a number
+	whole wholeness
+	reg   uint8
+	idx   int32
+	val   Value
+	at    uintptr
+}
+
+// A wholeness says how it is known that a number has no fraction: that it is
+// an integer, an infinity or NaN. Of what is no number it says nothing.
+type wholeness uint8
+
+const (
+	perhapsWhole wholeness = iota
+	// The code has made sure. Where it goes on after something that Go did
+	// it has to again.
+	checkedWhole
+	// It is so by the instructions that the value comes from, whoever performs
+	// them.
+	alwaysWhole
+	alwaysInt32 // and has 32 bits
+)
+
+// of is what remains of w if num says whether it is known that the value is
+// a number: only then the check was made, and is made again.
+func (w wholeness) of(num bool) wholeness {
+	if w == checkedWhole && !num {
+		return perhapsWhole
+	}
+	return w
+}
+
+// inSlot is what is known of e once it is in its place in memory.
+func (c *jitCompiler) inSlot(e entry) entry {
+	num := c.isNumber(e)
+	return entry{num: num, whole: c.wholeness(e).of(num)}
+}
+
+// wholeness returns what is known of e.
+func (c *jitCompiler) wholeness(e entry) wholeness {
+	switch e.how {
+	case isConst:
+		if !e.num {
+			return perhapsWhole
+		}
+		switch n := e.val.num(); {
+		case n == float64(int32(n)):
+			return alwaysInt32
+		case n == math.Trunc(n):
+			return alwaysWhole
+		}
+		return perhapsWhole
+	case inInt:
+		return max(e.whole, checkedWhole)
+	case inLocal:
+		return max(e.whole, c.locals[e.idx].whole)
+	}
+	return e.whole
 }
 
 const noReg = -1
@@ -41,9 +95,10 @@ const noReg = -1
 // A local is what the compiler knows of a register of the frame. Its value
 // is always in memory too.
 type local struct {
-	num  bool // it is a number
-	set  bool // it is initialized
-	freg int8 // the floating-point register that also has it, or noReg
+	num   bool // it is a number
+	set   bool // it is initialized
+	whole wholeness
+	freg  int8 // the floating-point register that also has it, or noReg
 }
 
 // jitCompiler compiles a function to machine code, in one pass over its
@@ -66,9 +121,14 @@ type jitCompiler struct {
 	size  int  // the instructions of the functions compiled in place
 	fails bool // the function being compiled in place can't be
 
+	lives []uint64 // the variables whose values are used, by instruction (live)
+
 	written uint32   // the floating-point registers that the instruction changes
 	not     notLoops // what loops turned out not to keep
+	round   int      // how often the function was compiled again for that
 	again   bool     // that was news: this code is not right
+
+	marks []perfMark // for profiles (jit_perf.go)
 }
 
 // A jitFunc is the state of a function that is being compiled: of the one
@@ -102,7 +162,7 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 	if r.jit.off || Trace != nil || len(fc.code) > jitMaxCode || !initJITStubs() {
 		return false
 	}
-	if n := fc.jitTries.Load(); n < 0 || n > jitRetries {
+	if n := fc.jitTries.Load(); n < 0 || n > jitRetries+fc.unsureLoops() {
 		fr.inst.news = false
 		return false
 	}
@@ -111,11 +171,29 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 	}
 	fr.inst.news = false
 	fc.jitTries.Add(1)
+	j := jitJob{fc, fr.inst.seenIn(r.realm, fc), fr.inst.inlineTargets(r.realm, []*funcCode{fc})}
 	if jitAside {
-		compileAside(jitJob{fc, slices.Clone(fr.inst.seen), fr.inst.inlineTargets([]*funcCode{fc})})
+		compileAside(j)
 		return false
 	}
-	return jitJob{fc, fr.inst.seen, fr.inst.inlineTargets([]*funcCode{fc})}.compile()
+	return j.compile()
+}
+
+// seenIn returns a copy of ci.seen that says which global variables are
+// properties of the global object.
+func (ci *codeInst) seenIn(re *realm, fc *funcCode) []uint8 {
+	seen := slices.Clone(ci.seen)
+	for pc := range fc.code {
+		if in := &fc.code[pc]; in.op == OpGetGlobal || in.op == OpGetGlobalTypeof {
+			if s := &re.globalSites[Atom(in.a)%Atom(len(re.globalSites))]; s.key == Atom(in.a) && s.shape != nil {
+				if seen == nil {
+					seen = make([]uint8, len(fc.code))
+				}
+				seen[pc] = seenObject
+			}
+		}
+	}
+	return seen
 }
 
 // A jitJob is a function to compile, with what instances of it have seen
@@ -175,7 +253,7 @@ func (j jitJob) compile() bool {
 	var c *jitCompiler
 	for round, not := 0, (notLoops{}); ; round++ {
 		a.Reset()
-		c = &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: j.seen, calls: j.calls}, not: not}
+		c = &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: j.seen, calls: j.calls}, not: not, round: round}
 		if round == loopRounds {
 			c.not = nil // (nothing is expected of loops)
 		}
@@ -196,11 +274,17 @@ func (j jitJob) compile() bool {
 	if base == 0 {
 		return false
 	}
+	if jitPerf != "" {
+		writePerf(base, len(code), perfName(fc), c.marks)
+	}
 	jc := &jitCode{base: base, size: len(code), mem: mem, entry: make([]int32, len(fc.code)), older: fc.jit.Load(), sites: c.sites}
 	for pc, l := range c.entry {
 		jc.entry[pc] = -1
 		if l >= 0 {
 			jc.entry[pc] = int32(c.a.Offset(l))
+		}
+		if pc < len(c.flow) && len(c.flow[pc].guess) > 0 {
+			jc.guessed = append(jc.guessed, int32(pc))
 		}
 	}
 	jc.freeWith(fc)
@@ -438,6 +522,7 @@ func (c *jitCompiler) compile() {
 			c.resume(pc)
 		}
 		c.resumes, c.pinF, c.pinP = false, 0, 0
+		c.mark(pc, false)
 		c.pc++
 		flows = c.instrAt(pc)
 		if flows && c.pc < n && c.depth[c.pc] != int32(len(c.stack)) {
@@ -472,9 +557,11 @@ func (c *jitCompiler) emitLater() {
 func (c *jitCompiler) outOfLine(f func()) {
 	then := c.jitFunc
 	then.locals, then.stack = append([]local(nil), c.locals...), nil
+	at := max(c.pc-1, 0)
 	c.later = append(c.later, func() {
 		now := c.jitFunc
 		c.jitFunc = then
+		c.mark(at, true)
 		f()
 		c.jitFunc = now
 	})
@@ -502,11 +589,17 @@ func (c *jitCompiler) resume(pc int) {
 			if l.freg >= 0 {
 				a.LdNum(masm.F(l.freg), jBase, off+offN)
 			}
+			if l.num && l.whole == checkedWhole {
+				c.checkWhole(jBase, off)
+			}
 		}
 		for i, e := range stack {
 			off := c.slotOff(i)
 			if e.num && e.how != isConst && e.how != inLocal {
 				c.kindAt(masm.NE, jBase, off, KindNumber, c.interp)
+				if e.whole == checkedWhole && e.how != inInt {
+					c.checkWhole(jBase, off)
+				}
 			}
 			switch e.how {
 			case inFloat:
@@ -531,6 +624,15 @@ func (c *jitCompiler) resume(pc int) {
 		}
 		a.Jmp(here)
 	})
+}
+
+// checkWhole has the code go on only if the number at b+off is an integer.
+func (c *jitCompiler) checkWhole(b masm.R, off int32) {
+	a := c.a
+	a.LdNum(jF0, b, off+offN)
+	a.TruncF(jT0, jF0, c.interp)
+	a.CvtF(jF1, jT0)
+	a.BrF(masm.FNE, jF1, jF0, c.interp)
 }
 
 // ---------------------------------------------------------------------------
@@ -693,7 +795,7 @@ func (c *jitCompiler) pushConst(v Value) {
 func (c *jitCompiler) spill(i int) {
 	if e := &c.stack[i]; e.how != inStack {
 		c.store(c.home(), c.slotOff(i), *e, false)
-		*e = entry{num: e.num}
+		*e = c.inSlot(*e)
 	}
 }
 
@@ -711,7 +813,7 @@ func (c *jitCompiler) settle(n int) {
 func (c *jitCompiler) flush() {
 	c.flushEntries(c.stack)
 	for i := range c.stack {
-		c.stack[i] = entry{num: c.stack[i].num}
+		c.stack[i] = c.inSlot(c.stack[i])
 	}
 }
 
@@ -929,8 +1031,11 @@ func (c *jitCompiler) float(e entry, slow *slowPath) masm.F {
 				return masm.F(f)
 			}
 		}
+		if !c.isNumber(e) && slow.converts && e.how != isShared {
+			return c.toNumber(e, slow)
+		}
 		b, o := c.address(e, jT0)
-		if !e.num && !(e.how == inLocal && c.locals[e.idx].num) {
+		if !c.isNumber(e) {
 			c.kindAt(masm.NE, b, o, KindNumber, slow.label())
 		}
 		f := c.allocF()
@@ -944,6 +1049,35 @@ func (c *jitCompiler) float(e entry, slow *slowPath) masm.F {
 	// not a number
 	a.Jmp(slow.label())
 	return c.allocF()
+}
+
+// toNumber is float for an operand that was no number before: undefined, null
+// and booleans become one.
+func (c *jitCompiler) toNumber(e entry, slow *slowPath) masm.F {
+	a := c.a
+	f := c.allocF()
+	b, o := c.address(e, jT0)
+	other, done := a.NewLabel(), a.NewLabel()
+	c.kindAt(masm.NE, b, o, KindNumber, other)
+	a.LdNum(f, b, o+offN)
+	a.Bind(done)
+	slow.label()
+	c.outOfLine(func() {
+		one, nan := a.NewLabel(), a.NewLabel()
+		a.Bind(other)
+		a.BrMem64Imm(masm.EQ, b, o+offN, int32(KindUndefined), nan)
+		a.BrMem64Imm(masm.EQ, b, o+offN, int32(kindTrue), one)
+		a.BrMem64Imm(masm.HI, b, o+offN, int32(KindBool), slow.label())
+		a.MovFImm(f, 0)
+		a.Jmp(done)
+		a.Bind(one)
+		a.MovFImm(f, 1)
+		a.Jmp(done)
+		a.Bind(nan)
+		a.MovFImm(f, math.NaN())
+		a.Jmp(done)
+	})
+	return f
 }
 
 // isNumber says that e is known to be a number.
@@ -961,8 +1095,34 @@ func (c *jitCompiler) int32Of(e entry, scratch masm.R, slow *slowPath) masm.R {
 		c.a.MovImm(scratch, uint64(uint32(toInt32f(e.val.num()))))
 		return scratch
 	}
-	c.a.TruncF(scratch, c.float(e, slow), slow.label())
-	c.a.Mov32(scratch, scratch)
+	a, whole := c.a, c.wholeness(e)
+	f := c.float(e, slow)
+	if whole == alwaysInt32 && c.isNumber(e) {
+		a.Trunc32(scratch, f)
+		return scratch
+	}
+	if !masm.CanRound {
+		a.TruncF(scratch, f, slow.label())
+		a.Mov32(scratch, scratch)
+		return scratch
+	}
+	huge, done := a.NewLabel(), a.NewLabel()
+	a.TruncF(scratch, f, huge)
+	a.Bind(done)
+	a.Mov32(scratch, scratch)
+	c.outOfLine(func() {
+		// what remains of the division by 2^32 is exact (and of what is no
+		// finite number it is NaN, which NearF makes one that ends in zeros)
+		a.Bind(huge)
+		a.MovFImm(jF0, 1.0/(1<<32))
+		a.MulF(jF0, jF0, f)
+		a.RoundF(jF0, jF0, masm.Truncate)
+		a.MovFImm(jF1, 1<<32)
+		a.MulF(jF0, jF0, jF1)
+		a.SubF(jF1, f, jF0)
+		a.NearF(scratch, jF1)
+		a.Jmp(done)
+	})
 	return scratch
 }
 
@@ -1015,17 +1175,28 @@ type slowPath struct {
 	used    bool
 	generic bool // the instruction is known not to get numbers always
 	call    bool // it is a call, which goes ahead for whatever function
-	inl     *inlined
+	// converts says that the operands may be converted to numbers (toNumber)
+	converts bool
+	inl      *inlined
+	changed  bool // see inlineMem
 }
 
 func (c *jitCompiler) slow(pc int) *slowPath {
 	return &slowPath{c: c, pc: pc, stack: append([]entry(nil), c.stack...), locals: append([]local(nil), c.locals...),
-		generic: c.noted(pc), inl: c.inl}
+		generic: c.noted(pc), inl: c.inl, changed: c.inl != nil && c.inl.mem.changed}
+}
+
+// slowNum is slow for an instruction that converts its operands to numbers.
+func (c *jitCompiler) slowNum(pc int) *slowPath {
+	s := c.slow(pc)
+	s.converts = s.generic
+	return s
 }
 
 // label is where to branch to leave.
 func (s *slowPath) label() masm.Label {
 	if s.inl != nil {
+		s.c.fails = s.c.fails || s.changed
 		return s.inl.bail
 	}
 	if !s.used {
@@ -1100,7 +1271,7 @@ func (c *jitCompiler) step(pc int, in *instr) bool {
 	}
 	c.stack = c.stack[:len(c.stack)-int(pops)]
 	for i := range c.stack {
-		c.stack[i] = entry{num: c.stack[i].num}
+		c.stack[i] = c.inSlot(c.stack[i])
 	}
 	for len(c.stack) < int(height) {
 		c.stack = append(c.stack, entry{})
@@ -1126,6 +1297,10 @@ func (c *jitCompiler) genReturn() {
 	a := c.a
 	out := a.NewLabel()
 	a.Bind(c.ret)
+	if c.fc.isGen {
+		c.leaveReturn()
+		return
+	}
 	a.Ld64(jT3, jState, offFrames+ptrSize)
 	a.AddImm(jT3, jT3, -1)
 	a.Br64Mem(masm.EQ, jT3, jState, offJitBase, out)
@@ -1166,6 +1341,12 @@ func (c *jitCompiler) genReturn() {
 	a.JmpMem(jFrame, offFrameRet)
 
 	a.Bind(out)
+	c.leaveReturn()
+}
+
+// leaveReturn has Go return T0 and T1 from the function.
+func (c *jitCompiler) leaveReturn() {
+	a := c.a
 	a.St64(jState, offJitRet+offN, jT1)
 	c.storePointer(jState, offJitRet+offP, true, barrierCheck)
 	a.St32Imm(jState, offJitReason, exitReturn)

@@ -81,8 +81,6 @@ type Parser struct {
 	fniClassName string
 	ctx          *fnCtx
 	opts         Options
-	parens       map[Expr]bool
-	parenAt      map[Expr]int // where parenthesized expressions start
 	depth        int
 	module       bool
 	tla          bool
@@ -96,7 +94,7 @@ const maxDepth = 2000
 
 // Parse parses a script or module.
 func Parse(src string, opts Options) (prog *Program, err error) {
-	p := &Parser{lex: NewLexer(src, opts.File), opts: opts, parens: map[Expr]bool{}, module: opts.Module, labelSetStart: -1, likelyCalled: -1, fniSpecAt: -1}
+	p := &Parser{lex: NewLexer(src, opts.File), opts: opts, module: opts.Module, labelSetStart: -1, likelyCalled: -1, fniSpecAt: -1}
 	if opts.Module {
 		p.lex.allowHTMLComments = false
 	}
@@ -129,10 +127,10 @@ func Parse(src string, opts Options) (prog *Program, err error) {
 	return prog, nil
 }
 
-// ParseFunctionParts parses the parameter list and body given to the
-// Function constructor, returning the parsed function. kind selects the
-// function flavor ("function", "generator", "async", "asyncGenerator").
-func ParseFunctionParts(params, body, kind, file string) (*Func, string, error) {
+// FunctionSource is the text of the function that the Function constructor
+// makes of a parameter list and a body. kind selects the function flavor
+// ("function", "generator", "async", "asyncGenerator").
+func FunctionSource(params, body, kind string) string {
 	prefix := "function"
 	switch kind {
 	case "generator":
@@ -142,32 +140,37 @@ func ParseFunctionParts(params, body, kind, file string) (*Func, string, error) 
 	case "asyncGenerator":
 		prefix = "async function*"
 	}
-	src := "(" + prefix + " anonymous(" + params + "\n) {\n" + body + "\n})"
+	return "(" + prefix + " anonymous(" + params + "\n) {\n" + body + "\n})"
+}
+
+// ParseFunctionParts parses the parameter list and body given to the
+// Function constructor, as a program that is their FunctionSource.
+func ParseFunctionParts(params, body, kind string) (*Program, error) {
+	src := FunctionSource(params, body, kind)
 	// Validate the parameter and body separately to reject injection like
 	// params = "){" ... by checking that the parsed function spans the text.
-	prog, err := Parse(src, Options{File: file})
+	prog, err := Parse(src, Options{})
 	if err != nil {
-		return nil, src, err
+		return nil, err
 	}
+	invalid := &SyntaxError{Msg: "invalid function source", Line: 1, Column: 1}
 	if len(prog.Body) != 1 {
-		return nil, src, &SyntaxError{Msg: "invalid function source", File: file, Line: 1, Column: 1}
+		return nil, invalid
 	}
 	es, ok := prog.Body[0].(*ExprStmt)
 	if !ok {
-		return nil, src, &SyntaxError{Msg: "invalid function source", File: file, Line: 1, Column: 1}
+		return nil, invalid
 	}
 	fl, ok := es.X.(*FuncLit)
 	if !ok || fl.F.End != len(src)-1 {
-		return nil, src, &SyntaxError{Msg: "invalid function source", File: file, Line: 1, Column: 1}
+		return nil, invalid
 	}
 	// the body must parse on its own (no "}{" tricks)
-	if _, err := Parse(body, Options{File: file, AllowReturn: true, AllowAwait: kind == "async" || kind == "asyncGenerator",
+	if _, err := Parse(body, Options{AllowReturn: true, AllowAwait: kind == "async" || kind == "asyncGenerator",
 		AllowYield: kind == "generator" || kind == "asyncGenerator"}); err != nil {
-		if strings.Contains(err.Error(), "SyntaxError") {
-			return nil, src, err
-		}
+		return nil, err
 	}
-	return fl.F, src, nil
+	return prog, nil
 }
 
 func (p *Parser) errorAt(off int, msg string) {
@@ -249,13 +252,13 @@ func (p *Parser) tokText(t Token) string {
 
 func (p *Parser) next() {
 	p.prevEnd = p.tok.End
-	p.prev = p.tok
+	p.prev.Type, p.prev.Pos = p.tok.Type, p.tok.Pos
 	if len(p.ahead) > 0 {
 		p.tok = p.ahead[0]
 		p.ahead = p.ahead[:copy(p.ahead, p.ahead[1:])]
 		return
 	}
-	p.tok = p.lex.Next()
+	p.lex.scanNext(&p.tok)
 }
 
 func (p *Parser) peek() Token {
@@ -352,7 +355,7 @@ func (p *Parser) isIdentTok(t Token) bool {
 }
 
 // Let is not a token type; declared for clarity.
-const Let Tok = -1
+const Let Tok = 255
 
 func (p *Parser) checkBindingName(name string, off int, lexical bool) {
 	if p.ctx.strict {
@@ -400,7 +403,7 @@ func (p *Parser) parseBindingIdent(lexical bool) *Identifier {
 	}
 	name := p.tokIdentName(t)
 	if t.Escaped && t.Type == Ident {
-		if _, kw := keywords[name]; kw {
+		if keyword(name) != Ident {
 			p.errorAt(t.Pos, "Keyword must not contain escaped characters")
 		}
 	}
@@ -443,7 +446,7 @@ func (p *Parser) parseDirectivesAndBody(end Tok, onStrict func(off int)) []Stmt 
 				}
 				if isDirective {
 					if t.OctalEscape && octalBefore < 0 {
-						octalBefore, octalMsg = t.OctalAt, t.OctalMsg
+						octalBefore, octalMsg = t.Rare.At, t.Rare.Msg
 					}
 					if raw == `"use strict"` || raw == `'use strict'` {
 						p.ctx.strict = true
@@ -745,7 +748,7 @@ func (p *Parser) parseStatement() Stmt {
 		if pk.Type == Colon {
 			name := p.tokIdentName(p.tok)
 			if p.tok.Type == Ident && p.tok.Escaped {
-				if _, kw := keywords[name]; kw {
+				if keyword(name) != Ident {
 					p.errorAt(p.tok.Pos, "Keyword must not contain escaped characters")
 				}
 			}
@@ -980,7 +983,7 @@ func (p *Parser) parseObjectBindingPattern(lexical bool) Expr {
 				p.unexpectedTok(keyTok)
 			}
 			if keyTok.Escaped {
-				if _, kw := keywords[key]; kw {
+				if keyword(key) != Ident {
 					p.errorAt(keyTok.Pos, "Keyword must not contain escaped characters")
 				}
 			}
@@ -1528,7 +1531,7 @@ func (p *Parser) parseClass(isDecl bool) *ClassDef {
 	p.allowAnonClassDecl = false
 	if p.eat(Extends) {
 		c.Super = p.parseLHSExpression()
-		if fl, ok := c.Super.(*FuncLit); ok && fl.F.Kind == FuncArrow && !p.parens[c.Super] {
+		if fl, ok := c.Super.(*FuncLit); ok && fl.F.Kind == FuncArrow && c.Super.paren() < 0 {
 			at := fl.Pos()
 			if i := strings.Index(p.lex.src[at:], "=>"); i >= 0 {
 				at += i
@@ -1758,13 +1761,13 @@ func (p *Parser) parsePropertyKey() (string, Expr, bool) {
 	switch t.Type {
 	case String:
 		if p.ctx.strict && t.OctalEscape {
-			p.errorAt(t.OctalAt, t.OctalMsg)
+			p.errorAt(t.Rare.At, t.Rare.Msg)
 		}
 		p.next()
 		return t.Value, nil, false
 	case Number:
 		if p.ctx.strict && t.OctalEscape {
-			p.errorAt(t.OctalAt, t.OctalMsg)
+			p.errorAt(t.Rare.At, t.Rare.Msg)
 		}
 		p.next()
 		return NumberToString(t.Num), nil, false
@@ -1860,7 +1863,7 @@ func (p *Parser) parseAssign(noIn bool) Expr {
 	p.noInArrow = noIn
 	left := p.parseConditional(noIn)
 	p.noInArrow = savedNoIn
-	if fl, ok := left.(*FuncLit); ok && fl.F.Kind == FuncArrow && !p.parens[left] {
+	if fl, ok := left.(*FuncLit); ok && fl.F.Kind == FuncArrow && left.paren() < 0 {
 		// arrow function: nothing may follow except , ) ] } ; etc.
 		return left
 	}
@@ -1898,7 +1901,7 @@ func (p *Parser) checkSimpleTarget(e Expr, msg string, logical bool) Expr {
 	case *MemberExpr:
 		return e
 	case *CallExpr:
-		if !p.ctx.strict && !logical && !p.parens[e] {
+		if !p.ctx.strict && !logical && e.paren() < 0 {
 			// Annex B: f() = 1 is a runtime ReferenceError in sloppy mode
 			return e
 		}
@@ -2004,10 +2007,10 @@ func (p *Parser) parseBinary(minPrec int, noIn bool) Expr {
 		}
 		if op == StarStar {
 			// right associative; unary operand on the left is an error
-			if u, ok := left.(*UnaryExpr); ok && !p.parens[left] {
+			if u, ok := left.(*UnaryExpr); ok && left.paren() < 0 {
 				p.errorAt(u.Pos(), "Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence")
 			}
-			if aw, ok := left.(*AwaitExpr); ok && !p.parens[left] {
+			if aw, ok := left.(*AwaitExpr); ok && left.paren() < 0 {
 				_ = aw
 			}
 			p.next()
@@ -2020,7 +2023,7 @@ func (p *Parser) parseBinary(minPrec int, noIn bool) Expr {
 		// the second of the two operators
 		if op == Nullish || op == Or || op == And {
 			other := parent
-			if b, ok := left.(*BinaryExpr); ok && !p.parens[left] && (b.Op == Nullish || b.Op == Or || b.Op == And) {
+			if b, ok := left.(*BinaryExpr); ok && left.paren() < 0 && (b.Op == Nullish || b.Op == Or || b.Op == And) {
 				other = b.Op
 			}
 			if (op == Nullish) != (other == Nullish) && (other == Nullish || other == Or || other == And) {
@@ -2349,9 +2352,9 @@ func (p *Parser) parseTemplate(tagged bool) *TemplateLit {
 			p.unexpected()
 		}
 		if !tok.CookedOK && !tagged {
-			p.errorAt(tok.EscapeAt, tok.EscapeErr)
+			p.errorAt(tok.Rare.At, tok.Rare.Msg)
 		}
-		tl.Quasis = append(tl.Quasis, TemplateElement{Cooked: tok.Value, CookedOK: tok.CookedOK, Raw: tok.Raw})
+		tl.Quasis = append(tl.Quasis, TemplateElement{Cooked: tok.Value, CookedOK: tok.CookedOK, Raw: tok.Rare.Raw})
 		if tok.TplTail {
 			p.next()
 			return tl
@@ -2385,7 +2388,7 @@ func (p *Parser) parsePrimary() Expr {
 		return &BoolLit{pos{t.Pos}, false}
 	case Number:
 		if t.OctalEscape && p.ctx.strict {
-			p.errorAt(t.OctalAt, t.OctalMsg)
+			p.errorAt(t.Rare.At, t.Rare.Msg)
 		}
 		p.next()
 		return &NumberLit{pos{t.Pos}, t.Num}
@@ -2394,7 +2397,7 @@ func (p *Parser) parsePrimary() Expr {
 		return &BigIntLit{pos{t.Pos}, t.Value}
 	case String:
 		if t.OctalEscape && p.ctx.strict {
-			p.errorAt(t.OctalAt, t.OctalMsg)
+			p.errorAt(t.Rare.At, t.Rare.Msg)
 		}
 		p.next()
 		return &StringLit{pos{t.Pos}, t.Value}
@@ -2405,7 +2408,7 @@ func (p *Parser) parsePrimary() Expr {
 		rt := p.lex.RescanRegExp(t.Pos)
 		p.tok = rt
 		p.next()
-		return &RegExpLit{pos{t.Pos}, rt.Value, rt.Raw}
+		return &RegExpLit{pos{t.Pos}, rt.Value, rt.Rare.Raw}
 	case LParen:
 		return p.parseParenOrArrow()
 	case LBracket:
@@ -2438,7 +2441,7 @@ func (p *Parser) parsePrimary() Expr {
 	if p.isIdentTok(t) {
 		name := p.tokIdentName(t)
 		if t.Escaped && t.Type == Ident {
-			if _, kw := keywords[name]; kw {
+			if keyword(name) != Ident {
 				p.errorAt(t.Pos, "Keyword must not contain escaped characters")
 			}
 			if p.ctx.strict && strictReserved[name] {
@@ -2475,7 +2478,7 @@ func (p *Parser) inClassFieldNoFunc() bool {
 // AssignmentExpression, which no operator, call or member access follows.
 func (p *Parser) isBareArrow(x Expr) bool {
 	fl, ok := x.(*FuncLit)
-	return ok && fl.F.Kind == FuncArrow && !p.parens[x]
+	return ok && fl.F.Kind == FuncArrow && x.paren() < 0
 }
 
 // parseParenOrArrow parses a parenthesized expression or arrow parameters.
@@ -2536,18 +2539,14 @@ func (p *Parser) parseParenOrArrow() Expr {
 	} else {
 		x = &SeqExpr{pos{items[0].Pos()}, items}
 	}
-	p.parens[x] = true
-	if p.parenAt == nil {
-		p.parenAt = map[Expr]int{}
-	}
-	p.parenAt[x] = start
+	x.setParen(start)
 	return x
 }
 
 // exprStart is where e starts, counting its parentheses (V8 reports an
 // invalid target there).
 func (p *Parser) exprStart(e Expr) int {
-	if at, ok := p.parenAt[e]; ok {
+	if at := e.paren(); at >= 0 {
 		return at
 	}
 	return e.Pos()
@@ -2729,7 +2728,7 @@ func (p *Parser) parseObjectProperty(o *ObjectLit) *Property {
 		p.unexpectedTok(keyTok)
 	}
 	if keyTok.Escaped {
-		if _, kw := keywords[prop.Key]; kw {
+		if keyword(prop.Key) != Ident {
 			p.errorAt(keyTok.Pos, "Keyword must not contain escaped characters")
 		}
 	}
@@ -2749,7 +2748,7 @@ func (p *Parser) parseObjectProperty(o *ObjectLit) *Property {
 // toAssignTarget converts an expression parsed with the cover grammar into
 // an assignment or binding pattern.
 func (p *Parser) toAssignTarget(e Expr, binding bool) Expr {
-	paren := p.parens[e]
+	paren := e.paren() >= 0
 	switch n := e.(type) {
 	case *Identifier:
 		if binding {
@@ -2851,7 +2850,7 @@ func (p *Parser) toAssignTarget(e Expr, binding bool) Expr {
 }
 
 func (p *Parser) toAssignElement(e Expr, binding bool) Expr {
-	if a, ok := e.(*AssignExpr); ok && a.Op == Assign && !p.parens[e] {
+	if a, ok := e.(*AssignExpr); ok && a.Op == Assign && e.paren() < 0 {
 		var target Expr
 		switch a.Target.(type) {
 		case *ArrayPattern, *ObjectPattern:

@@ -469,6 +469,9 @@ func (r *Runtime) initString() {
 		r.requireObjectCoercible(this)
 		sv, rv := arg(args, 0), arg(args, 1)
 		if sv.IsObject() {
+			if this.IsString() && r.fastRegExp(sv.obj()) != nil {
+				return strVal(r.regexpReplace(sv.obj(), this.str(), rv))
+			}
 			if m := r.getMethod(sv, symReplace); !m.IsUndefined() {
 				return r.call(m, sv, this, rv)
 			}
@@ -548,6 +551,11 @@ func (r *Runtime) initString() {
 		r.defineFunc(proto, name, 1, func(r *Runtime, this Value, args []Value) Value {
 			r.requireObjectCoercible(this)
 			rx := arg(args, 0)
+			if name == "match" && rx.IsObject() && this.IsString() {
+				if d := r.fastRegExp(rx.obj()); d != nil {
+					return r.matchFast(rx.obj(), d, this.str())
+				}
+			}
 			if rx.IsObject() {
 				if name == "matchAll" && isRegExp(r, rx) {
 					fl := r.get(rx.obj(), atomFlags, rx)
@@ -581,7 +589,7 @@ func (r *Runtime) initString() {
 		pos  int
 		done bool
 	}
-	r.defineFunc(sip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
+	r.defineNext(sip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
 		var it *strIter
 		if this.IsObject() {
 			it, _ = this.obj().internal().(*strIter)
@@ -591,15 +599,15 @@ func (r *Runtime) initString() {
 		}
 		if it.done || it.pos >= it.s.Len() {
 			it.done = true
-			return objVal(r.createIterResult(Undefined, true))
+			return Undefined, stepDone
 		}
 		_, n := it.s.codePointAt(it.pos)
-		v := it.s.Substring(it.pos, it.pos+n)
-		if n == 1 {
-			v = r.charString(it.s.At(it.pos))
-		}
+		pos := it.pos
 		it.pos += n
-		return objVal(r.createIterResult(strVal(v), false))
+		if n == 1 {
+			return strVal(r.charString(it.s.At(pos))), stepValue
+		}
+		return strVal(it.s.Substring(pos, pos+n)), stepValue
 	})
 	r.setOwn(sip, symToStringTag, StringValue("String Iterator"), propConfigurable)
 	r.defineFuncSym(proto, symIterator, "[Symbol.iterator]", 0, func(r *Runtime, this Value, args []Value) Value {
@@ -817,19 +825,11 @@ func localeCompare(a, b string) int {
 
 // normalizeString implements String.prototype.normalize (UAX #15).
 func normalizeString(s *String, form string) *String {
-	u := s.U16()
-	ascii := true
-	for _, c := range u {
-		if c >= 0x80 {
-			ascii = false
-			break
-		}
-	}
-	if ascii {
+	if s.flatten(); !s.isWide() {
 		return s
 	}
 	var b stringBuilder
-	for _, c := range uni.Normalize(u16Runes(u), form) {
+	for _, c := range uni.Normalize(u16Runes(s.units()), form) {
 		b.writeRune(c)
 	}
 	return b.String()

@@ -34,7 +34,7 @@ type propCache struct {
 // to remember again).
 type sharedCache [1 << sharedBits]sharedEntry
 
-const sharedBits = 10
+const sharedBits = 11
 
 type sharedEntry struct {
 	propCache
@@ -65,9 +65,14 @@ func (sc *sharedCache) find(s *Shape, key uint64) *sharedEntry {
 	return nil
 }
 
+// (The keys of a shape are next to each other: how they are used differs in
+// the bits that the second place leaves alone.)
 func sharedIndex(s *Shape, key uint64) uint32 {
-	return (uint32(uintptr(unsafe.Pointer(s))>>4) ^ uint32(key)) >> 1 & (1<<sharedBits - 1)
+	return (uint32(uintptr(unsafe.Pointer(s)))*sharedMix>>(32-sharedBits) ^ uint32(key)) & (1<<sharedBits - 1)
 }
+
+// sharedMix has the bits of a Shape's address change all that count.
+const sharedMix = 0x9e3779b1
 
 // put has e in the first of its places; what was there moves to the other.
 func (sc *sharedCache) put(e sharedEntry) {
@@ -128,6 +133,15 @@ func (r *Runtime) foreign(p *Object) bool {
 // exec runs fr until it returns (suspended=false) or suspends at a
 // yield/await (suspended=true). Uncaught exceptions propagate as panics.
 func (r *Runtime) exec(fr *frame) (Value, bool) {
+	v, susp, exc := r.run(fr)
+	if exc != nil {
+		panic(exc)
+	}
+	return v, susp
+}
+
+// run is exec, but returns an uncaught exception.
+func (r *Runtime) run(fr *frame) (Value, bool, *Exception) {
 	ci := fr.inst
 	if ci.caches == nil {
 		ci.caches = make([]propCache, max(1, fr.code.ncache))
@@ -154,11 +168,11 @@ func (r *Runtime) exec(fr *frame) (Value, bool) {
 			if fr.pooled {
 				r.releaseFrame(fr)
 			}
-			return v, susp
+			return v, susp, nil
 		case exc == enterJIT: // fr goes on in compiled code
 		case !r.catch(base, exc):
 			r.truncFrames(base)
-			panic(exc)
+			return Undefined, false, exc
 		}
 	}
 }
@@ -187,6 +201,8 @@ func (r *Runtime) truncFrames(n int) {
 	for i := n; i < len(r.frames); i++ {
 		if fr := r.frames[i]; fr.pooled {
 			r.releaseFrame(fr)
+		} else if gs := fr.gen; gs != nil && gs.kind == coSyncGen && gs.state == genExecuting {
+			gs.state, gs.fr = genCompleted, nil
 		}
 		r.frames[i] = nil
 	}
@@ -735,6 +751,23 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 				r.remember(c, propCache{shape: o.shape, idx: int32(i)}, sharedKey(key, 0))
 				return o.slots[i]
 			}
+			if v := o.slots[i]; v.isAccessor() {
+				// An object that has getters itself, as the exports of a module
+				// do, is cached as what holds them once they are read often:
+				// a dictionary is of one object only.
+				// (That is not made of one with getters of our own, RegExp say:
+				// fastRegExp goes by the shape.)
+				if a := v.accessor(); a.reads < getterReads {
+					a.reads++
+				} else if o.shape.dict || a.get != nil && a.get.closure() != nil {
+					if !o.shape.dict {
+						r.makeDict(o)
+					}
+					o.shape.ownCached = true
+					r.remember(c, propCache{shape: o.shape, holder: o, proto: o.proto, idx: int32(i), epoch: r.protoEpoch}, sharedKey(key, 0))
+				}
+				return r.callGetter(v, objVal(o), key)
+			}
 		} else if p, i := r.protoLookup(o, key); p != nil || i == notThere {
 			if p == nil { // (it is undefined until the chain changes)
 				p, i = absent, 0
@@ -751,6 +784,10 @@ func (r *Runtime) getFieldCached(o *Object, key Atom, c *propCache) Value {
 	}
 	return r.get(o, key, objVal(o))
 }
+
+// getterReads is how often a getter is read as an object's own property before
+// caches have it.
+const getterReads = 4
 
 // absent has the value of properties that an object does not have, for
 // caches: it is what they inherit.
@@ -948,8 +985,8 @@ func (r *Runtime) putFieldCached(o *Object, key Atom, v Value, strict bool, c *p
 			case p != nil && p.shape.entries[i].flags&propWritable == 0:
 				// read-only inherited property: slow path
 			case p != nil || r.chainIsPlain(o):
-				if len(s.entries) < shapeMaxShared {
-					r.addProp(o, key, v, propDefault)
+				if len(s.entries) < shapeMaxNamed {
+					r.addNamed(o, key, v, propDefault)
 					if !o.shape.dict {
 						if p == nil {
 							r.markChain(o)
@@ -1025,7 +1062,7 @@ func (r *Runtime) getElem(obj, key Value) Value {
 			return v
 		}
 		k := r.toPropertyKey(key)
-		if !key.IsNumber() && !o.shape.dict {
+		if !key.IsNumber() {
 			var c propCache // (compiled code finds it in the shared cache)
 			return r.getFieldCached(o, k, &c)
 		}
@@ -1328,7 +1365,7 @@ func (r *Runtime) definePrivateField(obj, symv, v Value, c *propCache) {
 // inline cache. It reports whether it filled that.
 func (r *Runtime) addCached(o *Object, key Atom, v Value, flags propFlags, c *propCache) bool {
 	s := o.shape
-	r.addProp(o, key, v, flags)
+	r.addNamed(o, key, v, flags)
 	if o.shape.dict || o.isExotic() {
 		return false
 	}
@@ -1338,16 +1375,18 @@ func (r *Runtime) addCached(o *Object, key Atom, v Value, flags propFlags, c *pr
 
 // installPrivateMethods adds the private methods/accessors of a private name
 // to obj (PrivateMethodOrAccessorAdd).
-func (r *Runtime) installPrivateMethods(obj, symv Value) {
+func (r *Runtime) installPrivateMethods(obj, symv Value, c *propCache) {
 	sym := symv.sym()
 	o := obj.obj()
 	if o.shape.find(sym.atom) >= 0 {
 		panic(r.newTypeError("private method %s already defined", r.privateDesc(sym)))
 	}
-	if sym.privMethod != nil {
-		r.addProp(o, sym.atom, objVal(sym.privMethod), 0)
-	} else {
-		r.addProp(o, sym.atom, accessorVal(&accessor{get: sym.privGet, set: sym.privSet}), propAccessor)
+	flags := propFlags(0)
+	if sym.member.isAccessor() {
+		flags = propAccessor
+	}
+	if r.addCached(o, sym.atom, sym.member, flags, c) {
+		c.idx = int32(sym.atom)
 	}
 }
 
@@ -1598,6 +1637,10 @@ type globalSite struct {
 	key Atom
 	idx int32
 	lex *globalLexBinding
+	// shape is that of the global object with the variable at idx, if it is a
+	// plain writable one: compiled code needs to look at nothing else then
+	// (see dictChanged).
+	shape *Shape
 }
 
 // global finds the variable key: its binding, or its slot of the global
@@ -1617,8 +1660,12 @@ func (re *realm) lookupGlobal(key Atom) (*globalLexBinding, int32) {
 		return b, -1
 	}
 	if !re.global.isExotic() {
-		if i := re.global.shape.find(key); i >= 0 {
+		if s := re.global.shape; s.find(key) >= 0 {
+			i := s.find(key)
 			*c = globalSite{key: key, idx: int32(i)}
+			if s.entries[i].flags&(propAccessor|propWritable) == propWritable && !re.global.slots[i].isLazy() && s.cacheable() {
+				c.shape, s.ownCached = s, s.dict
+			}
 			return nil, int32(i)
 		}
 	}

@@ -441,6 +441,12 @@ func (a *Asm) Shift32Imm(op Shift, d, s R, n uint8) {
 	}
 }
 
+// Mul32Imm sets d = s * v.
+func (a *Asm) Mul32Imm(d, s R, v int32) {
+	a.rr(0, false, uint8(d), uint8(s), 0x69)
+	a.imm32(v)
+}
+
 // Rem32 sets T2 = T0 % s, unsigned numbers; s is none of the two. It
 // changes T0.
 func (a *Asm) Rem32(s R) {
@@ -588,6 +594,13 @@ func (a *Asm) TruncF(d R, s F, l Label) {
 	a.aluImm(7, true, d, 1) // overflows for the "integer indefinite" only
 	a.jcc(0, l)
 }
+
+// TruncWhole sets d to s, which has no fraction. If that does not fit 64 bits
+// d is less than 0 or the greatest integer, or it branches to l.
+func (a *Asm) TruncWhole(d R, s F, l Label) { a.rr(0xf2, true, uint8(d), uint8(s), 0x0f, 0x2c) }
+
+// Trunc32 sets d to s, which is an integer of 32 bits.
+func (a *Asm) Trunc32(d R, s F) { a.rr(0xf2, false, uint8(d), uint8(s), 0x0f, 0x2c) }
 
 // NearF sets d to the integer that is nearest to s, the even one of two, if
 // it fits 64 bits.

@@ -1,0 +1,478 @@
+test: 1
+test 0: 0 1
+test 0: 1 1
+test 0: 0 1
+test 0: 1 1
+test 1: 0 1
+test 1: 1 1
+test 1: 0 1
+test 1: 1 1
+test 2: 0 1
+test 2: 1 1
+test 2: 0 1
+test 2: 1 1
+test 2: "6:5"
+test 2 0: "6:5" "6:5"
+test 2 0: "0:5" "6:5"
+test 2 0: "6:5" "6:5"
+test 2 1: "6:5" "6:5"
+test 2 1: "0:5" "6:5"
+test 2 1: "6:5" "6:5"
+test 2 2: "6:5" "6:5"
+test 2 2: "0:5" "6:5"
+test 2 2: "6:5" "6:5"
+do: 1001
+do 0: 1002 1001
+do 0: 1001 1001
+do 1: 1002 1001
+do 1: 1001 1001
+do 2: 1002 1001
+do 2: 1001 1001
+after: 16
+after 0: undefined 16
+after 0: 0 16
+after 0: 4 16
+after 1: undefined 16
+after 1: 0 16
+after 1: 4 16
+after 2: undefined 16
+after 2: 0 16
+after 2: 4 16
+next: "01234"
+next 0: "" "01234"
+next 0: "" "01234"
+next 1: "" "01234"
+next 1: "" "01234"
+next 2: "" "01234"
+next 2: "" "01234"
+skip: 109
+skip 0: 100 109
+skip 1: 100 109
+skip 2: 100 109
+inner: "300:5:4:20"
+inner 0: "0:undefined:undefined:undefined" "300:5:4:20"
+inner 0: "60:5:4:20" "300:5:4:20"
+inner 1: "0:undefined:undefined:undefined" "300:5:4:20"
+inner 1: "60:5:4:20" "300:5:4:20"
+inner 2: "0:undefined:undefined:undefined" "300:5:4:20"
+inner 2: "60:5:4:20" "300:5:4:20"
+try: "0122245"
+try 0: "" "0122245"
+try 0: "01222" "0122245"
+try 1: "" "0122245"
+try 1: "01222" "0122245"
+try 2: "" "0122245"
+try 2: "01222" "0122245"
+throws: 2
+throws 0: "0,1,1" 2
+throws 0: "undefined,0,1" 2
+throws 1: "0,1,1" 2
+throws 1: "undefined,0,1" 2
+throws 2: "0,1,1" 2
+throws 2: "undefined,0,1" 2
+label: "10:4"
+label 0: "0:undefined" "10:4"
+label 0: "1:1" "10:4"
+label 1: "0:undefined" "10:4"
+label 1: "1:1" "10:4"
+label 2: "0:undefined" "10:4"
+label 2: "1:1" "10:4"
+switch: "55"
+switch 0: "undefined" "55"
+switch 0: "x5" "55"
+switch 1: "undefined" "55"
+switch 1: "x5" "55"
+switch 2: "undefined" "55"
+switch 2: "x5" "55"
+closure: 4
+closure 0: undefined 4
+closure 0: 0 4
+closure 1: undefined 4
+closure 1: 0 4
+closure 2: undefined 4
+closure 2: 0 4
+eval: 2
+eval 0: undefined 2
+eval 1: undefined 2
+eval 2: undefined 2
+arguments: "3:3"
+arguments 0: "b:b" "3:3"
+arguments 0: "0:0" "3:3"
+arguments 1: "b:b" "3:3"
+arguments 1: "0:0" "3:3"
+arguments 2: "b:b" "3:3"
+arguments 2: "0:0" "3:3"
+generator: ",0,1,2"
+generator 0: "" ",0,1,2"
+generator 1: "" ",0,1,2"
+generator 2: "" ",0,1,2"
+for in: "undefined24"
+for in 0: "undefined" "undefined24"
+for in 0: "undefinedNaN1" "undefined24"
+for in 1: "undefined" "undefined24"
+for in 1: "undefinedNaN1" "undefined24"
+for in 2: "undefined" "undefined24"
+for in 2: "undefinedNaN1" "undefined24"
+index: "10 11 12 13 14 15 16 17 "
+index 0: "10 undefined 11 one and a half 12 undefined 13 undefined " "10 11 12 13 14 15 16 17 "
+index 0: "undefined one and a half undefined " "10 11 12 13 14 15 16 17 "
+index 0: "minus one 10 11 " "10 11 12 13 14 15 16 17 "
+index 0: "10 11 " "10 11 12 13 14 15 16 17 "
+index 0: "one and a half one and a half " "10 11 12 13 14 15 16 17 "
+index 0: "nan nan " "10 11 12 13 14 15 16 17 "
+index 0: "inf inf " "10 11 12 13 14 15 16 17 "
+index 0: "undefined 2^31 undefined " "10 11 12 13 14 15 16 17 "
+index 0: "undefined 2^32 undefined " "10 11 12 13 14 15 16 17 "
+index 0: "undefined 2^53 2^53 " "10 11 12 13 14 15 16 17 "
+index 0: "undefined undefined " "10 11 12 13 14 15 16 17 "
+index 0: "11 undefined " "10 11 12 13 14 15 16 17 "
+index 0: "undefined one and a half undefined " "10 11 12 13 14 15 16 17 "
+index 0: "undefined 12 13 " "10 11 12 13 14 15 16 17 "
+index 0: "undefined nan " "10 11 12 13 14 15 16 17 "
+index 0: "undefined 11 " "10 11 12 13 14 15 16 17 "
+index 0: "10 11 " "10 11 12 13 14 15 16 17 "
+index 0: TypeError "10 11 12 13 14 15 16 17 "
+index 0: "undefined undefined undefined " "10 11 12 13 14 15 16 17 "
+index 1: "10 undefined 11 one and a half 12 undefined 13 undefined " "10 11 12 13 14 15 16 17 "
+index 1: "undefined one and a half undefined " "10 11 12 13 14 15 16 17 "
+index 1: "minus one 10 11 " "10 11 12 13 14 15 16 17 "
+index 1: "10 11 " "10 11 12 13 14 15 16 17 "
+index 1: "one and a half one and a half " "10 11 12 13 14 15 16 17 "
+index 1: "nan nan " "10 11 12 13 14 15 16 17 "
+index 1: "inf inf " "10 11 12 13 14 15 16 17 "
+index 1: "undefined 2^31 undefined " "10 11 12 13 14 15 16 17 "
+index 1: "undefined 2^32 undefined " "10 11 12 13 14 15 16 17 "
+index 1: "undefined 2^53 2^53 " "10 11 12 13 14 15 16 17 "
+index 1: "undefined undefined " "10 11 12 13 14 15 16 17 "
+index 1: "11 undefined " "10 11 12 13 14 15 16 17 "
+index 1: "undefined one and a half undefined " "10 11 12 13 14 15 16 17 "
+index 1: "undefined 12 13 " "10 11 12 13 14 15 16 17 "
+index 1: "undefined nan " "10 11 12 13 14 15 16 17 "
+index 1: "undefined 11 " "10 11 12 13 14 15 16 17 "
+index 1: "10 11 " "10 11 12 13 14 15 16 17 "
+index 1: TypeError "10 11 12 13 14 15 16 17 "
+index 1: "undefined undefined undefined " "10 11 12 13 14 15 16 17 "
+index 2: "10 undefined 11 one and a half 12 undefined 13 undefined " "10 11 12 13 14 15 16 17 "
+index 2: "undefined one and a half undefined " "10 11 12 13 14 15 16 17 "
+index 2: "minus one 10 11 " "10 11 12 13 14 15 16 17 "
+index 2: "10 11 " "10 11 12 13 14 15 16 17 "
+index 2: "one and a half one and a half " "10 11 12 13 14 15 16 17 "
+index 2: "nan nan " "10 11 12 13 14 15 16 17 "
+index 2: "inf inf " "10 11 12 13 14 15 16 17 "
+index 2: "undefined 2^31 undefined " "10 11 12 13 14 15 16 17 "
+index 2: "undefined 2^32 undefined " "10 11 12 13 14 15 16 17 "
+index 2: "undefined 2^53 2^53 " "10 11 12 13 14 15 16 17 "
+index 2: "undefined undefined " "10 11 12 13 14 15 16 17 "
+index 2: "11 undefined " "10 11 12 13 14 15 16 17 "
+index 2: "undefined one and a half undefined " "10 11 12 13 14 15 16 17 "
+index 2: "undefined 12 13 " "10 11 12 13 14 15 16 17 "
+index 2: "undefined nan " "10 11 12 13 14 15 16 17 "
+index 2: "undefined 11 " "10 11 12 13 14 15 16 17 "
+index 2: "10 11 " "10 11 12 13 14 15 16 17 "
+index 2: TypeError "10 11 12 13 14 15 16 17 "
+index 2: "undefined undefined undefined " "10 11 12 13 14 15 16 17 "
+scaled: "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 0: "10 0 undefined 0 11 1 one and a half 1 12 2 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 0: "10 0 minus one -1 undefined -2 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 0: "nan 0 inf 0 inf 0 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 0: "10 0 one and a half 1 13 3 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 0: "10 0 undefined 0 11 1 one and a half 1 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 0: TypeError "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 1: "10 0 undefined 0 11 1 one and a half 1 12 2 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 1: "10 0 minus one -1 undefined -2 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 1: "nan 0 inf 0 inf 0 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 1: "10 0 one and a half 1 13 3 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 1: "10 0 undefined 0 11 1 one and a half 1 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 1: TypeError "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 2: "10 0 undefined 0 11 1 one and a half 1 12 2 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 2: "10 0 minus one -1 undefined -2 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 2: "nan 0 inf 0 inf 0 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 2: "10 0 one and a half 1 13 3 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 2: "10 0 undefined 0 11 1 one and a half 1 " "10 0 12 2 14 4 16 6 undefined 8 "
+scaled 2: TypeError "10 0 12 2 14 4 16 6 undefined 8 "
+halved: "14 12 11 "
+halved 0: "16 13 one and a half " "14 12 11 "
+halved 0: "13 one and a half " "14 12 11 "
+halved 0: "16 13 one and a half " "14 12 11 "
+halved 0: "" "14 12 11 "
+halved 1: "16 13 one and a half " "14 12 11 "
+halved 1: "13 one and a half " "14 12 11 "
+halved 1: "16 13 one and a half " "14 12 11 "
+halved 1: "" "14 12 11 "
+halved 2: "16 13 one and a half " "14 12 11 "
+halved 2: "13 one and a half " "14 12 11 "
+halved 2: "16 13 one and a half " "14 12 11 "
+halved 2: "" "14 12 11 "
+rest: "12,2 10,0 13,3 11,1 14,4 "
+rest 0: "nan,NaN nan,NaN " "12,2 10,0 13,3 11,1 14,4 "
+rest 0: "one and a half,1.5 one and a half,1.5 one and a half,1.5 " "12,2 10,0 13,3 11,1 14,4 "
+rest 0: "10,-0 10,0 10,0 " "12,2 10,0 13,3 11,1 14,4 "
+rest 0: "nan,NaN nan,NaN " "12,2 10,0 13,3 11,1 14,4 "
+rest 0: "17,7 undefined,10 " "12,2 10,0 13,3 11,1 14,4 "
+rest 0: "14,4 10,0 13,3 " "12,2 10,0 13,3 11,1 14,4 "
+rest 1: "nan,NaN nan,NaN " "12,2 10,0 13,3 11,1 14,4 "
+rest 1: "one and a half,1.5 one and a half,1.5 one and a half,1.5 " "12,2 10,0 13,3 11,1 14,4 "
+rest 1: "10,-0 10,0 10,0 " "12,2 10,0 13,3 11,1 14,4 "
+rest 1: "nan,NaN nan,NaN " "12,2 10,0 13,3 11,1 14,4 "
+rest 1: "17,7 undefined,10 " "12,2 10,0 13,3 11,1 14,4 "
+rest 1: "14,4 10,0 13,3 " "12,2 10,0 13,3 11,1 14,4 "
+rest 2: "nan,NaN nan,NaN " "12,2 10,0 13,3 11,1 14,4 "
+rest 2: "one and a half,1.5 one and a half,1.5 one and a half,1.5 " "12,2 10,0 13,3 11,1 14,4 "
+rest 2: "10,-0 10,0 10,0 " "12,2 10,0 13,3 11,1 14,4 "
+rest 2: "nan,NaN nan,NaN " "12,2 10,0 13,3 11,1 14,4 "
+rest 2: "17,7 undefined,10 " "12,2 10,0 13,3 11,1 14,4 "
+rest 2: "14,4 10,0 13,3 " "12,2 10,0 13,3 11,1 14,4 "
+minus: "minus one,-1 11,1 minus one,-1 "
+minus 0: "10,-0 10,0 " "minus one,-1 11,1 minus one,-1 "
+minus 0: "undefined,-1.5 one and a half,1.5 " "minus one,-1 11,1 minus one,-1 "
+minus 0: "undefined,-2147483648 2^31,2147483648 " "minus one,-1 11,1 minus one,-1 "
+minus 0: "minus one,-1 11,1 " "minus one,-1 11,1 minus one,-1 "
+minus 0: "minus one,-1n 11,1n " "minus one,-1 11,1 minus one,-1 "
+minus 1: "10,-0 10,0 " "minus one,-1 11,1 minus one,-1 "
+minus 1: "undefined,-1.5 one and a half,1.5 " "minus one,-1 11,1 minus one,-1 "
+minus 1: "undefined,-2147483648 2^31,2147483648 " "minus one,-1 11,1 minus one,-1 "
+minus 1: "minus one,-1 11,1 " "minus one,-1 11,1 minus one,-1 "
+minus 1: "minus one,-1n 11,1n " "minus one,-1 11,1 minus one,-1 "
+minus 2: "10,-0 10,0 " "minus one,-1 11,1 minus one,-1 "
+minus 2: "undefined,-1.5 one and a half,1.5 " "minus one,-1 11,1 minus one,-1 "
+minus 2: "undefined,-2147483648 2^31,2147483648 " "minus one,-1 11,1 minus one,-1 "
+minus 2: "minus one,-1 11,1 " "minus one,-1 11,1 minus one,-1 "
+minus 2: "minus one,-1n 11,1n " "minus one,-1 11,1 minus one,-1 "
+typed: "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 0: "11 undefined,-4294967294 undefined undefined,4294967292 13 minus one,-1 " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 0: "11 undefined,-0.5 one and a half nan,NaN nan nan,NaN " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 0: "10 undefined,-0.5 undefined undefined,-Infinity inf inf,Infinity " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 0: "11 minus one,-1 12 undefined,0.5 one and a half one and a half,1.5 " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 0: "11 minus one,-1n 12 minus one,-1n " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 1: "11 undefined,-4294967294 undefined undefined,4294967292 13 minus one,-1 " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 1: "11 undefined,-0.5 one and a half nan,NaN nan nan,NaN " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 1: "10 undefined,-0.5 undefined undefined,-Infinity inf inf,Infinity " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 1: "11 minus one,-1 12 undefined,0.5 one and a half one and a half,1.5 " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 1: "11 minus one,-1n 12 minus one,-1n " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 2: "11 undefined,-4294967294 undefined undefined,4294967292 13 minus one,-1 " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 2: "11 undefined,-0.5 one and a half nan,NaN nan nan,NaN " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 2: "10 undefined,-0.5 undefined undefined,-Infinity inf inf,Infinity " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 2: "11 minus one,-1 12 undefined,0.5 one and a half one and a half,1.5 " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+typed 2: "11 minus one,-1n 12 minus one,-1n " "11 minus one,-1 12 minus one,-1 13 minus one,-1 "
+text: 3898
+text 0: 3884 3898
+text 0: 3565 3898
+text 0: 3880 3898
+text 0: 1455 3898
+text 0: 280 3898
+text 0: 2737 3898
+text 1: 3884 3898
+text 1: 3565 3898
+text 1: 3880 3898
+text 1: 1455 3898
+text 1: 280 3898
+text 1: 2737 3898
+text 2: 3884 3898
+text 2: 3565 3898
+text 2: 3880 3898
+text 2: 1455 3898
+text 2: 280 3898
+text 2: 2737 3898
+store: "1,2,3,4"
+store 0: "1,3,0,00.5,1.5" "1,2,3,4"
+store 0: "4,3,2,1-1" "1,2,3,4"
+store 0: "0,0,0,0NaN" "1,2,3,4"
+store 0: "1,0,0,001,011" "1,2,3,4"
+store 0: "1,2,0,0" "1,2,3,4"
+store 1: "1,3,0,00.5,1.5" "1,2,3,4"
+store 1: "4,3,2,1-1" "1,2,3,4"
+store 1: "0,0,0,0NaN" "1,2,3,4"
+store 1: "1,0,0,001,011" "1,2,3,4"
+store 1: "1,2,0,0" "1,2,3,4"
+store 2: "1,3,0,00.5,1.5" "1,2,3,4"
+store 2: "4,3,2,1-1" "1,2,3,4"
+store 2: "0,0,0,0NaN" "1,2,3,4"
+store 2: "1,0,0,001,011" "1,2,3,4"
+store 2: "1,2,0,0" "1,2,3,4"
+step: "19682:9"
+step 0: "17222:4.5" "19682:9"
+step 0: "202:-1.25" "19682:9"
+step 0: "22:0111" "19682:9"
+step 0: "212:2.5" "19682:9"
+step 0: "22:NaN" "19682:9"
+step 1: "17222:4.5" "19682:9"
+step 1: "202:-1.25" "19682:9"
+step 1: "22:0111" "19682:9"
+step 1: "212:2.5" "19682:9"
+step 1: "22:NaN" "19682:9"
+step 2: "17222:4.5" "19682:9"
+step 2: "202:-1.25" "19682:9"
+step 2: "22:0111" "19682:9"
+step 2: "212:2.5" "19682:9"
+step 2: "22:NaN" "19682:9"
+twice: "9841:9"
+twice 0: "12301:4.5" "9841:9"
+twice 0: "80:4.5" "9841:9"
+twice 0: "212:4" "9841:9"
+twice 0: "26:NaN" "9841:9"
+twice 0: "232:1.5" "9841:9"
+twice 1: "12301:4.5" "9841:9"
+twice 1: "80:4.5" "9841:9"
+twice 1: "212:4" "9841:9"
+twice 1: "26:NaN" "9841:9"
+twice 1: "232:1.5" "9841:9"
+twice 2: "12301:4.5" "9841:9"
+twice 2: "80:4.5" "9841:9"
+twice 2: "212:4" "9841:9"
+twice 2: "26:NaN" "9841:9"
+twice 2: "232:1.5" "9841:9"
+then inside: "608264:9:18"
+then inside 0: "633117:4.5:14" "608264:9:18"
+then inside 0: "265720:4.5:undefined" "608264:9:18"
+then inside 0: "430662:4:undefined" "608264:9:18"
+then inside 0: "9841:NaN:undefined" "608264:9:18"
+then inside 0: "183922:1.5:11" "608264:9:18"
+then inside 1: "633117:4.5:14" "608264:9:18"
+then inside 1: "265720:4.5:undefined" "608264:9:18"
+then inside 1: "430662:4:undefined" "608264:9:18"
+then inside 1: "9841:NaN:undefined" "608264:9:18"
+then inside 1: "183922:1.5:11" "608264:9:18"
+then inside 2: "633117:4.5:14" "608264:9:18"
+then inside 2: "265720:4.5:undefined" "608264:9:18"
+then inside 2: "430662:4:undefined" "608264:9:18"
+then inside 2: "9841:NaN:undefined" "608264:9:18"
+then inside 2: "183922:1.5:11" "608264:9:18"
+then moved: "773942:5:8:14"
+then moved 0: "927200:5:6:14" "773942:5:8:14"
+then moved 0: "904122:4.5:5.5:undefined" "773942:5:8:14"
+then moved 0: "445081:4:NaN:13" "773942:5:8:14"
+then moved 0: "445822:3:-2:12" "773942:5:8:14"
+then moved 1: "927200:5:6:14" "773942:5:8:14"
+then moved 1: "904122:4.5:5.5:undefined" "773942:5:8:14"
+then moved 1: "445081:4:NaN:13" "773942:5:8:14"
+then moved 1: "445822:3:-2:12" "773942:5:8:14"
+then moved 2: "927200:5:6:14" "773942:5:8:14"
+then moved 2: "904122:4.5:5.5:undefined" "773942:5:8:14"
+then moved 2: "445081:4:NaN:13" "773942:5:8:14"
+then moved 2: "445822:3:-2:12" "773942:5:8:14"
+bits: -862138779
+bits 0: -1859247045 -862138779
+bits 0: 1584401487 -862138779
+bits 0: 0 -862138779
+bits 0: 173251909 -862138779
+bits 0: TypeError -862138779
+bits 0: 0 -862138779
+bits 1: -1859247045 -862138779
+bits 1: 1584401487 -862138779
+bits 1: 0 -862138779
+bits 1: 173251909 -862138779
+bits 1: TypeError -862138779
+bits 1: 0 -862138779
+bits 2: -1859247045 -862138779
+bits 2: 1584401487 -862138779
+bits 2: 0 -862138779
+bits 2: 173251909 -862138779
+bits 2: TypeError -862138779
+bits 2: 0 -862138779
+unsigned: "31:-6"
+unsigned 0: "-1:4" "31:-6"
+unsigned 0: "1:-1" "31:-6"
+unsigned 0: TypeError "31:-6"
+unsigned 1: "-1:4" "31:-6"
+unsigned 1: "1:-1" "31:-6"
+unsigned 1: TypeError "31:-6"
+unsigned 2: "-1:4" "31:-6"
+unsigned 2: "1:-1" "31:-6"
+unsigned 2: TypeError "31:-6"
+product: "1.1677346044761786e+28:0"
+product 0: "0:0" "1.1677346044761786e+28:0"
+product 0: "-0:-5" "1.1677346044761786e+28:0"
+product 0: "0:0" "1.1677346044761786e+28:0"
+product 1: "0:0" "1.1677346044761786e+28:0"
+product 1: "-0:-5" "1.1677346044761786e+28:0"
+product 1: "0:0" "1.1677346044761786e+28:0"
+product 2: "0:0" "1.1677346044761786e+28:0"
+product 2: "-0:-5" "1.1677346044761786e+28:0"
+product 2: "0:0" "1.1677346044761786e+28:0"
+bigint: "number454"
+bigint 0: "bigint454" "number454"
+bigint 0: TypeError "number454"
+bigint 0: "number24" "number454"
+bigint 1: "bigint454" "number454"
+bigint 1: TypeError "number454"
+bigint 1: "number24" "number454"
+bigint 2: "bigint454" "number454"
+bigint 2: TypeError "number454"
+bigint 2: "number24" "number454"
+sum: 10
+sum 0: 10 10
+sum 0: -1 10
+sum 0: NaN 10
+sum 0: TypeError 10
+sum 0: 0 10
+sum 0: TypeError 10
+sum 0: 0 10
+sum 0: 0 10
+sum 1: 10 10
+sum 1: -1 10
+sum 1: NaN 10
+sum 1: TypeError 10
+sum 1: 0 10
+sum 1: TypeError 10
+sum 1: 0 10
+sum 1: 0 10
+sum 2: 10 10
+sum 2: -1 10
+sum 2: NaN 10
+sum 2: TypeError 10
+sum 2: 0 10
+sum 2: TypeError 10
+sum 2: 0 10
+sum 2: 0 10
+add: 7
+add 0: "2111" 7
+add 0: 4.5 7
+add 0: "11" 7
+add 0: NaN 7
+add 0: "x" 7
+add 1: "2111" 7
+add 1: 4.5 7
+add 1: "11" 7
+add 1: NaN 7
+add 1: "x" 7
+add 2: "2111" 7
+add 2: 4.5 7
+add 2: "11" 7
+add 2: NaN 7
+add 2: "x" 7
+nested: "52:4"
+nested 0: "52:4" "52:4"
+nested 0: "52:4" "52:4"
+nested 0: "-4.5:0.5" "52:4"
+nested 0: "NaN:undefined" "52:4"
+nested 0: "0:q" "52:4"
+nested 1: "52:4" "52:4"
+nested 1: "52:4" "52:4"
+nested 1: "-4.5:0.5" "52:4"
+nested 1: "NaN:undefined" "52:4"
+nested 1: "0:q" "52:4"
+nested 2: "52:4" "52:4"
+nested 2: "52:4" "52:4"
+nested 2: "-4.5:0.5" "52:4"
+nested 2: "NaN:undefined" "52:4"
+nested 2: "0:q" "52:4"
+later: "6:3"
+later 0: "0:x" "6:3"
+later 0: "0:[object Object]" "6:3"
+later 0: "9:4" "6:3"
+later 0: "NaN:undefined" "6:3"
+later 1: "0:x" "6:3"
+later 1: "0:[object Object]" "6:3"
+later 1: "9:4" "6:3"
+later 1: "NaN:undefined" "6:3"
+later 2: "0:x" "6:3"
+later 2: "0:[object Object]" "6:3"
+later 2: "9:4" "6:3"
+later 2: "NaN:undefined" "6:3"
+ways: "0 11 2 42 8 48 7 8 99 9 80 22 "
+ways 0: "0 11 2 42 8 48 7 8 99 9 80 22 113 14 15 106 16 87 36 120 21 22 113 23 94 50 127 28 29 120 " "0 11 2 42 8 48 7 8 99 9 80 22 "
+ways 0: "0 " "0 11 2 42 8 48 7 8 99 9 80 22 "
+ways 1: "0 11 2 42 8 48 7 8 99 9 80 22 113 14 15 106 16 87 36 120 21 22 113 23 94 50 127 28 29 120 " "0 11 2 42 8 48 7 8 99 9 80 22 "
+ways 1: "0 " "0 11 2 42 8 48 7 8 99 9 80 22 "
+ways 2: "0 11 2 42 8 48 7 8 99 9 80 22 113 14 15 106 16 87 36 120 21 22 113 23 94 50 127 28 29 120 " "0 11 2 42 8 48 7 8 99 9 80 22 "
+ways 2: "0 " "0 11 2 42 8 48 7 8 99 9 80 22 "

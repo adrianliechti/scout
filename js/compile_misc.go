@@ -101,7 +101,7 @@ func (fs *funcState) makeEvalScope(sc *scope) int32 {
 // setupEvalScopes builds the synthetic outer scopes of direct eval code
 // and returns the innermost one.
 func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
-	outer := &funcState{c: c, dummy: true, captureIdx: map[*variable]int{}, completionReg: -1}
+	outer := &funcState{c: c, dummy: true, completionReg: -1}
 	fs.parent = outer
 	if ev.scope == nil {
 		return fs.scope
@@ -134,13 +134,11 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 			v.name = "<varobj>"
 			s.varObj = v
 		default:
-			if _, dup := s.vars[v.name]; !dup {
-				s.vars[v.name] = v
-				s.order = append(s.order, v)
+			if s.get(v.name) == nil {
+				s.add(v)
 			}
 		}
-		fs.captures = append(fs.captures, capture{idx: i})
-		fs.captureIdx[v] = i
+		fs.addCapture(v, capture{idx: i})
 	}
 	if len(scopes) > 0 {
 		fs.scope.parent = scopes[0]
@@ -155,7 +153,7 @@ func (c *compiler) declareEvalVars(fs *funcState, ev *evalContext, rs *resolver)
 	top := fs.scope
 	existing := func(name string) bool {
 		for s := top.parent; s != nil; s = s.parent {
-			if v, ok := s.vars[name]; ok && v.inVarScope {
+			if v := s.get(name); v != nil && v.inVarScope {
 				return true
 			}
 		}
@@ -177,7 +175,7 @@ func (c *compiler) declareEvalVars(fs *funcState, ev *evalContext, rs *resolver)
 	check := func(id *parser.Identifier) {
 		s := top.parent
 		for d := 0; s != nil && d <= ev.scope.funcScopeDepth; d++ {
-			if v, ok := s.vars[id.Name]; ok && (v.kind.isLexical() || v.kind == vkFunc && !v.inVarScope || v.inVarScope && ev.scope.inParams) {
+			if v := s.get(id.Name); v != nil && (v.kind.isLexical() || v.kind == vkFunc && !v.inVarScope || v.inVarScope && ev.scope.inParams) {
 				c.syntaxErrorAt(id.Pos(), "Identifier '"+id.Name+"' has already been declared")
 			}
 			s = s.parent
@@ -192,7 +190,7 @@ func (c *compiler) declareEvalVars(fs *funcState, ev *evalContext, rs *resolver)
 		}
 		// B.3.2.3: not if a lexical binding of the caller would conflict
 		for s := top.parent; s != nil; s = s.parent {
-			if v, ok := s.vars[fd.F.Name.Name]; ok {
+			if v := s.get(fd.F.Name.Name); v != nil {
 				if !v.inVarScope {
 					return
 				}
@@ -300,7 +298,7 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 		return v
 	}
 	checkRedecl := func(name string, pos int) {
-		if _, ok := top.vars[name]; ok {
+		if top.get(name) != nil {
 			c.syntaxErrorAt(pos, "Identifier '"+name+"' has already been declared")
 		}
 	}
@@ -402,13 +400,13 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 		case *parser.ExportDecl:
 			switch d := n.Decl.(type) {
 			case *parser.FuncDecl:
-				mi.exports = append(mi.exports, moduleExport{name: d.F.Name.Name, slot: top.vars[d.F.Name.Name].cloIdx})
+				mi.exports = append(mi.exports, moduleExport{name: d.F.Name.Name, slot: top.get(d.F.Name.Name).cloIdx})
 			case *parser.ClassDecl:
-				mi.exports = append(mi.exports, moduleExport{name: d.C.Name.Name, slot: top.vars[d.C.Name.Name].cloIdx})
+				mi.exports = append(mi.exports, moduleExport{name: d.C.Name.Name, slot: top.get(d.C.Name.Name).cloIdx})
 			case *parser.VarDecl:
 				for _, dc := range d.List {
 					parser.WalkPatternNames(dc.Target, func(id *parser.Identifier) {
-						mi.exports = append(mi.exports, moduleExport{name: id.Name, slot: top.vars[id.Name].cloIdx})
+						mi.exports = append(mi.exports, moduleExport{name: id.Name, slot: top.get(id.Name).cloIdx})
 					})
 				}
 			}
@@ -426,7 +424,7 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 					}
 				}
 			}
-			mi.exports = append(mi.exports, moduleExport{name: "default", slot: top.vars[name].cloIdx})
+			mi.exports = append(mi.exports, moduleExport{name: "default", slot: top.get(name).cloIdx})
 		case *parser.ExportNamed:
 			if n.HasSrc {
 				addReq(n.Source)
@@ -435,7 +433,7 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 				}
 			} else {
 				for _, sp := range n.Specs {
-					v := top.vars[sp.Local]
+					v := top.get(sp.Local)
 					if v == nil {
 						c.syntaxErrorAt(n.Pos(), "export '"+sp.Local+"' is not defined")
 					}

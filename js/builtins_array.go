@@ -179,6 +179,7 @@ func (r *Runtime) initArray() {
 		return construct(r, args, nil)
 	}, construct, proto)
 	r.arrayCtor = ctor
+	intrinsicFunc(ctor, intrArray)
 	r.setOwn(r.global, atomArray, objVal(ctor), propHidden)
 	r.defineSpecies(ctor)
 

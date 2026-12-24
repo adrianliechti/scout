@@ -36,6 +36,9 @@ type sourceInfo struct {
 	handler  string
 	origin   string
 	referrer string
+	// code is the whole code compiled from an eval's text, which is there
+	// for the next eval of it as long as one of its functions
+	code *scriptCode
 }
 
 // position is the line and column of off as stack traces give them.
@@ -324,7 +327,8 @@ type funcState struct {
 	maxDepth   int
 	bound      int // where a label was bound last
 	captures   []capture
-	captureIdx map[*variable]int
+	captured   []*variable       // of captures
+	captureIdx map[*variable]int // the place in them if they are many
 	ctrl       *ctrlEntry
 	curPos     int
 	ncache     int
@@ -376,16 +380,19 @@ type compiler struct {
 	// no object
 	argReads map[*parser.MemberExpr]bool
 	// gnames collects the dynamic global atoms of shareable code (r == nil)
-	gnames map[Atom]bool
+	gnames    map[Atom]bool
+	templates bool // there is a tagged template
 	// bufs are the buffers of the functions finished, for further ones
 	bufs []codeBufs
 }
 
 // codeBufs is what a function's code is assembled in.
 type codeBufs struct {
-	insts  []instr
-	pos    []int32
-	consts []Value
+	insts    []instr
+	pos      []int32
+	consts   []Value
+	constStr map[string]int
+	constNum map[uint64]int
 }
 
 func newCompiler(r *Runtime, prog *parser.Program, src *sourceInfo) *compiler {
@@ -424,7 +431,7 @@ func (c *compiler) syntaxErrorAt(off int, msg string) {
 }
 
 func (c *compiler) newFuncState(f *parser.Func, parent *funcState) *funcState {
-	fs := &funcState{c: c, parent: parent, f: f, captureIdx: map[*variable]int{}, constStr: map[string]int{}, constNum: map[uint64]int{}, completionReg: -1}
+	fs := &funcState{c: c, parent: parent, f: f, completionReg: -1}
 	if f != nil {
 		fs.strict = f.Strict
 		fs.isArrow = f.Kind == parser.FuncArrow
@@ -642,6 +649,9 @@ func (fs *funcState) constIdx(v Value) int32 {
 		if i, ok := fs.constStr[key]; ok {
 			return int32(i)
 		}
+		if fs.constStr == nil {
+			fs.constStr = map[string]int{}
+		}
 		fs.consts = append(fs.consts, v)
 		fs.constStr[key] = len(fs.consts) - 1
 		return int32(len(fs.consts) - 1)
@@ -649,6 +659,9 @@ func (fs *funcState) constIdx(v Value) int32 {
 		bits := math.Float64bits(v.num())
 		if i, ok := fs.constNum[bits]; ok {
 			return int32(i)
+		}
+		if fs.constNum == nil {
+			fs.constNum = map[uint64]int{}
 		}
 		fs.consts = append(fs.consts, v)
 		fs.constNum[bits] = len(fs.consts) - 1
@@ -783,7 +796,11 @@ func (fs *funcState) allocVar(v *variable) {
 
 // captureIndex returns the closure slot index through which fs accesses v.
 func (fs *funcState) captureIndex(v *variable) int {
-	if i, ok := fs.captureIdx[v]; ok {
+	if fs.captureIdx != nil {
+		if i, ok := fs.captureIdx[v]; ok {
+			return i
+		}
+	} else if i := slices.Index(fs.captured, v); i >= 0 {
 		return i
 	}
 	var cp capture
@@ -800,9 +817,21 @@ func (fs *funcState) captureIndex(v *variable) int {
 	} else {
 		cp = capture{fromCell: false, idx: fs.parent.captureIndex(v)}
 	}
-	fs.captures = append(fs.captures, cp)
-	fs.captureIdx[v] = len(fs.captures) - 1
+	fs.addCapture(v, cp)
 	return len(fs.captures) - 1
+}
+
+func (fs *funcState) addCapture(v *variable, cp capture) {
+	fs.captures = append(fs.captures, cp)
+	fs.captured = append(fs.captured, v)
+	if fs.captureIdx != nil {
+		fs.captureIdx[v] = len(fs.captures) - 1
+	} else if len(fs.captured) > 16 {
+		fs.captureIdx = map[*variable]int{}
+		for i, v := range fs.captured {
+			fs.captureIdx[v] = i
+		}
+	}
 }
 
 // varAccess returns the op family and index to access v from fs.
@@ -889,11 +918,11 @@ func (fs *funcState) resolve(name string, sc *scope) resolution {
 		if s.withVar != nil {
 			res.dyn = append(res.dyn, s.withVar)
 		}
-		v, ok := s.vars[name]
-		if s.varObj != nil && (!ok || v.kind == vkFuncName) { // (its name is outside of the function)
+		v := s.get(name)
+		if s.varObj != nil && (v == nil || v.kind == vkFuncName) { // (its name is outside of the function)
 			res.dyn = append(res.dyn, s.varObj)
 		}
-		if ok {
+		if v != nil {
 			res.v = v
 			return res
 		}
@@ -1211,6 +1240,7 @@ func (fs *funcState) newCode() *funcCode {
 		last := b[len(b)-1]
 		fs.c.bufs = b[:len(b)-1]
 		fs.insts, fs.pos, fs.consts = last.insts, last.pos, last.consts
+		fs.constStr, fs.constNum = last.constStr, last.constNum
 	}
 	fc := &funcCode{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}
 	fs.code = fc
@@ -1235,8 +1265,13 @@ func (fs *funcState) finish(fc *funcCode) {
 	fc.pos = slices.Clone(fs.pos)
 	fc.consts = slices.Clone(fs.consts)
 	clear(fs.consts)
-	fs.c.bufs = append(fs.c.bufs, codeBufs{fs.insts[:0], fs.pos[:0], fs.consts[:0]})
-	fs.insts, fs.pos, fs.consts = nil, nil, nil
+	if len(fs.constStr)+len(fs.constNum) > 256 { // (large maps are slow to clear)
+		fs.constStr, fs.constNum = nil, nil
+	}
+	clear(fs.constStr)
+	clear(fs.constNum)
+	fs.c.bufs = append(fs.c.bufs, codeBufs{fs.insts[:0], fs.pos[:0], fs.consts[:0], fs.constStr, fs.constNum})
+	fs.insts, fs.pos, fs.consts, fs.constStr, fs.constNum = nil, nil, nil, nil, nil
 	fc.nlocals = fs.nregs
 	fc.ncells = fs.ncells
 	fc.maxStack = fs.maxDepth + 4
@@ -1250,7 +1285,7 @@ func (fs *funcState) finish(fc *funcCode) {
 // programPrologue initializes top-level bindings of a program.
 func (fs *funcState) programPrologue(top *scope) {
 	fs.enterScopeVars(top, true)
-	if v := top.vars["this"]; v != nil && v.used {
+	if v := top.get("this"); v != nil && v.used {
 		fs.allocVar(v)
 		fs.op(OpThisRaw)
 		fs.emitInitVar(v)
@@ -1334,7 +1369,7 @@ func (fs *funcState) hoistFunctions(sc *scope) {
 }
 
 func (fs *funcState) isEvalLocal(name string) bool {
-	v := fs.scope.vars[name]
+	v := fs.scope.get(name)
 	return v != nil && v.sc == fs.scope && v.cloIdx < 0
 }
 
@@ -1399,13 +1434,13 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	fc.length = length
 	// sloppy functions with simple params and an arguments object use a
 	// mapped arguments object: parameters must be cells
-	argsVar := sc.vars["arguments"]
+	argsVar := sc.find("arguments")
 	usesArgs := argsVar != nil && argsVar.kind == vkArguments && argsVar.used
 	mapped := usesArgs && fs.mapsArguments()
 	if mapped {
 		for _, p := range f.Params {
 			if id, ok := p.(*parser.Identifier); ok {
-				sc.vars[id.Name].captured = true
+				sc.get(id.Name).captured = true
 			}
 		}
 		fc.mappedArgs = true
@@ -1413,7 +1448,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	// simple parameters live in their argument registers
 	for i, p := range f.Params {
 		if id, ok := p.(*parser.Identifier); ok {
-			v := sc.vars[id.Name]
+			v := sc.get(id.Name)
 			if v.kind != vkParam {
 				continue
 			}
@@ -1440,14 +1475,14 @@ func (fs *funcState) functionBody(f *parser.Func) {
 				continue
 			}
 			seen[id.Name] = true
-			if v := sc.vars[id.Name]; v != nil && v.isCell {
+			if v := sc.get(id.Name); v != nil && v.isCell {
 				fc.paramCells[i] = v.idx
 			}
 		}
 	}
 	// pseudo variables
 	if !fs.isArrow {
-		if v := sc.vars["this"]; v != nil && v.used {
+		if v := sc.find("this"); v != nil && v.used {
 			fs.allocVar(v)
 			if fs.kind == parser.FuncDerivedConstructor {
 				v.tdz = true
@@ -1466,7 +1501,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			}
 			fc.usesThis = true
 		}
-		if v := sc.vars["new.target"]; v != nil && v.used {
+		if v := sc.find("new.target"); v != nil && v.used {
 			fs.allocVar(v)
 			if v.isCell {
 				fs.emit(OpNewCell, int32(v.idx), 1)
@@ -1474,7 +1509,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			fs.op(OpNewTargetRaw)
 			fs.emitInitVar(v)
 		}
-		if v := sc.vars["<home>"]; v != nil && v.used {
+		if v := sc.find("<home>"); v != nil && v.used {
 			fs.allocVar(v)
 			if v.isCell {
 				fs.emit(OpNewCell, int32(v.idx), 1)
@@ -1483,7 +1518,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			fs.emitInitVar(v)
 			fc.needsHome = true
 		}
-		if v := sc.vars["<func>"]; v != nil && v.used {
+		if v := sc.find("<func>"); v != nil && v.used {
 			fs.allocVar(v)
 			if v.isCell {
 				fs.emit(OpNewCell, int32(v.idx), 1)
@@ -1496,7 +1531,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	for _, op := range []Op{OpNewCell, OpPutCell} {
 		for i, p := range f.Params {
 			if id, ok := p.(*parser.Identifier); ok {
-				v := sc.vars[id.Name]
+				v := sc.get(id.Name)
 				if v.kind == vkParam && v.isCell && v.cloIdx < 0 {
 					// the last duplicate wins
 					last := true
@@ -1533,7 +1568,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	}
 	// function name binding
 	if f.Name != nil {
-		if v := sc.vars[f.Name.Name]; v != nil && v.kind == vkFuncName && v.used {
+		if v := sc.get(f.Name.Name); v != nil && v.kind == vkFuncName && v.used {
 			fs.allocVar(v)
 			if v.isCell {
 				fs.emit(OpNewCell, int32(v.idx), 1)
@@ -1554,14 +1589,14 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		var tdz []*variable
 		for i, p := range f.Params {
 			if id, ok := p.(*parser.Identifier); ok {
-				if v := sc.vars[id.Name]; v != nil && v.kind == vkParam && v.allocated && !v.isCell && v.idx == i {
+				if v := sc.get(id.Name); v != nil && v.kind == vkParam && v.allocated && !v.isCell && v.idx == i {
 					// keep the argument register intact: the binding gets
 					// its own (uninitialized) register
 					v.idx = fs.newReg()
 				}
 			}
 			parser.WalkPatternNames(p, func(id *parser.Identifier) {
-				if v := sc.vars[id.Name]; v != nil && v.sc == sc && v.kind == vkParam {
+				if v := sc.get(id.Name); v != nil && v.sc == sc && v.kind == vkParam {
 					fs.allocVar(v)
 					if v.isCell {
 						fs.emit(OpNewCell, int32(v.idx), 0)
@@ -1581,7 +1616,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		for i, p := range f.Params {
 			switch pn := p.(type) {
 			case *parser.Identifier:
-				v := sc.vars[pn.Name]
+				v := sc.get(pn.Name)
 				fs.emit(OpGetLoc, int32(i), 0)
 				fs.emitInitVar(v)
 			case *parser.RestElement:
@@ -1604,8 +1639,8 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	}
 	// class constructors: initialize fields
 	if fs.kind == parser.FuncClassConstructor && fs.classHasFields() {
-		fs.emitGetVar(sc.vars["this"])
-		fs.emitGetVar(sc.vars["<func>"])
+		fs.emitGetVar(sc.get("this"))
+		fs.emitGetVar(sc.get("<func>"))
 		fs.emitFieldInitCall()
 	}
 	if fs.body != nil {
@@ -1637,8 +1672,8 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	case parser.FuncDerivedConstructor:
 		if fs.f.Class != nil && fs.f.Class.Constructor == nil {
 			// default derived constructor: super(...args)
-			fs.emitGetVar(sc.vars["<func>"])
-			fs.emitGetVar(sc.vars["new.target"])
+			fs.emitGetVar(sc.get("<func>"))
+			fs.emitGetVar(sc.get("new.target"))
 			fs.emit(OpRestArgs, 0, 0)
 			fs.emit(OpApply, 2, 0)
 			fs.emitSuperBind(sc)
@@ -1651,7 +1686,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	fs.curPos = f.End - 1
 	if fs.kind == parser.FuncDerivedConstructor {
 		fs.op(OpUndef)
-		fs.emitGetVarRaw(fs.scope.vars["this"])
+		fs.emitGetVarRaw(fs.scope.get("this"))
 		fs.op(OpDerivedReturn)
 	} else {
 		fs.op(OpReturnUndef)
@@ -1714,7 +1749,7 @@ func (fs *funcState) emitReturn(n parser.Node) {
 		fs.emit(OpGetLoc, int32(tmp), 0)
 	}
 	if fs.isDerivedCtorBody() {
-		fs.emitGetVarRaw(fs.scope.vars["this"])
+		fs.emitGetVarRaw(fs.scope.get("this"))
 		fs.op(OpDerivedReturn)
 		return
 	}
@@ -1911,11 +1946,11 @@ func (fs *funcState) annexBVarScope(n *parser.FuncDecl, sc *scope) *scope {
 			return s
 		}
 		if !first {
-			if v, ok := s.vars[name]; ok && v.kind != vkVar && v.kind != vkCatch {
+			if v := s.get(name); v != nil && v.kind != vkVar && v.kind != vkCatch {
 				return nil
 			}
 		}
-		if v, ok := s.vars[name]; ok && v.kind == vkFunc && first {
+		if v := s.get(name); v != nil && v.kind == vkFunc && first {
 			first = false
 		}
 	}
@@ -2115,13 +2150,13 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 	if inner != sc {
 		fs.freshLoopCells(inner)
 	}
+	// V8 places the calls of next, and the await, at the loop's binding
+	if d, ok := n.Left.(*parser.VarDecl); ok && len(d.List) > 0 && d.List[0].Target != nil {
+		fs.setPos(d.List[0].Target)
+	} else {
+		fs.setPos(n.Left)
+	}
 	if n.Await {
-		// V8 places the await at the loop's binding
-		if d, ok := n.Left.(*parser.VarDecl); ok && len(d.List) > 0 && d.List[0].Target != nil {
-			fs.setPos(d.List[0].Target)
-		} else {
-			fs.setPos(n.Left)
-		}
 		fs.emit(OpIterNextR, int32(iter), 0)
 		fs.op(OpAwait)
 		i := fs.emit(OpIterResult, int32(iter), 0)

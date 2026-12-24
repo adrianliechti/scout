@@ -367,7 +367,7 @@ func (r *Runtime) initMapSet() {
 	mip := r.newObjectProto(r.iteratorProto, classObject)
 	r.mapIteratorProto = mip
 	r.setOwn(mip, symToStringTag, StringValue("Map Iterator"), propConfigurable)
-	r.defineFunc(mip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
+	r.defineNext(mip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
 		var st *mapIterState
 		if this.IsObject() && this.obj().proto != nil {
 			st, _ = this.obj().internal().(*mapIterState)
@@ -466,7 +466,7 @@ func (r *Runtime) initMapSet() {
 	sip := r.newObjectProto(r.iteratorProto, classObject)
 	r.setIteratorProto = sip
 	r.setOwn(sip, symToStringTag, StringValue("Set Iterator"), propConfigurable)
-	r.defineFunc(sip, "next", 0, func(r *Runtime, this Value, args []Value) Value {
+	r.defineNext(sip, 0, func(r *Runtime, this, _ Value) (Value, stepKind) {
 		var st *mapIterState
 		if this.IsObject() {
 			st, _ = this.obj().internal().(*mapIterState)
@@ -488,22 +488,18 @@ func (r *Runtime) initMapSet() {
 	r.initSetMethods(sp)
 }
 
-func (r *Runtime) mapIterNext(st *mapIterState) Value {
+func (r *Runtime) mapIterNext(st *mapIterState) (Value, stepKind) {
 	e := st.c.next()
 	if e == nil {
-		return objVal(r.createIterResult(Undefined, true))
+		return Undefined, stepDone
 	}
 	switch st.kind {
 	case iterKindKeys:
-		return objVal(r.createIterResult(e.key, false))
+		return e.key, stepValue
 	case iterKindValues:
-		return objVal(r.createIterResult(e.value, false))
+		return e.value, stepValue
 	}
-	v := e.value
-	if st.c.m != nil && v.IsUndefined() && !e.key.IsUndefined() {
-		// Set entries: [v, v]
-	}
-	return objVal(r.createIterResult(objVal(r.newArrayFrom([]Value{e.key, v})), false))
+	return objVal(r.newArrayFrom([]Value{e.key, e.value})), stepValue
 }
 
 // addEntriesFromIterable implements §24.1.1.2 AddEntriesFromIterable.

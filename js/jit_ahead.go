@@ -30,6 +30,47 @@ type madeCells struct {
 	n    int
 }
 
+// madeSlots is for up to how many properties or elements objects are made
+// ahead.
+const madeSlots = 8
+
+// madeObjects are ordinary objects that have undefined for as many properties
+// as the index in realm.made, or from madeSlots+1 on arrays of so many
+// elements. All that the former need is their shape and the values.
+type madeObjects struct {
+	list []*Object
+	n    int
+}
+
+// objectsAhead makes objects or arrays with n values.
+func (r *Runtime) objectsAhead(n int, arrays bool) {
+	if n > madeSlots {
+		return
+	}
+	m := &r.realm.made[n]
+	if arrays {
+		m = &r.realm.made[madeSlots+1+n]
+	}
+	if m.n > 0 {
+		return
+	}
+	if size := min(2*len(m.list)+1, aheadMax); size != len(m.list) {
+		m.list = make([]*Object, size)
+	}
+	var vals [madeSlots]Value
+	for i := range m.list {
+		switch {
+		case arrays:
+			m.list[i] = r.newArrayOf(vals[:n])
+		case n > 0:
+			m.list[i] = r.newLiteralObject(r.rootShape, vals[:n])
+		default:
+			m.list[i] = r.NewObject()
+		}
+	}
+	m.n = len(m.list)
+}
+
 // closuresAhead makes functions like the one that compiled code left for,
 // ever more of them.
 func (r *Runtime) closuresAhead(fr *frame, idx int) {
@@ -90,6 +131,11 @@ const (
 	offCellsList    = int32(unsafe.Offsetof(madeCells{}.list))
 	offCellsN       = int32(unsafe.Offsetof(madeCells{}.n))
 	madeCellsSize   = int32(unsafe.Sizeof(madeCells{}))
+	offRealmMade    = int32(unsafe.Offsetof(realm{}.made))
+	offObjectsList  = int32(unsafe.Offsetof(madeObjects{}.list))
+	offObjectsN     = int32(unsafe.Offsetof(madeObjects{}.n))
+	madeObjectsSize = int32(unsafe.Sizeof(madeObjects{}))
+	objectSize      = int32(unsafe.Offsetof(object1{}.buf)) // (that of the others too)
 
 	offIterIter  = int32(unsafe.Offsetof(iterRecord{}.iter))
 	offIterDone  = int32(unsafe.Offsetof(iterRecord{}.done))
@@ -97,3 +143,6 @@ const (
 	offIterIndex = int32(unsafe.Offsetof(iterRecord{}.index))
 	offSpareIter = int32(unsafe.Offsetof(Runtime{}.spareIter))
 )
+
+// (newArray finds the list for a number by adding it twice, times 16)
+var _ = [1]struct{}{}[madeObjectsSize-32]
