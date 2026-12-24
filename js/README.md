@@ -142,13 +142,17 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   concatenation builds ropes, flattened on demand.
 - **Shapes** (hidden classes) with transition trees, a root of its own for
   the instances of each class; precomputed shapes for functions; slot arrays
-  sized from the transition chain.
+  sized from the transition chain. Names that the program spells out leave
+  an object with a shape up to 128 of them, computed ones up to 32; beyond
+  that it is a dictionary, which is cached like a shape while it does not
+  change. The shapes of a chain share one index by name.
 - **Inline caches** per instruction for property loads and stores, global
   lookups, private names, defined fields, prototype hits, getters and
   properties that are not there, invalidated by a prototype epoch. Each has
   the last shape only; behind them is one table per runtime, by shape and
   name, for code that gets objects of many shapes (as V8's megamorphic stub
-  cache).
+  cache). Getters that an object has itself, which is how bundled modules
+  export, are cached once they are read often.
 - **Machine code** (x86-64 and ARM64, on Linux, macOS and Windows): a
   function is compiled after 30 calls or 200 iterations of its loops, from
   its bytecode, by a goroutine while the page goes on interpreting. Compiled
@@ -156,17 +160,25 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   inline caches have, elements of arrays, typed arrays and strings, calls
   among compiled functions, getters and `f.call`, `new` and `super()` of
   classes and functions, exported WebAssembly functions, and builtins such as
-  `Math.floor`, `charCodeAt`, `push` or `Array.isArray`. It uses the
-  interpreter's frames, so it can leave at any instruction for the rest: Go
-  code performs that one instruction, or the interpreter takes over where an
-  expectation (that a variable is a number, say) did not hold. Beside each
-  place where it leaves is a record of what Go needs to know, and of where to
-  go on (`jitExit`). Exceptions, stack traces, `Interrupt` and
-  the depth of recursion are the same either way. `Runtime.SetInterpret`
-  turns it off for a runtime, the environment variable
+  `Math.floor`, `charCodeAt`, `push` or `Array.isArray`. Small functions are
+  compiled in place of the calls to them, also if they store something.
+  Compiled code uses the interpreter's frames, so it can leave at any
+  instruction for the rest: Go code performs that one instruction, or the
+  interpreter takes over where an expectation (that a variable is a number,
+  say) did not hold. Beside each place where it leaves is a record of what Go
+  needs to know, and of where to go on (`jitExit`). Exceptions, stack traces,
+  `Interrupt` and the depth of recursion are the same either way.
+  `Runtime.SetInterpret` turns it off for a runtime, the environment variable
   `SCOUT_JS_COMPILE=never` for a process; for tests, `always` compiles every
   function at its first call and `now` the usual ones without the goroutine.
-  Other platforms interpret.
+  `SCOUT_JS_PERF=functions` or `ops` tells Linux's perf the names of compiled
+  code. Other platforms interpret.
+- **Loops**: the compiler goes through the bytecode once, but first looks at
+  how a loop uses its variables, and takes for granted which of them are
+  numbers in it, which of those are whole (they index without a check), and
+  which have no value that matters when it begins. Those that are read the
+  most are in registers. If the end of the loop turns out not to keep that,
+  the function is compiled again without it (`jit_flow.go`).
 - **Shareable bytecode**: `js.Compile` produces an immutable `*Script` that
   any number of runtimes, also concurrently, can run; per-runtime caches are
   allocated on first execution.
@@ -180,17 +192,31 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 - **Constructors** make their objects with room for as many properties as
   the earlier instances got, in a single allocation. Machine code cannot
   allocate, so Go makes up to 32 at a time in advance for a constructor that
-  it calls often.
+  it calls often, and likewise for literals, small arrays, closures and the
+  variables that these share.
 - **Object literals** with static keys are created by one instruction with
   the final shape cached per instruction, in a single allocation (object
   and slots) of 112 bytes for `{i, s}`. What few objects have, such as an
   exotic object's behavior, is apart from the 80 bytes of the others. Arrays
   keep elements densely. Functions made of the same code share the slots
   of `length`, `name` and `prototype` until one of them changes.
+- **Generators and iteration**: loops over builtin iterators and generators
+  take the values without result objects, unless a script changed what they
+  go through. A generator that compiled code steps runs on top of the loop's
+  frame, as a call does.
+- **Promises** are one object each; `then` and `await` need one or two
+  allocations, and jobs are entries of the queue instead of functions.
+- **JSON**: `JSON.parse` makes an object at once for the shape that its keys
+  lead to, and expects the keys of the one before; `JSON.stringify` keeps the
+  quoted keys with the shape.
+- **Loading scripts**: the lexer scans in place, scopes have a map only when
+  they are large, and code that `eval` or `Function` compiled is used again
+  for the same text in the same place while one of its functions is alive.
 - **RegExp**: compiled to a flat program for a backtracking VM with an
   explicit stack (no recursion, no closures, no allocation per exec).
-  Literal merging, auto-possessive quantifiers, literal-prefix,
-  first-character, required-literal and anchoring prefilters. Compiled
+  Literal merging, auto-possessive quantifiers, and prefilters: literal
+  prefixes, what the first few characters can be, required literals,
+  anchors. Compiled
   patterns are cached process-wide. Engine fast paths for `exec`, `test`,
   `match`, `replace` and `split` apply while RegExp.prototype and the
   instance are unmodified (checked by shape snapshots), so spec-observable
@@ -217,11 +243,11 @@ compiled):
 
 | Area | Pass | Rate |
 |---|---|---|
-| language | 43590/44074 | 98.9% |
+| language | 43701/44074 | 99.2% |
 | built-ins without Temporal | 37485/37626 | 99.6% |
 | annexB | 1341/1351 | 99.3% |
-| staging without Temporal | 2682/2766 | 97.0% |
-| all, without intl402 and Temporal | 85098/85817 | 99.2% |
+| staging without Temporal | 2688/2768 | 97.1% |
+| all, without intl402 and Temporal | 85215/85819 | 99.3% |
 | intl402 without Temporal | 2060/2214 | 93.0% |
 
 Temporal is not implemented. The annexB failures are the setters of
