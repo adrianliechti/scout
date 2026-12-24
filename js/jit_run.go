@@ -208,11 +208,10 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 // if it has one. Compiled code does that itself for functions that have
 // been compiled.
 func (r *Runtime) jitCall(fr *frame, in *instr) bool {
-	sample := r.jit.fuel < 0
+	sample := r.jitRefuel()
 	if sample {
 		r.jitSites(fr)
 	}
-	r.jit.fuel = optFuel
 	if r.interrupted.Load() { // (a loop that calls would not get to exitFuel)
 		r.checkInterrupt()
 	}
@@ -323,7 +322,22 @@ func (r *Runtime) jitNew(fr *frame, in *instr) bool {
 	nf := r.newPooledFrame(f, c, this, fr.stack[base+1:fr.sp], f)
 	// (what the expression results in if the constructor returns no object)
 	fr.stack[base] = this
+	sample := r.jitRefuel()
 	r.jitPush(nf)
+	if sample {
+		r.sample(nf, true)
+	}
+	return true
+}
+
+// jitRefuel gives compiled code new fuel if there is none left, and reports
+// that. (If there is it goes on with that: this is how much was done since the
+// last sample.)
+func (r *Runtime) jitRefuel() bool {
+	if r.jit.fuel >= 0 {
+		return false
+	}
+	r.jit.fuel = optFuel
 	return true
 }
 
@@ -331,7 +345,7 @@ func (r *Runtime) jitNew(fr *frame, in *instr) bool {
 // array of arguments, in particular super(...args) as in a constructor that
 // a class does not have.
 func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
-	r.jit.fuel = optFuel
+	r.jitRefuel()
 	if r.interrupted.Load() {
 		r.checkInterrupt()
 	}

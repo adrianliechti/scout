@@ -44,7 +44,6 @@ var (
 	optSessions = 4
 	optFuel     = int32(jitFuel)
 	optOff      = false
-	optAll      = false // what it cannot do well too
 )
 
 func init() {
@@ -57,7 +56,7 @@ func init() {
 		if n, err := strconv.ParseUint(calls, 10, 16); err == nil && n > 0 {
 			jitCalls, jitLoops = uint32(n), uint32(n)-1
 		}
-		optHeat, optSessions, optFuel, optAll = 0, 2, 40, true
+		optHeat, optSessions, optFuel = 0, 2, 40
 	case "always", "base":
 		optOff = true
 	}
@@ -151,6 +150,7 @@ type optJob struct {
 	// end this.
 	start     []kindSet
 	sites     map[*codeInst][]feedback
+	seen      []uint8 // see jitJob
 	levels    map[*codeInst]map[loopVarKey]uint8
 	refused   map[callSite]string
 	global    *Object
@@ -258,6 +258,7 @@ func (r *Runtime) optimize(fr *frame, pc int32) {
 		return
 	}
 	j.start = make([]kindSet, fr.code.nlocals+1)
+	j.seen = fr.inst.seenIn(r.realm, fr.code)
 	if pc == 0 {
 		if x.params != nil {
 			copy(j.start, x.params[1:])

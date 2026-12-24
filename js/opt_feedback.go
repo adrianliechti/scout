@@ -301,17 +301,16 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 	s := &fr.inst.opt.sites[w.pc]
 	switch in.op {
 	case OpGetGlobal, OpGetGlobalTypeof:
-		re := r.realm
-		g := &re.globalSites[Atom(in.a)%Atom(len(re.globalSites))]
-		switch {
-		case g.key != Atom(in.a):
-		case g.lex != nil:
-			s.lex, s.accesses = g.lex, nil
-			if g.lex.isConst && !g.lex.v.isUninit() {
-				s.lexV, s.lexConst = g.lex.v, true
+		g := r.global
+		s.lex, s.accesses = nil, nil
+		if lex, _ := r.lookupGlobal(Atom(in.a)); lex != nil {
+			s.lex = lex
+			if lex.isConst && !lex.v.isUninit() {
+				s.lexV, s.lexConst = lex.v, true
 			}
-		case g.shape != nil:
-			s.lex, s.accesses = nil, []access{{shape: g.shape, holder: re.global, idx: g.idx}}
+		} else if c := &r.globalSites[Atom(in.a)%Atom(len(r.globalSites))]; c.key == Atom(in.a) && c.shape != nil {
+			// (which has the shape be another one if that changes)
+			s.accesses = []access{{shape: c.shape, holder: g, idx: c.idx}}
 		}
 	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish:
 		if fr.pc == int(in.a) {

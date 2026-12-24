@@ -1391,6 +1391,19 @@ func (b *builder) number(v *value, note uint8) *value {
 	return v
 }
 
+// toNumber is number for where the language converts: undefined, null and
+// booleans too if there were any.
+func (b *builder) toNumber(v *value) *value {
+	v = b.best(v)
+	const others = sawUndefined | sawBool
+	if _, ok := v.kind(); ok || v.rep != repPair || v.hint&(sawNumber|others) == 0 && v.hint != 0 ||
+		v.hint&others == 0 && b.site().notes&noteKind == 0 {
+		return b.number(v, noteKind)
+	}
+	x := &value{op: oNumber, rep: repFloat, args: []*value{v.args[0]}, state: b.stateNow(), note: noteKind}
+	return b.pure(x)
+}
+
 // float returns the number v as a float.
 func (b *builder) float(v *value) *value {
 	if v.rep == repInt {
@@ -1435,7 +1448,7 @@ func (b *builder) inRange(v *value, lo, hi int64, note uint8) *value {
 
 // int32Of returns ToInt32 of v, or nil.
 func (b *builder) int32Of(v *value) *value {
-	v = b.number(v, noteKind)
+	v = b.toNumber(v)
 	switch {
 	case v == nil:
 		return nil

@@ -131,7 +131,7 @@ func (b *builder) instr(in *instr) {
 	case OpMod:
 		b.mod(in)
 	case OpInc, OpDec:
-		x := b.number(b.stack[len(b.stack)-1], noteKind)
+		x := b.toNumber(b.stack[len(b.stack)-1])
 		if x == nil {
 			b.step(in)
 			return
@@ -143,7 +143,7 @@ func (b *builder) instr(in *instr) {
 		}
 		b.push(b.add2(oAdd, oAddF, x, b.int(d)))
 	case OpPlus, OpToNumeric:
-		x := b.number(b.stack[len(b.stack)-1], noteKind)
+		x := b.toNumber(b.stack[len(b.stack)-1])
 		if x == nil {
 			b.step(in)
 			return
@@ -151,7 +151,7 @@ func (b *builder) instr(in *instr) {
 		b.pop()
 		b.push(x)
 	case OpNeg:
-		x := b.number(b.stack[len(b.stack)-1], noteKind)
+		x := b.toNumber(b.stack[len(b.stack)-1])
 		if x == nil {
 			b.step(in)
 			return
@@ -201,6 +201,30 @@ func (b *builder) instr(in *instr) {
 	case OpObject, OpObjectLit, OpArray, OpArrayPush, OpClosure, OpDefineField, OpInstanceof, OpIn, OpRegExp, OpToString,
 		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal, OpGetPrivate, OpGetPrivate2, OpPutPrivate,
 		OpPow, OpToObject, OpRequireObjectCoercible, OpArrayHole:
+		b.step(in)
+	case OpToPropKeyRef:
+		// (a number is a key as it is, a string too)
+		n := len(b.stack)
+		if s := b.site(); b.unseen() || s.a != sawObject || !s.b.only(sawNumber) && s.b != sawString || b.object(b.stack[n-2]) == nil {
+			b.step(in)
+			return
+		}
+		if k := b.best(b.stack[n-1]); k.isNum() || k.isKind(KindString) {
+			return
+		} else if b.site().b == sawString {
+			b.ofKind(k, KindString)
+		} else {
+			b.number(k, noteKind)
+		}
+	case OpArguments:
+		if in.a == 1 {
+			b.fail("has arguments that are its variables")
+		}
+		b.step(in)
+	case OpNewTargetRaw, OpCalleeRaw, OpHomeRaw, OpArgCount, OpGetArg, OpRestArgs, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
+		OpCheckThisInit, OpGetSuper, OpGetSuper2, OpPutSuper, OpDefPrivate, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
+		OpDefineMethodE, OpSetProto, OpCopyDataProps, OpSetFuncName, OpSetHome, OpSetPrivateMethod, OpClass, OpSetFieldInit, OpApply, OpSuperCall,
+		OpImportMeta, OpImportCall:
 		b.step(in)
 	case OpThrow, OpThrowError, OpThrowConst:
 		b.giveUp(0)
@@ -280,11 +304,20 @@ func (b *builder) getGlobal(in *instr) {
 		x := s.accesses[0]
 		o := b.shaped(b.address(addressOf(x.holder), x.holder), x.shape)
 		slots := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjSlots), place2{what: memSlots})
-		b.push(b.loadValue(slots, nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, s.out))
+		v := b.loadValue(slots, nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, s.out)
+		b.notLazy(v)
+		b.push(v)
 	case b.unseen():
 		b.giveUp(noteReached)
 	default:
 		b.step(in)
+	}
+}
+
+// notLazy has the code go on only if the property v is there already.
+func (b *builder) notLazy(v *value) {
+	if _, ok := v.kind(); !ok {
+		b.guard(&value{op: oGuardNot, args: []*value{v.args[0]}, imm: int64(kindLazy)}, noteKind)
 	}
 }
 
@@ -333,9 +366,7 @@ func (b *builder) getField(in *instr) {
 	if x.holder == nil {
 		slots := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjSlots), place2{what: memSlots})
 		v := b.loadValue(slots, nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, s.out)
-		if _, ok := v.kind(); !ok {
-			b.guard(&value{op: oGuardNot, args: []*value{v.args[0]}, imm: int64(kindLazy)}, noteKind)
-		}
+		b.notLazy(v)
 		put(v)
 		return
 	}
@@ -356,7 +387,9 @@ func (b *builder) inherited(x *access, s *feedback, o *value) *value {
 	}
 	h := b.address(addressOf(x.holder), x.holder)
 	slots := b.load(&value{op: oLoadPtr, rep: repPtr, dep: epoch}, h, nil, 0, int64(offObjSlots), place2{what: memSlots})
-	return b.loadValue(slots, nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, s.out)
+	v := b.loadValue(slots, nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, s.out)
+	b.notLazy(v)
+	return v
 }
 
 // length returns the length of v, if that is what it had one of so far.
@@ -609,7 +642,7 @@ func (b *builder) putElem(in *instr) {
 		if i == nil {
 			break
 		}
-		x := b.number(v, noteKind)
+		x := b.toNumber(v)
 		if x == nil {
 			break
 		}
@@ -670,10 +703,15 @@ func (b *builder) two() (x, y *value, ok bool) {
 	if s.n > 0 && (!p.isNum() && s.a&(sawString|sawObject|sawOther) != 0 || !q.isNum() && s.b&(sawString|sawObject|sawOther) != 0) {
 		return nil, nil, false
 	}
-	if x = b.number(p, noteKind); x == nil {
+	to := b.toNumber
+	switch b.fr.fc.code[b.pc].op {
+	case OpEq, OpNe, OpStrictEq, OpStrictNe:
+		to = func(v *value) *value { return b.number(v, noteKind) }
+	}
+	if x = to(p); x == nil {
 		return nil, nil, false
 	}
-	if y = b.number(q, noteKind); y == nil {
+	if y = to(q); y == nil {
 		return nil, nil, false
 	}
 	b.pop()
@@ -1198,8 +1236,8 @@ func (b *builder) ret(v *value) {
 	b.cur = nil
 }
 
-// step has Go perform the instruction, as it does for the other compiler's
-// code.
+// step has the instruction be performed by the code that the other compiler
+// has for it, or by Go.
 func (b *builder) step(in *instr) {
 	if b.unseen() {
 		b.stack = b.then
@@ -1209,7 +1247,6 @@ func (b *builder) step(in *instr) {
 	if b.fr.up != nil {
 		b.refuse(in.op.String())
 	}
-	b.mayStep(in)
 	b.stack = b.then
 	b.materialize()
 	b.add(&value{op: oStep, state: b.before})
@@ -1264,6 +1301,10 @@ func (b *builder) callOp(in *instr) {
 					return
 				}
 				b.stack = b.then
+				if b.fr.up == nil {
+					b.step(in) // (the other compiler may know it)
+					return
+				}
 			}
 		} else if s.clo != nil && b.inline(s, base, argc, fn) {
 			return
@@ -1405,7 +1446,7 @@ func (b *builder) intrinsic(id intrinsic, s *feedback, fn, this *value, args []*
 		if i >= len(args) {
 			return nil
 		}
-		return b.number(args[i], noteKind)
+		return b.toNumber(args[i])
 	}
 	switch id {
 	case intrMax, intrMin:
@@ -1491,18 +1532,4 @@ func (b *builder) intrinsic(id intrinsic, s *feedback, fn, this *value, args []*
 		return nil
 	}
 	return v
-}
-
-// mayStep says whether Go is to perform in, which leaving takes long for. If
-// the other compiler has code for it the function is better off with that.
-func (b *builder) mayStep(in *instr) {
-	if optAll {
-		return
-	}
-	switch in.op {
-	case OpGetGlobal, OpGetGlobalTypeof, OpPutGlobal, OpGetPrivate, OpGetPrivate2, OpPutPrivate, OpDefineField, OpGetField, OpGetField2,
-		OpPutField, OpGetElem, OpGetElem2, OpPutElem, OpInstanceof, OpClosure, OpObject, OpObjectLit, OpArray, OpPow, OpTypeof,
-		OpEq, OpNe, OpStrictEq, OpStrictNe, OpMod, OpRequireObjectCoercible:
-		b.fail(in.op.String() + " that only the other compiler does")
-	}
 }

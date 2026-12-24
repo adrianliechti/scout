@@ -83,18 +83,24 @@ func TestJITAheadStays(t *testing.T) {
 	compileAtOnce(t)
 	defer func(was bool) { optOff = was }(optOff)
 	optOff = true // (which has Go make them for a while)
+	defer func(was int32) { optFuel = was }(optFuel)
+	optFuel = jitFuel
 	r := New()
 	r.SetInterpret(false)
 	v, err := r.Realm().RunScript("ahead.js", `(function (n) { const a = [1, 2, 3]; let s; for (let i = 0; i < n; i++) { let k = i, j = 0; s = () => k++ + j++; for (const x of a) k += x; } return s(); })`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 5 {
+	inst := v.obj().closure().inst
+	// (while the collector marks, compiled code leaves for Go to make them)
+	for i := range 500 {
 		if got, err := r.Call(v, Undefined, Number(200)); err != nil || got.Float() != 205 {
 			t.Fatal(got, err)
 		}
+		if m := inst.children[0].made; i >= 4 && m != nil && len(m.list) == aheadMax && len(r.jit.cells[1].list) == aheadMax {
+			break
+		}
 	}
-	inst := v.obj().closure().inst
 	if m := inst.children[0].made; m == nil || len(m.list) != aheadMax {
 		t.Errorf("closures were not made ahead: %+v", m)
 	}

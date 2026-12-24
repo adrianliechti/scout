@@ -99,6 +99,7 @@ const (
 
 	// conversions
 	oUnbox    // the number whose word is args[0]
+	oNumber   // the one that undefined, null, a boolean or number is, by its word
 	oBox      // the word of a number or boolean
 	oIntFloat // an integer as a float
 	oToInt    // a float that is an integer of 32 bits (or give up); -0 is none if cc
@@ -156,7 +157,7 @@ var oopNames = [...]string{"none", "int", "float", "bool", "word", "ptr", "const
 	"loadptr", "loadword", "loadnum", "loadobj", "loadint", "load8", "load8s", "load16", "load16s", "load32", "load32s", "loadf32", "loadf64",
 	"store", "store8", "store16", "store32", "storef32", "storef64", "home",
 	"guardkind", "guardnum", "guardnot", "guardshape", "guardptr", "guardmem", "guardmask", "guardindex", "guardrange", "guardbool", "giveup",
-	"unbox", "box", "intfloat", "toint", "trunc", "low", "boolint",
+	"unbox", "number", "box", "intfloat", "toint", "trunc", "low", "boolint",
 	"add", "sub", "mul", "mod", "neg", "and", "or", "xor", "shl", "sar", "shr", "addf", "subf", "mulf", "divf", "negf", "absf", "sqrtf", "roundf",
 	"minf", "maxf", "abs", "min", "max", "less", "lessf", "same", "not", "truthy", "nonan", "samestring", "stringitem",
 	"poll", "call", "step", "result", "jump", "branch", "return"}

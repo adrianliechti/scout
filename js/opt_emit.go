@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"slices"
 	"unsafe"
 
 	"github.com/adrianliechti/scout/js/internal/masm"
@@ -93,6 +94,12 @@ type optEmitter struct {
 	total int32 // the Values that the frame needs
 	marks []perfMark
 	entry masm.Label
+
+	// for fragments
+	leaders []bool
+	seen    []uint8
+	out     masm.Label // leaves with the jitExit in T0
+	left    bool       // that is there
 }
 
 func (e *optEmitter) outOfLine(f func()) { e.later = append(e.later, f) }
@@ -667,6 +674,29 @@ func (e *optEmitter) run(m *mop) {
 	case oUnbox:
 		a.AddImm(jT0, arg(0), -numberBias)
 		a.MovFR(outF, jT0)
+	case oNumber:
+		// (0 is undefined, 1 null, 2 false, and kindTrue true)
+		w := arg(0)
+		other, unbox, ok := a.NewLabel(), a.NewLabel(), a.NewLabel()
+		a.Br64Imm(masm.LO, w, numberBias, other)
+		a.Bind(unbox)
+		a.AddImm(jT0, w, -numberBias)
+		a.MovFR(outF, jT0)
+		a.Bind(ok)
+		e.outOfLine(func() {
+			is := func(cc masm.Cond, n int32, f float64) {
+				no := a.NewLabel()
+				a.Br64Imm(cc, w, n, no)
+				a.MovFImm(outF, f)
+				a.Jmp(ok)
+				a.Bind(no)
+			}
+			a.Bind(other)
+			is(masm.NE, 0, math.NaN())
+			is(masm.HI, 2, 0)
+			is(masm.NE, int32(kindTrue), 1)
+			a.Jmp(e.exit(m))
+		})
 	case oBox:
 		e.word(v.args[0], m.args[0], out)
 	case oIntFloat:
@@ -804,7 +834,7 @@ func (e *optEmitter) run(m *mop) {
 	case oCall:
 		e.call(m)
 	case oStep:
-		e.goStep(m)
+		e.fragment(m)
 	case oResult:
 		if v.imm != 0 {
 			a.Mov(out, jT0)
@@ -1251,17 +1281,57 @@ func (e *optEmitter) call(m *mop) {
 	})
 }
 
-// goStep has Go perform the instruction at v.pc.
-func (e *optEmitter) goStep(m *mop) {
-	a, v := e.a, m.v
-	at, next := a.NewLabel(), a.NewLabel()
-	a.LeaLabel(jT0, at)
-	a.St64(jState, offJitExit, jT0)
-	a.St32Imm(jState, offJitReason, exitOp)
-	a.Leave(offJitLR)
-	a.Bind(at)
-	e.exitData(&e.job.fc.code[v.pc], v.pc, v.state.sp(), next)
+// fragment has the code that the other compiler has for the instruction at
+// v.pc: all variables and operands are in the frame before and after it.
+func (e *optEmitter) fragment(m *mop) {
+	a, pc := e.a, int(m.v.pc)
+	fc, info := e.job.fc, m.v.fr.info
+	n := len(fc.code)
+	if e.leaders == nil {
+		e.out = a.NewLabel()
+		e.leaders = make([]bool, n)
+		for i := range e.leaders {
+			e.leaders[i] = true // (for the instruction to be by itself)
+		}
+		seen := slices.Clone(e.job.seen)
+		if seen == nil {
+			seen = make([]uint8, n)
+		}
+		e.seen = seen
+	}
+	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: e.seen, leader: e.leaders, depth: info.depth, flow: make([]flow, n),
+		labels: make([]masm.Label, n), entry: make([]masm.Label, n), locals: make([]local, fc.nlocals), stack: make([]entry, m.v.state.sp())}}
+	c.out, c.interp, c.ret = e.out, a.NewLabel(), a.NewLabel()
+	for i := range c.entry {
+		c.entry[i], c.labels[i] = -1, -1
+	}
+	for i := range c.locals {
+		c.locals[i].freg = noReg
+	}
+	next := a.NewLabel()
+	c.entry[pc+1] = next
+	if e.seen[pc] == 0 {
+		// (what Go does may have any result)
+		e.seen[pc] = seenOther
+	}
+	a.Ld64(jT0, jFrame, offFrameInst)
+	a.Ld64(jCaches, jT0, offInstCaches)
+	c.pc = pc + 1
+	if c.instr(pc, &fc.code[pc]) {
+		c.flush()
+	}
 	a.Bind(next)
+	e.outOfLine(func() {
+		c.done = true
+		c.emitLater()
+		if !e.left {
+			e.left = true
+			a.Bind(e.out)
+			a.St64(jState, offJitExit, jT0)
+			a.St32Imm(jState, offJitReason, exitOp)
+			a.Leave(offJitLR)
+		}
+	})
 }
 
 func (s *state) sp() int32 { return int32(len(s.vals) - s.fr.fc.nlocals) }
