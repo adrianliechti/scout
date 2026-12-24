@@ -43,6 +43,6 @@ func (f *Object) SetMachineCode(m *MachineFunc) {
 		return
 	}
 	if entry := machineEntry(m); entry != 0 {
-		nf.machine = &machineFunc{*m, entry}
+		nf.machine, nf.direct = &machineFunc{*m, entry}, false
 	}
 }

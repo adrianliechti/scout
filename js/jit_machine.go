@@ -58,12 +58,11 @@ func machineEntry(m *MachineFunc) uintptr {
 	return at
 }
 
-// genMachineCall is genCallStub's part for a function T2 that is no closure:
-// P2 has its flags.
+// genMachineCall is genCallStub's part for a builtin function T2 that is not
+// direct.
 func genMachineCall(a *masm.Asm, slow masm.Label) {
 	const T2 = masm.T2
-	P0, P1, P2 := masm.P(0), masm.P(1), masm.P(2)
-	a.BrBits(masm.EQ, P2, uint32(objNative), slow)
+	P0, P1 := masm.P(0), masm.P(1)
 	a.AddImm(P0, T2, offObjNative)
 	a.Ld64(P1, P0, offNativeMachine)
 	a.Br64Imm(masm.EQ, P1, 0, slow)
