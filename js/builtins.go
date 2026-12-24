@@ -15,7 +15,7 @@ func (r *Runtime) initBuiltins() {
 	// internal marks the realm's Object.prototype (see objectRealm)
 	r.objectProto = newExtObject(Object{shape: r.rootShape, flags: objExtensible}, objExt{internal: r.realm})
 	r.functionProto = newExtObject(Object{shape: r.rootShape, proto: r.objectProto, class: classFunction, flags: objExtensible | objCallable},
-		objExt{internal: &nativeFunc{fn: func(r *Runtime, this Value, args []Value) Value { return Undefined }}})
+		objExt{internal: &nativeFunc{fn: func(r *Runtime, this Value, args []Value) Value { return Undefined }, nativeRare: &noRare}})
 	r.global = r.newObjectProto(r.objectProto, classObject)
 	r.iterResultShape = r.rootShape.withProp(atomValue, propDefault).withProp(atomDone, propDefault)
 

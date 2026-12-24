@@ -1,6 +1,10 @@
 package js
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+)
 
 // Promises that nothing was changed about take shorter ways, which must not
 // be told from the long ones by the order of the jobs.
@@ -60,5 +64,32 @@ Promise.resolve(1).finally(() => {}).then(() => log.push('finally'));
 	const v8 = `t0,await value,await object,await promise,await thrower,await rejected,t1,await thenable,returned thenable,race 2,any 2,allSettled rejected,fulfilled,gen 1,t2,await subclass,returned promise,followed rejection,followed subclass,all 1,2,3,t3,finally,gen 2,t4,t5,t6,t7`
 	if want != v8 {
 		t.Errorf("order\n%s, want V8's\n%s", want, v8)
+	}
+}
+
+// TestPromisesLikeV8 compares promises, most of which nobody could tell from
+// those of the long ways, with V8's.
+func TestPromisesLikeV8(t *testing.T) {
+	src, err := os.ReadFile("testdata/promises.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	txt, err := os.ReadFile("testdata/promises.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := New()
+	if _, err := rt.RunScript("promises", string(src)); err != nil {
+		t.Fatal(err)
+	}
+	v, err := rt.RunScript("log", `log.join("\n")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, want := strings.Split(v.String(), "\n"), strings.Split(strings.TrimSuffix(string(txt), "\n"), "\n")
+	for i := range max(len(got), len(want)) {
+		if g, w := append(got, make([]string, len(want))...)[i], append(want, make([]string, len(got))...)[i]; g != w {
+			t.Fatalf("line %d: %s\nV8: %s", i+1, g, w)
+		}
 	}
 }

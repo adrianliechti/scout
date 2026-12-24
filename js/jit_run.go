@@ -293,8 +293,16 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 			}
 		}
 	}
-	if c.realm != r.realm || c.code.isGen || c.code.isAsync {
+	if c.realm != r.realm || c.code.isGen {
 		return false
+	}
+	if c.code.isAsync {
+		v := r.callAsync(f, c, r.callThis(c, this), args)
+		clear(fr.stack[base+1 : fr.sp])
+		fr.stack[base] = v
+		fr.sp = base + 1
+		fr.pc++
+		return true
 	}
 	nf := r.newPooledFrame(f, c, r.callThis(c, this), args, nil)
 	r.jitPush(nf)
@@ -325,7 +333,28 @@ func (r *Runtime) jitNew(fr *frame, in *instr) bool {
 		seen[fr.pc], fr.inst.news = seenOther, true
 	}
 	c := f.closure()
-	if c == nil || c.realm != r.realm || c.code.isDerived {
+	if c == nil {
+		nf := f.native()
+		if nf == nil || nf.ctor == nil || nf.realm != r.realm || Trace != nil {
+			return false
+		}
+		if r.interrupted.Load() {
+			r.checkInterrupt()
+		}
+		args := fr.stack[base+1 : fr.sp]
+		if f != r.promiseCtor { // (others may keep them)
+			args = slices.Clone(args)
+		}
+		r.pushNativeFrame(f, Undefined, f)
+		v := nf.ctor(r, args, f)
+		r.popFrame()
+		clear(fr.stack[base+1 : fr.sp])
+		fr.stack[base] = v
+		fr.sp = base + 1
+		fr.pc++
+		return true
+	}
+	if c.realm != r.realm || c.code.isDerived {
 		return false
 	}
 	this := objVal(r.takeFresh(f))

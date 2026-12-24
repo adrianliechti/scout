@@ -150,6 +150,8 @@ type funcCode struct {
 	strict      bool
 	isArrow     bool
 	isAsync     bool
+	awaits      bool // it is async and has an await
+	readsArgs   bool // it can see arguments beyond its parameters
 	isGen       bool
 	isProgram   bool
 	isModule    bool
@@ -1260,6 +1262,14 @@ func (fs *funcState) newCode() *funcCode {
 }
 
 func (fs *funcState) finish(fc *funcCode) {
+	for i := range fs.insts {
+		switch fs.insts[i].op {
+		case OpAwait:
+			fc.awaits = true
+		case OpArguments, OpRestArgs, OpArgCount, OpGetArg, OpEval:
+			fc.readsArgs = true
+		}
+	}
 	// (the code outlives the compiler: it is kept without the slack the
 	// slices grew by, and they are the next function's)
 	fc.code = slices.Clone(fs.insts)

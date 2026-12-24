@@ -16,6 +16,7 @@ const (
 	rejectionHandle = 1
 )
 
+// promiseData is what a promise has besides the object.
 type promiseData struct {
 	result Value
 	// reactions wait for the outcome, those added last first
@@ -44,21 +45,90 @@ type promiseCapability struct {
 
 // promiseReaction is what waits for the outcome of a promise: the two
 // PromiseReaction Records (§27.2.1.2) that then makes. A promise that is
-// settled queues it as its job.
+// settled queues it as its job. Programs make as many as promises, so it is
+// small, and what a and b are depends on the kind.
 type promiseReaction struct {
 	next *promiseReaction
-	// the handlers: functions, undefined to pass on the outcome
-	onFulfilled, onRejected Value
-	// Go callbacks instead
-	fulfilled, rejected func(v Value) Value
-	// awaiter is the coroutine that an await resumes instead
-	awaiter *genState
-	// derived is the promise that becomes what the handler returns, cap has it
-	// if it is not one of the engine's. There may be none.
-	derived *Object
-	cap     *promiseCapability
 	// realm the reaction job runs in unless the handler has one
 	realm *realm
+	// derived is the promise that becomes what the handler returns. There may
+	// be none.
+	derived *Object
+	a, b    unsafe.Pointer
+	kind    reactionKind
+	index   uint32
+}
+
+type reactionKind uint8
+
+const (
+	// a and b are the handlers for a value and a reason: functions, nil to
+	// pass on the outcome.
+	reactThen reactionKind = iota
+	// a is the coroutine (*genState) that an await resumes.
+	reactAwait
+	// a is the *combinator, of which the promise is number index.
+	reactElement
+	// a is a *reactionFuncs.
+	reactFuncs
+	// a is a *reactionCap.
+	reactCap
+)
+
+// reactionFuncs are Go callbacks that wait for a promise.
+type reactionFuncs struct{ fulfilled, rejected func(v Value) Value }
+
+// reactionCap is a reaction whose derived promise is not one of the engine's.
+type reactionCap struct {
+	onFulfilled, onRejected *Object
+	cap                     *promiseCapability
+}
+
+// thenPromise is the promise that then returns, with the reaction that
+// settles it.
+type thenPromise struct {
+	promiseObject
+	re promiseReaction
+}
+
+func (re *promiseReaction) awaiter() *genState {
+	if re.kind == reactAwait {
+		return (*genState)(re.a)
+	}
+	return nil
+}
+
+// handler returns the function that handles the outcome kind, nil if there is
+// none.
+func (re *promiseReaction) handler(kind jobKind) *Object {
+	switch re.kind {
+	case reactThen:
+		if kind == jobRejected {
+			return (*Object)(re.b)
+		}
+		return (*Object)(re.a)
+	case reactCap:
+		c := (*reactionCap)(re.a)
+		if kind == jobRejected {
+			return c.onRejected
+		}
+		return c.onFulfilled
+	}
+	return nil
+}
+
+// promise returns the promise that the reaction settles in the end: nil if
+// there is none, or the engine doesn't know it.
+func (re *promiseReaction) promise() *Object {
+	switch re.kind {
+	case reactAwait:
+		return re.awaiter().resultPromise()
+	case reactCap:
+		if p := (*reactionCap)(re.a).cap.promise; p.IsObject() {
+			return p.obj()
+		}
+	}
+	return re.derived
 }
 
 // combElem marks the element functions of Promise.all and allSettled,
@@ -148,24 +218,92 @@ func (c *promiseCapability) doReject(r *Runtime, v Value) {
 	r.call(c.reject, Undefined, v)
 }
 
+// resolvingFunc is the function that resolves or rejects the promise p, unless
+// one of the two did it before.
+type resolvingFunc struct {
+	nativeObject
+	p    *Object
+	done *bool
+}
+
+// resolveFn and rejectFn are the code of resolving functions.
+func resolveFn(r *Runtime, this Value, args []Value) Value { return r.settleWith(args, false) }
+func rejectFn(r *Runtime, this Value, args []Value) Value  { return r.settleWith(args, true) }
+
+func (r *Runtime) settleWith(args []Value, reject bool) Value {
+	if f := (*resolvingFunc)(unsafe.Pointer(r.frames[len(r.frames)-1].fnObj)); !*f.done {
+		*f.done = true
+		r.settlePromise(f.p, arg(args, 0), reject)
+	}
+	return Undefined
+}
+
+func (r *Runtime) initResolving(f *resolvingFunc, fn nativeFn, p *Object, done *bool) *Object {
+	if r.resolvingSlots == nil {
+		r.resolvingSlots = []Value{Number(1), StringValue("")}
+	}
+	f.p, f.done = p, done
+	f.fn = nativeFunc{fn: fn, realm: r.realm, nativeRare: &noRare}
+	f.Object = Object{shape: r.fnShape(), slots: r.resolvingSlots, proto: r.functionProto, class: classFunction,
+		flags: objExtensible | objCallable | objNative | objSharedSlots}
+	return &f.Object
+}
+
 // createResolvingFunctions implements §27.2.1.3. done says whether one of
 // them was called.
-func (r *Runtime) createResolvingFunctions(p *Object, done *bool) (*Object, *Object) {
-	resolve := r.newNativeFunc("", 1, func(r *Runtime, this Value, args []Value) Value {
-		if !*done {
-			*done = true
-			r.resolvePromise(p, arg(args, 0))
+func (r *Runtime) createResolvingFunctions(p *Object, done *bool) (resolve, reject *Object) {
+	fs := &[2]resolvingFunc{}
+	return r.initResolving(&fs[0], resolveFn, p, done), r.initResolving(&fs[1], rejectFn, p, done)
+}
+
+// newPromise implements new Promise(executor) (§27.2.3.1).
+func (r *Runtime) newPromise(executor Value, nt *Object) Value {
+	if !executor.isCallable() {
+		panic(r.newTypeError("Promise resolver %s is not a function", r.noSideEffectsToString(executor)))
+	}
+	proto := r.promiseProto
+	if nt != r.promiseCtor {
+		proto = r.getPrototypeFromConstructor(nt, proto)
+	}
+	p, f := r.newPromiseObject(proto), executor.obj()
+	c := f.closure()
+	if c == nil || c.realm != r.realm || c.code.isGen || c.code.isAsync || c.code.isClassCtor {
+		done := false
+		res, rej := r.createResolvingFunctions(p, &done)
+		if exc := r.tryCall(func() { r.call(executor, Undefined, objVal(res), objVal(rej)) }); exc != nil && !done {
+			done = true
+			r.rejectPromise(p, exc.val)
 		}
-		return Undefined
-	})
-	reject := r.newNativeFunc("", 1, func(r *Runtime, this Value, args []Value) Value {
-		if !*done {
-			*done = true
-			r.rejectPromise(p, arg(args, 0))
-		}
-		return Undefined
-	})
-	return resolve, reject
+		return objVal(p)
+	}
+	var args []Value
+	var done *bool
+	if c.code.nparams < 2 && !c.code.readsArgs {
+		// (nobody sees that there is no function to reject it with)
+		fs := &struct {
+			resolve resolvingFunc
+			arg     [1]Value
+			done    bool
+		}{}
+		done = &fs.done
+		fs.arg[0] = objVal(r.initResolving(&fs.resolve, resolveFn, p, done))
+		args = fs.arg[:]
+	} else {
+		fs := &struct {
+			resolve, reject resolvingFunc
+			args            [2]Value
+			done            bool
+		}{}
+		done = &fs.done
+		fs.args = [2]Value{objVal(r.initResolving(&fs.resolve, resolveFn, p, done)), objVal(r.initResolving(&fs.reject, rejectFn, p, done))}
+		args = fs.args[:]
+	}
+	_, _, exc := r.run(r.newPooledFrame(f, c, r.callThis(c, Undefined), args, nil))
+	if exc != nil && !*done {
+		*done = true
+		r.rejectPromise(p, exc.val)
+	}
+	return objVal(p)
 }
 
 // getThen gets the then property of an object that a promise is resolved
@@ -196,7 +334,7 @@ func (r *Runtime) resolvePromise(p *Object, resolution Value) {
 	if r.plainPromise(o) {
 		// What its then method would do with the resolving functions of p that
 		// a PromiseResolveThenableJob gives it, without the functions.
-		r.jobs.push(job{kind: jobFollow, re: &promiseReaction{derived: p, realm: r.realm}, arg: resolution, realm: r.realm})
+		r.jobs.push(job{kind: jobFollow, what: unsafe.Pointer(p), arg: resolution, realm: r.realm})
 		return
 	}
 	then, exc := r.getThen(resolution)
@@ -256,6 +394,10 @@ func (r *Runtime) triggerReactions(pd *promiseData, kind jobKind) {
 	if re == nil {
 		return
 	}
+	if re.next == nil {
+		r.enqueueReaction(re, kind, pd.result)
+		return
+	}
 	var first *promiseReaction
 	for re != nil {
 		re, re.next, first = re.next, first, re
@@ -271,83 +413,126 @@ func (r *Runtime) triggerReactions(pd *promiseData, kind jobKind) {
 // enqueueReaction queues the job of a reaction (NewPromiseReactionJob). It
 // runs in the realm of the handler.
 func (r *Runtime) enqueueReaction(re *promiseReaction, kind jobKind, arg Value) {
-	h, in := re.onFulfilled, re.realm
-	if kind == jobRejected {
-		h = re.onRejected
-	}
-	if h.IsObject() {
-		if of := realmOf(h.obj()); of != nil {
+	in := re.realm
+	if h := re.handler(kind); h != nil {
+		if of := realmOf(h); of != nil {
 			in = of
 		}
 	}
-	r.jobs.push(job{kind: kind, re: re, arg: arg, realm: in})
+	r.jobs.push(job{kind: kind, what: unsafe.Pointer(re), arg: arg, realm: in})
 }
 
 // promiseReactionJob implements §27.2.2.1 NewPromiseReactionJob.
 func (r *Runtime) promiseReactionJob(re *promiseReaction, kind jobKind, argument Value) {
 	r.curReaction = re // the microtask stack traces continue from
-	if gs := re.awaiter; gs != nil {
-		mode := resumeNext
+	switch re.kind {
+	case reactAwait:
+		gs, mode := re.awaiter(), resumeNext
 		if kind == jobRejected {
 			mode = resumeThrow
 		}
 		r.resumeFrame(gs.fr, mode, argument)
 		r.runCoroutine(gs)
 		return
-	}
-	if re.fulfilled != nil {
-		if kind == jobRejected {
-			re.rejected(argument)
+	case reactFuncs:
+		if f := (*reactionFuncs)(re.a); kind == jobRejected {
+			f.rejected(argument)
 		} else {
-			re.fulfilled(argument)
+			f.fulfilled(argument)
+		}
+		return
+	case reactElement:
+		(*combinator)(re.a).settled(r, int(re.index), argument, kind == jobFulfilled)
+		return
+	}
+	result, exc, threw := argument, (*Exception)(nil), kind == jobRejected
+	if h := re.handler(kind); h != nil {
+		if callbacksDisabled(h) {
+			return // HTML: the handler's realm can no longer run script
+		}
+		if re.kind == reactThen {
+			re.a, re.b = nil, nil // (the promise that then returned keeps the reaction)
+		}
+		if result, exc = r.callHandler(h, argument); exc != nil {
+			result = exc.val
+		}
+		threw = exc != nil
+	}
+	if re.kind == reactCap {
+		if cap := (*reactionCap)(re.a).cap; cap == nil {
+		} else if threw {
+			cap.doReject(r, result)
+		} else {
+			cap.doResolve(r, result)
 		}
 		return
 	}
-	handler := re.onFulfilled
-	if kind == jobRejected {
-		handler = re.onRejected
-	}
-	var result Value
-	var exc *Exception
-	switch {
-	case handler.IsUndefined():
-		result = argument
-		if kind == jobRejected {
-			exc = r.exception(argument)
-		}
-	case callbacksDisabled(handler.obj()):
-		return // HTML: the handler's realm can no longer run script
-	default:
-		exc = r.tryCall(func() { result = r.call(handler, Undefined, argument) })
-	}
-	switch {
-	case re.derived != nil && exc != nil:
-		r.rejectPromise(re.derived, exc.val)
-	case re.derived != nil:
-		r.resolvePromise(re.derived, result)
-	case re.cap != nil && exc != nil:
-		re.cap.doReject(r, exc.val)
-	case re.cap != nil:
-		re.cap.doResolve(r, result)
+	if re.derived != nil {
+		r.settlePromise(re.derived, result, threw)
 	}
 }
 
+// settlePromise rejects or resolves p.
+func (r *Runtime) settlePromise(p *Object, v Value, reject bool) {
+	if reject {
+		r.rejectPromise(p, v)
+	} else {
+		r.resolvePromise(p, v)
+	}
+}
+
+// callHandler calls the handler f of a reaction, of the current realm.
+func (r *Runtime) callHandler(f *Object, v Value) (result Value, exc *Exception) {
+	args := r.jobArg[:] // (a job runs no others)
+	args[0] = v
+	if c := f.closure(); c != nil && c.realm == r.realm && !c.code.isGen && f.flags&(objWebCtor|objIllegalCtor|objClassCtor) == 0 {
+		if this := r.callThis(c, Undefined); c.code.isAsync {
+			result = r.callAsync(f, c, this, args)
+		} else {
+			result, _, exc = r.run(r.newPooledFrame(f, c, this, args, nil))
+		}
+	} else {
+		exc = r.tryCall(func() { result = r.callObj(f, Undefined, args) })
+	}
+	args[0] = Undefined
+	return result, exc
+}
+
+// follow implements the job of resolving p with o, another of the engine's
+// promises (NewPromiseResolveThenableJob).
+func (r *Runtime) follow(p, o *Object) {
+	pd := promiseOf(o)
+	kind := jobFollowed
+	switch pd.state {
+	case promisePending:
+		r.addReaction(o, &promiseReaction{derived: p, realm: r.realm})
+		return
+	case promiseRejected:
+		if !pd.isHandled && r.rejectionTracker != nil {
+			r.rejectionTracker(o, rejectionHandle)
+		}
+		kind = jobFollowedRejected
+	}
+	pd.isHandled = true
+	r.jobs.push(job{kind: kind, what: unsafe.Pointer(p), arg: pd.result, realm: r.realm})
+}
+
 // performPromiseThen implements §27.2.5.4.1. The promise that the handlers'
-// results are for is derived or, if it is not one of the engine's, that of
-// cap.
-func (r *Runtime) performPromiseThen(p *Object, onFulfilled, onRejected Value, derived *Object, cap *promiseCapability) {
-	if !onFulfilled.isCallable() {
-		onFulfilled = Undefined
+// results are for is that of cap (nil: there is none).
+func (r *Runtime) performPromiseThen(p *Object, onFulfilled, onRejected Value, cap *promiseCapability) {
+	c := &reactionCap{cap: cap}
+	if onFulfilled.isCallable() {
+		c.onFulfilled = onFulfilled.obj()
 	}
-	if !onRejected.isCallable() {
-		onRejected = Undefined
+	if onRejected.isCallable() {
+		c.onRejected = onRejected.obj()
 	}
-	r.addReaction(p, &promiseReaction{onFulfilled: onFulfilled, onRejected: onRejected, derived: derived, cap: cap, realm: r.realm})
+	r.addReaction(p, &promiseReaction{kind: reactCap, a: unsafe.Pointer(c), realm: r.realm})
 }
 
 // performPromiseThenNative subscribes Go callbacks.
 func (r *Runtime) performPromiseThenNative(p *Object, onFulfilled, onRejected func(Value) Value) {
-	r.addReaction(p, &promiseReaction{fulfilled: onFulfilled, rejected: onRejected, realm: r.realm})
+	r.addReaction(p, &promiseReaction{kind: reactFuncs, a: unsafe.Pointer(&reactionFuncs{onFulfilled, onRejected}), realm: r.realm})
 }
 
 func (r *Runtime) addReaction(p *Object, re *promiseReaction) {
@@ -428,17 +613,7 @@ func (r *Runtime) initPromise() {
 	proto := r.newObjectProto(r.objectProto, classObject)
 	r.promiseProto = proto
 	ctor := r.newNativeCtor("Promise", 1, nil, func(r *Runtime, args []Value, nt *Object) Value {
-		executor := arg(args, 0)
-		if !executor.isCallable() {
-			panic(r.newTypeError("Promise resolver %s is not a function", r.noSideEffectsToString(executor)))
-		}
-		p := r.newPromiseObject(r.getPrototypeFromConstructor(nt, r.promiseProto))
-		done := false
-		res, rej := r.createResolvingFunctions(p, &done)
-		if exc := r.tryCall(func() { r.call(executor, Undefined, objVal(res), objVal(rej)) }); exc != nil {
-			r.call(objVal(rej), Undefined, exc.val)
-		}
-		return objVal(p)
+		return r.newPromise(arg(args, 0), nt)
 	}, proto)
 	r.promiseCtor = ctor
 	r.setOwn(r.global, atomPromise, objVal(ctor), propHidden)
@@ -536,13 +711,21 @@ func (r *Runtime) promiseThen(p *Object, onFulfilled, onRejected Value) Value {
 	if !r.plainPromise(p) {
 		if c := r.speciesConstructor(p, r.promiseCtor); c != r.promiseCtor {
 			cap := r.newPromiseCapability(objVal(c))
-			r.performPromiseThen(p, onFulfilled, onRejected, nil, cap)
+			r.performPromiseThen(p, onFulfilled, onRejected, cap)
 			return cap.promise
 		}
 	}
-	d := r.newPromiseObject(nil)
-	r.performPromiseThen(p, onFulfilled, onRejected, d, nil)
-	return objVal(d)
+	d := &thenPromise{}
+	d.Object = Object{shape: r.rootShape, proto: r.promiseProto, class: classPromise, flags: objExtensible}
+	d.re.derived, d.re.realm = &d.Object, r.realm
+	if onFulfilled.isCallable() {
+		d.re.a = unsafe.Pointer(onFulfilled.obj())
+	}
+	if onRejected.isCallable() {
+		d.re.b = unsafe.Pointer(onRejected.obj())
+	}
+	r.addReaction(p, &d.re)
+	return objVal(&d.Object)
 }
 
 func (r *Runtime) capResolveValue(cap *promiseCapability) Value {
@@ -595,20 +778,102 @@ func (r *Runtime) defineSpecies(ctor *Object) {
 	}, nil)
 }
 
+// combKind says which function a combinator is of.
+type combKind uint8
+
 const (
-	combAll = iota
+	combAll combKind = iota
 	combAllSettled
 	combAny
 	combRace
 )
 
+// combNames are the combinators that stack traces show.
+var combNames = [...]string{combAll: "Promise.all", combAllSettled: "Promise.allSettled", combRace: ""}
+
+// combinator is what Promise.all, allSettled, any or race waits with.
+type combinator struct {
+	kind combKind
+	cap  *promiseCapability
+	// values has the outcomes so far, and remaining counts those to come
+	values    []Value
+	remaining int
+}
+
+// done counts an outcome that is there.
+func (c *combinator) done(r *Runtime) {
+	if c.remaining--; c.remaining > 0 {
+		return
+	}
+	switch c.kind {
+	case combAll, combAllSettled:
+		c.cap.doResolve(r, objVal(r.newArrayFrom(c.values)))
+	case combAny:
+		e := r.newError(errAggregate, "All promises were rejected")
+		r.setOwn(e, atomErrors, objVal(r.newArrayFrom(c.values)), propHidden)
+		c.cap.doReject(r, objVal(e))
+	}
+}
+
+// settled takes v, the outcome of promise i.
+func (c *combinator) settled(r *Runtime, i int, v Value, fulfilled bool) {
+	switch {
+	case c.kind == combAllSettled:
+		o := r.NewObject()
+		if fulfilled {
+			r.createDataProperty(o, atomStatus, StringValue("fulfilled"))
+			r.createDataProperty(o, atomValue, v)
+		} else {
+			r.createDataProperty(o, atomStatus, StringValue("rejected"))
+			r.createDataProperty(o, atomReason, v)
+		}
+		v = objVal(o)
+	case c.kind == combRace || fulfilled != (c.kind == combAll):
+		// it decides
+		if fulfilled {
+			c.cap.doResolve(r, v)
+		} else {
+			c.cap.doReject(r, v)
+		}
+		return
+	}
+	c.values[i] = v
+	c.done(r)
+}
+
+// element makes the functions that then gets for promise i: undefined for an
+// outcome that decides.
+func (c *combinator) element(r *Runtime, i int) (onFulfilled, onRejected Value) {
+	called := false
+	settle := func(fulfilled bool) Value {
+		f := r.newNativeFunc("", 1, func(r *Runtime, _ Value, a []Value) Value {
+			if !called {
+				called = true
+				c.settled(r, i, arg(a, 0), fulfilled)
+			}
+			return Undefined
+		})
+		if name := combNames[c.kind]; fulfilled && name != "" {
+			f.native().rare().comb = &combElem{name, i, c.cap}
+		}
+		return objVal(f)
+	}
+	if c.kind != combAny {
+		onFulfilled = settle(true)
+	}
+	if c.kind != combAll {
+		onRejected = settle(false)
+	}
+	return onFulfilled, onRejected
+}
+
 // promiseCombinator implements Promise.all/allSettled/any/race (§27.2.4).
-func (r *Runtime) promiseCombinator(c Value, iterable Value, kind int) Value {
-	cap := r.newPromiseCapability(c)
+func (r *Runtime) promiseCombinator(ctor Value, iterable Value, kind combKind) Value {
+	cap := r.newPromiseCapability(ctor)
 	var promiseResolve Value
 	var it *iterRecord
 	exc := r.tryCall(func() {
-		promiseResolve = r.get(c.obj(), atomResolve, c)
+		promiseResolve = r.get(ctor.obj(), atomResolve, ctor)
 		if !promiseResolve.isCallable() {
 			panic(r.newTypeError("resolve is not a function"))
 		}
@@ -618,107 +883,27 @@ func (r *Runtime) promiseCombinator(c Value, iterable Value, kind int) Value {
 		cap.doReject(r, exc.val)
 		return cap.promise
 	}
-	var values []Value
-	remaining := 1
-	index := 0
-	finish := func() {
-		switch kind {
-		case combAll, combAllSettled:
-			cap.doResolve(r, objVal(r.newArrayFrom(values)))
-		case combAny:
-			e := r.newError(errAggregate, "All promises were rejected")
-			r.setOwn(e, atomErrors, objVal(r.newArrayFrom(values)), propHidden)
-			cap.doReject(r, objVal(e))
-		}
-	}
+	c := &combinator{kind: kind, cap: cap, remaining: 1}
 	exc = r.tryCall(func() {
-		for {
+		for i := 0; ; i++ {
 			v, ok := r.iterStep(it)
 			if !ok {
 				break
 			}
 			if kind != combRace {
-				values = append(values, Undefined)
+				c.values = append(c.values, Undefined)
+				c.remaining++
 			}
 			var next Value
 			if promiseResolve.IsObject() && promiseResolve.obj() == r.promiseResolveFn {
-				next = r.promiseResolve(c.obj(), v)
+				next = r.promiseResolve(ctor.obj(), v)
 			} else {
-				next = r.call(promiseResolve, c, v)
+				next = r.call(promiseResolve, ctor, v)
 			}
-			i := index
-			index++
-			switch kind {
-			case combRace:
-				r.combineThen(cap, it, next, cap.resolveValue(r), cap.rejectValue(r))
-			case combAll:
-				remaining++
-				called := false
-				onF := r.newNativeFunc("", 1, func(r *Runtime, _ Value, a []Value) Value {
-					if called {
-						return Undefined
-					}
-					called = true
-					values[i] = arg(a, 0)
-					remaining--
-					if remaining == 0 {
-						finish()
-					}
-					return Undefined
-				})
-				onF.internal().(*nativeFunc).comb = &combElem{"Promise.all", i, cap}
-				r.combineThen(cap, it, next, objVal(onF), cap.rejectValue(r))
-			case combAllSettled:
-				remaining++
-				called := false
-				mk := func(fulfilled bool) *Object {
-					return r.newNativeFunc("", 1, func(r *Runtime, _ Value, a []Value) Value {
-						if called {
-							return Undefined
-						}
-						called = true
-						o := r.NewObject()
-						if fulfilled {
-							r.createDataProperty(o, atomStatus, StringValue("fulfilled"))
-							r.createDataProperty(o, atomValue, arg(a, 0))
-						} else {
-							r.createDataProperty(o, atomStatus, StringValue("rejected"))
-							r.createDataProperty(o, atomReason, arg(a, 0))
-						}
-						values[i] = objVal(o)
-						remaining--
-						if remaining == 0 {
-							finish()
-						}
-						return Undefined
-					})
-				}
-				onF := mk(true)
-				onF.internal().(*nativeFunc).comb = &combElem{"Promise.allSettled", i, cap}
-				r.combineThen(cap, it, next, objVal(onF), objVal(mk(false)))
-			case combAny:
-				remaining++
-				called := false
-				onR := r.newNativeFunc("", 1, func(r *Runtime, _ Value, a []Value) Value {
-					if called {
-						return Undefined
-					}
-					called = true
-					values[i] = arg(a, 0)
-					remaining--
-					if remaining == 0 {
-						finish()
-					}
-					return Undefined
-				})
-				r.combineThen(cap, it, next, cap.resolveValue(r), objVal(onR))
-			}
+			r.combineThen(c, i, it, next)
 		}
 		if kind != combRace {
-			remaining--
-			if remaining == 0 {
-				finish()
-			}
+			c.done(r)
 		}
 	})
 	if exc != nil {
@@ -727,13 +912,22 @@ func (r *Runtime) promiseCombinator(c Value, iterable Value, kind int) Value {
 	return cap.promise
 }
 
-// combineThen calls the then method of p, one of the promises that cap is
+// combineThen calls the then method of p, number i of the promises that c is
 // for, and closes the iterator if it throws.
-func (r *Runtime) combineThen(cap *promiseCapability, it *iterRecord, p Value, onF, onR Value) {
-	if cap.native != nil && p.IsObject() && r.plainPromise(p.obj()) {
-		// nobody gets the promise that then returns
-		r.performPromiseThen(p.obj(), onF, onR, nil, nil)
+func (r *Runtime) combineThen(c *combinator, i int, it *iterRecord, p Value) {
+	if c.cap.native != nil && p.IsObject() && r.plainPromise(p.obj()) {
+		// nobody gets the functions that then is called with, or the promise
+		// that it returns
+		r.addReaction(p.obj(), &promiseReaction{kind: reactElement, a: unsafe.Pointer(c), index: uint32(i), realm: r.realm})
 		return
+	}
+	var onF, onR Value
+	if c.kind == combRace {
+		onF, onR = c.cap.resolveValue(r), c.cap.rejectValue(r)
+	} else if onF, onR = c.element(r, i); onF.IsUndefined() {
+		onF = c.cap.resolveValue(r)
+	} else if onR.IsUndefined() {
+		onR = c.cap.rejectValue(r)
 	}
 	if exc := r.tryCall(func() { r.invoke(p, atomThen, onF, onR) }); exc != nil {
 		r.iteratorCloseQuiet(it)
@@ -760,6 +954,9 @@ func (c *promiseCapability) rejectValue(r *Runtime) Value {
 // functions: their target) of a realm whose callbacks are disabled
 // (Realm.SetCallbacksEnabled).
 func callbacksDisabled(f *Object) bool {
+	if c := f.closure(); c != nil {
+		return c.realm != nil && c.realm.callbacksDisabled
+	}
 	for depth := 0; f != nil && depth < 1000; depth++ {
 		switch d := f.internal().(type) {
 		case *closure:

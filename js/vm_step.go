@@ -767,7 +767,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		it := (*iterRecord)(regs[in.a].p)
 		mode := fr.resumeMode
 		fr.resumeMode = resumeNext
-		fr.ysMode = mode
+		fr.ysMode = uint8(mode)
 		res, jump := r.yieldStarStep(it, mode, received, in.c != 0)
 		if jump {
 			pc = int(in.b)

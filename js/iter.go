@@ -158,7 +158,7 @@ func (r *Runtime) defineNext(proto *Object, params int, step stepFn) *Object {
 	f := r.defineFunc(proto, "next", params, func(r *Runtime, this Value, args []Value) Value {
 		return r.stepped(step(r, this, arg(args, 0)))
 	})
-	f.native().step = step
+	f.native().rare().step = step
 	return f
 }
 

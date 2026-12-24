@@ -1,0 +1,1872 @@
+arguments 2 function 1 true 0
+rest 2 true
+both function function true false length,name
+eval 2
+default function
+this undefined
+sloppy this true
+1 undefined 1
+true
+own slots false true
+true true
+TypeError
+TypeError
+async finally
+closed or done
+own then 2
+arguments 2 function 1 true 0
+rest 2 true
+both function function true false length,name
+eval 2
+default function
+this undefined
+sloppy this true
+1 undefined 1
+true
+own slots false true
+true true
+TypeError
+TypeError
+async finally
+closed or done
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+first counts 1
+threw 3
+rejected 1
+self TypeError
+later 7
+subclass 1
+async executor 1
+bound executor 4
+withResolvers 1
+handler 1 1 true
+async 2
+async threw 5
+async caught 5
+async parameter 6
+async method 8
+none 0
+any of none 0
+no iterator 1
+own then 2
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+no handlers 1
+passed on 1
+handler threw 2
+builtin handler true
+class handler TypeError
+generator handler function
+bound handler 3
+proxy handler 2
+many variables 1,2,3,4,2,3,4,5
+race 1
+any 1
+all rejects 1
+race rejects 1
+all of a generator 1,2
+all with own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+async rejected 7
+followed own then 1
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+kept arguments 1
+async handler 2
+async handler threw 2
+all 1,2,3,4
+allSettled [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4}]
+allSettled [{"status":"rejected","reason":1},{"status":"rejected","reason":2},{"status":"rejected","reason":3}]
+any rejects AggregateError 1,2,3
+Sub.all 1,2
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+awaits 22
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
+async deep 9
