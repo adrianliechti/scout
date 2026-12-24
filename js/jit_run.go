@@ -166,6 +166,15 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 					}
 				}
 				return v, true, nil
+			case OpGetField, OpGetField2, OpPutField:
+				// (the call of an accessor, which may be to see what is hot)
+				if j.fuel < 0 && left.ret == uintptr(unsafe.Pointer(exit))+uintptr(exitSize) {
+					if nf := r.pushAccessor(fr, in, false); nf != nil {
+						r.jitRefuel()
+						r.sample(nf, true)
+						continue
+					}
+				}
 			case OpIterNext, OpYieldStar:
 				if left.opt != 0 { // (for when the generator has yielded)
 					fr.ret = uintptr(unsafe.Pointer(exit)) + uintptr(exitSize)
@@ -340,6 +349,32 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 		r.sample(nf, true)
 	}
 	return true
+}
+
+// pushAccessor calls the function of a script that the property which in
+// accesses has for that, if the inline cache knows it, as compiled code does.
+// It returns the frame.
+func (r *Runtime) pushAccessor(fr *frame, in *instr, watched bool) *frame {
+	n := 1
+	if in.op == OpPutField {
+		n = 2
+	}
+	v, c := fr.stack[fr.sp-n], &fr.inst.caches[in.b]
+	if !v.IsObject() || c.shape == nil || c.shape != v.obj().shape || c.holder == nil || c.proto != v.obj().proto || c.epoch != r.protoEpoch {
+		return nil
+	}
+	at := access{holder: c.holder, idx: c.idx}
+	at.setGetter()
+	call := at.call(r.realm, in)
+	if call == nil || len(r.frames) >= r.maxDepth {
+		return nil
+	}
+	if watched {
+		r.watchedStep(fr, in)
+	}
+	nf := r.newPooledFrame(call.fn, call.clo, r.callThis(call.clo, v), fr.stack[fr.sp-n+1:fr.sp], nil)
+	r.jitPush(nf)
+	return nf
 }
 
 // jitNew is jitCall for OpNew.
@@ -541,6 +576,12 @@ func (r *Runtime) jitResult(v Value) {
 		fr.stack[fr.sp+1] = Undefined
 		fr.stack[fr.sp] = v
 		fr.sp++
+		fr.pc++
+		return
+	}
+	if in.op == OpPutField { // of a setter
+		clear(fr.stack[fr.sp-2 : fr.sp+3])
+		fr.sp -= 2
 		fr.pc++
 		return
 	}

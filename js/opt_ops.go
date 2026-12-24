@@ -405,6 +405,16 @@ func (b *builder) getField(in *instr) {
 		put(v)
 		return
 	}
+	if t, o := b.accessor(top, s); t != nil {
+		base := len(b.stack)
+		if in.op == OpGetField {
+			base--
+		}
+		if b.inline(t, base, o, b.objectValue(b.address(addressOf(t.fn), t.fn)), nil) {
+			return
+		}
+		b.stack = b.then
+	}
 	if len(s.accesses) == 0 || s.odd || slices.ContainsFunc(s.accesses, func(x access) bool { return x.getter != noGetter }) {
 		b.step(in)
 		return
@@ -434,6 +444,26 @@ func (b *builder) getField(in *instr) {
 		b.memIs(o, offObjProto, 64, addressOf(x.proto), place2{what: memProto}, noteShape)
 		put(b.inherited(x, s, o))
 	})
+}
+
+// accessor has the code go on only if the object v has the accessor that s
+// accesses, and returns what is known of the call of its function.
+func (b *builder) accessor(v *value, s *feedback) (call *feedback, o *value) {
+	if len(s.accesses) != 1 || s.odd || s.accesses[0].calls == nil || b.job.refused[callSite{b.fr.inst, b.pc}] != "" {
+		return nil, nil
+	}
+	p := b.object(v)
+	if p == nil {
+		return nil, nil
+	}
+	x := &s.accesses[0]
+	b.keep = append(b.keep, x.proto, x.calls)
+	b.memIs(b.shaped(p, x.shape), offObjProto, 64, addressOf(x.proto), place2{what: memProto}, noteShape)
+	as := b.chain(x)
+	slots := b.load(&value{op: oLoadPtr, rep: repPtr, dep: as}, b.address(addressOf(x.holder), x.holder), nil, 0, int64(offObjSlots), place2{what: memSlots})
+	a := b.load(&value{op: oLoadObj, rep: repPtr, cc: uint8(kindAccessor), state: b.stateNow(), note: noteShape}, slots, nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)})
+	b.guard(&value{op: oGuardPtr, args: []*value{a}, imm: int64(uintptr(unsafe.Pointer(x.calls.at)))}, noteShape)
+	return &feedback{n: s.n, out: s.out, fn: x.calls.fn, clo: x.calls.clo}, b.objectValue(p)
 }
 
 // slots returns where the object o has its properties.
@@ -524,6 +554,9 @@ func (b *builder) inherited(x *access, s *feedback, o *value) *value {
 // chain has the code go on only if the prototypes that x is about are as they
 // were, and returns what that depends on.
 func (b *builder) chain(x *access) *value {
+	if x.own {
+		return b.shaped(b.address(addressOf(x.holder), x.holder), x.shape)
+	}
 	if x.chain == nil {
 		return b.memIs(b.state0, offProtoEpoch, 32, int64(x.epoch), place2{what: memEpoch}, noteShape)
 	}
@@ -592,6 +625,17 @@ func (b *builder) putField(in *instr) {
 	} else if private {
 		if at--; in.op == OpPutPrivate {
 			left--
+		}
+	}
+	if in.op == OpPutField {
+		if t, o := b.accessor(b.stack[n-2], s); t != nil {
+			if b.inline(t, n-2, o, b.objectValue(b.address(addressOf(t.fn), t.fn)), []*value{b.best(b.stack[n-1])}) {
+				if b.cur != nil {
+					b.pop()
+				}
+				return
+			}
+			b.stack = b.then
 		}
 	}
 	if len(s.accesses) == 0 || s.odd || in.op == OpDefPrivate && in.a != 0 ||
@@ -1978,7 +2022,7 @@ func (b *builder) callOp(in *instr) {
 				b.step(in) // (the other compiler may know it)
 				return
 			}
-		} else if s.clo != nil && b.inline(s, base, argc, fn) {
+		} else if s.clo != nil && b.inline(s, base, this, fn, args) {
 			return
 		}
 	}
@@ -2039,7 +2083,10 @@ const (
 	optInlineOften = 0.15 // as often as the function that has the call
 )
 
-func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
+// inline has the function s.clo, which fn is expected to be, in place of its
+// call with this and args. The result takes the place of the operands from the
+// base-th on.
+func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value) bool {
 	fc := s.clo.code
 	site := callSite{b.fr.inst, b.pc}
 	if b.job.refused[site] != "" || s.clo.realm != b.job.realm {
@@ -2069,7 +2116,7 @@ func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
 	if at == nil {
 		return false
 	}
-	this := b.best(b.stack[base])
+	this = b.best(this)
 	if fc.bindThis {
 		switch k, ok := this.kind(); {
 		case ok && k == KindObject:
@@ -2083,14 +2130,14 @@ func (b *builder) inline(s *feedback, base, argc int, fn *value) bool {
 		}
 	}
 	fr := &inlineFrame{fc: fc, inst: s.clo.inst, sites: sites, info: info, up: b.fr, call: b.stateNow(), this: this, fn: at,
-		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2, argc: argc, often: often}
+		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2, argc: len(args), often: often}
 	b.keep = append(b.keep, s.clo.inst)
 	locals, stack, pc, path, up := b.locals, b.stack[:base], b.pc, b.path, b.fr
 	b.locals, b.stack = make([]*value, fc.nlocals), nil
 	for i := range b.locals {
 		b.locals[i] = b.constant(Undefined)
-		if i < fc.nparams && i < argc {
-			b.locals[i] = b.then[base+2+i]
+		if i < fc.nparams && i < len(args) {
+			b.locals[i] = args[i]
 		}
 	}
 	b.fr, b.path = fr, path+"/"+string(rune(pc))

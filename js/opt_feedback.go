@@ -66,7 +66,13 @@ type access struct {
 	idx    int32
 	epoch  uint32
 	getter getterKind
-	atom   Atom // of a private name
+	// own says that the object has the accessor itself, and is the holder. Its
+	// shape is no other object's then, and another one when properties change.
+	own  bool
+	atom Atom // of a private name
+	// calls is what aGetter calls, if that is a function of a script. Only an
+	// optJob has it.
+	calls *accessorCall
 	// chain is what the prototypes are up to holder, or all, for these to be
 	// checked in place of protoEpoch, which changes all the time while
 	// scripts are loaded. It is only set by refresh.
@@ -83,6 +89,10 @@ type chainLink struct {
 func (at *access) refresh(r *Runtime, in *instr) bool {
 	if at.holder == nil && at.next == nil {
 		return true
+	}
+	if at.own {
+		at.epoch = r.protoEpoch // (it does not matter to them)
+		return at.holder.shape == at.shape
 	}
 	if at.epoch != r.protoEpoch && in.op != OpDefPrivate {
 		p, i := r.chainLookup(at.proto, Atom(in.a))
@@ -126,6 +136,35 @@ func (at *access) setGetter() {
 			}
 		}
 	}
+}
+
+// An accessorCall is a call of the function fn, whose closure is clo, by the
+// accessor at.
+type accessorCall struct {
+	at  *accessor
+	fn  *Object
+	clo *closure
+}
+
+// call returns the call that the accessor makes for in, nil if that is not of
+// a function of a script in realm.
+func (at *access) call(realm *realm, in *instr) *accessorCall {
+	if at.getter != aGetter {
+		return nil
+	}
+	a := at.holder.slots[at.idx].accessor()
+	f := a.get
+	if in.op == OpPutField {
+		f = a.set
+	}
+	if f == nil {
+		return nil
+	}
+	c := f.closure()
+	if c == nil || c.realm != realm || c.code.isGen || c.code.isAsync || c.code.isClassCtor {
+		return nil
+	}
+	return &accessorCall{a, f, c}
 }
 
 type getterKind uint8
@@ -281,7 +320,7 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 	if w := &r.optim.last; w.fr == fr && w.pc == fr.pc-1 && sp > 0 {
 		sites[w.pc].out |= kindOf(st[sp-1])
 	} else if fr.pc > 0 && sp > 0 && w.fr != nil && w.fr != fr {
-		if op := fr.code.code[fr.pc-1].op; op == OpCall || op == OpNew { // it has returned
+		if op := fr.code.code[fr.pc-1].op; op == OpCall || op == OpNew || op == OpGetField || op == OpGetField2 { // it has returned
 			sites[fr.pc-1].out |= kindOf(st[sp-1])
 		}
 	}
@@ -569,6 +608,7 @@ func (r *Runtime) accessOf(in *instr, c *propCache) (at access, ok bool) {
 		return at, false
 	}
 	at.setGetter()
+	at.own = at.holder != nil && at.shape.dict && at.holder.shape == at.shape
 	return at, true
 }
 

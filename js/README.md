@@ -160,8 +160,8 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   its bytecode, by a goroutine while the page goes on interpreting. Compiled
   code does what is quick itself: arithmetic, branches, properties that the
   inline caches have, elements of arrays, typed arrays and strings, calls
-  among compiled functions, getters and `f.call`, `new` and `super()` of
-  classes and functions, exported WebAssembly functions, and builtins such as
+  among compiled functions, getters, setters and `f.call`, `new` and `super()`
+  of classes and functions, exported WebAssembly functions, and builtins such as
   `Math.floor`, `charCodeAt`, `push` or `Map.prototype.get`. Small functions are
   compiled in place of the calls to them, also if they store something.
   Compiled code uses the interpreter's frames, so it can leave at any
@@ -192,8 +192,8 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   SSA form. Values are plain integers and floats there, in registers across
   loops and calls in place; what was checked or loaded once is known until
   something may change it; what is the same in each iteration moves in front
-  of the loop; functions that are called often enough are compiled in place,
-  several deep. Prototypes are checked by their shapes, so a page that goes
+  of the loop; functions that are called often enough, getters and setters
+  among them, are compiled in place, several deep. Prototypes are checked by their shapes, so a page that goes
   on loading does not invalidate the code. Whatever the graph does not know
   is an instruction as the first compiler makes it, with the variables in
   the frame. Where a value is not what it was, the code gives up: Go puts

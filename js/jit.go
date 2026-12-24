@@ -616,6 +616,7 @@ const (
 	offBufferData  = int32(unsafe.Offsetof(arrayBuffer{}.data))
 
 	offAccessorGet = int32(unsafe.Offsetof(accessor{}.get))
+	offAccessorSet = int32(unsafe.Offsetof(accessor{}.set))
 
 	offForInObj   = int32(unsafe.Offsetof(forInIterator{}.obj))
 	offForInShape = int32(unsafe.Offsetof(forInIterator{}.shape))

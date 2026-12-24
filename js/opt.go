@@ -420,6 +420,13 @@ func (j *optJob) collect(r *Runtime, ci *codeInst, fc *funcCode, depth int) {
 		if s.clo != nil && !s.other {
 			j.collect(r, s.clo.inst, s.clo.code, depth+1)
 		}
+		for k := range s.accesses {
+			if at := &s.accesses[k]; at.getter == aGetter && at.holder != nil {
+				if at.calls = at.call(j.realm, &fc.code[i]); at.calls != nil {
+					j.collect(r, at.calls.clo.inst, at.calls.clo.code, depth+1)
+				}
+			}
+		}
 	}
 }
 
@@ -706,7 +713,14 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 		if i > 0 {
 			up := r.frames[len(r.frames)-1]
 			fn := fns[i][1].obj()
-			argc := int(up.code.code[up.pc].a)
+			argc := 0
+			switch in := &up.code.code[up.pc]; in.op {
+			case OpGetField, OpGetField2:
+			case OpPutField:
+				argc = 1
+			default:
+				argc = int(in.a)
+			}
 			up.ret = jitStubs.returned
 			fr = r.newPooledFrame(fn, fn.closure(), fns[i][0], up.stack[up.sp-argc:up.sp], nil)
 			r.pushFrame(fr)
@@ -815,6 +829,11 @@ func (r *Runtime) watchRun(base int) (ret Value, done bool) {
 			case OpNew:
 				fr.ret = jitStubs.returned
 				if r.jitNew(fr, in) {
+					continue
+				}
+			case OpGetField, OpGetField2, OpPutField:
+				fr.ret = jitStubs.returned
+				if r.pushAccessor(fr, in, true) != nil {
 					continue
 				}
 			case OpJmp:

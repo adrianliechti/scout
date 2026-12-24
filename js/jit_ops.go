@@ -1263,15 +1263,8 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 	s.label()
 	c.outOfLine(func() {
 		a.Bind(l)
-		a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, s.label())
-		a.Ld64(jT0, o, offP)
-		a.Ld64(jT0, jT0, offAccessorGet)
-		a.Br64Imm(masm.EQ, jT0, 0, s.label())
-		a.Ld16(jT1, jT0, offObjFlags)
-		a.BrBits(masm.EQ, jT1, uint32(objClosure), s.label())
-		a.St64(jState, offJitTarget, jT0)
+		c.accessor(o, offAccessorGet, s)
 		n := len(s.stack)
-		c.flushAs(s.stack, s.locals)
 		this := n - 1
 		if c.fc.code[pc].op == OpGetField2 { // (which leaves the object)
 			for off := int32(0); off < valSize; off += 8 {
@@ -1289,6 +1282,64 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 		a.JmpAbs(jitStubs.call)
 		c.comeBack(back, pc, n)
 		c.storeReturned(this)
+		c.goOn(pc + 1)
+	})
+	return l
+}
+
+// accessor prepares for the call of the function that the accessor at o has at
+// off, if that is a closure: jitState.target is that then, and the operands
+// are in the frame.
+func (c *jitCompiler) accessor(o masm.R, off int32, s *slowPath) {
+	a := c.a
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, s.label())
+	a.Ld64(jT0, o, offP)
+	a.Ld64(jT0, jT0, off)
+	a.Br64Imm(masm.EQ, jT0, 0, s.label())
+	a.Ld16(jT1, jT0, offObjFlags)
+	a.BrBits(masm.EQ, jT1, uint32(objClosure), s.label())
+	a.St64(jState, offJitTarget, jT0)
+	c.flushAs(s.stack, s.locals)
+}
+
+// setter is getter for the OpPutField at pc on the object o, of whose
+// prototypes the inline cache at k says which one has the accessor.
+func (c *jitCompiler) setter(pc int, o masm.R, k int32, s *slowPath) masm.Label {
+	if c.inl != nil {
+		return s.label()
+	}
+	a := c.a
+	l := a.NewLabel()
+	s.label()
+	c.outOfLine(func() {
+		a.Bind(l)
+		a.Ld64(jT0, o, offObjProto)
+		a.Br64Mem(masm.NE, jT0, jCaches, k+offCacheProto, s.label())
+		a.Ld32(jT0, jState, offProtoEpoch)
+		a.Ld32(jT1, jCaches, k+offCacheEpoch)
+		a.Br32(masm.NE, jT0, jT1, s.label())
+		a.Ld64(jT0, jCaches, k+offCacheHolder)
+		a.Ld64(jT0, jT0, offObjSlots)
+		a.Ld32S(jT1, jCaches, k+offCacheIdx)
+		a.AddMul16(o, jT0, jT1)
+		c.kindAt(masm.NE, o, 0, kindAccessor, s.label())
+		c.accessor(o, offAccessorSet, s)
+		n := len(s.stack)
+		// (the operands stay where they are, for Go)
+		for off := int32(0); off < valSize; off += 8 {
+			for _, x := range [][2]int{{n - 2, n}, {n - 1, n + 2}} {
+				a.Ld64(jT0, c.home(), c.slotOff(x[0])+off)
+				a.St64(c.home(), c.slotOff(x[1])+off, jT0)
+			}
+		}
+		a.Ld64(jT0, jState, offJitTarget)
+		a.St64(c.home(), c.slotOff(n+1)+offP, jT0)
+		a.St64Imm(c.home(), c.slotOff(n+1)+offN, int32(KindObject))
+		back := c.away(pc, n)
+		a.MovImm(jT0, 1)
+		a.AddImm(jT1, c.home(), c.slotOff(n))
+		a.JmpAbs(jitStubs.call)
+		c.comeBack(back, pc, n)
 		c.goOn(pc + 1)
 	})
 	return l
@@ -1402,7 +1453,7 @@ func (c *jitCompiler) putField(pc int, in *instr) {
 	c.object(o, e, s)
 	a.Ld64(jT1, o, offObjShape)
 	a.Br64Mem(masm.NE, jT1, jCaches, k+offCacheShape, other)
-	a.BrMem64Imm(masm.NE, jCaches, k+offCacheHolder, 0, s.label())
+	a.BrMem64Imm(masm.NE, jCaches, k+offCacheHolder, 0, c.setter(pc, o, k, s))
 	a.BrMem64Imm(masm.NE, jCaches, k+offCacheNext, 0, add)
 	a.Ld64(jT0, o, offObjSlots)
 	a.Ld32S(jT1, jCaches, k+offCacheIdx)
