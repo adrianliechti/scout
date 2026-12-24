@@ -463,6 +463,12 @@ func (a *Asm) Shift32Imm(op Shift, d, s R, n uint8) {
 	}
 }
 
+// Mul32Imm sets d = s * v.
+func (a *Asm) Mul32Imm(d, s R, v int32) {
+	a.MovImm(tmp, uint64(uint32(v)))
+	a.alu32(0x1b007c00, d, s, tmp)
+}
+
 // Rem32 sets T2 = T0 % s, unsigned numbers; s is none of the two. It
 // changes T0.
 func (a *Asm) Rem32(s R) {

@@ -63,7 +63,7 @@ type inlined struct {
 var inlineOps = func() (m [256]uint8) {
 	for _, op := range []Op{OpNop, OpDebugger, OpPop, OpDup, OpDup2, OpSwap, OpRot3L, OpRot3R, OpInsert2, OpInsert3, OpInsert4,
 		OpUndef, OpNull, OpTrue, OpFalse, OpUninit, OpInt, OpConst, OpThisRaw, OpGetLoc, OpGetLocChk, OpPutLoc, OpPutLocChk, OpSetLoc,
-		OpGetClo, OpGetCloChk, OpGetGlobal, OpGetGlobalTypeof, OpGetField, OpGetField2, OpGetElem, OpGetElem2, OpCall,
+		OpGetClo, OpGetCloChk, OpGetGlobal, OpGetGlobalTypeof, OpGetField, OpGetField2, OpInstanceof, OpGetElem, OpGetElem2, OpCall,
 		OpReturn, OpReturnUndef, OpThrow, OpThrowError, OpThrowConst, OpJmp, OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep,
 		OpJmpNotNullishKeep, OpJmpNullish, OpTypeof, OpNot, OpEq, OpNe, OpStrictEq, OpStrictNe} {
 		m[op] = 1
@@ -146,7 +146,7 @@ func (t callTarget) inline(chain []*funcCode) *inlineTarget {
 			seen = it.seen[pc]
 		}
 		switch in.op {
-		case OpGetField, OpGetField2:
+		case OpGetField, OpGetField2, OpInstanceof:
 			it.caches, it.inside = true, true
 		case OpCall:
 			if seen == 0 {

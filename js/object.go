@@ -392,6 +392,10 @@ func (r *Runtime) newObjectRoom(proto *Object, root *Shape, n int) *Object {
 	return o
 }
 
+// freshRoom is for how many properties an object has room at most when it is
+// made.
+const freshRoom = 16
+
 // freshMax is how many objects are made at once for compiled code.
 const freshMax = 32
 
@@ -521,7 +525,7 @@ func (r *Runtime) addProp(o *Object, key Atom, v Value, flags propFlags) {
 		o.shape = s
 	}
 	if n := len(o.slots); n == cap(o.slots) {
-		o.slots = growSlots(o.slots, s)
+		r.growRoom(o)
 	}
 	o.slots = append(o.slots, v)
 	r.protoChanged(o)
@@ -541,7 +545,7 @@ func (r *Runtime) setOwn(o *Object, key Atom, v Value, flags propFlags) {
 				return
 			}
 			if int(i) == len(o.arr) {
-				o.arr = append(o.arr, v)
+				o.arr = appendElem(o.arr, v)
 				return
 			}
 		}
@@ -778,7 +782,7 @@ func (r *Runtime) createDataProperty(o *Object, key Atom, v Value) bool {
 				return true
 			}
 			if int(i) == len(o.arr) && o.flags&objLengthReadonly == 0 {
-				o.arr = append(o.arr, v)
+				o.arr = appendElem(o.arr, v)
 				return true
 			}
 		} else if !(o.class == classArray && (key == atomLength || key.isIndex())) {
@@ -982,14 +986,14 @@ func (r *Runtime) putOwnSlot(o *Object, key Atom, v Value, flags propFlags) {
 				return
 			}
 			if i == len(o.arr) {
-				o.arr = append(o.arr, v)
+				o.arr = appendElem(o.arr, v)
 				return
 			}
 			if i < len(o.arr)+1024 && o.class == classArray {
 				for len(o.arr) < i {
 					o.arr = append(o.arr, empty)
 				}
-				o.arr = append(o.arr, v)
+				o.arr = appendElem(o.arr, v)
 				return
 			}
 		}
@@ -1050,7 +1054,7 @@ func (r *Runtime) arrayDefineOwnProperty(o *Object, key Atom, d *PropertyDescrip
 						for len(o.arr) < i {
 							o.arr = append(o.arr, empty)
 						}
-						o.arr = append(o.arr, v)
+						o.arr = appendElem(o.arr, v)
 						return true
 					}
 				}
@@ -1395,7 +1399,7 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 					return false
 				}
 				if i == len(o.arr) {
-					o.arr = append(o.arr, v)
+					o.arr = appendElem(o.arr, v)
 					return true
 				}
 				if i < len(o.arr) {
@@ -1406,7 +1410,7 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 					for len(o.arr) < i {
 						o.arr = append(o.arr, empty)
 					}
-					o.arr = append(o.arr, v)
+					o.arr = appendElem(o.arr, v)
 					return true
 				}
 			}
@@ -1588,6 +1592,32 @@ func uitoa(u uint64) string {
 // isIntegralNumber reports whether f is an integer.
 func isIntegralNumber(f float64) bool {
 	return f == math.Trunc(f) && !math.IsInf(f, 0)
+}
+
+// appendElem is append for the elements of an array: most that get one get
+// more.
+func appendElem(arr []Value, v Value) []Value {
+	if n := len(arr); n == cap(arr) && n < minElems {
+		arr = append(make([]Value, 0, minElems), arr...)
+	}
+	return append(arr, v)
+}
+
+const minElems = 4
+
+// growRoom makes room for one more property of o, whose shape has it
+// already. The constructor that made o, if one did, leaves room for that in
+// the next ones.
+func (r *Runtime) growRoom(o *Object) {
+	n := len(o.slots)
+	o.slots = growSlots(o.slots, o.shape)
+	if p := o.proto; p != nil && n < freshRoom {
+		if i := p.shape.find(atomConstructor); i >= 0 && p.slots[i].IsObject() {
+			if c := p.slots[i].obj().closure(); c != nil && c.inst.fresh.proto == p {
+				c.inst.fresh.slots = max(c.inst.fresh.slots, n+1)
+			}
+		}
+	}
 }
 
 // growSlots enlarges a full slot array. The expected final size is predicted

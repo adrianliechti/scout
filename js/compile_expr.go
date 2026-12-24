@@ -620,7 +620,11 @@ func (fs *funcState) emitBinary(n *parser.BinaryExpr, sc *scope) {
 	fs.emitExpr(n.L, sc)
 	fs.emitExpr(n.R, sc)
 	fs.setPos(n)
-	fs.op(binOp(n.Op))
+	op, cache := binOp(n.Op), int32(0)
+	if op == OpInstanceof {
+		cache = fs.newCache()
+	}
+	fs.emit(op, 0, cache)
 }
 
 // emitMember emits obj.prop. When keep is true the object is kept below
@@ -1552,7 +1556,7 @@ func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) 
 			doneStatic[m.Key] = true
 			fs.emit(OpGetLoc, int32(ctorReg), 0)
 			fs.emitGetName("#"+m.Key, csc, false)
-			fs.emit(OpDefPrivate, 1, 0)
+			fs.emit(OpDefPrivate, 1, fs.newCache())
 			fs.op(OpPop)
 		}
 	}
@@ -1606,7 +1610,7 @@ func (fs *funcState) emitFieldInit(f *parser.Func, sc *scope) {
 				done[m.Key] = true
 				fs.emitThis(sc)
 				fs.emitGetName("#"+m.Key, sc, false)
-				fs.emit(OpDefPrivate, 1, 0) // install brand methods/accessors
+				fs.emit(OpDefPrivate, 1, fs.newCache()) // install brand methods/accessors
 				fs.op(OpPop)
 			}
 		}

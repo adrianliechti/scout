@@ -147,6 +147,7 @@ func TestIntegerOps(t *testing.T) {
 	}
 	for _, v := range []int32{imm, small, 1, 0xff, 0xf0, -1, 0, math.MinInt32, 0x7ffffffe} {
 		ops = append(ops,
+			op{"mulimm", func(a *Asm, d, x, y R) { a.Mul32Imm(d, x, v) }, func(x, y uint64) uint64 { return uint64(uint32(x) * uint32(v)) }},
 			op{"andimm", func(a *Asm, d, x, y R) { a.And32Imm(d, x, v) }, func(x, y uint64) uint64 { return uint64(uint32(x) & uint32(v)) }},
 			op{"orimm", func(a *Asm, d, x, y R) { a.Or32Imm(d, x, v) }, func(x, y uint64) uint64 { return uint64(uint32(x) | uint32(v)) }},
 			op{"xorimm", func(a *Asm, d, x, y R) { a.Xor32Imm(d, x, v) }, func(x, y uint64) uint64 { return uint64(uint32(x) ^ uint32(v)) }})

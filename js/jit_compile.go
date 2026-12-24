@@ -3,6 +3,7 @@
 package js
 
 import (
+	"math"
 	"math/bits"
 	"slices"
 	"sync"
@@ -937,8 +938,11 @@ func (c *jitCompiler) float(e entry, slow *slowPath) masm.F {
 				return masm.F(f)
 			}
 		}
+		if !c.isNumber(e) && slow.converts && e.how != isShared {
+			return c.toNumber(e, slow)
+		}
 		b, o := c.address(e, jT0)
-		if !e.num && !(e.how == inLocal && c.locals[e.idx].num) {
+		if !c.isNumber(e) {
 			c.kindAt(masm.NE, b, o, KindNumber, slow.label())
 		}
 		f := c.allocF()
@@ -952,6 +956,35 @@ func (c *jitCompiler) float(e entry, slow *slowPath) masm.F {
 	// not a number
 	a.Jmp(slow.label())
 	return c.allocF()
+}
+
+// toNumber is float for an operand that was no number before: undefined, null
+// and booleans become one.
+func (c *jitCompiler) toNumber(e entry, slow *slowPath) masm.F {
+	a := c.a
+	f := c.allocF()
+	b, o := c.address(e, jT0)
+	other, done := a.NewLabel(), a.NewLabel()
+	c.kindAt(masm.NE, b, o, KindNumber, other)
+	a.LdNum(f, b, o+offN)
+	a.Bind(done)
+	slow.label()
+	c.outOfLine(func() {
+		one, nan := a.NewLabel(), a.NewLabel()
+		a.Bind(other)
+		a.BrMem64Imm(masm.EQ, b, o+offN, int32(KindUndefined), nan)
+		a.BrMem64Imm(masm.EQ, b, o+offN, int32(kindTrue), one)
+		a.BrMem64Imm(masm.HI, b, o+offN, int32(KindBool), slow.label())
+		a.MovFImm(f, 0)
+		a.Jmp(done)
+		a.Bind(one)
+		a.MovFImm(f, 1)
+		a.Jmp(done)
+		a.Bind(nan)
+		a.MovFImm(f, math.NaN())
+		a.Jmp(done)
+	})
+	return f
 }
 
 // isNumber says that e is known to be a number.
@@ -1044,12 +1077,21 @@ type slowPath struct {
 	used    bool
 	generic bool // the instruction is known not to get numbers always
 	call    bool // it is a call, which goes ahead for whatever function
-	inl     *inlined
+	// converts says that the operands may be converted to numbers (toNumber)
+	converts bool
+	inl      *inlined
 }
 
 func (c *jitCompiler) slow(pc int) *slowPath {
 	return &slowPath{c: c, pc: pc, stack: append([]entry(nil), c.stack...), locals: append([]local(nil), c.locals...),
 		generic: c.noted(pc), inl: c.inl}
+}
+
+// slowNum is slow for an instruction that converts its operands to numbers.
+func (c *jitCompiler) slowNum(pc int) *slowPath {
+	s := c.slow(pc)
+	s.converts = s.generic
+	return s
 }
 
 // label is where to branch to leave.

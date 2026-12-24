@@ -229,6 +229,15 @@ func (ci *codeInst) noteResult(fc *funcCode, pc int) {
 	ci.note(fc, pc)
 }
 
+// noteLength remembers that the instruction at pc gets the length of o, if
+// that is an ordinary property.
+func (ci *codeInst) noteLength(fc *funcCode, pc int, o *Object) {
+	if o.class != classArray && o.class != classTypedArray && (ci.seen == nil || ci.seen[pc] != seenOther) {
+		ci.note(fc, pc)
+		ci.news = true
+	}
+}
+
 // noteElem remembers of which object the instruction at pc accesses an
 // element, by a number.
 func (ci *codeInst) noteElem(fc *funcCode, pc int, o *Object) {
@@ -477,7 +486,8 @@ const (
 	offEntryFlags    = int32(unsafe.Offsetof(shapeEntry{}.flags))
 	entrySize        = int32(unsafe.Sizeof(shapeEntry{}))
 
-	offSymbolAtom = int32(unsafe.Offsetof(Symbol{}.atom))
+	offSymbolAtom   = int32(unsafe.Offsetof(Symbol{}.atom))
+	offSymbolMember = int32(unsafe.Offsetof(Symbol{}.member))
 
 	offStringN    = int32(unsafe.Offsetof(String{}.n))
 	offStringP    = int32(unsafe.Offsetof(String{}.p))

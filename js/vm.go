@@ -65,9 +65,14 @@ func (sc *sharedCache) find(s *Shape, key uint64) *sharedEntry {
 	return nil
 }
 
+// (The keys of a shape are next to each other: how they are used differs in
+// the bits that the second place leaves alone.)
 func sharedIndex(s *Shape, key uint64) uint32 {
-	return (uint32(uintptr(unsafe.Pointer(s))>>4) ^ uint32(key)) >> 1 & (1<<sharedBits - 1)
+	return (uint32(uintptr(unsafe.Pointer(s)))*sharedMix>>(32-sharedBits) ^ uint32(key)) & (1<<sharedBits - 1)
 }
+
+// sharedMix has the bits of a Shape's address change all that count.
+const sharedMix = 0x9e3779b1
 
 // put has e in the first of its places; what was there moves to the other.
 func (sc *sharedCache) put(e sharedEntry) {
@@ -1034,7 +1039,7 @@ func (r *Runtime) getElem(obj, key Value) Value {
 			return v
 		}
 		k := r.toPropertyKey(key)
-		if !key.IsNumber() && !o.shape.dict {
+		if !key.IsNumber() {
 			var c propCache // (compiled code finds it in the shared cache)
 			return r.getFieldCached(o, k, &c)
 		}
@@ -1347,16 +1352,18 @@ func (r *Runtime) addCached(o *Object, key Atom, v Value, flags propFlags, c *pr
 
 // installPrivateMethods adds the private methods/accessors of a private name
 // to obj (PrivateMethodOrAccessorAdd).
-func (r *Runtime) installPrivateMethods(obj, symv Value) {
+func (r *Runtime) installPrivateMethods(obj, symv Value, c *propCache) {
 	sym := symv.sym()
 	o := obj.obj()
 	if o.shape.find(sym.atom) >= 0 {
 		panic(r.newTypeError("private method %s already defined", r.privateDesc(sym)))
 	}
-	if sym.privMethod != nil {
-		r.addProp(o, sym.atom, objVal(sym.privMethod), 0)
-	} else {
-		r.addProp(o, sym.atom, accessorVal(&accessor{get: sym.privGet, set: sym.privSet}), propAccessor)
+	flags := propFlags(0)
+	if sym.member.isAccessor() {
+		flags = propAccessor
+	}
+	if r.addCached(o, sym.atom, sym.member, flags, c) {
+		c.idx = int32(sym.atom)
 	}
 }
 

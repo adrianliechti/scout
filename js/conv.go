@@ -749,6 +749,32 @@ func (r *Runtime) instanceofOperator(v, target Value) bool {
 	return r.ordinaryHasInstance(target, v)
 }
 
+// instanceofCached is instanceofOperator with an inline cache, for functions
+// that have the usual [Symbol.hasInstance]: idx says where they have their
+// prototype.
+func (r *Runtime) instanceofCached(v, target Value, c *propCache) bool {
+	if !target.IsObject() || noCaches {
+		return r.instanceofOperator(v, target)
+	}
+	f := target.obj()
+	if f.shape != c.shape || f.proto != c.proto || c.epoch != r.protoEpoch {
+		if f.flags&(objClosure|objConstructor|objExotic) != objClosure|objConstructor || !f.shape.cacheable() || f.shape.find(symHasInstance) >= 0 {
+			return r.instanceofOperator(v, target)
+		}
+		i := f.shape.find(atomPrototype)
+		p, k := r.protoLookup(f, symHasInstance)
+		if i < 0 || p == nil || p.slots[k] != objVal(r.hasInstance) || r.foreign(f.proto) {
+			return r.instanceofOperator(v, target)
+		}
+		f.shape.ownCached, f.shape.missCached = f.shape.dict, f.shape.dict
+		*c = propCache{shape: f.shape, proto: f.proto, idx: int32(i), epoch: r.protoEpoch}
+	}
+	if is, ok := r.plainInstanceOf(v, f); ok {
+		return is
+	}
+	return r.instanceofOperator(v, target)
+}
+
 // plainInstanceOf is ordinaryHasInstance if that runs no script and does not
 // throw.
 func (r *Runtime) plainInstanceOf(v Value, c *Object) (is, ok bool) {
