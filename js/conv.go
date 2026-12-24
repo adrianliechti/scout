@@ -18,7 +18,7 @@ func toBoolean(v Value) bool {
 	case KindNumber:
 		return v.num() != 0 && v.num() == v.num()
 	case KindString:
-		return v.str().n != 0
+		return v.str().Len() != 0
 	case KindUndefined, KindNull:
 		return false
 	case KindBigInt:
@@ -123,7 +123,7 @@ func (r *Runtime) toNumeric(v Value) Value {
 // stringToNumber implements §7.1.4.1.1 StringToNumber.
 func stringToNumber(s *String) float64 {
 	t := trimString(s, 3)
-	if t.n == 0 {
+	if t.Len() == 0 {
 		return 0
 	}
 	if !t.isASCII() {
@@ -979,7 +979,7 @@ func (r *Runtime) canonicalNumericIndexString(key Atom) (float64, bool) {
 		return 0, false
 	}
 	s := r.atoms.toString(key)
-	if s.n == 0 {
+	if s.Len() == 0 {
 		return 0, false
 	}
 	// ToString of a Number starts with a digit, '-', 'I' (Infinity) or 'N'
@@ -988,11 +988,11 @@ func (r *Runtime) canonicalNumericIndexString(key Atom) (float64, bool) {
 	if c := s.At(0); (c < '0' || c > '9') && c != '-' && c != 'I' && c != 'N' {
 		return 0, false
 	}
-	if s.n == 2 && s.At(0) == '-' && s.At(1) == '0' {
+	if s.Len() == 2 && s.At(0) == '-' && s.At(1) == '0' {
 		return math.Copysign(0, -1), true
 	}
 	n := stringToNumber(s)
-	if s.n == 0 || !r.toString(Number(n)).Equals(s) {
+	if s.Len() == 0 || !r.toString(Number(n)).Equals(s) {
 		return 0, false
 	}
 	return n, true

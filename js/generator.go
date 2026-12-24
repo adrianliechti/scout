@@ -431,6 +431,7 @@ func (r *Runtime) initGenerators() {
 	r.generatorNext = r.defineNext(gp, 1, func(r *Runtime, this, v Value) (Value, stepKind) {
 		return r.generatorStep(r.thisGenerator(this, "next"), resumeNext, v)
 	})
+	r.generatorNext.native().direct = false // (see jitCall)
 	r.defineFunc(gp, "return", 1, func(r *Runtime, this Value, args []Value) Value {
 		return r.generatorResume(r.thisGenerator(this, "return"), resumeReturn, arg(args, 0))
 	})

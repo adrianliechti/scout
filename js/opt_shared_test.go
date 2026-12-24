@@ -67,6 +67,9 @@ func TestOptimizedCodeFreed(t *testing.T) {
 	if optOff || jitOff {
 		t.Skip("nothing is optimized here")
 	}
+	aside := jitAside
+	defer func() { jitAside = aside }()
+	jitAside = false // (how much code there is would depend on the time)
 	r := New()
 	live := func() (n int) {
 		for range 3 {

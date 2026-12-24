@@ -155,7 +155,7 @@ func (o *Object) PeekLength() (int, bool) {
 	}
 	switch d := o.internal().(type) {
 	case *orderedMap:
-		return d.size, true
+		return int(d.size), true
 	case *typedArray:
 		return d.length(o.shape.rt), true
 	case *arrayBuffer:
@@ -171,8 +171,9 @@ func (o *Object) PeekEntries() (keys, values []Value, ok bool) {
 	if !ok || (o.class != classMap && o.class != classSet) {
 		return nil, nil, false
 	}
-	for e := m.head; e != nil; e = e.next {
-		if e.deleted {
+	for i := range m.entries {
+		e := &m.entries[i]
+		if e.key.isEmpty() {
 			continue
 		}
 		keys = append(keys, e.key)
@@ -253,7 +254,7 @@ func (re *Realm) NewSet(vals []Value) *Object {
 	}
 	m := newOrderedMap()
 	for _, v := range vals {
-		m.set(v, v)
+		m.add(v)
 	}
 	return newExtObject(Object{shape: re.rt.rootShape, proto: re.setProto, class: classSet, flags: objExtensible}, objExt{internal: m})
 }

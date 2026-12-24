@@ -1,0 +1,46 @@
+to a string 60 60 1 | 0ssssssssssssssssssss 0ssssssssssssssssssss 0ssssssssssssssssssss 1
+to a double 60 60 1 | 30 30 30 1
+to undefined 60 60 1 | NaN NaN NaN 1
+own data 60 60 1 | 140 140 140 1
+own data, written 20 20 1 | 20 20 20 1
+frozen 20 20 1 | TypeError: Cannot assign to read only property '_v' of object '#<A>' TypeError: Cannot assign to read only property '_v' of object '#<A>' TypeError: Cannot assign to read only property '_v' of object '#<A>' 1
+another prototype 60 60 1 | 2000 2000 2000 1
+no prototype 3 3 1 | 1 1 1 1
+both 3 3 1 | 3.25 3.25 3.25 1
+kept 380 380 1 | 380 380 380 1
+private 290 290 1 | 290 290 290 1
+another getter 80 80 1 | 800 800 800 1
+no setter 200 200 1 | 200 200 200 1
+no setter, strict 201 201 1 | 201 201 201 1
+data instead 800 800 1 | 120 120 120 1
+written over 20 20 1 | 20 20 20 1
+setter only undefined:19 undefined:19 1 | undefined:19 undefined:19 undefined:19 1
+getter only 5 5 1 | 5 5 5 1
+getter only, strict TypeError: Cannot set property v of #<C> which has only a getter TypeError: Cannot set property v of #<C> which has only a getter 1 | TypeError: Cannot set property v of #<C> which has only a getter TypeError: Cannot set property v of #<C> which has only a getter TypeError: Cannot set property v of #<C> which has only a getter 1
+throws 20 20 1 | RangeError: get 1 RangeError: get 8 RangeError: get 834 120
+throws when set 1 1 1 | thrown set 7 thrown set 7 thrown set 7 1
+caught true true 1 | true true true 1
+RangeError: get 1 | at get v @40:102 | at get deep @40:254
+20
+thrown set 5
+TypeError: Cannot read properties of null (reading 'deep') | at where @44:68 | at @45:195
+TypeError: Cannot read properties of undefined (reading 'v') | at read @15:72 | at @45:228
+TypeError: Cannot set properties of null (setting 'v') | at @45:294 | at stack @3:28
+sloppy object object 1 | object object object 1
+strict number number 1 | number number number 1
+set u number 6
+adds itself 172 180 2 | 180 180 180 1
+lazy 60 60 1 | 60 60 60 1
+recursion 1100 1100 1 | 9300 9300 9300 1
+arguments 210 210 1 | 210 210 210 1
+chained 610 610 1 | 210 210 210 1
+order 2,=3,3,=4
+many 1,3,s,4,5,6,7,1111511
+static NaN NaN 1 | 1 1 1 1
+loop 1000
+proxy 5 5 1 | 2 2 2 1
+others 2160 2160 1 | 2160 2160 2160 1
+own 0  5
+NaN
+24
+deleted 13519500,NaN,3013 NaN

@@ -828,7 +828,7 @@ func (r *Runtime) createDataPropertyOrThrow(o *Object, key Atom, v Value) {
 	if !r.createDataProperty(o, key, v) {
 		if o.class != classProxy && !r.isExtensible(o) {
 			if _, ok := r.getOwnProperty(o, key); !ok {
-				panic(r.newTypeError("Cannot add property %s, object is not extensible", r.keyDesc(key)))
+				panic(r.newTypeError("Cannot define property %s, object is not extensible", r.keyDesc(key)))
 			}
 		}
 		panic(r.newTypeError("Cannot redefine property: %s", r.keyDesc(key)))
@@ -1328,10 +1328,10 @@ func (r *Runtime) getV(v Value, key Atom) Value {
 	case KindString:
 		s := v.str()
 		if key == atomLength {
-			return Number(float64(s.n))
+			return Number(float64(s.Len()))
 		}
 		if key.isIndex() {
-			if i := int(key.index()); i < s.n {
+			if i := int(key.index()); i < s.Len() {
 				return strVal(r.charString(s.At(i)))
 			}
 		}

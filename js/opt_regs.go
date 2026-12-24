@@ -141,7 +141,7 @@ type mop struct {
 	out  regID
 	args []regID
 	exit *optExit
-	live []regVal // of oPoll: what it keeps
+	live []regVal // of what helps: what it keeps
 	move []move
 }
 
@@ -674,7 +674,7 @@ func fixedReg(x *value) regID {
 // its operands for the last time.
 func (v *value) early() bool {
 	switch v.op {
-	case oMinF, oMaxF, oMin, oMax, oMod, oLess, oSame, oTruthy, oStringItem, oSameString, oRoundF, oAbs, oBox:
+	case oMinF, oMaxF, oMin, oMax, oMod, oLess, oSame, oTruthy, oStringItem, oSameString, oRoundF, oAbs, oBox, oList:
 		return true
 	case oMul:
 		return v.cc != 0
@@ -745,7 +745,7 @@ func (a *allocator) block(b *block) {
 		if v.state != nil {
 			m.exit = a.exitOf(v)
 		}
-		if v.op == oPoll {
+		if v.op.helps() {
 			for r, x := range a.regs {
 				if x != nil && x.regs.last >= a.pos {
 					m.live = append(m.live, regVal{x, regID(r)})

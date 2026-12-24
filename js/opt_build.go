@@ -36,7 +36,7 @@ type inlineFrame struct {
 	// be there. Before them are its this, and the function.
 	at       int
 	this, fn *value
-	args     []*value
+	argc     int
 	ctor     bool
 	// often is how often it runs each time that the graph's function does.
 	often float64
@@ -221,6 +221,7 @@ type builder struct {
 	base   *value
 	frame  *value
 	state0 *value
+	dep    *value // see value.dep, for all loads
 }
 
 const (
@@ -504,7 +505,7 @@ func (in *codeInfo) findLive(fc *funcCode) {
 				next[op.a/64] &^= 1 << (op.a % 64)
 			case OpGetLoc, OpGetLocChk, OpPutLocChk:
 				set(op.a)
-			case OpForInNext, OpIterNext, OpIterNextR, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQ, OpAsyncIterClose,
+			case OpForInNext, OpIterNext, OpListNext, OpIterNextR, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQ, OpAsyncIterClose,
 				OpYieldStar, OpRet, OpDispose, OpDisposeAsync, OpCreateDisposeStack:
 				set(op.a)
 				if op.op == OpRet {
@@ -1642,6 +1643,9 @@ func (b *builder) loadTo(v *value, base, index *value, scale uint8, off int64, a
 		v.scale = scale
 	}
 	v.imm, v.at = off, at
+	if v.dep == nil {
+		v.dep = b.dep
+	}
 }
 
 func (b *builder) remember(k memKey2, v *value) { b.facts.mem[k] = v }

@@ -1,5 +1,7 @@
 package js
 
+import "slices"
+
 // stepOp performs in, the instruction of fr at fr.pc: any that neither leaves
 // the function nor suspends it. sp is the height of the operand stack; it
 // returns the next instruction and the new height. The interpreter's loop
@@ -349,6 +351,10 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		stack[sp-1] = r.getElem(stack[sp-2], stack[sp-1])
 	case OpPutElem:
 		sp -= 3
+		if in.c != 0 {
+			r.createDataPropertyOrThrow(stack[sp].obj(), r.toPropertyKey(stack[sp+1]), stack[sp+2])
+			break
+		}
 		if o := &stack[sp]; !stack[sp+1].IsNumber() {
 			fr.inst.note(code, fr.pc)
 		} else if o.IsObject() {
@@ -430,21 +436,8 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		a.arr = appendElem(a.arr, empty)
 	case OpArraySpread:
 		sp--
-		if v := stack[sp]; (v.IsUndefined() || v.IsNull()) && in.b != 0 {
-			// V8's message names the spread expression; a call's
-			// spread (a=1) adds its own odd suffix
-			desc := r.exprRefText(in.b, consts)
-			if in.a == 1 {
-				panic(r.newTypeError("%s is not iterable (cannot read property %s)", desc, r.safeToString(v)))
-			}
-			panic(r.notIterable(v, desc))
-		}
-		if !r.arraySpread(stack[sp-1].obj(), stack[sp]) {
-			if in.a == 1 {
-				panic(r.newTypeError("Spread syntax requires ...iterable[Symbol.iterator] to be a function"))
-			}
-			panic(r.notIterable(stack[sp], r.exprRefText(in.b, consts)))
-		}
+		a := stack[sp-1].obj()
+		a.arr = r.spread(a.arr, stack[sp], in.a == 1, func() string { return r.exprRefText(in.b, consts) })
 	case OpObjectLit:
 		n := int(in.a)
 		pc := &fr.inst.caches[in.c]
@@ -611,11 +604,33 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		case 3:
 			stack[sp-1] = r.evalCall(fr, a, b, args, int(in.b))
 		}
+	case OpCallSpread:
+		base := sp - int(in.a) - 3
+		args := r.spread(slices.Clone(stack[base+2:sp-1]), stack[sp-1], true, func() string { return r.exprRefText(in.b, consts) })
+		a, b := stack[base], stack[base+1]
+		switch in.c {
+		case spreadCall:
+			if !b.IsObject() || b.obj().flags&objCallable == 0 {
+				r.throwNotFunction(b, 0, nil)
+			}
+			stack[base] = r.callObj(b.obj(), a, args)
+		case spreadNew:
+			if !a.IsObject() || a.obj().flags&objConstructor == 0 {
+				r.throwNotConstructor(a, 0, nil)
+			}
+			stack[base] = r.construct(a.obj(), args, b.obj())
+		case spreadSuper:
+			stack[base] = r.superCall(a, b, args)
+		}
+		sp = base + 1
 	case OpSuperCall:
 		argc := int(in.a)
 		base := sp - argc - 2
 		args := make([]Value, argc)
 		copy(args, stack[base+2:sp])
+		if in.b != 0 {
+			args = slices.Clone(fr.args)
+		}
 		res := r.superCall(stack[base], stack[base+1], args)
 		stack[base] = res
 		sp = base + 1
@@ -686,12 +701,43 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		} else {
 			pc = int(in.b)
 		}
-	case OpGetIter:
-		if v := stack[sp-1]; in.a != 1 && v.IsObject() && r.isPlainArrayIteration(v.obj()) {
-			it := r.spareIter
-			if r.spareIter = nil; it == nil {
-				it = &iterRecord{}
+	case OpUnpackable:
+		if n := int(in.a); !r.plainArrays() {
+			sp -= n - 1
+			stack[sp-1] = objVal(r.newArrayFrom(slices.Clone(stack[sp-1 : sp-1+n])))
+			pc = int(in.b)
+		}
+	case OpUnpack:
+		v, n := stack[sp-1], int(in.a)
+		if !v.IsObject() || !r.isPlainArrayIteration(v.obj()) || v.obj().flags&objFastArray == 0 {
+			pc = int(in.b)
+			break
+		}
+		list := v.obj().arr
+		if had := list; hasHoles(had[:min(n, len(had))]) || in.c != 0 && hasHoles(had) {
+			pc = int(in.b)
+			break
+		}
+		sp--
+		if in.c != 0 {
+			stack[sp] = objVal(r.newArrayFrom(slices.Clone(list[min(n, len(list)):])))
+			sp++
+		}
+		for i := n - 1; i >= 0; i-- {
+			if stack[sp] = Undefined; i < len(list) {
+				stack[sp] = list[i]
 			}
+			sp++
+		}
+	case OpGetIter:
+		if in.c != 0 && stack[sp-1].IsObject() {
+			if it := r.listIteration(stack[sp-1].obj()); it != nil {
+				stack[sp-1] = ptrVal(it)
+				break
+			}
+		}
+		if v := stack[sp-1]; in.a != 1 && v.IsObject() && r.isPlainArrayIteration(v.obj()) {
+			it := r.newIterRecord()
 			it.arr = v.obj()
 			stack[sp-1] = ptrVal(it)
 			break
@@ -703,15 +749,26 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		stack[sp-1] = ptrVal(r.getIteratorDesc(stack[sp-1], in.a == 1, desc))
 	case OpIterNext:
 		it := (*iterRecord)(regs[in.a].p)
+		if in.c != 0 && it.kind == iterKindEntries {
+			it.reuse = r.plainArrays()
+		}
 		if v, ok := r.iterStep(it); ok {
 			stack[sp] = v
 			sp++
 		} else {
 			pc = int(in.b)
-			if it.iter == nil { // the loop's alone, which is over
-				*it = iterRecord{}
-				r.spareIter = it
+			if it.list != nil || it.iter == nil { // the loop's alone, which is over
+				r.freeIterRecord(it)
 			}
+		}
+	case OpListNext:
+		it := (*iterRecord)(regs[in.a].p)
+		if e := it.list.next(); e != nil {
+			stack[sp], stack[sp+1] = e.value, e.key
+			sp += 2
+		} else {
+			pc = int(in.b)
+			r.freeIterRecord(it)
 		}
 	case OpIterNextR:
 		it := (*iterRecord)(regs[in.a].p)
@@ -740,6 +797,9 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpIterClose:
 		it := (*iterRecord)(regs[in.a].p)
 		r.iteratorClose(it)
+		if it.iter == nil {
+			r.freeIterRecord(it)
+		}
 	case OpIterCloseQ:
 		it := (*iterRecord)(regs[in.a].p)
 		r.iteratorCloseQuiet(it)
@@ -959,6 +1019,12 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpIn:
 		sp--
 		obj := stack[sp]
+		if !stack[sp-1].IsNumber() {
+			fr.inst.note(code, fr.pc)
+		} else if obj.IsObject() && hasElem(obj.obj(), stack[sp-1].num()) {
+			stack[sp-1] = True
+			break
+		}
 		if !obj.IsObject() {
 			panic(r.newTypeError("Cannot use 'in' operator to search for '%s' in %s", r.noSideEffectsToString(stack[sp-1]), r.noSideEffectsToString(obj)))
 		}
@@ -991,7 +1057,22 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			panic(r.newTypeError("cannot destructure %s", r.typeofString(stack[sp-1])))
 		}
 	case OpToObject:
+		if stack[sp-1].IsNullish() && fr.code.ofEngine() && fr.code.name != "flatMap" { // (as in V8)
+			panic(r.newTypeError("Array.prototype.%s called on null or undefined", fr.code.name))
+		}
 		stack[sp-1] = objVal(r.toObject(stack[sp-1]))
+	case OpToLength:
+		stack[sp-1] = Number(float64(r.toLength(stack[sp-1])))
+	case OpCallable:
+		if v := stack[sp-1]; !v.isCallable() {
+			panic(r.newTypeError("%s is not a function", r.callbackDesc(v)))
+		}
+	case OpBuiltin:
+		args := stack[sp-int(in.b) : sp]
+		v := r.builtinHelper(in.a, args)
+		clear(args)
+		sp -= int(in.b) - 1
+		stack[sp-1] = v
 	case OpArguments:
 		stack[sp] = objVal(r.createArguments(fr, in.a == 1))
 		sp++
