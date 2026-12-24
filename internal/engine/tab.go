@@ -257,14 +257,18 @@ func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, hei
 	}
 	t.insp = devtools.New(t.page, devtools.Options{Highlight: view.ShowHighlight, InspectMode: view.ShowInspectMode})
 	t.page.Subscribe(t.onEvent)
-	go t.drive()
-	go t.paint()
-	go t.locate()
-	if input == "" {
-		t.Home()
-	} else {
-		t.navigate(input, origin)
+	// A frame goes ahead of queued page tasks. Start painting at commit
+	// so the new page's temporary about:blank never reaches the window.
+	// The callback also runs if the navigation fails or is a download.
+	u := resolveInput(input)
+	if u == "" {
+		u, origin = startURL, ""
 	}
+	t.page.StartNavigationFrom(origin, u, "", func(string, error) {
+		go t.paint()
+		go t.locate()
+	})
+	go t.drive()
 	return t
 }
 
@@ -404,14 +408,12 @@ func (t *Tab) Capture(ctx context.Context) (*Capture, error) {
 
 // Navigate loads what was typed into the address bar: a URL, a host name
 // or words to search for.
-func (t *Tab) Navigate(input string) { t.navigate(input, "") }
-
-func (t *Tab) navigate(input, origin string) {
+func (t *Tab) Navigate(input string) {
 	u := resolveInput(input)
 	if u == "" {
 		return
 	}
-	t.post(func() { t.page.StartNavigationFrom(origin, u, "", func(string, error) {}) })
+	t.post(func() { t.page.StartNavigation(u, "", func(string, error) {}) })
 }
 
 // Home shows the start page.

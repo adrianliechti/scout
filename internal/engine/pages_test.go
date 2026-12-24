@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"image/color"
 	"io"
 	"net/http"
 	"strings"
@@ -9,6 +10,31 @@ import (
 
 	"github.com/adrianliechti/scout/browser"
 )
+
+// The first frame is visible, even when the next one arrives immediately.
+func TestTabFirstFrame(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	for _, tc := range []struct {
+		name, input string
+		dark        bool
+		want        color.NRGBA
+	}{
+		{"dark start", "", true, color.NRGBA{26, 28, 32, 255}},
+		{"light start", "", false, color.NRGBA{250, 249, 246, 255}},
+		{"direct navigation", dataURL("<body style='background:teal'>"), true, color.NRGBA{0, 128, 128, 255}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newTestView()
+			tab := NewTab(b, v, browser.Window{}, 360, 300, 1, tc.dark, tc.input)
+			defer tab.Close()
+			first := v.wait(t, "first frame", func(shown) bool { return true })
+			if got := first.f.Background; got != tc.want {
+				t.Errorf("first frame background = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 type searchSite chan *http.Request
 

@@ -236,6 +236,53 @@ func TestColorSchemeMeta(t *testing.T) {
 	}
 }
 
+// Both the initial document and an explicit about:blank should follow
+// the window, including the pixels covering the canvas.
+func TestBlankPageColorScheme(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(80, 60)
+	cp := p.NewCompositor(nil)
+	dark := color.NRGBA{0x12, 0x12, 0x12, 0xff}
+	light := color.NRGBA{255, 255, 255, 255}
+	check := func(want color.NRGBA) {
+		t.Helper()
+		f, err := cp.Frame(CompositeOptions{Live: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Background != want || len(f.Tiles) != 1 {
+			t.Fatalf("canvas %v, %d tiles, want %v and one tile", f.Background, len(f.Tiles), want)
+		}
+		if got := f.Tiles[0].Image.RGBAAt(0, 0); got != color.RGBA(want) {
+			t.Fatalf("painted %v, want %v", got, want)
+		}
+	}
+	p.SetPrefersDark(true)
+	check(dark)
+	if err := p.Navigate(t.Context(), "about:blank"); err != nil {
+		t.Fatal(err)
+	}
+	check(dark)
+	p.SetPrefersDark(false)
+	check(light)
+	p.SetPrefersDark(true)
+	check(dark)
+
+	// Content at the same URL keeps the usual light default.
+	eval(t, p, `document.body.textContent = "Text"`)
+	check(light)
+	eval(t, p, `document.body.textContent = ""; document.documentElement.append("Text")`)
+	check(light)
+	if err := p.SetContent(t.Context(), `<body style="background:light-dark(white, black)">`); err != nil {
+		t.Fatal(err)
+	}
+	check(light)
+	if err := p.Navigate(t.Context(), "data:text/html,"); err != nil {
+		t.Fatal(err)
+	}
+	check(light)
+}
+
 // TestColorSchemePaint checks the colors painted in the dark scheme: the
 // canvas, the native look of form controls, frames whose scheme differs
 // from their element's, and borders and outlines without a color.

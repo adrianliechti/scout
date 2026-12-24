@@ -43,16 +43,33 @@ func (c *Context) cssUsedDark(es *cssElemStyle) bool {
 	return v != "" && v != "normal" && cssSchemeDark(v, c.cssPrefersDark())
 }
 
-// cssPageScheme returns the page's supported color schemes: the value of
-// the first <meta name=color-scheme> of the document in tree order whose
-// content is a valid color-scheme ("" if none), as HTML's "page's
-// supported color-schemes".
+// cssPageScheme returns the page's supported color schemes, from the
+// first valid <meta name=color-scheme> in tree order. An empty top-level
+// about:blank follows the window's appearance.
 func (c *Context) cssPageScheme() string {
 	st := c.cssState()
 	if !st.metaKnown {
 		st.metaScheme, st.metaKnown = c.cssScanMetaScheme(), true
 	}
+	if st.metaScheme == "" && c.cssBlankPage() {
+		return "light dark"
+	}
 	return st.metaScheme
+}
+
+// SetContent and scripts can give about:blank a page of its own at the
+// same URL. Only the bare html, head and body get the window's scheme.
+func (c *Context) cssBlankPage() bool {
+	if !isAboutBlank(c.url) || c.page == nil || c.page.ctx != c || c.doc == nil {
+		return false
+	}
+	root := c.doc.FirstChild
+	if !isTag(root, "html") || len(root.Attr) != 0 || root.NextSibling != nil {
+		return false
+	}
+	head, body := root.FirstChild, root.LastChild
+	return isTag(head, "head") && len(head.Attr) == 0 && head.FirstChild == nil && head.NextSibling == body &&
+		isTag(body, "body") && len(body.Attr) == 0 && body.FirstChild == nil
 }
 
 func (c *Context) cssScanMetaScheme() string {

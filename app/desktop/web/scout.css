@@ -148,7 +148,15 @@ form svg { width: 14px; height: 14px; }
 #zoom { width: auto; height: 23px; margin-right: -7px; padding: 0 7px; font-size: 12px; font-variant-numeric: tabular-nums; }
 input { min-width: 0; flex: 1; outline: none; border: none; padding: 0; color: var(--ink); background: transparent; font: inherit; }
 
-main { position: relative; flex: 1; min-height: 0; }
+/* Match the Start Page before the first tab exists and until its first
+   frame supplies the viewport color. Private windows darken only the bars. */
+main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  color-scheme: light dark;
+  background: light-dark(#faf9f6, #1a1c20);
+}
 section { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .viewport {
   flex: 1;
@@ -156,7 +164,6 @@ section { position: absolute; inset: 0; display: flex; flex-direction: column; }
   overflow-anchor: none;
   overscroll-behavior: none;
   outline: none;
-  background: light-dark(white, #1e1e1e);
   scrollbar-width: thin;
   scrollbar-color: light-dark(#0006, #fff6) transparent;
 }
