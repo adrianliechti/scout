@@ -147,6 +147,9 @@ type jitted struct {
 	frameSize int
 	// bindThis says that calls make this an object (sloppy functions).
 	bindThis bool
+	// special says that there is something about calls: that, or that it is
+	// a class.
+	special bool
 	// unsure are the loops that have begun with other values than numbers
 	// where the compiler had guessed that (jitCompiler.guess).
 	unsure atomic.Pointer[[]int32]
@@ -511,6 +514,7 @@ const (
 	offCodeNCells   = int32(unsafe.Offsetof(funcCode{}.ncells))
 	offCodeMaxStack = int32(unsafe.Offsetof(funcCode{}.maxStack))
 	offCodeBind     = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.bindThis))
+	offCodeSpecial  = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.special))
 	offCodeDerived  = int32(unsafe.Offsetof(funcCode{}.isDerived))
 	offInstCaches   = int32(unsafe.Offsetof(codeInst{}.caches))
 	offFreshList    = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.list))

@@ -1279,6 +1279,7 @@ func (fs *funcState) finish(fc *funcCode) {
 	fc.maxStack = fs.maxDepth + 4
 	fc.frameSize = fc.nlocals + fc.maxStack
 	fc.bindThis = !fc.strict && !fc.isArrow
+	fc.special = fc.bindThis || fc.isClassCtor
 	fc.captures = fs.captures
 	fc.ncache = fs.ncache
 	fc.litKeys = fs.litKeys

@@ -407,13 +407,9 @@ func genCallStub(a *masm.Asm, construct bool) {
 			a.Jmp(made)
 		}()
 	} else {
-		// (also if the frame was this function's last: that may have been for
-		// an object that it made)
-		a.Ld16(P3, T2, offObjFlags)
-		a.BrBits(masm.NE, P3, uint32(objClassCtor|objWebCtor|objIllegalCtor), slow)
 		bind, bound := a.NewLabel(), a.NewLabel()
 		a.Ld64(P3, T1, offP)
-		a.BrMem8Imm(masm.NE, P2, offCodeBind, 0, bind)
+		a.BrMem8Imm(masm.NE, P2, offCodeSpecial, 0, bind)
 		a.Ld64(P2, T1, offN)
 		a.St64(P0, offFrameThis+offN, P2)
 		a.Bind(bound)
@@ -421,8 +417,10 @@ func genCallStub(a *masm.Asm, construct bool) {
 		a.AddImm(T1, T1, 2*valSize)
 		defer func() {
 			// A sloppy function's this is an object: undefined and null are
-			// the global one, stepOp makes objects of other values.
+			// the global one, stepOp makes objects of other values. Classes
+			// cannot be called.
 			a.Bind(bind)
+			a.BrMem8Imm(masm.EQ, P2, offCodeBind, 0, slow)
 			a.Ld64(P2, T1, offN)
 			isObj := a.NewLabel()
 			a.Br64Imm(masm.EQ, P2, int32(KindObject), isObj)

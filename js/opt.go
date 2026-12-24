@@ -234,8 +234,8 @@ func (r *Runtime) sample(fr *frame, called bool) uintptr {
 
 // calledOptimizing is for a call that Go has made the frame fr for.
 func (r *Runtime) calledOptimizing(fr *frame) {
-	if fr.code.jitAt.Load() == 0 {
-		fr.code.jitAt.CompareAndSwap(0, fr.code.jitBase.Load())
+	if base := fr.code.jitBase.Load(); base != 0 && fr.code.jitAt.Load() == 0 {
+		fr.code.jitAt.CompareAndSwap(0, base)
 	}
 	if x := fr.inst.opt; x != nil && x.wanted {
 		x.wanted, x.started = false, true

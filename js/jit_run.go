@@ -12,7 +12,9 @@ import (
 // runJIT runs the frame that is the base-th and those that its calls put on
 // top of it, until it returns or suspends (see runInner).
 func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
+	views := r.optim.viewing
 	defer func() {
+		r.optim.viewing = views
 		if rec := recover(); rec != nil {
 			if e, ok := rec.(*Exception); ok {
 				exc = e
@@ -21,8 +23,6 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			panic(wrapPanic(rec))
 		}
 	}()
-	views := r.optim.viewing
-	defer func() { r.optim.viewing = views }()
 	j := &r.jit
 	if j.flag == nil {
 		j.flag = (*uint32)(unsafe.Pointer(&runtimeWriteBarrier))
