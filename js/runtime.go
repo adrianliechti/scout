@@ -1512,13 +1512,8 @@ func (r *Runtime) callClosure(f *Object, c *closure, this Value, args []Value, n
 		defer func() { r.realm = prev }()
 	}
 	code := c.code
-	if !code.strict && !code.isArrow && !this.isUninit() {
-		// OrdinaryCallBindThis (§10.2.1.2) for sloppy functions
-		if this.IsUndefined() || this.IsNull() {
-			this = r.globalThis()
-		} else if !this.IsObject() {
-			this = objVal(r.toObject(this))
-		}
+	if !this.isUninit() {
+		this = r.callThis(c, this)
 	}
 	if code.isGen {
 		return r.startCoroutine(r.newCoroutine(f, c, this, args))
@@ -1528,6 +1523,18 @@ func (r *Runtime) callClosure(f *Object, c *closure, this Value, args []Value, n
 	}
 	v, _ := r.exec(r.newPooledFrame(f, c, this, args, newTarget))
 	return v
+}
+
+// callThis is the this of a call of the function c with this
+// (OrdinaryCallBindThis, §10.2.1.2).
+func (r *Runtime) callThis(c *closure, this Value) Value {
+	if !c.code.strict && !c.code.isArrow && !this.IsObject() {
+		if this.IsNullish() {
+			return r.globalThis()
+		}
+		return objVal(r.toObject(this))
+	}
+	return this
 }
 
 // newPooledFrame is newFrame for frames that cannot outlive the call

@@ -445,18 +445,6 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 	return true
 }
 
-// callThis is the this of a call of the function c with this
-// (OrdinaryCallBindThis).
-func (r *Runtime) callThis(c *closure, this Value) Value {
-	if !c.code.strict && !c.code.isArrow && !this.IsObject() {
-		if this.IsNullish() {
-			return r.globalThis()
-		}
-		return objVal(r.toObject(this))
-	}
-	return this
-}
-
 // jitPush makes fr the current frame.
 func (r *Runtime) jitPush(fr *frame) {
 	r.pushFrame(fr)
