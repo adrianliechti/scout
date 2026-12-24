@@ -458,6 +458,7 @@ func (cp *Compositor) raster(o CompositeOptions, q *loopFrame) (f CompositorFram
 		return f, false
 	}
 	f = cp.last
+	f.OffLoop = true
 	vw, vh := f.ViewportWidth, f.ViewportHeight
 	x = min(max(x, 0), max(f.Width-vw, 0))
 	y = min(max(y, 0), max(f.Height-vh, 0))

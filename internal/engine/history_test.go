@@ -217,7 +217,7 @@ func TestTabCapture(t *testing.T) {
 	defer tab.Close()
 	v.wait(t, "the page", func(s shown) bool { return s.f.Height > 1900 })
 	tab.ScrollTo(0, 500, 0, 1)
-	v.wait(t, "the scroll", func(s shown) bool { return s.f.ScrollY == 500 })
+	waitScrolled(t, tab, 500)
 
 	c, err := tab.Capture(t.Context())
 	if err != nil {

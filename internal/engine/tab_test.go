@@ -203,6 +203,20 @@ func (v *testView) wait(t *testing.T, what string, ok func(shown) bool) shown {
 	}
 }
 
+// waitScrolled waits until the page is scrolled to y. (No frame may show
+// that: the window is there already, and off the event loop or ahead of the
+// scrolling what it needs there was painted.)
+func waitScrolled(t *testing.T, tab *Tab, y float64) {
+	t.Helper()
+	var at float64
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if tab.do(func(c *browser.Context) { _, at = c.ViewportScroll() }) && at == y {
+			return
+		}
+	}
+	t.Fatalf("the page is at %v, not at %v", at, y)
+}
+
 // TestTabScrolling checks the handshake of the window's scrolling with the
 // page's: the window's isn't the page's own, a key's is, smoothly.
 func TestTabScrolling(t *testing.T) {
@@ -220,15 +234,14 @@ func TestTabScrolling(t *testing.T) {
 	v.wait(t, "the page", func(s shown) bool { return s.f.Height >= 4000 })
 
 	tab.ScrollTo(0, 500, 0, 1)
-	s := v.wait(t, "scrolled by the window", func(s shown) bool { return s.s.UserSeq == 1 && s.f.ScrollY == 500 })
-	if s.s.PageScrolled {
-		t.Errorf("the window's scrolling taken for the page's: %+v", s.s)
-	}
+	waitScrolled(t, tab, 500)
 
+	// (the first frame that says that the page scrolled: the window's
+	// scrolling isn't taken for the page's)
 	k := browser.KeyInit{Key: "PageDown", Code: "PageDown", KeyCode: 34}
 	tab.Key(true, k)
 	tab.Key(false, k)
-	s = v.wait(t, "scrolled by a key", func(s shown) bool { return s.s.PageScrolled })
+	s := v.wait(t, "scrolled by a key", func(s shown) bool { return s.s.PageScrolled })
 	if want := 500 + math.Floor(300*0.875); s.s.Y != want || !s.s.Smooth || s.s.UserSeq != 1 {
 		t.Errorf("Page Down: %+v, want the page at %v, smoothly", s.s, want)
 	}
@@ -314,7 +327,7 @@ func TestTabScrollAnchoring(t *testing.T) {
 		tab.do(func(c *browser.Context) { _, _ = c.Evaluate(fmt.Sprintf("ad.style.height = '%dpx'", h)) })
 	}
 	tab.ScrollTo(0, 500, 0, 1)
-	v.wait(t, "the scroll", func(s shown) bool { return s.f.ScrollY == 500 })
+	waitScrolled(t, tab, 500)
 	grow(100)
 	s := v.wait(t, "the ad", func(s shown) bool { return s.f.Height == 4100 })
 	if s.s.Y != 600 || s.s.Shift != 100 || !s.s.PageScrolled || s.s.UserSeq != 1 {
@@ -322,9 +335,55 @@ func TestTabScrollAnchoring(t *testing.T) {
 	}
 	// the window scrolled by 50 before it got that frame
 	tab.ScrollTo(0, 550, 0, 2)
-	s = v.wait(t, "the next scroll", func(s shown) bool { return s.s.UserSeq == 2 })
+	waitScrolled(t, tab, 650)
+	tab.do(func(c *browser.Context) { _, _ = c.Evaluate("document.body.style.background = 'red'") }) // (for a frame)
+	s = v.wait(t, "the next scroll", func(s shown) bool { return s.s.UserSeq == 2 && (s.s.PageScrolled || s.f.ScrollY == 650) })
 	if s.s.Y != 650 || s.s.PageScrolled {
 		t.Errorf("scrolled by 50 from before: %+v", s.s)
+	}
+	// the page grew and the window scrolled by 50 before the same frame:
+	// the window learns where that is, at 800 instead of 700
+	tab.do(func(c *browser.Context) {
+		_, _ = c.Evaluate("ad.style.height = '200px'; ad.offsetHeight")
+		tab.ScrollTo(0, 700, 100, 3)
+	})
+	s = v.wait(t, "both", func(s shown) bool { return s.f.Height == 4200 })
+	if s.s.Y != 800 || s.s.Shift != 200 || !s.s.PageScrolled || s.s.UserSeq != 3 {
+		t.Errorf("content above grew by 100 as the window scrolled: %+v", s.s)
+	}
+}
+
+// TestTabScrollBusy scrolls a page that keeps its event loop busy: frames
+// painted off the loop, which don't know yet that the page followed, don't
+// take the window back to where it was.
+func TestTabScrollBusy(t *testing.T) {
+	tab := &Tab{userSeq: 1, expect: [2]float64{0, 500}}
+	if s := tab.scrollState(&browser.CompositorFrame{OffLoop: true}); s.PageScrolled {
+		t.Errorf("a frame from before the page scrolled: %+v", s)
+	}
+	if s := tab.scrollState(&browser.CompositorFrame{ScrollY: 500}); s.PageScrolled {
+		t.Errorf("the frame after it: %+v", s)
+	}
+
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := newTestView()
+	tab = NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(`<!doctype html><body style="margin:0">`+
+		strings.Repeat("<p style='height:40px;margin:0'>Line</p>", 500)+
+		`<script>setInterval(() => { const t = performance.now(); while (performance.now() - t < 6); }, 7)</script>`))
+	defer tab.Close()
+	v.wait(t, "the page", func(s shown) bool { return s.f.Height == 20000 })
+	for i := range 100 {
+		tab.ScrollTo(0, float64(100+i*120), 0, uint64(i+1))
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitScrolled(t, tab, 100+99*120)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, f := range v.frames {
+		if f.s.PageScrolled {
+			t.Errorf("the window's scrolling taken for the page's: %+v", f.s)
+		}
 	}
 }
 
@@ -343,7 +402,7 @@ func TestTabScrollDuringReload(t *testing.T) {
 	tab.MouseUp(10, 10, 0, 1, 0)
 	v.waitFor(t, "the dismissal", func() bool { return v.loc.Title == "Closed" })
 	tab.ScrollTo(0, 850, 0, 1)
-	v.wait(t, "the scroll", func(s shown) bool { return s.f.ScrollY == 850 })
+	waitScrolled(t, tab, 850)
 	tab.do(func(c *browser.Context) { _, _ = c.Evaluate("location.reload()") })
 	next := v.wait(t, "the first frame of the reload", func(s shown) bool { return s.f.Generation > first.f.Generation })
 	if !next.f.Reset || next.f.ScrollY != 850 || next.s.PageScrolled {

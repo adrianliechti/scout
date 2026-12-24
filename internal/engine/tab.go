@@ -1044,8 +1044,11 @@ func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// (a frame rendered before the key scrolled leaves its scrolling to
-	// the frame that finds the page there)
-	if p := [2]float64{f.ScrollX, f.ScrollY}; p != t.expect {
+	// the frame that finds the page there, and so does one painted off the
+	// event loop, whose position is from before applyScroll. A window that
+	// scrolled before it knew of the shift isn't where applyScroll scrolled
+	// the page.)
+	if p := [2]float64{f.ScrollX, f.ScrollY}; !f.OffLoop && (p != t.expect || f.ScrollShift != t.shift) {
 		s.PageScrolled, s.Smooth = true, t.smooth != nil && *t.smooth == p
 		t.expect, t.smooth = p, nil
 	}
