@@ -361,6 +361,7 @@ const (
 	intrAtan2
 	intrCall
 	intrApply
+	intrArray
 	intrClosure // no builtin, but the function in codeInst.targets
 	intrMath    // and up: those of mathFuncs
 )
@@ -418,6 +419,7 @@ const (
 	offRealmStringProto = int32(unsafe.Offsetof(realm{}.stringProto))
 	offRealmArrayProto  = int32(unsafe.Offsetof(realm{}.arrayProto))
 	offRealmObjectProto = int32(unsafe.Offsetof(realm{}.objectProto))
+	offRealmArrayCtor   = int32(unsafe.Offsetof(realm{}.arrayCtor))
 	offRealmGlobal      = int32(unsafe.Offsetof(realm{}.global))
 	offRealmSites       = int32(unsafe.Offsetof(realm{}.globalSites))
 	offSiteKey          = int32(unsafe.Offsetof(globalSite{}.key))
@@ -427,22 +429,23 @@ const (
 	offLexV             = int32(unsafe.Offsetof(globalLexBinding{}.v))
 	offLexConst         = int32(unsafe.Offsetof(globalLexBinding{}.isConst))
 
-	offFrameFn        = int32(unsafe.Offsetof(frame{}.fnObj))
-	offFrameClo       = int32(unsafe.Offsetof(frame{}.clo))
-	offFrameCode      = int32(unsafe.Offsetof(frame{}.code))
-	offFrameInst      = int32(unsafe.Offsetof(frame{}.inst))
-	offFramePC        = int32(unsafe.Offsetof(frame{}.pc))
-	offFrameSP        = int32(unsafe.Offsetof(frame{}.sp))
-	offFrameRegs      = int32(unsafe.Offsetof(frame{}.regs))
-	offFrameStack     = int32(unsafe.Offsetof(frame{}.stack))
-	offFrameCells     = int32(unsafe.Offsetof(frame{}.cells))
-	offFrameThis      = int32(unsafe.Offsetof(frame{}.this))
-	offFrameNewTarget = int32(unsafe.Offsetof(frame{}.newTarget))
-	offFrameArgs      = int32(unsafe.Offsetof(frame{}.args))
-	offFrameTries     = int32(unsafe.Offsetof(frame{}.tries))
-	offFrameBuf       = int32(unsafe.Offsetof(frame{}.buf))
-	offFrameCellBuf   = int32(unsafe.Offsetof(frame{}.cellBuf))
-	offFrameRet       = int32(unsafe.Offsetof(frame{}.ret))
+	offFrameFn         = int32(unsafe.Offsetof(frame{}.fnObj))
+	offFrameClo        = int32(unsafe.Offsetof(frame{}.clo))
+	offFrameCode       = int32(unsafe.Offsetof(frame{}.code))
+	offFrameInst       = int32(unsafe.Offsetof(frame{}.inst))
+	offFramePC         = int32(unsafe.Offsetof(frame{}.pc))
+	offFrameSP         = int32(unsafe.Offsetof(frame{}.sp))
+	offFrameRegs       = int32(unsafe.Offsetof(frame{}.regs))
+	offFrameStack      = int32(unsafe.Offsetof(frame{}.stack))
+	offFrameCells      = int32(unsafe.Offsetof(frame{}.cells))
+	offFrameThis       = int32(unsafe.Offsetof(frame{}.this))
+	offFrameNewTarget  = int32(unsafe.Offsetof(frame{}.newTarget))
+	offFrameResumeMode = int32(unsafe.Offsetof(frame{}.resumeMode))
+	offFrameArgs       = int32(unsafe.Offsetof(frame{}.args))
+	offFrameTries      = int32(unsafe.Offsetof(frame{}.tries))
+	offFrameBuf        = int32(unsafe.Offsetof(frame{}.buf))
+	offFrameCellBuf    = int32(unsafe.Offsetof(frame{}.cellBuf))
+	offFrameRet        = int32(unsafe.Offsetof(frame{}.ret))
 
 	offCloRealm = int32(unsafe.Offsetof(closure{}.realm))
 	offCloCode  = int32(unsafe.Offsetof(closure{}.code))

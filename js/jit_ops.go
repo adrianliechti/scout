@@ -200,6 +200,10 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 	case OpCall:
 		c.call(pc, in)
 	case OpNew:
+		if in.a == 1 && c.seen != nil && c.seen[pc] == uint8(intrArray) {
+			c.newArray(pc)
+			break
+		}
 		c.construct(pc, len(c.stack)-int(in.a)-1, int(in.a), false)
 	case OpSuperCall:
 		c.construct(pc, len(c.stack)-int(in.a)-2, int(in.a), true)
@@ -381,6 +385,13 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 			return c.step(pc, in)
 		}
 		c.closure(pc, in)
+	case OpObject, OpObjectLit, OpArray:
+		if in.a > madeSlots || in.op == OpObject && in.a != 0 { // (the variables of an eval)
+			return c.step(pc, in)
+		}
+		c.literal(pc, in)
+	case OpResume:
+		a.BrMem64Imm(masm.NE, jFrame, offFrameResumeMode, 0, c.slow(pc).label())
 	case OpNewCell, OpCopyCell:
 		if in.op == OpNewCell && in.c >= cellGroups {
 			return c.step(pc, in)
@@ -459,6 +470,60 @@ func (c *jitCompiler) take(p masm.R, at, list, n int32, leave masm.Label) {
 	a.AddMul8(jT3, jT3, jT1)
 	a.Ld64(jT0, jT3, 0)
 	a.St64Imm(jT3, 0, 0)
+}
+
+// literal compiles OpObject, OpObjectLit and OpArray: the values go into an
+// object that Go has made ahead.
+func (c *jitCompiler) literal(pc int, in *instr) {
+	a, n := c.a, int(in.a)
+	c.reserve(1, 0)
+	leave := c.slow(pc).label()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+	o, list := c.allocP(), in.a
+	if in.op == OpArray {
+		list += madeSlots + 1
+	} else if in.op == OpObjectLit {
+		a.Ld64(jT2, jCaches, cacheOff(in.c)+offCacheNext)
+		a.Br64Imm(masm.EQ, jT2, 0, leave)
+	}
+	a.Ld64(o, jState, offRealm)
+	c.take(o, offRealmMade+list*madeObjectsSize, offObjectsList, offObjectsN, leave)
+	a.Mov(o, jT0)
+	if in.op == OpObjectLit {
+		a.St64(o, offObjShape, jT2)
+	}
+	for i := n - 1; i >= 0; i-- {
+		c.storeMode(o, objectSize+int32(i)*int32(valSize), c.pop(), false, barrierOff)
+	}
+	a.Mov(jT0, o)
+	c.pushObject()
+}
+
+// newArray compiles new Array(n).
+func (c *jitCompiler) newArray(pc int) {
+	c.reserve(2, 1)
+	a, s := c.a, c.slowCall(pc)
+	leave := s.label()
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
+	n, ctor := c.pop(), c.pop()
+	i, o := c.allocP(), c.allocP()
+	c.object(jT0, ctor, s)
+	a.Ld64(o, jState, offRealm)
+	a.Br64Mem(masm.NE, jT0, o, offRealmArrayCtor, leave)
+	a.Mov(i, c.index(n, s))
+	a.Br64Imm(masm.HI, i, madeSlots, leave)
+	a.AddMul16(o, o, i)
+	a.AddMul16(o, o, i)
+	c.take(o, offRealmMade+(madeSlots+1)*madeObjectsSize, offObjectsList, offObjectsN, leave)
+	fill, done := a.NewLabel(), a.NewLabel()
+	a.Bind(fill)
+	a.Br64Imm(masm.EQ, i, 0, done)
+	a.AddImm(i, i, -1)
+	a.AddMul16(o, jT0, i)
+	a.St64Imm(o, objectSize+offN, int32(kindEmpty))
+	a.Jmp(fill)
+	a.Bind(done)
+	c.pushObject()
 }
 
 // newCell compiles OpNewCell and OpCopyCell.
@@ -1655,17 +1720,31 @@ func (c *jitCompiler) callAnyway(s *slowPath) {
 	argc := int(c.fc.code[s.pc].a)
 	base := len(s.stack) - argc - 2
 	c.flushAs(s.stack, s.locals)
-	c.jumpToCall(s.pc, argc, base)
-	c.storeReturned(base)
+	if c.fc.code[s.pc].op == OpNew {
+		base++
+		c.jumpToConstruct(s.pc, base, argc, false)
+		c.storeConstructed(base)
+	} else {
+		c.jumpToCall(s.pc, argc, base)
+		c.storeReturned(base)
+	}
 	c.a.Jmp(c.entry[s.pc+1]) // (where stepOp goes on too)
 }
 
 // construct compiles OpNew, or OpSuperCall if super: base is the entry of the
 // constructor.
 func (c *jitCompiler) construct(pc, base, argc int, super bool) {
-	a := c.a
 	c.flush()
-	sp := len(c.stack)
+	c.jumpToConstruct(pc, base, argc, super)
+	c.constructed(base)
+}
+
+func (c *jitCompiler) jumpToConstruct(pc, base, argc int, super bool) {
+	a := c.a
+	sp := base + 1 + argc
+	if super {
+		sp++
+	}
 	back := c.away(pc, sp)
 	slow := a.NewLabel()
 	slot := func(i int) int32 { return c.slotOff(base + i) }
@@ -1692,7 +1771,6 @@ func (c *jitCompiler) construct(pc, base, argc int, super bool) {
 		c.exitCall()
 	})
 	c.comeBack(back, pc, sp)
-	c.constructed(base)
 }
 
 // apply compiles OpApply, a call with an array of arguments. Go pushes the
@@ -1711,15 +1789,19 @@ func (c *jitCompiler) apply(pc int, in *instr) {
 	c.constructed(base)
 }
 
-// constructed is where a constructor returns to: the new object, if that is
-// not what it returned, is in the slot already.
+// constructed is where a constructor returns to.
 func (c *jitCompiler) constructed(base int) {
-	a := c.a
-	done := a.NewLabel()
-	a.Br64Imm(masm.NE, jT1, int32(KindObject), done)
-	c.storeReturned(base)
-	a.Bind(done)
+	c.storeConstructed(base)
 	c.returned(base)
+}
+
+// storeConstructed is storeReturned for a constructor: the new object, if
+// that is not what it returned, is in the slot already.
+func (c *jitCompiler) storeConstructed(base int) {
+	done := c.a.NewLabel()
+	c.a.Br64Imm(masm.NE, jT1, int32(KindObject), done)
+	c.storeReturned(base)
+	c.a.Bind(done)
 }
 
 // storeReturned stores what a call returned as entry base.

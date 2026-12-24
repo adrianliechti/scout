@@ -1217,6 +1217,10 @@ func (c *jitCompiler) genReturn() {
 	a := c.a
 	out := a.NewLabel()
 	a.Bind(c.ret)
+	if c.fc.isGen {
+		c.leaveReturn()
+		return
+	}
 	a.Ld64(jT3, jState, offFrames+ptrSize)
 	a.AddImm(jT3, jT3, -1)
 	a.Br64Mem(masm.EQ, jT3, jState, offJitBase, out)
@@ -1257,6 +1261,12 @@ func (c *jitCompiler) genReturn() {
 	a.JmpMem(jFrame, offFrameRet)
 
 	a.Bind(out)
+	c.leaveReturn()
+}
+
+// leaveReturn has Go return T0 and T1 from the function.
+func (c *jitCompiler) leaveReturn() {
+	a := c.a
 	a.St64(jState, offJitRet+offN, jT1)
 	c.storePointer(jState, offJitRet+offP, true, barrierCheck)
 	a.St32Imm(jState, offJitReason, exitReturn)

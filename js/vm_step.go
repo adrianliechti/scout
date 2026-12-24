@@ -720,7 +720,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpIterResult:
 		res := stack[sp-1]
 		if !res.IsObject() {
-			panic(r.newTypeError("iterator result is not an object"))
+			panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(stack[sp-1])))
 		}
 		if toBoolean(r.get(res.obj(), atomDone, res)) {
 			sp--
@@ -754,7 +754,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		}
 	case OpCheckObject:
 		if !stack[sp-1].IsObject() {
-			panic(r.newTypeError("iterator result is not an object"))
+			panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(stack[sp-1])))
 		}
 
 	case OpResume:
@@ -777,7 +777,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	case OpYieldStarResult:
 		res := stack[sp-1]
 		if !res.IsObject() {
-			panic(r.newTypeError("iterator result is not an object"))
+			panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(stack[sp-1])))
 		}
 		ro := res.obj()
 		if toBoolean(r.get(ro, atomDone, res)) {

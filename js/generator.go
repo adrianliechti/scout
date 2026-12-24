@@ -27,6 +27,9 @@ type genState struct {
 	fr    *frame
 	kind  uint8
 	state uint8
+	// yields says that what its yield* yields is the value itself, not the
+	// result object of the other iterator (see stepOut)
+	yields bool
 	// promise is the result of an async function
 	promise *Object
 	// await is what its awaits, and those of an async generator, wait with
@@ -271,9 +274,10 @@ func (r *Runtime) generatorStep(gs *genState, mode int, v Value) (Value, stepKin
 	res, susp := r.exec(fr)
 	if susp {
 		gs.state = genSuspendedYield
-		if fr.suspendOp == OpYieldRaw {
+		if fr.suspendOp == OpYieldRaw && !gs.yields {
 			return res, stepResult
 		}
+		gs.yields = false
 		return res, stepValue
 	}
 	gs.state = genCompleted
@@ -383,7 +387,7 @@ func (r *Runtime) initGenerators() {
 	r.asyncGeneratorProto = r.newObjectProto(r.asyncIteratorProto, classObject)
 
 	gp := r.generatorProto
-	r.defineNext(gp, 1, func(r *Runtime, this, v Value) (Value, stepKind) {
+	r.generatorNext = r.defineNext(gp, 1, func(r *Runtime, this, v Value) (Value, stepKind) {
 		return r.generatorStep(r.thisGenerator(this, "next"), resumeNext, v)
 	})
 	r.defineFunc(gp, "return", 1, func(r *Runtime, this Value, args []Value) Value {

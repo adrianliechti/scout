@@ -251,8 +251,10 @@ type realm struct {
 	globalLex map[Atom]*globalLexBinding
 	// globalSites is where recent globals were found (lookupGlobal)
 	globalSites [256]globalSite
-	globalVar   map[Atom]bool
-	modules     map[string]*moduleRecord
+	// made are objects for the literals of compiled code (jit_ahead.go)
+	made      [2 * (madeSlots + 1)]madeObjects
+	globalVar map[Atom]bool
+	modules   map[string]*moduleRecord
 	// jobsDisabled drops the realm's jobs (SetJobsEnabled)
 	jobsDisabled bool
 	// callbacksDisabled drops promise reactions and microtasks whose
@@ -284,6 +286,7 @@ type realm struct {
 	mapIteratorProto, setIteratorProto, regexpStringIteratorProto    *Object
 	iteratorHelperProto, wrapForValidIteratorProto                   *Object
 	generatorProto, asyncGeneratorProto                              *Object
+	generatorNext, iteratorSelf                                      *Object // %GeneratorPrototype%.next, %IteratorPrototype%[Symbol.iterator]
 	generatorFunctionProto, asyncFunctionProto                       *Object
 	asyncGeneratorFunctionProto                                      *Object
 	asyncIteratorProto, asyncFromSyncIteratorProto                   *Object
@@ -871,6 +874,11 @@ func (r *Runtime) receiverTypeName(this Value) string {
 	if o.flags&objCallable != 0 {
 		if n := r.functionNameOf(o); n != "" {
 			return n // a static method's class
+		}
+	}
+	if gs, ok := o.internal().(*genState); ok && gs.fr != nil && gs.fr.fnObj != nil {
+		if n := r.functionNameOf(gs.fr.fnObj); n != "" {
+			return n // (V8 takes the function for its constructor)
 		}
 	}
 	dataProp := func(key Atom) (Value, bool) { return r.dataPropNoSideEffects(o, key) }

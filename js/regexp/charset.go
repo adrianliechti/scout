@@ -97,8 +97,17 @@ func (s *charSet) normalize() {
 
 func (s *charSet) contains(c rune) bool {
 	rs := s.ranges
-	i := sort.Search(len(rs), func(i int) bool { return rs[i].hi >= c })
-	return i < len(rs) && rs[i].lo <= c
+	for len(rs) > 0 {
+		switch m := &rs[len(rs)/2]; {
+		case c < m.lo:
+			rs = rs[:len(rs)/2]
+		case c > m.hi:
+			rs = rs[len(rs)/2+1:]
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 func (s *charSet) complement() *charSet {

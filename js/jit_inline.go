@@ -307,7 +307,7 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		return 0, false
 	}
 
-	// Of the values in registers those of the call stay there, as long as
+	// Values in registers stay there, those of the call first, as long as
 	// there are enough others.
 	heldF, heldP := c.heldF, c.heldP
 	hold := func(held *uint32, reg uint8, most int) bool {
@@ -319,9 +319,11 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 	}
 	const mostF, mostP = masm.NumF - 6, 4
 	out := make([]entry, len(c.stack))
-	for i, e := range c.stack {
+	for n := range c.stack {
+		i := (base + n) % len(c.stack)
+		e := c.stack[i]
 		switch {
-		case e.how == inFloat && (i < base || !hold(&heldF, e.reg, mostF)),
+		case e.how == inFloat && !hold(&heldF, e.reg, mostF),
 			e.how == inMemory && t.stores, // (perhaps there)
 			e.usesP() && (i < base || !hold(&heldP, e.reg, masm.NumP-mostP)):
 			out[i] = e
@@ -425,7 +427,7 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 			a.AddImm(jT1, jT1, 1)
 			a.St32(jT0, 0, jT1)
 			a.Br32Imm(masm.LO, jT1, inlineBails, s.label())
-			a.St32Imm(jState, offJitFuel, 0) // the call is Go's then: jitSites
+			a.St32Imm(jState, offJitFuel, -1) // the call is Go's then: jitSites
 			a.Jmp(s.label())
 		})
 	}

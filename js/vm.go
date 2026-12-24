@@ -201,6 +201,8 @@ func (r *Runtime) truncFrames(n int) {
 	for i := n; i < len(r.frames); i++ {
 		if fr := r.frames[i]; fr.pooled {
 			r.releaseFrame(fr)
+		} else if gs := fr.gen; gs != nil && gs.kind == coSyncGen && gs.state == genExecuting {
+			gs.state, gs.fr = genCompleted, nil
 		}
 		r.frames[i] = nil
 	}

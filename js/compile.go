@@ -2150,13 +2150,13 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 	if inner != sc {
 		fs.freshLoopCells(inner)
 	}
+	// V8 places the calls of next, and the await, at the loop's binding
+	if d, ok := n.Left.(*parser.VarDecl); ok && len(d.List) > 0 && d.List[0].Target != nil {
+		fs.setPos(d.List[0].Target)
+	} else {
+		fs.setPos(n.Left)
+	}
 	if n.Await {
-		// V8 places the await at the loop's binding
-		if d, ok := n.Left.(*parser.VarDecl); ok && len(d.List) > 0 && d.List[0].Target != nil {
-			fs.setPos(d.List[0].Target)
-		} else {
-			fs.setPos(n.Left)
-		}
 		fs.emit(OpIterNextR, int32(iter), 0)
 		fs.op(OpAwait)
 		i := fs.emit(OpIterResult, int32(iter), 0)

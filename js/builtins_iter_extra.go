@@ -356,7 +356,7 @@ func (r *Runtime) iterStepNoValue(it *iterRecord) bool {
 	res := r.call(it.next, objVal(it.iter))
 	if !res.IsObject() {
 		it.done = true
-		panic(r.newTypeError("iterator result is not an object"))
+		panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(res)))
 	}
 	if toBoolean(r.get(res.obj(), atomDone, res)) {
 		it.done = true

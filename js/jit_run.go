@@ -51,10 +51,16 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				if exc == enterJIT {
 					continue
 				}
-				if exc != nil || susp || len(r.frames)-1 == base {
+				if exc != nil || len(r.frames)-1 == base {
 					return v, susp, exc
 				}
-				r.jitReturn(v)
+				if susp {
+					if v, susp = r.stepOut(base, v, yielded(r.frames[len(r.frames)-1])); susp {
+						return v, true, nil
+					}
+				} else {
+					r.jitReturn(v)
+				}
 				continue
 			}
 		}
@@ -98,6 +104,8 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				r.cellsAhead(int(in.c) + 1)
 			case OpCopyCell:
 				r.cellsAhead(1)
+			case OpObject, OpObjectLit, OpArray:
+				r.objectsAhead(int(in.a), in.op == OpArray)
 			case OpInitialYield, OpYield, OpAwait, OpYieldRaw: // (as runInner)
 				v := Undefined
 				if in.op != OpInitialYield {
@@ -109,7 +117,16 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 				if in.op == OpYieldRaw && in.a != 0 {
 					fr.suspendOp = opYieldRawAsync
 				}
+				if len(r.frames)-1 != base {
+					if v, susp = r.stepOut(base, v, yielded(fr)); !susp {
+						continue
+					}
+				}
 				return v, true, nil
+			case OpIterNext, OpYieldStar:
+				if r.stepInto(fr, in) {
+					continue
+				}
 			}
 			fr.pc, fr.sp = r.stepOp(fr, in, fr.sp)
 			if in.op == OpCall && in.c == callOfCall {
@@ -181,6 +198,9 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 		if nf.fn == nil {
 			return false
 		}
+		if f == r.generatorNext && in.c != callOfCall && r.stepInto(fr, in) {
+			return true
+		}
 		if nf.intr != 0 {
 			if fr.inst.noteCall(fr.code, fr.pc, nf.intr) {
 				fr.inst.news = true
@@ -235,6 +255,18 @@ func (r *Runtime) jitNew(fr *frame, in *instr) bool {
 		return false
 	}
 	f := fn.obj()
+	if f == r.arrayCtor {
+		if in.a == 1 && fr.inst.noteCall(fr.code, fr.pc, intrArray) {
+			fr.inst.news = true
+		}
+		if n := fr.stack[fr.sp-1]; in.a == 1 && n.IsNumber() && n.num() >= 0 && n.num() <= madeSlots {
+			r.objectsAhead(int(n.num()), true)
+		}
+		return false
+	}
+	if seen := fr.inst.seen; seen != nil && seen[fr.pc] == uint8(intrArray) {
+		seen[fr.pc], fr.inst.news = seenOther, true
+	}
 	c := f.closure()
 	if c == nil || c.realm != r.realm || c.code.isDerived {
 		return false
@@ -340,6 +372,10 @@ func (r *Runtime) jitPush(fr *frame) {
 // is at the instruction that made the call.
 func (r *Runtime) jitReturn(v Value) {
 	top := len(r.frames) - 1
+	if r.frames[top].gen != nil {
+		r.stepOut(0, v, stepDone)
+		return
+	}
 	r.releaseFrame(r.frames[top])
 	r.frames = r.frames[:top]
 	fr := r.frames[top-1]

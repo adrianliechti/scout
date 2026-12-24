@@ -825,19 +825,11 @@ func localeCompare(a, b string) int {
 
 // normalizeString implements String.prototype.normalize (UAX #15).
 func normalizeString(s *String, form string) *String {
-	u := s.U16()
-	ascii := true
-	for _, c := range u {
-		if c >= 0x80 {
-			ascii = false
-			break
-		}
-	}
-	if ascii {
+	if s.flatten(); !s.isWide() {
 		return s
 	}
 	var b stringBuilder
-	for _, c := range uni.Normalize(u16Runes(u), form) {
+	for _, c := range uni.Normalize(u16Runes(s.units()), form) {
 		b.writeRune(c)
 	}
 	return b.String()

@@ -216,9 +216,14 @@ func (r *Runtime) iterStep(it *iterRecord) (Value, bool) {
 	} else {
 		res = r.callObj(it.next.obj(), objVal(it.iter), nil)
 	}
+	return r.iterResult(it, res)
+}
+
+// iterResult returns the value of a result object that the iterator returned.
+func (r *Runtime) iterResult(it *iterRecord, res Value) (Value, bool) {
 	if !res.IsObject() {
 		it.done = true
-		panic(r.newTypeError("iterator result is not an object"))
+		panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(res)))
 	}
 	ro := res.obj()
 	if toBoolean(r.get(ro, atomDone, res)) {
@@ -275,7 +280,7 @@ func (r *Runtime) iteratorClose(it *iterRecord) {
 	}
 	res := r.call(m, objVal(it.iter))
 	if !res.IsObject() {
-		panic(r.newTypeError("iterator result is not an object"))
+		panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(res)))
 	}
 }
 
@@ -350,7 +355,7 @@ func (r *Runtime) yieldStarStep(it *iterRecord, mode int, received Value, async 
 			} else {
 				r.iteratorClose(it)
 			}
-			panic(r.newTypeError("iterator does not have a throw method"))
+			panic(r.newTypeError("The iterator does not provide a 'throw' method"))
 		}
 		return r.call(m, iter, received), false
 	case resumeReturn:

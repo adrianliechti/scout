@@ -128,7 +128,7 @@ func (s *fromAsyncState) onNext(res Value) {
 	done := false
 	s.step(false, func() {
 		if !res.IsObject() {
-			panic(r.newTypeError("iterator result is not an object"))
+			panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(res)))
 		}
 		if toBoolean(r.get(res.obj(), atomDone, res)) {
 			r.setLength(s.a, s.k)

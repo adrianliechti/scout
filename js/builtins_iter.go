@@ -118,12 +118,12 @@ func (r *Runtime) initIterators() {
 					m := r.getMethod(iter, atomThrow)
 					if m.IsUndefined() {
 						r.iteratorClose(it)
-						panic(r.newTypeError("iterator does not have a throw method"))
+						panic(r.newTypeError("The iterator does not provide a 'throw' method"))
 					}
 					res = r.call(m, iter, arg(args, 0))
 				}
 				if !res.IsObject() {
-					panic(r.newTypeError("iterator result is not an object"))
+					panic(r.newTypeError("Iterator result %s is not an object", r.noSideEffectsToString(res)))
 				}
 			})
 			if exc != nil {
