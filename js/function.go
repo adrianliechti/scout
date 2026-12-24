@@ -38,7 +38,7 @@ type nativeFunc struct {
 	frame nativeFrame
 	intr  intrinsic // which one the compiler knows it as
 	// direct says that a call from compiled code is one of fn, and that there
-	// is nothing to learn from it (callDirect).
+	// is nothing to learn from it (callDirect). It is not set with machine.
 	direct bool
 }
 

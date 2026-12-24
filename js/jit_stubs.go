@@ -737,16 +737,20 @@ func genCallStub(a *masm.Asm, construct bool) {
 	slow, setup, ready, push := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 
 	if !construct {
-		script := a.NewLabel()
+		script, machine := a.NewLabel(), a.NewLabel()
 		a.BrMem64Imm(masm.NE, T1, valSize+offN, int32(KindObject), slow)
 		a.Ld64(T2, T1, valSize+offP)
 		a.Ld16(P3, T2, offObjFlags)
 		a.BrBits(masm.EQ, P3, uint32(objNative), script)
-		a.BrMem8Imm(masm.EQ, T2, offObjDirect, 0, slow)
+		a.BrMem8Imm(masm.EQ, T2, offObjDirect, 0, machine)
 		a.DecMem32(State, offJitFuel, slow)
 		a.St64(State, offJitArgs, T1)
 		a.St64(State, offJitArgc, T0)
 		genLeaveCall(a, exitNative)
+		a.Bind(machine)
+		a.BrMem32Imm(masm.NE, State, offJitBarrier, 0, slow)
+		a.DecMem32(State, offJitFuel, slow)
+		genMachineCall(a, slow)
 		a.Bind(script)
 	}
 	a.BrMem32Imm(masm.NE, State, offJitBarrier, 0, slow)
@@ -881,16 +885,7 @@ func genCallStub(a *masm.Asm, construct bool) {
 	// The frame was another function's last (newPooledFrame).
 	a.Bind(setup)
 	a.Ld16(P2, T2, offObjFlags)
-	if construct {
-		a.BrBits(masm.EQ, P2, uint32(objClosure), slow)
-	} else {
-		native := a.NewLabel()
-		a.BrBits(masm.EQ, P2, uint32(objClosure), native)
-		defer func() {
-			a.Bind(native)
-			genMachineCall(a, slow)
-		}()
-	}
+	a.BrBits(masm.EQ, P2, uint32(objClosure), slow)
 	if construct {
 		// (P1 has the new.target)
 		a.St64(State, offJitTarget, P1)
