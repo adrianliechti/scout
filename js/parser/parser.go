@@ -872,6 +872,9 @@ func (p *Parser) parseVarDecl(kind DeclKind, noIn bool) *VarDecl {
 	p.next()
 	if kind == DeclAwaitUsing {
 		p.next() // using
+		if p.module && p.ctx.parent == nil {
+			p.tla = true // (at the end of the block)
+		}
 	}
 	d := &VarDecl{pos: pos{t.Pos}, Kind: kind}
 	for {

@@ -813,3 +813,28 @@ func TestCompileAfterLocalAtom(t *testing.T) {
 		t.Error("fresh runtime did not share the bytecode")
 	}
 }
+
+// TestAwaitUsingInModule checks that a module whose only await is a
+// declaration's goes on after it, and that those that import it wait.
+func TestAwaitUsingInModule(t *testing.T) {
+	for _, src := range []string{
+		`log.push("start"); { await using x = { [Symbol.dispose]() { log.push("disposed"); } }; log.push("used"); } log.push("after"); export const v = 1;`,
+		`log.push("start"); for (await using x of [{ [Symbol.dispose]() { log.push("disposed"); } }]) log.push("used"); log.push("after"); export const v = 1;`,
+	} {
+		r := New()
+		if _, err := r.RunScript("log.js", "var log = []"); err != nil {
+			t.Fatal(err)
+		}
+		r.SetModuleLoader(func(spec, referrer string) (string, string, error) { return "/used.js", src, nil })
+		if _, err := r.RunModule("/main.js", `import { v } from "./used.js"; log.push("main " + v);`); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RunJobs(); err != nil {
+			t.Fatal(err)
+		}
+		v, _ := r.RunScript("get.js", "log.join()")
+		if got, want := r.toString(v).String(), "start,used,disposed,after,main 1"; got != want {
+			t.Errorf("got %s, not %s", got, want)
+		}
+	}
+}
