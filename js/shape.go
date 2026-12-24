@@ -41,6 +41,8 @@ type Shape struct {
 	dict      bool
 	// hasIndex is set when some key is an array index.
 	hasIndex bool
+	// hasIter is set when some key is Symbol.iterator, or was.
+	hasIter bool
 	// holes counts the entries of deleted properties in a large dictionary,
 	// whose key is atomInvalid (removeSlot): what lists entries skips them.
 	holes int
@@ -141,6 +143,7 @@ func (s *Shape) find(key Atom) int {
 func (s *Shape) add(key Atom, flags propFlags) {
 	s.entries = append(s.entries, shapeEntry{key, flags})
 	s.hasIndex = s.hasIndex || key.isIndex()
+	s.hasIter = s.hasIter || key == symIterator
 	s.quiet = 0
 }
 
@@ -225,7 +228,7 @@ func (s *Shape) withProp(key Atom, flags propFlags) *Shape {
 		copy(entries, s.entries)
 	}
 	entries[ln] = shapeEntry{key, flags}
-	n := &Shape{rt: s.rt, entries: entries, hasIndex: s.hasIndex || key.isIndex()}
+	n := &Shape{rt: s.rt, entries: entries, hasIndex: s.hasIndex || key.isIndex(), hasIter: s.hasIter || key == symIterator}
 	if s.trans1 == nil {
 		if ln >= shapeLinearMax {
 			if s.index == nil {
@@ -245,7 +248,7 @@ func (s *Shape) withProp(key Atom, flags propFlags) *Shape {
 
 // cloneDict returns an unshared dictionary copy of s.
 func (s *Shape) cloneDict() *Shape {
-	n := &Shape{rt: s.rt, entries: make([]shapeEntry, len(s.entries), len(s.entries)+4), dict: true, hasIndex: s.hasIndex}
+	n := &Shape{rt: s.rt, entries: make([]shapeEntry, len(s.entries), len(s.entries)+4), dict: true, hasIndex: s.hasIndex, hasIter: s.hasIter}
 	copy(n.entries, s.entries)
 	return n
 }

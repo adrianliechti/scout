@@ -1,6 +1,9 @@
 package js
 
-import "strconv"
+import (
+	"strconv"
+	"unsafe"
+)
 
 // iterRecord is an Iterator Record (§7.4.1). For plain arrays iterated with
 // the unmodified built-in iterator, arr is set and the iterator object is
@@ -11,6 +14,126 @@ type iterRecord struct {
 	done  bool
 	arr   *Object
 	index int
+
+	// list is set for a loop over a Map, a Set or a new iterator of one, if
+	// scripts have not changed how these are iterated, and kind says what of
+	// each entry the loop gets. For a pair of key and value that nobody will
+	// see (reuse), it is the same array each time.
+	list *mapCursor
+	iterEntries
+	own mapCursor
+
+	spare *iterRecord // see Runtime.spareIter
+}
+
+// iterEntries is the part of an iterRecord that says what the loop gets.
+type iterEntries struct {
+	kind  int
+	reuse bool
+	pair  Value
+}
+
+// newIterRecord returns a record for a loop, perhaps that of one before.
+func (r *Runtime) newIterRecord() *iterRecord {
+	it := r.spareIter
+	if it == nil {
+		return &iterRecord{}
+	}
+	r.spareIter, it.spare = it.spare, nil
+	return it
+}
+
+// freeIterRecord is for when the loop that has the record alone is over.
+func (r *Runtime) freeIterRecord(it *iterRecord) {
+	// (also without the pair: that belongs to a page, which may go away)
+	*it = iterRecord{spare: r.spareIter}
+	r.spareIter = it
+}
+
+// listIteration returns a record for a loop over o, if that is a Map or Set, or
+// an iterator of one, and nobody can tell that no method is called for it.
+func (r *Runtime) listIteration(o *Object) *iterRecord {
+	if o.shape != r.rootShape || o.isExotic() {
+		return nil
+	}
+	switch {
+	case o.class == classMap && o.proto == r.mapProto && r.plainMaps():
+		return r.listRecord(o.internal().(*orderedMap), iterKindEntries)
+	case o.class == classSet && o.proto == r.setProto && r.plainSets():
+		return r.listRecord(o.internal().(*orderedMap), iterKindValues)
+	case o.class == classIterator:
+		proto, next := o.proto, r.mapIterNextFn
+		if proto == nil || proto != r.mapIteratorProto && proto != r.setIteratorProto || proto.proto != r.iteratorProto ||
+			proto.shape.find(symIterator) >= 0 || !r.hasMethod(r.iteratorProto, symIterator, r.iteratorSelf) {
+			return nil
+		}
+		if proto == r.setIteratorProto {
+			next = r.setIterNextFn
+		}
+		if l, ok := o.internal().(*mapIterState); ok && r.hasMethod(proto, atomNext, next) {
+			it := r.newIterRecord()
+			it.list, it.kind, it.iter = &l.c, l.kind, o
+			return it
+		}
+	}
+	return nil
+}
+
+// listRecord returns a record for a loop over the entries of m.
+func (r *Runtime) listRecord(m *orderedMap, kind int) *iterRecord {
+	it := r.newIterRecord()
+	it.own, it.kind = m.cursor(), kind
+	it.list = &it.own
+	return it
+}
+
+func (r *Runtime) hasMethod(o *Object, key Atom, f *Object) bool {
+	i := o.shape.find(key)
+	return i >= 0 && o.slots[i].IsObject() && o.slots[i].obj() == f
+}
+
+// plainArrays says that plain arrays are iterated as they are by default, and
+// plainMaps and plainSets that maps and sets are.
+func (r *Runtime) plainArrays() bool {
+	return r.plainly(plainArray, r.arrayProto, r.arrayIteratorProto, r.arrayProtoValues, r.arrayIterNext)
+}
+
+func (r *Runtime) plainMaps() bool {
+	return r.plainly(plainMap, r.mapProto, r.mapIteratorProto, r.mapEntries, r.mapIterNextFn)
+}
+
+func (r *Runtime) plainSets() bool {
+	return r.plainly(plainSet, r.setProto, r.setIteratorProto, r.setValues, r.setIterNextFn)
+}
+
+// plainly says that proto has the function values, and the prototype iter of
+// its iterators next, for the iteration that r.plain[i] is for.
+func (r *Runtime) plainly(i int, proto, iter, values, next *Object) bool {
+	p := &r.plain[i]
+	if p.proto == proto.shape && p.iter == iter.shape {
+		return proto.slots[p.values].p == unsafe.Pointer(values) && iter.slots[p.next].p == unsafe.Pointer(next)
+	}
+	if !r.hasMethod(proto, symIterator, values) || !r.hasMethod(iter, atomNext, next) {
+		return false
+	}
+	if proto.shape.cacheable() && iter.shape.cacheable() {
+		proto.shape.ownCached, iter.shape.ownCached = true, true
+		*p = plainIteration{proto.shape, iter.shape, proto.shape.find(symIterator), iter.shape.find(atomNext)}
+	}
+	return true
+}
+
+// pairOf returns the array [e.key, e.value].
+func (r *Runtime) pairOf(it *iterRecord, e *mapEntry) Value {
+	if !it.reuse {
+		return objVal(r.newArrayFrom([]Value{e.key, e.value}))
+	}
+	if !it.pair.IsObject() {
+		it.pair = objVal(r.newArrayFrom(make([]Value, 2)))
+	}
+	p := it.pair.obj()
+	p.arr[0], p.arr[1] = e.key, e.value
+	return it.pair
 }
 
 // isPlainArrayIteration reports whether iterating o with the iteration
@@ -20,20 +143,7 @@ func (r *Runtime) isPlainArrayIteration(o *Object) bool {
 	if o.class != classArray || o.isExotic() || o.proto != r.arrayProto {
 		return false
 	}
-	if o.shape.find(symIterator) >= 0 {
-		return false
-	}
-	ap := r.arrayProto
-	i := ap.shape.find(symIterator)
-	if i < 0 || !ap.slots[i].IsObject() || ap.slots[i].obj() != r.arrayProtoValues {
-		return false
-	}
-	aip := r.arrayIteratorProto
-	j := aip.shape.find(atomNext)
-	if j < 0 || !aip.slots[j].IsObject() || aip.slots[j].obj() != r.arrayIterNext {
-		return false
-	}
-	return true
+	return !o.shape.hasIter && r.plainArrays()
 }
 
 // getIterator implements §7.4.4 GetIterator.
@@ -124,8 +234,17 @@ func (r *Runtime) getIteratorFromMethod(v Value, m Value) *iterRecord {
 	return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}
 }
 
-// materializeIter creates the real iterator object for a fast array record.
+// materializeIter creates the real iterator object for a fast record. (One with
+// a list is about to be closed, which does not need next.)
 func (r *Runtime) materializeIter(it *iterRecord) {
+	if it.list != nil {
+		if it.iter == nil {
+			it.iter = r.newObjectProto(r.listProto(it), classIterator)
+			it.iter.extend().internal = &mapIterState{c: *it.list, kind: it.kind}
+		}
+		it.list = nil
+		return
+	}
 	if it.arr == nil {
 		return
 	}
@@ -172,6 +291,20 @@ func (r *Runtime) stepped(v Value, k stepKind) Value {
 
 // iterStep implements IteratorStepValue (§7.4.8).
 func (r *Runtime) iterStep(it *iterRecord) (Value, bool) {
+	if it.list != nil {
+		e := it.list.next()
+		if e == nil {
+			it.done = true
+			return Undefined, false
+		}
+		switch it.kind {
+		case iterKindKeys:
+			return e.key, true
+		case iterKindValues:
+			return e.value, true
+		}
+		return r.pairOf(it, e), true
+	}
 	if it.arr != nil {
 		if it.done {
 			return Undefined, false
@@ -267,8 +400,37 @@ func (r *Runtime) iterRest(it *iterRecord) *Object {
 	return r.newArrayFrom(vals)
 }
 
+// materializeList is for closing it. The iterators of Map and Set have no
+// method return, unless a script has given them one.
+func (r *Runtime) materializeList(it *iterRecord) {
+	if it.list == nil || it.done {
+		return
+	}
+	p := it.iter
+	if p == nil {
+		p = r.listProto(it)
+	}
+	for ; p != nil; p = p.proto {
+		if p.isExotic() || p.shape.find(atomReturn) >= 0 {
+			r.materializeIter(it)
+			return
+		}
+	}
+	it.done = true
+}
+
+// listProto returns the prototype of the iterator that a record without one
+// stands for.
+func (r *Runtime) listProto(it *iterRecord) *Object {
+	if it.kind == iterKindEntries {
+		return r.mapIteratorProto
+	}
+	return r.setIteratorProto
+}
+
 // iteratorClose implements §7.4.10 IteratorClose for a normal completion.
 func (r *Runtime) iteratorClose(it *iterRecord) {
+	r.materializeList(it)
 	if it.done || it.arr != nil {
 		it.done = true
 		return
@@ -287,6 +449,7 @@ func (r *Runtime) iteratorClose(it *iterRecord) {
 // iteratorCloseQuiet implements IteratorClose for a throw completion: errors
 // from the return method are ignored.
 func (r *Runtime) iteratorCloseQuiet(it *iterRecord) {
+	r.materializeList(it)
 	if it.done || it.arr != nil {
 		it.done = true
 		return

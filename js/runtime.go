@@ -173,8 +173,7 @@ type Runtime struct {
 	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
-	// spareIter is the record of a loop over an array that has ended, for
-	// the next one.
+	// spareIter are the records of loops that have ended, for the next ones.
 	spareIter *iterRecord
 	fnShape2  *Shape
 	checkFn   func() // r.checkInterrupt, allocated once
@@ -246,9 +245,26 @@ type Runtime struct {
 	deadline   *time.Timer
 }
 
+// plainIteration notes that iterating the arrays, maps or sets of a realm is
+// what it was from the start (Runtime.plainly), for as long as these are the
+// shapes of their prototype and that of their iterators, and the functions are
+// in their slots values and next.
+type plainIteration struct {
+	proto, iter  *Shape
+	values, next int
+}
+
+// The indexes in realm.plain.
+const (
+	plainArray = iota
+	plainMap
+	plainSet
+)
+
 // realm holds the per-realm state (ECMA-262 §9.3 Realm Records): the
 // intrinsics, the global object and the module map.
 type realm struct {
+	plain     [3]plainIteration
 	rt        *Runtime
 	global    *Object
 	thisValue *Object // [[GlobalThisValue]] (nil: the global object)
@@ -313,8 +329,10 @@ type realm struct {
 	evalFn                                                           *Object
 	throwTypeErrorFn                                                 *Object
 	objectProtoToString, errorProtoToString                          *Object // for noSideEffectsToString
-	arrayProtoValues, arrayIterNext                                  *Object
-	hasInstance                                                      *Object // Function.prototype[Symbol.hasInstance]
+	arrayProtoValues, arrayIterNext, arraySpecies                    *Object
+	mapEntries, mapIterNextFn, setValues, setIterNextFn              *Object
+	inJS                                                             map[string]*Object // see callJS
+	hasInstance                                                      *Object            // Function.prototype[Symbol.hasInstance]
 	promiseResolveFn, promiseThenFn                                  *Object
 	setAdd                                                           *Object
 	regexpExecFn                                                     *Object
@@ -586,6 +604,8 @@ func (r *Runtime) collectStack(skipUntil *Object, limit int) []callSiteInfo {
 				}
 			}
 			cs.native = true
+		} else if fr.code.ofEngine() && fr.code.name[0] != '$' {
+			cs.code, cs.native = nil, true
 		} else if fr.code.source != nil && fr.code.source.builtin {
 			continue // nor are those of Web APIs written in JavaScript
 		}
@@ -1549,7 +1569,7 @@ func (r *Runtime) newPooledFrame(f *Object, c *closure, this Value, args []Value
 	}
 	fr := r.framePool[depth]
 	code := c.code
-	if fr.fnObj != f {
+	if fr.fnObj != f || fr.inst != c.inst {
 		need := code.nlocals + code.maxStack
 		buf := fr.buf
 		if cap(buf) < need {

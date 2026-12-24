@@ -83,6 +83,7 @@ const (
 	oStoreInt // 64 bits
 	oStorePtr
 	oEndTry
+	oScratch // args[0] to jitState.scratch
 	oAddSlot // the object args[0] gets the property args[1:], in slot aux, and the shape imm
 	oHome    // a Value to its place in the frame, imm
 
@@ -99,6 +100,8 @@ const (
 	oGuardRoom  // the 64 bits at args[0]+imm are more than aux
 	oGuardIndex // args[0] is at least 0 and less than args[1]
 	oGuardRange // args[0] is lo to hi
+	oGuardPlain // iterating the object args[0], or any array if that is the oState, is as it is by default (jitStubs.plain)
+	oGuardBare  // what has the prototype args[0] inherits no elements
 	oGuardBool  // args[0] is the word of a boolean, and the result that as a repBool
 	oGiveUp     // always
 
@@ -147,6 +150,12 @@ const (
 	oSameString // args[0] and args[1] are equal strings (or give up)
 	oStringItem // the UTF-16 unit args[1] of the string args[0] (or give up)
 
+	oRoom   // the array args[0] has room for one more element
+	oList   // the entry that the iterRecord args[0], which has a list, is at, or nil
+	oFind   // the entry of the orderedMap args[0] for the key in jitState.scratch, or mapNone; args[1] is its address, if it has one
+	oDelete // whether args[0] had that key, which it has no more
+	oPut    // args[0] has the value there for that key, or if cc the key; args[1:] are their addresses
+	oTry    // a try block begins, whose handler is at imm, with aux operands
 	oPoll   // at the end of a loop
 	oCall   // the call at pc; imm: the place of its this
 	oStep   // the instruction at pc as the other compiler has it, or performed by Go
@@ -160,15 +169,15 @@ const (
 
 var oopNames = [...]string{"none", "int", "float", "bool", "word", "ptr", "const", "pair", "phi", "base", "frame", "state",
 	"loadptr", "loadword", "loadnum", "loadobj", "loadint", "load8", "load8s", "load16", "load16s", "load32", "load32s", "loadf32", "loadf64",
-	"store", "store8", "store16", "store32", "storef32", "storef64", "storeint", "storeptr", "endtry", "addslot", "home",
-	"guardkind", "guardnum", "guardnot", "guardshape", "guardptr", "guardmem", "guardmask", "guardroom", "guardindex", "guardrange", "guardbool", "giveup",
+	"store", "store8", "store16", "store32", "storef32", "storef64", "storeint", "storeptr", "endtry", "scratch", "addslot", "home",
+	"guardkind", "guardnum", "guardnot", "guardshape", "guardptr", "guardmem", "guardmask", "guardroom", "guardindex", "guardrange", "guardplain", "guardbare", "guardbool", "giveup",
 	"unbox", "number", "box", "intfloat", "toint", "trunc", "low", "boolint",
 	"add", "sub", "mul", "mod", "neg", "and", "or", "xor", "shl", "sar", "shr", "addf", "subf", "mulf", "divf", "negf", "absf", "sqrtf", "roundf",
 	"minf", "maxf", "abs", "min", "max", "less", "lessf", "same", "not", "truthy", "nonan", "samestring", "stringitem",
-	"poll", "call", "step", "result", "jump", "branch", "return"}
+	"room", "list", "find", "delete", "put", "try", "poll", "call", "step", "result", "jump", "branch", "return"}
 
 // returnsArg says that the result is the first argument.
-func (op oop) returnsArg() bool { return op >= oGuardKind && op <= oGuardRange }
+func (op oop) returnsArg() bool { return op >= oGuardKind && op <= oGuardBare }
 
 func (op oop) isConst() bool { return op >= oInt && op <= oConst }
 func (op oop) isLoad() bool  { return op >= oLoadPtr && op <= oLoadF64 }
@@ -178,6 +187,10 @@ func (op oop) isGuard() bool { return op >= oGuardKind && op <= oGiveUp }
 // leaves says that Go or other code runs meanwhile: no register keeps its
 // value.
 func (op oop) leaves() bool { return op == oCall || op == oStep }
+
+// helps says that Go may do something meanwhile, after which all registers
+// are as they were.
+func (op oop) helps() bool { return op >= oRoom && op <= oPoll }
 
 // Integers are exact up to maxSafe, as float64s are.
 const maxSafe = 1 << 53
@@ -281,12 +294,15 @@ const (
 	memSlot  // a property; key: its place
 	memArray // address, length and flags of an array
 	memItem  // an element of an array
+	memBare  // whether arrays inherit any
+	memPlain // whether arrays are iterated as by default
 	memTyped // one of a typed array
 	memData  // where a typed array has them
 	memCell  // a variable of a closure
 	memLex   // a global one
 	memOwn   // the cells of the frame
 	memIter  // of an iteration; key: which
+	memMap   // of the entries of a map or set; key: which
 	memFrame // its variables and operands, which other code leaves results in
 )
 

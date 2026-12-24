@@ -730,7 +730,7 @@ func (o *Object) Conform(lookup func(key string) (KeyShape, bool), enum func(key
 		entries[i] = shapeEntry{old.entries[it.idx].key, it.flags}
 		slots[i] = o.slots[it.idx]
 	}
-	o.shape = &Shape{rt: r, dict: true, hasIndex: old.hasIndex, entries: entries}
+	o.shape = &Shape{rt: r, dict: true, hasIndex: old.hasIndex, hasIter: old.hasIter, entries: entries}
 	o.slots = slots
 	r.protoChanged(o)
 }

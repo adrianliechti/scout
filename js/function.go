@@ -37,6 +37,9 @@ type nativeFunc struct {
 	// frame says whether V8 shows the builtin's frame in stack traces
 	frame nativeFrame
 	intr  intrinsic // which one the compiler knows it as
+	// direct says that a call from compiled code is one of fn, and that there
+	// is nothing to learn from it (callDirect).
+	direct bool
 }
 
 // nativeRare is what few builtins have. The others share noRare.
@@ -241,7 +244,7 @@ func (r *Runtime) codeName(fc *funcCode) *String {
 // newNativeFunc creates a builtin function object.
 func (r *Runtime) newNativeFunc(name string, length int, fn nativeFn) *Object {
 	no := &nativeSlots{}
-	no.fn = nativeFunc{fn: fn, name: name, realm: r.realm, nativeRare: &noRare}
+	no.fn = nativeFunc{fn: fn, name: name, realm: r.realm, nativeRare: &noRare, direct: fn != nil}
 	no.slotBuf[0] = Number(float64(length))
 	no.slotBuf[1] = strVal(sharedName(name))
 	o := &no.Object

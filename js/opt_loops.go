@@ -64,7 +64,7 @@ func (g *graph) hoist(l *loop) {
 func (g *graph) canHoist(v *value, l *loop, always bool) bool {
 	op := v.op
 	switch {
-	case op == oPhi || op == oResult || op.isStore() || op.leaves() || op >= oPoll || op == oGiveUp || op == oNone:
+	case op == oPhi || op == oResult || op.isStore() || op.leaves() || op >= oRoom || op == oGiveUp || op == oNone:
 		return false
 	case v.at.what != memFixed && l.notes.kills.has(v.at):
 		return false
@@ -81,7 +81,7 @@ func (g *graph) canHoist(v *value, l *loop, always bool) bool {
 // checks numbers for being integers matters only to who gets these.
 func (v *value) needed() bool {
 	switch op := v.op; {
-	case op.isStore(), op.leaves(), op >= oPoll && op != oResult:
+	case op.isStore(), op.leaves(), op >= oRoom && op != oResult:
 		return true
 	case op == oToInt, op == oGuardRange, op == oMul, op == oNeg, op == oSameString, op == oStringItem:
 		return false

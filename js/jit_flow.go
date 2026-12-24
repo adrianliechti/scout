@@ -93,7 +93,7 @@ func (n notLoops) loose(pc int) bool {
 // jitCompiler.target.
 func ownJumps(op Op) bool {
 	switch op {
-	case OpJmp, OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpForInNext, OpIterNext:
+	case OpJmp, OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpForInNext, OpIterNext, OpListNext:
 		return true
 	}
 	return false

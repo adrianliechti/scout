@@ -324,7 +324,7 @@ func recentAt(key string) uint64 {
 func (t *atomTable) find(key string) (Atom, bool) {
 	at := &t.recent[recentAt(key)]
 	if a := *at; a != atomInvalid {
-		if s := t.entry(a).str; s.n == len(key) && !s.isWide() && s.ascii() == key {
+		if s := t.entry(a).str; s.Len() == len(key) && !s.isWide() && s.ascii() == key {
 			return a, true
 		}
 	}
@@ -423,7 +423,7 @@ func (t *atomTable) intern(s *String) Atom {
 	}
 	if s.shared {
 		// keep a private copy so that the entry can cache nothing shared
-		e.str = &String{p: s.p, n: s.n, form: s.form}
+		e.str = &String{p: s.p, size: s.size, form: s.form}
 	}
 	e.str.atom = a
 	t.entries = append(t.entries, e)

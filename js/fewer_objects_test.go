@@ -129,13 +129,13 @@ func TestOrderedMap(t *testing.T) {
 	for i := range 3000 {
 		keys = append(keys, Number(float64(i+2)), strVal(NewString(fmt.Sprint("k", i))))
 	}
-	for _, n := range []int{3, mapScan, mapScan + 1, 16, 100, len(keys)} {
+	for _, n := range []int{3, mapSmall, mapSmall + 1, 16, 100, len(keys)} {
 		m := newOrderedMap()
 		want := map[int]int{}
 		order := []int{}
 		check := func(when string) {
 			t.Helper()
-			if m.size != len(want) {
+			if int(m.size) != len(want) {
 				t.Fatalf("%d keys, %s: size %d, want %d", n, when, m.size, len(want))
 			}
 			for i, k := range keys[:n] {
@@ -147,7 +147,7 @@ func TestOrderedMap(t *testing.T) {
 					t.Fatalf("%d keys, %s: key %d is there: %v, want %v", n, when, i, ok, in)
 				}
 			}
-			c, at := mapCursor{m: m}, 0
+			c, at := m.cursor(), 0
 			for e := c.next(); e != nil; e = c.next() {
 				for ; at < len(order); at++ {
 					if _, in := want[order[at]]; in {
@@ -198,14 +198,14 @@ func TestOrderedMap(t *testing.T) {
 			}
 		}
 		check("churned")
-		if len(m.table) > 8*max(n, mapScan) {
-			t.Errorf("%d keys: a table of %d", n, len(m.table))
+		if cap(m.entries) > 4*max(n, mapSmall) || len(m.buckets) != cap(m.entries) {
+			t.Errorf("%d keys: room for %d, %d buckets", n, cap(m.entries), len(m.buckets))
 		}
 		for i := 0; i < n; i += 2 {
 			set(i, i)
 		}
 		check("added again")
-		c := mapCursor{m: m}
+		c := m.cursor()
 		c.next()
 		m.clear()
 		want, order = map[int]int{}, nil

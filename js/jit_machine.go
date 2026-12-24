@@ -145,7 +145,7 @@ func genMachineEntry(a *masm.Asm, params []MachineType, result MachineType) {
 	a.St32Imm(State, offJitReason, exitMachine)
 	a.Leave(offJitLR)
 	a.Bind(slow)
-	genLeaveCall(a)
+	genLeaveCall(a, exitOp)
 }
 
 // finishMachine performs the rest of the call at fr.pc, whose function's

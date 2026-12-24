@@ -18,6 +18,9 @@ type sourceInfo struct {
 	// builtin marks the embedder's own platform code (CompileBuiltin): its
 	// functions read as native and its frames stay out of stack traces.
 	builtin bool
+	// native marks the engine's own (script_builtins.js) among these: V8 shows such
+	// frames.
+	native bool
 	// sourceURL is the name a //# sourceURL= comment gives the script; it
 	// stands for file in stack traces.
 	sourceURL string
@@ -178,6 +181,9 @@ type funcCode struct {
 	nameStr    *String
 	jitted     // (jit.go)
 }
+
+// ofEngine reports whether fc is of a builtin in script_builtins.js.
+func (fc *funcCode) ofEngine() bool { return fc.source != nil && fc.source.native }
 
 // codeInst holds the per-runtime state of a funcCode: its inline caches and
 // the instances of nested functions. Compiled code itself is immutable once
@@ -526,8 +532,22 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 		fs.adjust(-int(a))
 	case OpObjectLit:
 		fs.adjust(1 - int(a))
+	case OpBuiltin:
+		fs.adjust(1 - int(b))
+	case OpUnpack:
+		fs.adjust(int(a) + int(c) - 1)
+	case OpListNext:
+		fs.adjust(2)
+	case OpUnpackable:
 	case OpSuperCall:
+		if b != 0 {
+			fs.maxDepth = max(fs.maxDepth, fs.depth+spreadRoom)
+		}
 		fs.adjust(-int(a) - 1)
+	case OpCallSpread:
+		// (compiled code puts the arguments in front of the new frame)
+		fs.maxDepth = max(fs.maxDepth, fs.depth+int(a)+2+spreadRoom)
+		fs.adjust(-int(a) - 2)
 	case OpCopyDataProps:
 		fs.adjust(-int(a) - 1)
 	case OpDispose:
@@ -716,7 +736,7 @@ func markShared(c *compiler, fc *funcCode) {
 			return
 		}
 		s.flatten()
-		if !s.isWide() && s.n <= 32 && s.atom == 0 {
+		if !s.isWide() && s.Len() <= 32 && s.atom == 0 {
 			// (only one there is: a text that is no name, such as ")", would
 			// clash with the local atom of a runtime that met it before)
 			if a, ok := gatoms.lookup(s.ascii()); ok && !a.isIndex() {
@@ -1687,8 +1707,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			// default derived constructor: super(...args)
 			fs.emitGetVar(sc.get("<func>"))
 			fs.emitGetVar(sc.get("new.target"))
-			fs.emit(OpRestArgs, 0, 0)
-			fs.emit(OpApply, 2, 0)
+			fs.emit(OpSuperCall, 0, 1)
 			fs.emitSuperBind(sc)
 			fs.op(OpPop)
 		}
@@ -1986,6 +2005,9 @@ func (fs *funcState) emitVarDecl(n *parser.VarDecl, sc *scope) {
 		if id, ok := d.Target.(*parser.Identifier); ok {
 			name = id.Name
 		}
+		if fs.emitSwap(d.Target, d.Init, sc, true) {
+			continue
+		}
 		fs.emitExprNamed(d.Init, sc, name)
 		if n.Kind == parser.DeclUsing || n.Kind == parser.DeclAwaitUsing {
 			fs.emitUsing(n.Kind == parser.DeclAwaitUsing, sc)
@@ -2146,6 +2168,10 @@ func (fs *funcState) emitForIn(n *parser.ForInStmt, sc *scope, labels []string) 
 }
 
 func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) {
+	if fs.c.src.native {
+		fs.emitForList(n, sc)
+		return
+	}
 	inner := sc
 	if d, ok := n.Left.(*parser.VarDecl); ok && d.Kind != parser.DeclVar {
 		inner = fs.enterBlock(n, sc)
@@ -2155,7 +2181,7 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 	if n.Await {
 		async = 1
 	}
-	fs.emit(OpGetIter, async, fs.calleeAtom(n.Right))
+	fs.emit3(OpGetIter, async, fs.calleeAtom(n.Right), 1-async)
 	iter := fs.newReg()
 	fs.emit(OpPutLoc, int32(iter), 0)
 	e := fs.loopEntry(labels)
@@ -2169,6 +2195,7 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 	} else {
 		fs.setPos(n.Left)
 	}
+	next := -1
 	if n.Await {
 		fs.emit(OpIterNextR, int32(iter), 0)
 		fs.op(OpAwait)
@@ -2176,8 +2203,8 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 		fs.labelRef(i, e.breakL, 1)
 		fs.adjust(0)
 	} else {
-		i := fs.emit(OpIterNext, int32(iter), 0)
-		fs.labelRef(i, e.breakL, 1)
+		next = fs.emit(OpIterNext, int32(iter), 0)
+		fs.labelRef(next, e.breakL, 1)
 		fs.adjust(1)
 	}
 	// the body runs inside an implicit try that closes the iterator on
@@ -2192,6 +2219,9 @@ func (fs *funcState) emitForOf(n *parser.ForOfStmt, sc *scope, labels []string) 
 		ds = fs.beginDisposeAlways(d.Kind == parser.DeclAwaitUsing)
 	}
 	fs.emitForTarget(n.Left, inner)
+	if next >= 0 && fs.insts[ti+1].op == OpUnpack {
+		fs.insts[next].c = 1
+	}
 	fs.emitStmt(n.Body, inner)
 	fs.endDispose(ds)
 	fs.popCtrl()

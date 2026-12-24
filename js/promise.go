@@ -243,7 +243,7 @@ func (r *Runtime) initResolving(f *resolvingFunc, fn nativeFn, p *Object, done *
 		r.resolvingSlots = []Value{Number(1), StringValue("")}
 	}
 	f.p, f.done = p, done
-	f.fn = nativeFunc{fn: fn, realm: r.realm, nativeRare: &noRare}
+	f.fn = nativeFunc{fn: fn, realm: r.realm, nativeRare: &noRare, direct: fn != nil}
 	f.Object = Object{shape: r.fnShape(), slots: r.resolvingSlots, proto: r.functionProto, class: classFunction,
 		flags: objExtensible | objCallable | objNative | objSharedSlots}
 	return &f.Object

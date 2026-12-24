@@ -71,6 +71,8 @@ type jitState struct {
 	frame   *frame  // the frame to enter
 	target  uintptr // the code to enter it at
 	base    int     // the index of the frame that runJIT returns from
+	args    uintptr // exitNative: where the operands of the call are, and
+	argc    int     // how many arguments
 	fuel    int32
 	reason  int32   // why the code left: exit*
 	exit    uintptr // exitOp: the jitExit
@@ -91,7 +93,13 @@ type jitState struct {
 	// not: what is there is in use elsewhere too, and is not used any more
 	// once compiled code leaves.
 	inline [inlineValues * 2]uint64
-	loop   int32 // see exitGuess
+	loop   int32     // see exitGuess
+	saved  [7]uint64 // what stubs use the registers of meanwhile
+	// scratch is where optimized code puts a key and a value for a stub, with
+	// their addresses as numbers. The collector gets to know of these if Go is
+	// to do it (exitCollection), and got is what that returns.
+	scratch [4]uint64
+	got     unsafe.Pointer
 	// lookups counts down those in the sharedCache, see lookupsMissed.
 	lookups int32
 }
@@ -105,17 +113,21 @@ var (
 
 // Why compiled code left.
 const (
-	exitOp       = iota // stepOp is to perform the instruction of jitState.exit
-	exitReturn          // the function returned jitState.ret
-	exitFuel            // jitFuel ran out; frame.pc is next
-	exitInterp          // what the code expected does not hold; frame.pc is next
-	exitMath            // Go is to compute a function of numbers
-	exitMachine         // finishMachine is to do the rest of the call at frame.pc
-	exitGaveUp          // optimized code gave up; exit is the optRecord
-	exitPoll            // it used up its fuel, likewise
-	exitGrow            // it needs more room in the frame, for loop Values, and begins at exit
-	exitReturned        // a function returned ret to a frame that has jitStubs.returned
-	exitGuess           // a loop did not begin with the numbers that it was compiled for; frame.pc is next, jitState.loop the loop's
+	exitOp         = iota // stepOp is to perform the instruction of jitState.exit
+	exitNative            // likewise, a call of a builtin function that is direct
+	exitReturn            // the function returned jitState.ret
+	exitFuel              // jitFuel ran out; frame.pc is next
+	exitInterp            // what the code expected does not hold; frame.pc is next
+	exitMath              // Go is to compute a function of numbers
+	exitMachine           // finishMachine is to do the rest of the call at frame.pc
+	exitGaveUp            // optimized code gave up; exit is the optRecord
+	exitPoll              // it used up its fuel, likewise
+	exitRoom              // an array is to have room for another element, likewise
+	exitCollection        // Go is to do something with a map, likewise (collectionHelp)
+	exitTries             // the frame is to have room for another tryEntry, likewise
+	exitGrow              // it needs more room in the frame, for loop Values, and begins at exit
+	exitReturned          // a function returned ret to a frame that has jitStubs.returned
+	exitGuess             // a loop did not begin with the numbers that it was compiled for; frame.pc is next, jitState.loop the loop's
 )
 
 // A jitExit is in the machine code next to where that leaves (exitOp), for
@@ -425,12 +437,24 @@ const (
 	intrCall
 	intrApply
 	intrArray
+	intrMapGet
+	intrMapHas
+	intrMapSet
+	intrMapDelete
+	intrMapSize
+	intrSetHas
+	intrSetAdd
+	intrSetDelete
+	intrSetSize
 	intrClosure // no builtin, but the function in codeInst.targets
 	intrMath    // and up: those of mathFuncs
 )
 
 // intrinsicFunc marks f, a builtin function, as id.
-func intrinsicFunc(f *Object, id intrinsic) { f.internal().(*nativeFunc).intr = id }
+func intrinsicFunc(f *Object, id intrinsic) {
+	nf := f.internal().(*nativeFunc)
+	nf.intr, nf.direct = id, false
+}
 
 // compute returns what the function id of numbers returns.
 func (id intrinsic) compute(x, y float64) float64 {
@@ -484,6 +508,22 @@ const (
 	offRealmStringProto = int32(unsafe.Offsetof(realm{}.stringProto))
 	offRealmArrayProto  = int32(unsafe.Offsetof(realm{}.arrayProto))
 	offRealmObjectProto = int32(unsafe.Offsetof(realm{}.objectProto))
+	offRealmArrayIter   = int32(unsafe.Offsetof(realm{}.arrayIteratorProto))
+	offRealmValues      = int32(unsafe.Offsetof(realm{}.arrayProtoValues))
+	offRealmNext        = int32(unsafe.Offsetof(realm{}.arrayIterNext))
+	offRealmPlain       = int32(unsafe.Offsetof(realm{}.plain))
+	offPlainProto       = int32(unsafe.Offsetof(plainIteration{}.proto))
+	offPlainIter        = int32(unsafe.Offsetof(plainIteration{}.iter))
+	offPlainValues      = int32(unsafe.Offsetof(plainIteration{}.values))
+	offPlainNext        = int32(unsafe.Offsetof(plainIteration{}.next))
+	offRealmMapProto    = int32(unsafe.Offsetof(realm{}.mapProto))
+	offRealmMapIter     = int32(unsafe.Offsetof(realm{}.mapIteratorProto))
+	offRealmMapEntries  = int32(unsafe.Offsetof(realm{}.mapEntries))
+	offRealmMapNext     = int32(unsafe.Offsetof(realm{}.mapIterNextFn))
+	offRealmSetProto    = int32(unsafe.Offsetof(realm{}.setProto))
+	offRealmSetIter     = int32(unsafe.Offsetof(realm{}.setIteratorProto))
+	offRealmSetValues   = int32(unsafe.Offsetof(realm{}.setValues))
+	offRealmSetNext     = int32(unsafe.Offsetof(realm{}.setIterNextFn))
 	offRealmArrayCtor   = int32(unsafe.Offsetof(realm{}.arrayCtor))
 	offRealmGlobal      = int32(unsafe.Offsetof(realm{}.global))
 	offRealmSites       = int32(unsafe.Offsetof(realm{}.globalSites))
@@ -555,6 +595,7 @@ const (
 
 	offShapeEntries  = int32(unsafe.Offsetof(Shape{}.entries))
 	offShapeHasIndex = int32(unsafe.Offsetof(Shape{}.hasIndex))
+	offShapeHasIter  = int32(unsafe.Offsetof(Shape{}.hasIter))
 	offEntryKey      = int32(unsafe.Offsetof(shapeEntry{}.key))
 	offEntryFlags    = int32(unsafe.Offsetof(shapeEntry{}.flags))
 	entrySize        = int32(unsafe.Sizeof(shapeEntry{}))
@@ -562,10 +603,11 @@ const (
 	offSymbolAtom   = int32(unsafe.Offsetof(Symbol{}.atom))
 	offSymbolMember = int32(unsafe.Offsetof(Symbol{}.member))
 
-	offStringN    = int32(unsafe.Offsetof(String{}.n))
+	offStringN    = int32(unsafe.Offsetof(String{}.size))
 	offStringP    = int32(unsafe.Offsetof(String{}.p))
 	offStringForm = int32(unsafe.Offsetof(String{}.form))
 	offStringAtom = int32(unsafe.Offsetof(String{}.atom))
+	offStringHash = int32(unsafe.Offsetof(String{}.hash))
 
 	offTyped       = offObjTyped + int32(unsafe.Offsetof(typedArray{}.kind))
 	offTypedOffset = offObjTyped + int32(unsafe.Offsetof(typedArray{}.offset))
@@ -574,6 +616,7 @@ const (
 	offBufferData  = int32(unsafe.Offsetof(arrayBuffer{}.data))
 
 	offAccessorGet = int32(unsafe.Offsetof(accessor{}.get))
+	offAccessorSet = int32(unsafe.Offsetof(accessor{}.set))
 
 	offForInObj   = int32(unsafe.Offsetof(forInIterator{}.obj))
 	offForInShape = int32(unsafe.Offsetof(forInIterator{}.shape))
@@ -583,6 +626,12 @@ const (
 	offCharStrings = int32(unsafe.Offsetof(Runtime{}.charStrings))
 
 	offNativeIntr = int32(unsafe.Offsetof(nativeFunc{}.intr))
+	offObjDirect  = int32(unsafe.Offsetof(nativeObject{}.fn) + unsafe.Offsetof(nativeFunc{}.direct))
+	offJitSaved   = offJit + int32(unsafe.Offsetof(jitState{}.saved))
+	offJitScratch = offJit + int32(unsafe.Offsetof(jitState{}.scratch))
+	offJitGot     = offJit + int32(unsafe.Offsetof(jitState{}.got))
+	offJitArgs    = offJit + int32(unsafe.Offsetof(jitState{}.args))
+	offJitArgc    = offJit + int32(unsafe.Offsetof(jitState{}.argc))
 
 	offTryPC = int32(unsafe.Offsetof(tryEntry{}.pc))
 	offTrySP = int32(unsafe.Offsetof(tryEntry{}.sp))

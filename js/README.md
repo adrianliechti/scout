@@ -31,6 +31,7 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 | `object.go`, `shape.go` | objects, hidden classes (shapes), dense arrays, property operations |
 | `function.go`, `generator.go`, `promise.go`, `module.go`, `eval.go`, `iter.go`, `dispose.go` | functions, generators/async, promises, modules, eval, iteration, `using` |
 | `builtins*.go` | the standard library |
+| `script_builtins.js`, `script_builtins.go` | the part of it that is written in JavaScript: functions of arrays, maps and sets that call others |
 | `lazy.go`, `lazy_group.go` | lazily realized builtin groups per realm, and the embedder's |
 | `api*.go`, `host.go`, `doc.go` | embedding API (values, objects, host classes, exotic objects, realms, modules, errors, console) |
 | `bench/` | benchmarks: binding-heavy workloads, startup, browser page startup |
@@ -159,16 +160,18 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   its bytecode, by a goroutine while the page goes on interpreting. Compiled
   code does what is quick itself: arithmetic, branches, properties that the
   inline caches have, elements of arrays, typed arrays and strings, calls
-  among compiled functions, getters and `f.call`, `new` and `super()` of
-  classes and functions, exported WebAssembly functions, and builtins such as
-  `Math.floor`, `charCodeAt`, `push` or `Array.isArray`. Small functions are
+  among compiled functions, getters, setters and `f.call`, `new` and `super()`
+  of classes and functions, exported WebAssembly functions, and builtins such as
+  `Math.floor`, `charCodeAt`, `push` or `Map.prototype.get`. Small functions are
   compiled in place of the calls to them, also if they store something.
   Compiled code uses the interpreter's frames, so it can leave at any
   instruction for the rest: Go code performs that one instruction, or the
   interpreter takes over where an expectation (that a variable is a number,
-  say) did not hold. Beside each place where it leaves is a record of what Go
-  needs to know, and of where to go on (`jitExit`). Exceptions, stack traces,
-  `Interrupt` and the depth of recursion are the same either way.
+  say) did not hold. A call of a builtin leaves with nothing but where its
+  operands are, and Go calls that at once (`callDirect`). Beside each place
+  where it leaves is a record of what Go needs to know, and of where to go on
+  (`jitExit`). Exceptions, stack traces, `Interrupt` and the depth of
+  recursion are the same either way.
   `Runtime.SetInterpret` turns it off for a runtime, the environment variable
   `SCOUT_JS_COMPILE=never` for a process; for tests, `always` compiles every
   function at its first call, `now` the usual ones without the goroutine, and
@@ -189,8 +192,8 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   SSA form. Values are plain integers and floats there, in registers across
   loops and calls in place; what was checked or loaded once is known until
   something may change it; what is the same in each iteration moves in front
-  of the loop; functions that are called often enough are compiled in place,
-  several deep. Prototypes are checked by their shapes, so a page that goes
+  of the loop; functions that are called often enough, getters and setters
+  among them, are compiled in place, several deep. Prototypes are checked by their shapes, so a page that goes
   on loading does not invalidate the code. Whatever the graph does not know
   is an instruction as the first compiler makes it, with the variables in
   the frame. Where a value is not what it was, the code gives up: Go puts
@@ -201,6 +204,13 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   Generators and async functions are left to the first compiler.
   `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
   code gives up, `graphs` the graphs too, with `:name` those of a function.
+- **Builtins in JavaScript**: `forEach`, `map`, `reduce` and the others that
+  call a function for each element of an array, map or set, and `sort` with
+  one, are written in JavaScript with a few words of their own for what only the
+  engine can do (`$species`, `$define`). So both compilers have them like any
+  function, and the optimizer puts them, with the function that they are
+  given, in place of the call. What they see is noted for each such call by
+  itself. Scripts cannot tell them from the native ones, also in stack traces.
 - **Shareable bytecode**: `js.Compile` produces an immutable `*Script` that
   any number of runtimes, also concurrently, can run; per-runtime caches are
   allocated on first execution. Machine code belongs to the script, optimized
@@ -211,7 +221,11 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   properties of its own with `Realm.NewLazyGroup`, and `ShareNames` keeps a
   script that it compiles later shareable.
 - **Calls** of ordinary functions reuse pooled frames and register buffers;
-  native calls reuse pooled `Call` records.
+  native calls reuse pooled `Call` records. Where only the last argument is
+  spread, `f(x, ...list)`, no array of the arguments is made: compiled code
+  puts up to 8 elements above the operands, and the optimizer gives them to a
+  function in place as if they had been written there. A class without a
+  constructor passes on its arguments in the same way.
 - **Constructors** make their objects with room for as many properties as
   the earlier instances got, in a single allocation. Machine code cannot
   allocate, so Go makes up to 32 at a time in advance for a constructor that
@@ -226,7 +240,20 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 - **Generators and iteration**: loops over builtin iterators and generators
   take the values without result objects, unless a script changed what they
   go through. A generator that compiled code steps runs on top of the loop's
-  frame, as a call does.
+  frame, as a call does. Compiled loops over arrays, maps and sets stay in
+  compiled code, and an entry that only a pattern `[k, v]` gets is never made
+  into an array.
+- **Maps and sets** have their entries one after the other in an array, in the
+  order in which they were added, with the hashes, and a table of where the
+  entries of a hash begin (`orderedMap`). A deleted entry stays as an empty
+  one until there is no more room. A loop has a cursor, which is an index; when
+  a map gets another array, the old one says where its entries went. Lookups,
+  additions that there is room for and deletions are done by machine code
+  (`genMapFind`), and the optimizer looks a key up once for `has` and `get`.
+  Strings keep their hash.
+- **Array patterns** of up to eight elements take them from an array directly
+  while nobody has changed how arrays are iterated (`Runtime.plainly`), and
+  `[a, b] = [b, a]` makes no array at all.
 - **Promises** are one object each, and jobs are entries of the queue instead
   of functions. A reaction says what is waiting (a handler, a coroutine, an
   element of `Promise.all`) rather than being a closure, and is allocated
@@ -279,10 +306,10 @@ compiled):
 | Area | Pass | Rate |
 |---|---|---|
 | language | 43702/44074 | 99.2% |
-| built-ins without Temporal | 37485/37626 | 99.6% |
+| built-ins without Temporal | 37495/37626 | 99.7% |
 | annexB | 1341/1351 | 99.3% |
-| staging without Temporal | 2688/2768 | 97.1% |
-| all, without intl402 and Temporal | 85216/85819 | 99.3% |
+| staging without Temporal | 2690/2768 | 97.2% |
+| all, without intl402 and Temporal | 85228/85819 | 99.3% |
 | intl402 without Temporal | 2060/2214 | 93.0% |
 
 Temporal is not implemented. The annexB failures are the setters of

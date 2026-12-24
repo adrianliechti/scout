@@ -122,8 +122,8 @@ func (a *allocator) constOf(v *value) int32 {
 type optRecord struct {
 	ptrs   uint32 // as in optExit
 	reason int32
-	id     int32 // the exit, or pc of a loop that is polled
-	next   int32 // where the code goes on after exitPoll, relative to this field
+	id     int32 // the exit, pc of a loop that is polled, or register with an array
+	next   int32 // where the code goes on after exitPoll or exitRoom, relative to this field
 }
 
 // optEmitter emits the code of a graph with registers.
@@ -951,6 +951,78 @@ func (e *optEmitter) run(m *mop) {
 	case oStringItem:
 		e.stringItem(m, out)
 
+	case oRoom:
+		out, back := a.NewLabel(), a.NewLabel()
+		a.Ld64(jT0, arg(0), offObjArr+ptrSize)
+		a.Br64Mem(masm.GE, jT0, arg(0), offObjArr+2*ptrSize, out)
+		a.Bind(back)
+		e.help(m, 1<<m.args[0], exitRoom, int32(m.args[0]), out, back)
+	case oScratch:
+		off := offJitScratch + 8*int32(v.imm)
+		if v.args[0].rep == repFloat {
+			a.StNum(jState, off, argF(0))
+		} else {
+			a.St64(jState, off, arg(0))
+		}
+	case oList:
+		e.list(m, out)
+	case oFind, oDelete, oPut:
+		stub := jitStubs.mapFind
+		if op == oDelete {
+			stub = jitStubs.mapDelete
+		} else if op == oPut {
+			if stub = jitStubs.mapSet; v.cc != 0 {
+				stub = jitStubs.setAdd
+			}
+		}
+		slow, back := a.NewLabel(), a.NewLabel()
+		// the stub changes T2 and T3
+		a.MovFR(jF0, jT2)
+		a.MovFR(jF1, jT3)
+		a.Mov(jT0, arg(0))
+		a.AddImm(jT1, jState, offJitScratch)
+		if op == oPut {
+			a.AddImm(jT2, jState, offJitScratch+valSize)
+		}
+		a.CallAbs(stub)
+		a.MovRF(jT2, jF0)
+		a.MovRF(jT3, jF1)
+		a.Br64Imm(masm.EQ, jT0, 1, slow)
+		if op == oFind {
+			a.Mov(out, jT0)
+		} else if op == oDelete {
+			a.Shift32Imm(masm.Shr, out, jT0, 1)
+		}
+		a.Bind(back)
+		e.collection(m, slow, back)
+	case oTry:
+		out, back := a.NewLabel(), a.NewLabel()
+		a.Bind(back)
+		a.Ld64(jT0, jFrame, offFrameTries+ptrSize)
+		a.Br64Mem(masm.GE, jT0, jFrame, offFrameTries+2*ptrSize, out)
+		a.Ld64(jT1, jFrame, offFrameTries)
+		a.AddMul8(jT1, jT1, jT0)
+		a.AddMul8(jT1, jT1, jT0)
+		a.St64Imm(jT1, offTryPC, int32(v.imm))
+		a.St64Imm(jT1, offTrySP, int32(v.aux))
+		a.AddImm(jT0, jT0, 1)
+		a.St64(jFrame, offFrameTries+ptrSize, jT0)
+		e.help(m, 0, exitTries, 0, out, back)
+	case oGuardBare, oGuardPlain:
+		stub := jitStubs.bare
+		if op == oGuardPlain {
+			if stub = jitStubs.plain; v.args[0].op == oState {
+				stub = jitStubs.plainAll
+			}
+		}
+		// the stub changes T2 and T3
+		a.MovFR(jF0, jT2)
+		a.MovFR(jF1, jT3)
+		a.Mov(jT0, arg(0))
+		a.CallAbs(stub)
+		a.MovRF(jT2, jF0)
+		a.MovRF(jT3, jF1)
+		a.Br64Imm(masm.EQ, jT0, 0, e.exit(m))
 	case oPoll:
 		e.poll(m)
 	case oCall:
@@ -1233,7 +1305,7 @@ func (e *optEmitter) cond(v *value, args []regID, neg bool, yes masm.Label) {
 			// (out of the way of the code that follows)
 			e.outOfLine(func() {
 				a.Bind(str)
-				a.BrMem64Imm(masm.NE, p.gp(), offStringN, 0, isTrue)
+				a.BrMem32Imm(masm.NE, p.gp(), offStringN, 0, isTrue)
 				a.Jmp(isFalse)
 				a.Bind(big)
 				a.BrMem64Imm(masm.NE, p.gp(), offBigLen, 0, isTrue)
@@ -1260,8 +1332,8 @@ func (e *optEmitter) sameString(m *mop, out masm.R) {
 	x, y := m.args[0].gp(), m.args[1].gp()
 	yes, no, done, look := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 	a.Br64(masm.EQ, x, y, yes)
-	a.Ld64(jT0, x, offStringN)
-	a.Br64Mem(masm.EQ, jT0, y, offStringN, look)
+	a.Ld32(jT0, x, offStringN)
+	a.Br32Mem(masm.EQ, jT0, y, offStringN, look)
 	a.Bind(no)
 	a.MovImm(out, 0)
 	a.Bind(done)
@@ -1275,7 +1347,7 @@ func (e *optEmitter) sameString(m *mop, out masm.R) {
 		a.MovFR(jF1, jT3)
 		a.Mov(jT1, y)
 		a.Mov(jT0, x)
-		a.Ld64(jT2, x, offStringN)
+		a.Ld32(jT2, x, offStringN)
 		a.CallAbs(jitStubs.same)
 		a.MovRF(jT2, jF0)
 		a.MovRF(jT3, jF1)
@@ -1314,16 +1386,27 @@ func (e *optEmitter) poll(m *mop) {
 	out, back := a.NewLabel(), a.NewLabel()
 	a.DecMem32(jState, offJitFuel, out)
 	a.Bind(back)
+	e.help(m, 0, exitPoll, m.v.fr.outer(m.v.pc), out, back)
+}
+
+// help has Go do something at out, and then goes on at back with the registers
+// as they were. Those of ptrs have addresses that it needs.
+func (e *optEmitter) help(m *mop, ptrs uint32, reason, id int32, out, back masm.Label) {
+	e.helpAnd(m, ptrs, reason, id, out, back, func() {})
+}
+
+// helpAnd is help with something to do after it.
+func (e *optEmitter) helpAnd(m *mop, ptrs uint32, reason, id int32, out, back masm.Label, then func()) {
+	a := e.a
 	e.outOfLine(func() {
 		a.Bind(out)
-		var ptrs uint32
 		for _, x := range m.live {
 			if x.v.rep == repPtr && !x.v.op.isConst() {
 				ptrs |= 1 << x.r
 			}
 		}
 		again := a.NewLabel()
-		e.leave(ptrs, exitPoll, m.v.fr.outer(m.v.pc), again)
+		e.leave(ptrs, reason, id, again)
 		a.Bind(again)
 		for _, x := range m.live {
 			if x.v.rep == repFloat {
@@ -1332,8 +1415,104 @@ func (e *optEmitter) poll(m *mop) {
 				a.Ld64(x.r.gp(), jState, offOptRegs+8*int32(x.r))
 			}
 		}
+		then()
 		a.Jmp(back)
 	})
+}
+
+// list finds the next entry in a loop over a map or set (see mapCursor.next).
+// The cursor stays there: what is done with the entry may give up.
+func (e *optEmitter) list(m *mop, out masm.R) {
+	a := e.a
+	it := m.args[0].gp()
+	other, slow, over, back := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+	a.Ld64(out, it, offIterList)
+	a.Ld64(jT0, out, offCursorMap)
+	a.Ld64(jT1, out, offCursorOf)
+	a.Br64Mem(masm.NE, jT1, jT0, offMapEntries, other)
+	a.Ld64(jT1, out, offCursorAt)
+	a.Br64Mem(masm.HS, jT1, jT0, offMapEntries+ptrSize, over)
+	a.Ld64(jT0, jT0, offMapEntries)
+	entryAt(a, out, jT0, jT1, jT1)
+	a.BrMem64Imm(masm.EQ, out, offN, int32(kindEmpty), other)
+	a.Bind(back)
+	e.outOfLine(func() {
+		a.Bind(over)
+		a.St64Imm(out, offCursorAt, mapOver)
+		a.MovImm(out, 0)
+		a.Jmp(back)
+		a.Bind(other)
+		a.MovFR(jF0, jT2)
+		a.MovFR(jF1, jT3)
+		a.Mov(jT0, it)
+		a.CallAbs(jitStubs.listNext)
+		a.MovRF(jT2, jF0)
+		a.MovRF(jT3, jF1)
+		a.Br64Imm(masm.EQ, jT0, 1, slow)
+		none := a.NewLabel()
+		a.Br64Imm(masm.EQ, jT0, 0, none)
+		a.Ld64(jT1, it, offIterList)
+		a.Ld64(out, jT1, offCursorAt)
+		a.AddImm(out, out, -1)
+		a.St64(jT1, offCursorAt, out)
+		a.Bind(none)
+		a.Mov(out, jT0)
+		a.Jmp(back)
+	})
+	e.collection(m, slow, back)
+}
+
+// collection has Go do what m does (collectionHelp), from out on.
+func (e *optEmitter) collection(m *mop, out, back masm.Label) {
+	id, ptrs := int32(m.v.op-oList)|int32(m.v.cc)<<2, uint32(0)
+	for i, r := range m.args {
+		id |= (int32(r) + 1) << (4 + 5*i)
+		ptrs |= 1 << r
+	}
+	e.helpAnd(m, ptrs, exitCollection, id, out, back, func() {
+		switch m.v.op {
+		case oList, oFind:
+			e.a.Ld64(m.out.gp(), jState, offJitGot)
+		case oDelete:
+			e.a.Ld64(m.out.gp(), jState, offJitScratch)
+		}
+	})
+}
+
+// collectionHelp does what optEmitter.collection left for.
+func (r *Runtime) collectionHelp(id int32) {
+	j := &r.jit
+	arg := func(i int) unsafe.Pointer {
+		if n := id >> (4 + 5*i) & 31; n != 0 {
+			return r.optim.ptrs[n-1]
+		}
+		return nil
+	}
+	value := func(i int) Value { return Value{arg(1 + i), j.scratch[2*i+int(offN/8)]} }
+	switch op := oList + oop(id&3); op {
+	case oList:
+		c := (*iterRecord)(arg(0)).list
+		if j.got = unsafe.Pointer(c.next()); j.got != nil {
+			c.at--
+		}
+	case oFind:
+		e := (*orderedMap)(arg(0)).find(value(0))
+		if e == nil {
+			e = &mapNone
+		}
+		j.got = unsafe.Pointer(e)
+	case oDelete:
+		was := (*orderedMap)(arg(0)).remove(value(0))
+		if j.scratch[0] = 0; was {
+			j.scratch[0] = 1
+		}
+	case oPut:
+		if m := (*orderedMap)(arg(0)); id&4 != 0 {
+			m.add(value(0))
+		} else {
+			m.set(value(0), value(1))
+		}
+	}
 }
 
 // outer returns the instruction of the outermost function that pc of fr is
@@ -1384,7 +1563,7 @@ func (e *optEmitter) call(m *mop) {
 		a.JmpAbs(jitStubs.construct)
 		e.outOfLine(func() {
 			a.Bind(slow)
-			genLeaveCall(a)
+			genLeaveCall(a, exitOp)
 		})
 	} else {
 		a.MovImm(jT0, uint64(argc))

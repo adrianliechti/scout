@@ -66,7 +66,13 @@ type access struct {
 	idx    int32
 	epoch  uint32
 	getter getterKind
-	atom   Atom // of a private name
+	// own says that the object has the accessor itself, and is the holder. Its
+	// shape is no other object's then, and another one when properties change.
+	own  bool
+	atom Atom // of a private name
+	// calls is what aGetter calls, if that is a function of a script. Only an
+	// optJob has it.
+	calls *accessorCall
 	// chain is what the prototypes are up to holder, or all, for these to be
 	// checked in place of protoEpoch, which changes all the time while
 	// scripts are loaded. It is only set by refresh.
@@ -83,6 +89,10 @@ type chainLink struct {
 func (at *access) refresh(r *Runtime, in *instr) bool {
 	if at.holder == nil && at.next == nil {
 		return true
+	}
+	if at.own {
+		at.epoch = r.protoEpoch // (it does not matter to them)
+		return at.holder.shape == at.shape
 	}
 	if at.epoch != r.protoEpoch && in.op != OpDefPrivate {
 		p, i := r.chainLookup(at.proto, Atom(in.a))
@@ -117,8 +127,44 @@ func (at *access) setGetter() {
 		at.getter = aGetter
 		if g := h.slots[at.idx].accessor().get; g != nil && g.flags&objLengthGetter != 0 {
 			at.getter = lengthGetter
+		} else if g != nil && g.flags&objNative != 0 {
+			switch g.internal().(*nativeFunc).intr {
+			case intrMapSize:
+				at.getter = mapSizeGetter
+			case intrSetSize:
+				at.getter = setSizeGetter
+			}
 		}
 	}
+}
+
+// An accessorCall is a call of the function fn, whose closure is clo, by the
+// accessor at.
+type accessorCall struct {
+	at  *accessor
+	fn  *Object
+	clo *closure
+}
+
+// call returns the call that the accessor makes for in, nil if that is not of
+// a function of a script in realm.
+func (at *access) call(realm *realm, in *instr) *accessorCall {
+	if at.getter != aGetter {
+		return nil
+	}
+	a := at.holder.slots[at.idx].accessor()
+	f := a.get
+	if in.op == OpPutField {
+		f = a.set
+	}
+	if f == nil {
+		return nil
+	}
+	c := f.closure()
+	if c == nil || c.realm != realm || c.code.isGen || c.code.isAsync || c.code.isClassCtor {
+		return nil
+	}
+	return &accessorCall{a, f, c}
 }
 
 type getterKind uint8
@@ -127,6 +173,8 @@ const (
 	noGetter getterKind = iota
 	aGetter
 	lengthGetter // of typed arrays
+	mapSizeGetter
+	setSizeGetter
 )
 
 const maxAccesses = 4
@@ -193,8 +241,13 @@ type feedback struct {
 	gaveUp   uint32   // the code that had to for another one
 	full     bool     // there was no room for another property
 	elems    elemSet
-	array    taKind // of typed arrays
-	offset   bool   // some of these begin in the middle of their buffer
+	// parts are what the first two that OpUnpack gets are, and lists the
+	// kinds of iterations over maps and sets (1 << iterKind).
+	parts  [2]kindSet
+	lists  uint8
+	array  taKind // of typed arrays
+	count  int32  // how many elements OpCallSpread gets
+	offset bool   // some of these begin in the middle of their buffer
 
 	// fnIs is the function that a call called, if always the same (and fn is
 	// too, in an optJob), clo has its code and nothing that it knows.
@@ -205,15 +258,21 @@ type feedback struct {
 }
 
 // An elemSet says what the elements that an instruction accessed were of.
-type elemSet uint8
+type elemSet uint16
 
 const (
 	elemArray elemSet = 1 << iota
 	elemTyped         // of one kind of typed arrays
 	elemString
-	elemBeyond // there was none, or it was added
-	elemNew    // it was added at the end
+	elemBeyond // there was none
 	elemOdd    // something else
+	// and of those that are stored to an array:
+	elemHeld // it was there already
+	elemHole // there was none in its place
+	elemNew  // it was added at the end
+	// and of iterations:
+	elemList // a map or set
+	elemIter // an iterator of one
 )
 
 const (
@@ -236,7 +295,14 @@ type watched struct {
 // watchPut notes the object o that may get another property.
 func (s *feedback) watchPut(r *Runtime, o Value) {
 	r.optim.last.shape = shapeOf(o)
-	s.full = s.full || o.IsObject() && len(o.obj().slots) == cap(o.obj().slots)
+	if !o.IsObject() {
+		return
+	}
+	p := o.obj()
+	s.full = s.full || len(p.slots) == cap(p.slots)
+	if p.shape.hasIter || p == r.arrayIteratorProto {
+		s.odd = true // (see oGuardPlain; no other object has the shape of that)
+	}
 }
 
 func (r *Runtime) feedbackOf(fr *frame) []feedback {
@@ -255,7 +321,7 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 	if w := &r.optim.last; w.fr == fr && w.pc == fr.pc-1 && sp > 0 {
 		sites[w.pc].out |= kindOf(st[sp-1])
 	} else if fr.pc > 0 && sp > 0 && w.fr != nil && w.fr != fr {
-		if op := fr.code.code[fr.pc-1].op; op == OpCall || op == OpNew { // it has returned
+		if op := fr.code.code[fr.pc-1].op; op == OpCall || op == OpNew || op == OpCallSpread || op == OpGetField || op == OpGetField2 { // it has returned
 			sites[fr.pc-1].out |= kindOf(st[sp-1])
 		}
 	}
@@ -301,9 +367,36 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 	case OpPutElem:
 		s.a |= kindOf(st[sp-2])
 		s.watchElem(st[sp-3], st[sp-2], true)
+	case OpIn:
+		s.watchElem(st[sp-1], st[sp-2], false)
+	case OpUnpack:
+		if v := st[sp-1]; !v.IsObject() || !r.isPlainArrayIteration(v.obj()) || v.obj().flags&objFastArray == 0 || len(v.obj().arr) < int(in.a) || hasHoles(v.obj().arr[:in.a]) {
+			s.elems |= elemOdd
+		} else {
+			s.elems |= elemArray
+			for _, x := range v.obj().arr[:in.a] {
+				s.out |= kindOf(x)
+			}
+			for i := range min(2, in.a) {
+				s.parts[i] |= kindOf(v.obj().arr[i])
+			}
+		}
+	case OpListNext:
+		c := (*iterRecord)(fr.regs[in.a].p).own
+		if e := c.next(); e != nil {
+			s.parts[0] |= kindOf(e.key)
+			s.parts[1] |= kindOf(e.value)
+		}
 	case OpIterNext:
 		if it := (*iterRecord)(fr.regs[in.a].p); it.arr != nil && it.iter == nil && it.arr.flags&objFastArray != 0 {
 			s.elems |= elemArray
+		} else if it.list != nil {
+			s.lists |= 1 << it.kind
+			if it.iter != nil {
+				s.elems |= elemIter
+			} else {
+				s.elems |= elemList
+			}
 		} else {
 			s.elems |= elemOdd
 		}
@@ -311,6 +404,20 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 		s.watchCall(r, st[sp-int(in.a)-1])
 	case OpNew:
 		s.watchCall(r, st[sp-int(in.a)-1])
+	case OpCallSpread:
+		if in.c == spreadCall {
+			s.watchCall(r, st[sp-int(in.a)-2])
+		}
+		v := st[sp-1]
+		if !v.IsObject() || !r.isPlainArrayIteration(v.obj()) || v.obj().flags&objFastArray == 0 || hasHoles(v.obj().arr) {
+			s.elems |= elemOdd
+			break
+		}
+		if s.elems |= elemArray; s.n == 1 {
+			s.count = int32(min(len(v.obj().arr), spreadRoom+1))
+		} else if int(s.count) != len(v.obj().arr) {
+			s.elems |= elemOdd
+		}
 	}
 }
 
@@ -329,12 +436,28 @@ func (s *feedback) watchCall(r *Runtime, fn Value) {
 		if s.fnIs = weak.Make(fn.obj()); fn.obj().closure() != nil {
 			c := fn.obj().closure()
 			s.clo = &closure{code: c.code, inst: c.inst, realm: c.realm}
+			if c.code.ofEngine() {
+				s.clo.inst = newCodeInst(c.code) // (ownFeedback)
+			}
 		}
 	case s.fnIs.Value() != fn.obj():
 		s.fnIs = weak.Pointer[Object]{}
 		if c := fn.obj().closure(); s.clo == nil || c == nil || c.code != s.clo.code || c.inst != s.clo.inst {
 			s.other = true
 		}
+	}
+}
+
+// ownFeedback has the frame of a builtin in JavaScript that the call s has
+// just pushed note what it learns for this call alone: all of a page's code
+// calls the same builtin, with other functions and arrays each time.
+func (r *Runtime) ownFeedback(s *feedback) {
+	fr := r.frames[len(r.frames)-1]
+	if s.other || s.clo == nil || fr.code != s.clo.code || !fr.code.ofEngine() || fr.pc != 0 {
+		return
+	}
+	if fr.inst = s.clo.inst; fr.inst.caches == nil {
+		fr.inst.caches = make([]propCache, max(1, fr.code.ncache))
 	}
 }
 
@@ -401,11 +524,18 @@ func (s *feedback) watchElem(of, key Value, put bool) {
 			}
 		case o.flags&objFastArray != 0 && !o.isExotic():
 			s.elems |= elemArray
-			if i >= len(o.arr) || o.arr[i].isEmpty() {
+			switch in := i < len(o.arr) && !o.arr[i].isEmpty(); {
+			case !put && !in:
 				s.elems |= elemBeyond
-				if put && i == len(o.arr) {
-					s.elems |= elemNew
-				}
+			case !put:
+			case in:
+				s.elems |= elemHeld
+			case i < len(o.arr):
+				s.elems |= elemHole
+			case i == len(o.arr):
+				s.elems |= elemNew
+			default:
+				s.elems |= elemOdd
 			}
 		default:
 			s.elems |= elemOdd
@@ -433,7 +563,7 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 			// (which has the shape be another one if that changes)
 			s.seen = []seenAccess{access{shape: c.shape, holder: g, idx: c.idx}.seen()}
 		}
-	case OpForInNext, OpIterNext, OpIterResult:
+	case OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult:
 		if fr.pc == int(in.b) {
 			s.jumped++
 		} else {
@@ -493,6 +623,7 @@ func (r *Runtime) accessOf(in *instr, c *propCache) (at access, ok bool) {
 		return at, false
 	}
 	at.setGetter()
+	at.own = at.holder != nil && at.shape.dict && at.holder.shape == at.shape
 	return at, true
 }
 

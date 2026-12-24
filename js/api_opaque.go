@@ -30,7 +30,7 @@ func StringOf(s *String) Value { return strVal(s) }
 // Concat returns a and b as one string; ok is false if that would be longer
 // than a string can be.
 func Concat(a, b *String) (v Value, ok bool) {
-	if a.n+b.n > maxStringLength {
+	if a.Len()+b.Len() > maxStringLength {
 		return Undefined, false
 	}
 	return strVal(concatStrings(a, b)), true

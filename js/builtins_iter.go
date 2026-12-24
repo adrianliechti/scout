@@ -18,7 +18,7 @@ type arrayIterState struct {
 func (r *Runtime) initIterators() {
 	r.iteratorProto = r.newObjectProto(r.objectProto, classObject)
 	ip := r.iteratorProto
-	r.defineFuncSym(ip, symIterator, "[Symbol.iterator]", 0, func(r *Runtime, this Value, args []Value) Value {
+	r.iteratorSelf = r.defineFuncSym(ip, symIterator, "[Symbol.iterator]", 0, func(r *Runtime, this Value, args []Value) Value {
 		return this
 	})
 	r.asyncIteratorProto = r.newObjectProto(r.objectProto, classObject)
@@ -85,6 +85,7 @@ func (r *Runtime) initIterators() {
 		return objVal(r.newArrayFrom([]Value{Number(float64(i)), v})), stepValue
 	})
 	r.setOwn(aip, symToStringTag, StringValue("Array Iterator"), propConfigurable)
+	aip.shape = aip.shape.cloneDict() // (one that it has alone: see watchPut)
 
 	// %AsyncFromSyncIteratorPrototype%
 	afs := r.newObjectProto(r.asyncIteratorProto, classObject)
