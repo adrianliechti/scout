@@ -38,6 +38,9 @@ func TestBuiltinScripts(t *testing.T) {
 		{`new Thing().v + ''`, "1"},
 		{`String(Thing.prototype.m)`, "function m() { [native code] }"},
 		{`String(Math.max)`, "function max() { [native code] }"},
+		{`String(Object.getOwnPropertyDescriptor(RegExp, "$&").get)`, `function get ["$&"]() { [native code] }`},
+		{`Object.getOwnPropertyDescriptor(RegExp, "$&").get.name`, "get $&"},
+		{`String(Object.getOwnPropertyDescriptor(Map, Symbol.species).get)`, "function get [Symbol.species]() { [native code] }"},
 		{`String(function f() { return 1 })`, "function f() { return 1 }"},
 		// the builtin frame is left out: the stack shows the page's frames only
 		{`(() => { try { new Thing().boom(); } catch (e) { return e.stack.split('\n').slice(1).join('|'); } })()`, "    at t:1:28|    at t:1:101"}, // V8 places calls at the method name, or at the ( of a parenthesized callee

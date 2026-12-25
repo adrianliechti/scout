@@ -2,6 +2,7 @@ package js
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -484,7 +485,30 @@ func (r *Runtime) functionToString(f *Object) string {
 }
 
 func nativeFunctionString(name string) string {
+	// The optional name in NativeFunction must be a PropertyName. For
+	// non-identifiers (e.g. RegExp's legacy $& getter), use a computed
+	// string key without changing the function's observable name.
+	key := name
+	if strings.HasPrefix(name, "get ") || strings.HasPrefix(name, "set ") {
+		key = name[4:]
+	}
+	if key != "" && !nativePropertyName(key) {
+		name = name[:len(name)-len(key)] + "[" + strconv.Quote(key) + "]"
+	}
 	return "function " + name + "() { [native code] }"
+}
+
+func nativePropertyName(s string) bool {
+	// Keep the well-known symbol names supplied by the builtins.
+	if strings.HasPrefix(s, "[Symbol.") && strings.HasSuffix(s, "]") {
+		s = s[len("[Symbol.") : len(s)-1]
+	}
+	for i, c := range s {
+		if i == 0 && !parser.IsIDStart(c) || i != 0 && !parser.IsIDPart(c) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // createListFromArrayLike implements §7.3.19.
