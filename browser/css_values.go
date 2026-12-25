@@ -430,10 +430,18 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 	}
 	switch p.kind {
 	case pkKeyword:
+		switch name {
+		case "align-items", "align-self", "align-content", "justify-items", "justify-self", "justify-content":
+			value, rest := cssTakeAlignment(name, vals)
+			if len(rest) > 0 {
+				return "", false
+			}
+			return value, value != ""
+		}
 		if kw != "" && p.keywords[kw] {
 			return kw, true
 		}
-		return cssNormalizeKeywordList(name, p, vals)
+		return "", false
 	case pkLength:
 		if kw != "" && p.keywords[kw] {
 			return kw, true
@@ -588,61 +596,65 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 	return cssNormalizeAny(name, vals)
 }
 
-// cssNormalizeKeywordList handles multi-keyword values of keyword properties.
-func cssNormalizeKeywordList(name string, p *cssPropInfo, vals []cssValue) (string, bool) {
-	parts := cssSplitSpaces(vals)
-	var kws []string
-	for _, part := range parts {
-		if len(part) != 1 || !part[0].isToken(tkIdent) {
-			return "", false
-		}
-		k := strings.ToLower(part[0].tok.value)
-		if !p.keywords[k] {
-			return "", false
-		}
-		kws = append(kws, k)
+// cssTakeAlignment consumes one axis. A baseline or an overflow
+// position can itself have two keywords, even inside a place-* value.
+func cssTakeAlignment(name string, vals []cssValue) (string, []cssValue) {
+	if len(vals) == 0 || !vals[0].isToken(tkIdent) {
+		return "", nil
 	}
-	if len(kws) == 0 {
-		return "", false
+	k := strings.ToLower(vals[0].tok.value)
+	allowed := cssProps[name].keywords
+	if !allowed[k] {
+		return "", nil
 	}
-	switch name {
-	case "align-items", "align-self", "align-content", "justify-items", "justify-self", "justify-content":
-		// [first | last] baseline, [safe | unsafe] <position>, legacy <side>
-		if len(kws) == 2 {
-			switch {
-			case kws[1] == "baseline" && kws[0] == "first":
-				return "baseline", true
-			case kws[1] == "baseline" && kws[0] == "last":
-				return "last baseline", true
-			case kws[0] == "safe" || kws[0] == "unsafe":
-				if kws[1] == "baseline" || kws[1] == "normal" || kws[1] == "auto" || kws[1] == "stretch" || kws[1] == "legacy" {
-					return "", false
-				}
-				return kws[0] + " " + kws[1], true
-			case kws[0] == "legacy" && (kws[1] == "left" || kws[1] == "right" || kws[1] == "center"):
-				return "legacy " + kws[1], true
-			case kws[1] == "legacy" && (kws[0] == "left" || kws[0] == "right" || kws[0] == "center"):
-				return "legacy " + kws[0], true
+	rest := cssTrimWS(vals[1:])
+	next := ""
+	if len(rest) != 0 && rest[0].isToken(tkIdent) {
+		next = strings.ToLower(rest[0].tok.value)
+	}
+	switch k {
+	case "first", "last":
+		if next != "baseline" || !allowed[next] {
+			return "", nil
+		}
+		if k == "first" {
+			return "baseline", cssTrimWS(rest[1:])
+		}
+		return "last baseline", cssTrimWS(rest[1:])
+	case "safe", "unsafe":
+		switch next {
+		case "center", "start", "end", "self-start", "self-end", "flex-start", "flex-end", "flow-start", "flow-end", "left", "right":
+			if allowed[next] {
+				return k + " " + next, cssTrimWS(rest[1:])
 			}
-			return "", false
 		}
-		if len(kws) == 1 {
-			switch kws[0] {
-			case "first", "last", "safe", "unsafe":
-				return "", false
-			case "legacy":
-				if name != "justify-items" {
-					return "", false
-				}
-			}
-			return kws[0], true
+		return "", nil
+	case "legacy":
+		if next == "center" || next == "left" || next == "right" {
+			return "legacy " + next, cssTrimWS(rest[1:])
 		}
-		return "", false
+	case "center", "left", "right":
+		if next == "legacy" && name == "justify-items" {
+			return "legacy " + k, cssTrimWS(rest[1:])
+		}
 	}
-	if len(kws) == 1 {
-		return kws[0], true
+	return k, rest
+}
+
+func cssPlacePair(name string, vals []cssValue) (string, string, bool) {
+	longs := cssWholeShorthands[name]
+	a, rest := cssTakeAlignment(longs[0], vals)
+	if a == "" {
+		return "", "", false
 	}
-	return "", false
+	if len(rest) == 0 {
+		if name == "place-content" && (a == "baseline" || a == "last baseline") {
+			return a, "start", true
+		}
+		return a, a, true
+	}
+	b, rest := cssTakeAlignment(longs[1], rest)
+	return a, b, b != "" && len(rest) == 0
 }
 
 func cssNormalizeRadius(vals []cssValue) (string, bool) {
@@ -960,7 +972,16 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 			}
 		}
 		return cssDecorationLines(strings.Fields(cssLowerIdents(vals))), true
-	case "scroll-snap-align", "place-content", "place-items", "place-self", "overscroll-behavior", "gap":
+	case "place-content", "place-items", "place-self":
+		a, b, ok := cssPlacePair(name, vals)
+		if !ok {
+			return "", false
+		}
+		if a == b {
+			return a, true
+		}
+		return a + " " + b, true
+	case "scroll-snap-align", "overscroll-behavior", "gap":
 		parts := cssSplitSpaces(vals)
 		if len(parts) == 2 && cssSerializeValues(parts[0]) == cssSerializeValues(parts[1]) {
 			vals = parts[0]

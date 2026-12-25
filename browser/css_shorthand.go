@@ -217,33 +217,8 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return [][2]string{{"row-gap", out[0]}, {"column-gap", out[1]}}, true
 	case "place-content", "place-items", "place-self":
 		longs := cssWholeShorthands[name]
-		parts := cssSplitSpaces(vals)
-		var a, b string
-		var ok bool
-		switch len(parts) {
-		case 1:
-			if a, ok = cssNormalizeValue(longs[0], parts[0]); !ok {
-				return nil, false
-			}
-			b = a
-			if b == "baseline" || b == "last baseline" {
-				b = "start"
-				if name != "place-content" {
-					b = a
-				}
-			}
-		case 2:
-			if a, ok = cssNormalizeValue(longs[0], parts[0]); !ok {
-				// "first baseline" / "last baseline" as one
-				if v, ok2 := cssNormalizeValue(longs[0], vals); ok2 {
-					return [][2]string{{longs[0], v}, {longs[1], v}}, true
-				}
-				return nil, false
-			}
-			if b, ok = cssNormalizeValue(longs[1], parts[1]); !ok {
-				return nil, false
-			}
-		default:
+		a, b, ok := cssPlacePair(name, vals)
+		if !ok {
 			return nil, false
 		}
 		return [][2]string{{longs[0], a}, {longs[1], b}}, true
