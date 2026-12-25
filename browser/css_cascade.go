@@ -2821,7 +2821,7 @@ func (b *cssDeclBlock) expand() {
 	for i := range b.decls {
 		d := &b.decls[i]
 		if d.pending == nil && cssWholeShorthands[d.name] != nil {
-			b.expandShorthands()
+			b.expandShorthands(i)
 			break
 		}
 	}
@@ -2841,9 +2841,19 @@ func (b *cssDeclBlock) expand() {
 	}
 }
 
-func (b *cssDeclBlock) expandShorthands() {
-	b.expandedList = make([]cssDecl, 0, len(b.decls))
-	b.expandedIndex = make(map[string]int, len(b.decls))
+func (b *cssDeclBlock) expandShorthands(first int) {
+	// Reserve the longhands up front. Declarations before first are
+	// already longhands. Duplicates can reduce the final count.
+	n := len(b.decls)
+	for i := first; i < len(b.decls); i++ {
+		d := &b.decls[i]
+		if longs := cssWholeShorthands[d.name]; d.pending == nil && len(longs) > 1 {
+			n += len(longs) - 1
+		}
+	}
+	n = min(n, len(b.decls)+len(cssProps))
+	b.expandedList = make([]cssDecl, 0, n)
+	b.expandedIndex = make(map[string]int, n)
 	put := func(d cssDecl) {
 		if i, ok := b.expandedIndex[d.name]; ok {
 			l := b.expandedList

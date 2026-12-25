@@ -1219,7 +1219,7 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 	// it (a fallback). One that stands for a single longhand is stored as
 	// that longhand, as Chrome does (-webkit-column-break-inside: avoid
 	// is break-inside: avoid).
-	if subs := cssWholeShorthands[name]; subs != nil && name != "all" {
+	if subs := cssWholeShorthands[name]; subs != nil && !cssShorthandFromTokens(name) {
 		exp, ok := cssExpandWholeText(name, v)
 		if !ok {
 			return false

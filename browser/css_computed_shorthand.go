@@ -19,7 +19,8 @@ func cssCommaParts(v string) []string {
 
 // cssJoin joins the values that are not empty.
 func cssJoin(vals ...string) string {
-	var out []string
+	var parts [8]string
+	out := parts[:0]
 	for _, v := range vals {
 		if v != "" {
 			out = append(out, v)

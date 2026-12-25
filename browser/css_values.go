@@ -1021,16 +1021,28 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 			return strings.Join(out, " "), true
 		}
 		return cssLowerIdents(vals), true
-	case "font", "background", "border", "border-top", "border-right", "border-bottom", "border-left", "outline",
-		"flex", "flex-flow", "list-style", "column-rule", "-webkit-text-stroke", "columns", "text-decoration", "border-radius",
-		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
-		"all":
+	}
+	if cssShorthandFromTokens(name) {
 		if _, ok := cssExpandWhole(name, vals, nil); !ok {
 			return "", false
 		}
 		return cssWholeShorthandText(name, vals), true
 	}
 	return cssSerializeValues(cssNormalizeMath(vals)), true
+}
+
+// cssShorthandFromTokens reports which shorthands are fully validated by
+// expansion during normalization. They don't need to be parsed and expanded
+// again before installing the declaration.
+func cssShorthandFromTokens(name string) bool {
+	switch name {
+	case "font", "background", "border", "border-top", "border-right", "border-bottom", "border-left", "outline",
+		"flex", "flex-flow", "list-style", "column-rule", "-webkit-text-stroke", "columns", "text-decoration", "border-radius",
+		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
+		"all":
+		return true
+	}
+	return false
 }
 
 // cssNormalizeMath serializes the top-level math functions of a value in
@@ -1060,16 +1072,15 @@ func cssNormalizeMath(vals []cssValue) []cssValue {
 // cssWholeShorthandText serializes a shorthand kept whole: url()s keep their
 // written form and unitless zero widths become 0px.
 func cssWholeShorthandText(name string, vals []cssValue) string {
-	cp := make([]cssValue, len(vals))
-	copy(cp, vals)
+	var cp []cssValue
 	zeroPx := false
 	switch name {
 	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule", "-webkit-text-stroke",
 		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		zeroPx = true
 	}
-	for i := range cp {
-		v := &cp[i]
+	for i := range vals {
+		v := vals[i]
 		switch {
 		case v.isToken(tkURL):
 			v.tok = cssTk{typ: tkDelim, value: "url(" + v.tok.value + ")"}
@@ -1080,6 +1091,15 @@ func cssWholeShorthandText(name string, vals []cssValue) string {
 			// their case
 			v.tok.value = strings.ToLower(v.tok.value)
 		}
+		if v.tok.typ != vals[i].tok.typ || v.tok.value != vals[i].tok.value {
+			if cp == nil {
+				cp = append([]cssValue(nil), vals...)
+			}
+			cp[i] = v
+		}
+	}
+	if cp == nil {
+		cp = vals
 	}
 	if zeroPx {
 		if s, ok := cssLineText(name, cp); ok {
