@@ -718,7 +718,7 @@ func (r *Runtime) preventExtensions(o *Object) bool {
 	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.preventExtensions(r, o)
 	}
-	if ta, ok := o.internal().(*typedArray); ok && ta.isLengthTracking() {
+	if ta, ok := o.internal().(*typedArray); ok && !ta.isFixedLength() {
 		return false
 	}
 	o.flags &^= objExtensible

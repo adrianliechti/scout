@@ -234,3 +234,27 @@ s.length + " " + h`)
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+func TestVariableLengthTypedArrays(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`const a = new Int32Array(1); String([a.with(-0.5, 42)[0], Reflect.has(a, "-0")])`, "42,false"},
+		{`const b = new ArrayBuffer(4, {maxByteLength:8});
+			const a = new Int8Array(b,0,4);
+			const result = [Reflect.preventExtensions(a),Reflect.preventExtensions(new Int8Array(b,0,0))];
+			b.resize(0); result.push(Reflect.preventExtensions(a)); b.resize(4);
+			String([...result, a.length, Reflect.isExtensible(a)])`, "false,false,false,4,true"},
+		{`const b = new SharedArrayBuffer(4,{maxByteLength:8});
+			String([Reflect.preventExtensions(new Int8Array(b,0,4)), Reflect.preventExtensions(new Int8Array(b))])`, "true,false"},
+		{`const log = [], target = new Proxy(function Target(){}, {get() {log.push('get'); return null;}});
+			for (const C of [ArrayBuffer,SharedArrayBuffer]) {
+				try { Reflect.construct(C,[2,{maxByteLength:1}],target); }
+				catch(e) { log.push(e.name); }
+				Reflect.construct(C,[1,{maxByteLength:1}],target);
+			}
+			String(log)`, "RangeError,get,RangeError,get"},
+	} {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.src, got, tc.want)
+		}
+	}
+}

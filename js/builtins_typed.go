@@ -73,7 +73,12 @@ type typedArray struct {
 
 func (ta *typedArray) ab() *arrayBuffer { return ta.buf.internal().(*arrayBuffer) }
 
-func (ta *typedArray) isLengthTracking() bool { return ta.tracking }
+// IsTypedArrayFixedLength: even a fixed-size view can lose and regain
+// its indices on a shrinkable buffer. Shared buffers can only grow.
+func (ta *typedArray) isFixedLength() bool {
+	ab := ta.ab()
+	return !ta.tracking && (!ab.resizable || ab.shared)
+}
 
 // isOutOfBounds implements §10.4.5.12 IsTypedArrayOutOfBounds.
 func (ta *typedArray) isOutOfBounds(r *Runtime) bool {
@@ -383,10 +388,10 @@ func (r *Runtime) allocateArrayBuffer(nt *Object, n int64, maxLen int64, shared 
 		proto = r.sharedArrayBufferProto
 		class = classSharedArrayBuffer
 	}
-	o := r.ordinaryCreateFromConstructor(nt, proto, class)
 	if maxLen >= 0 && n > maxLen {
 		panic(r.newRangeError("invalid array buffer length"))
 	}
+	o := r.ordinaryCreateFromConstructor(nt, proto, class)
 	if n > 1<<31 || maxLen > 1<<31 {
 		panic(r.newRangeError("invalid array buffer length"))
 	}
