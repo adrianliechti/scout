@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/adrianliechti/scout/js"
 )
 
 func TestBlobFetchHeaders(t *testing.T) {
@@ -22,6 +24,57 @@ func TestBlobFetchHeaders(t *testing.T) {
 		JSON.stringify(results)`)
 	if got != `[["","4","test"],["","4","test"],["text/plain;charset=utf-8","4","test"]]` {
 		t.Errorf("blob headers and body = %s", got)
+	}
+}
+
+func TestBlobSnapshots(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<body>")
+	got := evalAsync(t, p, `
+		const input=new Uint8Array([65,66,67]);
+		const source=new Blob([input], {type:"text/plain"});
+		const copy=new Blob([source], {type:"IMAGE/GIF"});
+		const full=copy.slice();
+		const file=new File([full],"data.txt");
+		input[0]=0;
+		(await file.bytes())[1]=0;
+		new Uint8Array(await full.arrayBuffer())[2]=0;
+		(await copy.stream().getReader().read()).value[0]=0;
+		[await source.text(),await copy.text(),await full.text(),await file.text(),
+		 source.type,copy.type,full.type,file.type,file.name,await file.slice(1,-1).text()].join("|")
+	`)
+	if got != "ABC|ABC|ABC|ABC|text/plain|image/gif|||data.txt|B" {
+		t.Fatal(got)
+	}
+}
+
+func TestBlobCopyLimit(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<body>")
+	// Test the boundary without allocating an enormous source buffer.
+	if err := p.Do(func(c *Context) {
+		if err := c.nativeIfMade.Set("maxBlobBytes", js.Int(8)); err != nil {
+			t.Error(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := eval(t, p, `
+		(() => {
+			const a=new Uint8Array(6), b=new Blob(["ab"]);
+			const result=[];
+			for (const fn of [
+				()=>new Blob([a,b]), ()=>new Blob([new ArrayBuffer(9)]),
+				()=>new Blob([a,b,"x"]), ()=>new File(["é",a],"ok"),
+				()=>new File([a,"é","é"],"big"), ()=>new Blob(["ab",a]).slice(1)
+			]) {
+				try {result.push(fn().size)} catch(e) {result.push(e.name)}
+			}
+			return result.join(" ");
+		})()
+	`)
+	if got != "8 RangeError RangeError 8 RangeError 7" {
+		t.Fatal(got)
 	}
 }
 

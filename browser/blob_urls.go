@@ -41,6 +41,9 @@ func (c *Context) bindBlob(req *resourceRequest) {
 }
 
 func (c *Context) installBlobURLNatives(n *js.Object) {
+	// Blob and File eagerly materialize their bytes in memory. Use the
+	// same bound as a streamed response until we can spill to disk.
+	_ = n.Set("maxBlobBytes", js.Int(maxStreamSize))
 	_ = n.Set("blobURLRegister", newFn(c.realm(), "blobURLRegister", func(call *js.Call) (js.Value, error) {
 		data := append([]byte(nil), bytesOf(call.Arg(1))...)
 		c.page.b.blobs.Store(call.String(0), blobEntry{data: data, typ: call.String(2), originKey: c.originKey()})

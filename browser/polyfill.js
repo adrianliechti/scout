@@ -603,6 +603,10 @@
     return r;
   };
   const blobBytesOf = (parts, endings) => {
+    // A Blob's bytes are immutable. Only buffers supplied by the caller
+    // need a defensive copy.
+    if (parts.length === 1 && blobData.has(parts[0])) return blobData.get(parts[0]).bytes;
+    const limit = N.maxBlobBytes;
     const chunks = [];
     let len = 0;
     for (const p of parts) {
@@ -610,8 +614,9 @@
       if (typeof p === 'string') b = new Uint8Array(N.utf8Encode(endings === 'native' ? p.replace(/\r\n?/g, '\n') : p));
       else if (blobData.has(p)) b = blobData.get(p).bytes;
       else b = bufferBytes(p);
-      chunks.push(b);
       len += b.length;
+      if (len > limit) throw new RangeError('Blob is too large to store in memory');
+      chunks.push(b);
     }
     if (chunks.length === 1 && typeof parts[0] === 'string') return chunks[0];
     const out = new Uint8Array(len);
@@ -643,7 +648,8 @@
       };
       const from = rel(start, 0), to = rel(end, size);
       const type = contentType === undefined ? '' : blobType(String(contentType));
-      return makeBlob(Blob.prototype, bytes.slice(from, Math.max(to, from)), type);
+      const data = from === 0 && to === size ? bytes : bytes.slice(from, Math.max(to, from));
+      return makeBlob(Blob.prototype, data, type);
     }
     text() {
       try { return Promise.resolve(new TextDecoder().decode(blobOf(this, 'text').bytes)); } catch (e) { return Promise.reject(e); }
