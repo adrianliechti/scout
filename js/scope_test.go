@@ -111,3 +111,44 @@ func TestAssignmentReference(t *testing.T) {
 		})
 	}
 }
+
+func TestDestructuringOrder(t *testing.T) {
+	for _, tc := range []struct{ name, source, want string }{
+		{"computed keys", `
+			const log = [], dst = {};
+			const key = {toString() { log.push('convert'); return 'v'; }};
+			const src = {get x() { log.push('get'); }, y: 2};
+			({[(log.push('source'), 'x')]: dst[(log.push('target'), key)] =
+				(log.push('default'), 3), ...dst.rest} = src);
+			return [log, dst.v, dst.rest.y, 'x' in dst.rest];`, "source,target,get,default,convert,3,2,false"},
+		{"dynamic targets", `
+			var x = 1, y = 2, obj = {x: 0, y: 0};
+			with (obj) {
+				var {p:x} = {get p() { delete obj.x; return 3; }};
+				[y] = (function* () { delete obj.y; yield 4; })();
+			}
+			return [x, y, obj.x, obj.y];`, "1,2,3,4"},
+		{"return inside a default", `
+			const log = [];
+			function* seq() { try { yield; yield 2; } finally { log.push('close'); } }
+			function* f() { try { const [x = yield 1] = seq(); } finally { log.push('done'); } }
+			const g = f(), first = g.next().value;
+			return [first, g.return(5).value, log];`, "1,5,close,done"},
+		{"return inside a rest target", `
+			const log = [], dst = {};
+			const it = {[Symbol.iterator]() { return this; }, next() { log.push('next'); return {done:true}; },
+				return() { log.push('close'); throw new Error('closed'); }};
+			function* f() { [...dst[yield 1]] = it; }
+			const g = f();
+			g.next();
+			try { g.return(2); } catch (e) { log.push(e.message); }
+			return log;`, "close,closed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runJS(t, "(function () {"+tc.source+"})()")
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

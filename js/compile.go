@@ -1155,24 +1155,26 @@ func (fs *funcState) emitTargetPut(name string, res resolution, keep bool) {
 // emitInitName initializes a declared binding (let/const/var declarations).
 func (fs *funcState) emitInitName(name string, sc *scope) {
 	res := fs.resolve(name, sc)
-	if res.v == nil && len(res.dyn) == 0 && fs.program && !fs.isEval && !fs.module {
-		// script top-level lexical declaration
-		fs.emit(OpPutGlobal, fs.atom(name), 2)
-		return
-	}
-	if res.v == nil || (res.v.sc.kind == scEvalOuter) && len(res.dyn) > 0 {
+	if len(res.dyn) > 0 && (res.v == nil || res.v.sc.kind == scEvalOuter || res.v.kind == vkVar) {
 		fs.emitPutName(name, sc)
 		return
 	}
-	if len(res.dyn) > 0 && res.v.kind == vkVar {
-		// var declared in a with body: assignment semantics
-		fs.emitPutName(name, sc)
+	fs.emitInitBinding(name, res.v)
+}
+
+func (fs *funcState) emitInitBinding(name string, v *variable) {
+	if v == nil {
+		if fs.program && !fs.isEval && !fs.module {
+			fs.emit(OpPutGlobal, fs.atom(name), 2)
+		} else {
+			fs.emitTargetPut(name, resolution{}, false)
+		}
 		return
 	}
-	fs.emitInitVar(res.v)
-	switch res.v.kind {
+	fs.emitInitVar(v)
+	switch v.kind {
 	case vkLet, vkConst, vkClass:
-		res.v.ready = !res.v.sc.isSwitch
+		v.ready = !v.sc.isSwitch
 	}
 }
 

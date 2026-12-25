@@ -1257,19 +1257,11 @@ func (fs *funcState) emitPattern(target parser.Expr, sc *scope, decl bool) {
 		fs.emit(OpGetLoc, int32(tmp), 0)
 		fs.emitRefPut(t, false)
 	case *parser.AssignPattern:
-		// value; if undefined use default
-		fs.op(OpDup)
-		fs.op(OpUndef)
-		fs.op(OpStrictEq)
-		skip := fs.newLabel()
-		fs.jump(OpJmpFalse, skip, 0)
-		fs.op(OpPop)
 		name := ""
 		if id, ok := t.Target.(*parser.Identifier); ok {
 			name = id.Name
 		}
-		fs.emitExprNamed(t.Default, sc, name)
-		fs.bind(skip)
+		fs.emitDefault(t.Default, sc, name)
 		fs.emitPattern(t.Target, sc, decl)
 	case *parser.ObjectPattern:
 		fs.emitObjectPattern(t, sc, decl)
@@ -1288,43 +1280,91 @@ func (fs *funcState) emitPattern(target parser.Expr, sc *scope, decl bool) {
 	}
 }
 
+// emitPatternValue prepares the target reference before reading a property
+// or advancing an iterator. A nested pattern instead starts after the value
+// has been read and its default evaluated.
+func (fs *funcState) emitPatternValue(el parser.Expr, sc *scope, decl bool, load func()) {
+	target := el
+	var def parser.Expr
+	switch t := el.(type) {
+	case *parser.AssignPattern:
+		target, def = t.Target, t.Default
+	case *parser.RestElement:
+		target = t.Target
+	}
+	switch t := target.(type) {
+	case *parser.MemberExpr:
+		fs.emitMemberRef(t, sc, true)
+		load()
+		if def != nil {
+			fs.emitDefault(def, sc, "")
+		}
+		fs.emitRefPut(t, false)
+	case *parser.Identifier:
+		res := fs.emitNameTarget(t.Name, sc, false)
+		load()
+		if def != nil {
+			fs.emitDefault(def, sc, t.Name)
+		}
+		if decl && len(res.dyn) == 0 {
+			fs.emitInitBinding(t.Name, res.v)
+		} else {
+			fs.emitTargetPut(t.Name, res, false)
+		}
+	default:
+		load()
+		if def != nil {
+			fs.emitDefault(def, sc, "")
+		}
+		fs.emitPattern(target, sc, decl)
+	}
+}
+
 func (fs *funcState) emitObjectPattern(t *parser.ObjectPattern, sc *scope, decl bool) {
 	fs.op(OpRequireObjectCoercible)
 	src := fs.newReg()
 	fs.emit(OpPutLoc, int32(src), 0)
 	var keyRegs []int
+	key := -1
 	for _, p := range t.Props {
-		fs.emit(OpGetLoc, int32(src), 0)
-		if p.Computed {
-			fs.emitExpr(p.KeyExpr, sc)
-			fs.op(OpToPropKey)
-			if t.Rest != nil {
-				kr := fs.newReg()
-				fs.emit(OpSetLoc, int32(kr), 0)
-				keyRegs = append(keyRegs, kr)
-			}
-			fs.op(OpGetElem)
-		} else {
-			fs.emit(OpGetField, fs.atomKey(p.Key), fs.newCache())
+		if !p.Computed {
+			fs.emitPatternValue(p.Value, sc, decl, func() {
+				fs.emit(OpGetLoc, int32(src), 0)
+				fs.emit(OpGetField, fs.atomKey(p.Key), fs.newCache())
+			})
+			continue
 		}
-		fs.emitPattern(p.Value, sc, decl)
+		// The source key precedes the target and is converted only once.
+		fs.emitExpr(p.KeyExpr, sc)
+		fs.op(OpToPropKey)
+		if key < 0 || t.Rest != nil {
+			key = fs.newReg()
+		}
+		if t.Rest != nil {
+			keyRegs = append(keyRegs, key)
+		}
+		fs.emit(OpPutLoc, int32(key), 0)
+		fs.emitPatternValue(p.Value, sc, decl, func() {
+			fs.emit(OpGetLoc, int32(src), 0)
+			fs.emit(OpGetLoc, int32(key), 0)
+			fs.op(OpGetElem)
+		})
 	}
 	if t.Rest != nil {
-		fs.op(OpObject)
-		fs.emit(OpGetLoc, int32(src), 0)
-		n := 0
-		ki := 0
-		for _, p := range t.Props {
-			if p.Computed {
-				fs.emit(OpGetLoc, int32(keyRegs[ki]), 0)
-				ki++
-			} else {
-				fs.emitString(p.Key)
+		fs.emitPatternValue(t.Rest, sc, decl, func() {
+			fs.op(OpObject)
+			fs.emit(OpGetLoc, int32(src), 0)
+			ki := 0
+			for _, p := range t.Props {
+				if p.Computed {
+					fs.emit(OpGetLoc, int32(keyRegs[ki]), 0)
+					ki++
+				} else {
+					fs.emitString(p.Key)
+				}
 			}
-			n++
-		}
-		fs.emit(OpCopyDataProps, int32(n), 0)
-		fs.emitPattern(t.Rest, sc, decl)
+			fs.emit(OpCopyDataProps, int32(len(t.Props)), 0)
+		})
 	}
 }
 
@@ -1518,30 +1558,7 @@ func (fs *funcState) emitElems(elems []parser.Expr, sc *scope, decl bool, next f
 			fs.op(OpPop)
 			continue
 		}
-		// member targets: evaluate the reference before stepping
-		target := el
-		var def parser.Expr
-		if ap, ok := el.(*parser.AssignPattern); ok {
-			target, def = ap.Target, ap.Default
-		}
-		if m, ok := target.(*parser.MemberExpr); ok && !decl {
-			fs.emitMemberRef(m, sc, true)
-			next(i)
-			if def != nil {
-				fs.emitDefault(def, sc, "")
-			}
-			fs.emitRefPut(m, false)
-			continue
-		}
-		next(i)
-		if def != nil {
-			name := ""
-			if id, ok := target.(*parser.Identifier); ok {
-				name = id.Name
-			}
-			fs.emitDefault(def, sc, name)
-		}
-		fs.emitPattern(target, sc, decl)
+		fs.emitPatternValue(el, sc, decl, func() { next(i) })
 	}
 }
 
@@ -1558,20 +1575,19 @@ func (fs *funcState) emitIterPattern(t *parser.ArrayPattern, sc *scope, decl boo
 	catchL := fs.newLabel()
 	ti := fs.emit(OpTry, 0, 0)
 	fs.labelRef(ti, catchL, 0)
+	if fs.isGen {
+		// A return while a target or default is suspended at yield must
+		// pop the handler and close this iterator before unwinding further.
+		fs.pushCtrl(&ctrlEntry{kind: ctrlIter, iterLoc: iter})
+		fs.pushCtrl(&ctrlEntry{kind: ctrlTry})
+	}
 	fs.emitElems(t.Elems, sc, decl, func(int) { fs.emit(OpIterStep, int32(iter), 0) })
 	if t.Rest != nil {
-		target := t.Rest
-		if r, ok := target.(*parser.RestElement); ok {
-			target = r.Target
-		}
-		if m, ok := target.(*parser.MemberExpr); ok && !decl {
-			fs.emitMemberRef(m, sc, true)
-			fs.emit(OpIterRest, int32(iter), 0)
-			fs.emitRefPut(m, false)
-		} else {
-			fs.emit(OpIterRest, int32(iter), 0)
-			fs.emitPattern(target, sc, decl)
-		}
+		fs.emitPatternValue(t.Rest, sc, decl, func() { fs.emit(OpIterRest, int32(iter), 0) })
+	}
+	if fs.isGen {
+		fs.popCtrl()
+		fs.popCtrl()
 	}
 	fs.op(OpEndTry)
 	fs.emit(OpIterClose, int32(iter), 0)
