@@ -674,9 +674,12 @@ func (b *builder) putField(in *instr) {
 	}
 	n := len(b.stack)
 	private := in.op == OpPutPrivate || in.op == OpDefPrivate
-	at, left := n-2, n-2
+	method := in.op == OpDefPrivate && in.a != 0 // (or an accessor: the name has it)
+	at, left, name := n-2, n-2, n-2
 	if in.op == OpDefineField {
 		left++
+	} else if method {
+		left, name = n-1, n-1
 	} else if private {
 		if at--; in.op == OpPutPrivate {
 			left--
@@ -693,7 +696,7 @@ func (b *builder) putField(in *instr) {
 			b.stack = b.then
 		}
 	}
-	if len(s.accesses) == 0 || s.odd || in.op == OpDefPrivate && in.a != 0 ||
+	if len(s.accesses) == 0 || s.odd ||
 		slices.ContainsFunc(s.accesses, func(x access) bool {
 			return x.holder != nil || x.next != nil && (s.full || s.notes&noteIndex != 0) || x.next == nil && in.op == OpDefineField
 		}) {
@@ -701,12 +704,15 @@ func (b *builder) putField(in *instr) {
 		return
 	}
 	o := b.object(b.stack[at])
-	if o == nil || private && !b.privateName(b.stack[n-2], s) {
+	if o == nil || private && !b.privateName(b.stack[name], s) {
 		b.step(in)
 		return
 	}
 	b.eachShape(o, s.accesses, func(x *access, o *value) {
 		v := b.best(b.stack[n-1])
+		if method {
+			v = b.loadValue(b.ofKind(v, KindSymbol), nil, 0, int64(offSymbolMember), place2{}, 0)
+		}
 		if x.next == nil {
 			b.storeValue(b.slots(o), nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, v)
 		} else {

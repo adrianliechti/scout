@@ -225,6 +225,15 @@ function f(x) { const a = new A(x); a.r += x; return a.a + a.j + a.q + a.r; } fo
 function P(a) { this.a = a; } function g(v) { if (v > 40) throw v; return v; }
 function f(x) { const p = new P(x), q = { n: 1, p }; try { p.a += 1; q.n = 2; g(x); q.n = 3; } catch (e) { return q.n + ':' + q.p.a + e; } finally { p.a *= 2; } return q.n + ':' + p.a; }
 for (let i = 0; i < 400; i++) warm([i % 40]); log(F(1), F(41), F(0.5), F('50'));`,
+		"private methods": `
+class V { #x; #y; constructor(x, y) { this.#x = x; this.#y = y; } #len() { return this.#x * 2 + this.#y; } get #half() { return this.#x / 2; } set #half(v) { this.#x = v * 2; } get #only() { return 7; }
+  static #of(x, y) { return new V(x, y); } unit() { const l = this.#len(); return V.#of(this.#x + l, this.#y); } sum() { this.#half += 1; return this.#x + this.#y + this.#half; } same(o) { return o.#len === this.#len && #len in o; } wrong() { this.#only = 1; } bad() { this.#len = 1; } }
+class W extends V { #len() { return 100; } constructor(x) { super(x, 1); this.z = this.#len(); } }
+function f(x, y) { const v = new V(x, y), w = new W(x); return [v.unit().sum(), v.same(w), w.z + w.sum()].join(); }
+for (let i = 0; i < 400; i++) warm([i, 2]); log(F(1, 2), F(0.5, 2), F('s', 2), F(1, { valueOf() { return 5; } }), F(undefined, null));
+for (const g of [() => new V(1, 1).wrong(), () => new V(1, 1).bad(), () => new V(1, 1).same({}), () => f(1n, 2n)]) for (let i = 0; i < 60; i++) try { g(); } catch (e) { if (i === 0 || i === 59) log(e); }
+let twice; class Back { constructor(o) { return o; } } class T extends Back { #m() { return 1; } static call(o) { return o.#m(); } }
+function g(o) { return T.call(new T(o)); } for (let i = 0; i < 400; i++) g({}); const o = {}; log(g(o)); try { g(o); } catch (e) { log(e); } try { g(Object.preventExtensions({ a: 1 })); } catch (e) { log(e); }`,
 		"operands that are a variable": `
 class Q { constructor(l, n) { this.l = l; this.n = n; } get size() { let s = 0; for (let i = 0; i < this.n; i++) s += this.l; return s; } make(x) { return [x, this.size]; } count(x, y) { return x + y * this.size; } }
 function f(l, n) { const q = new Q(l, n), r = q.make(n); return r[0] + ' ' + r[1] + ' ' + q.count(n, 2); }

@@ -436,7 +436,7 @@ function Pair(a, b) { this.a = a; this.b = b; }
 Pair.prototype.swap = function () { return new Pair(this.b, this.a); };
 function Later(a, b) { this.a = a; if (a) this.c = typeof new.target; this.b = b; }
 function Maybe(a, b) { this.a = a; this.b = b; if (a > 5) return { a: 'other', b: b }; if (b > 5) return 5; }
-class Hidden { #a; #n = 1; b = 'b'; constructor(a, b) { this.#a = a; if (b !== undefined) this.b = b; } get a() { return this.#a; } set a(v) { this.#a = v; this.#n++; } swap() { return new Hidden(this.b, this.#n); } }
+class Hidden { #a; #n = 1; b = 'b'; constructor(a, b) { this.#a = a; if (b !== undefined) this.b = b; } get a() { return this.#a; } set a(v) { this.#a = v; this.#n++; } swap() { return new Hidden(this.#two(), this.#half); } #two() { return this.b; } get #half() { return this.#n; } }
 function mix(p, q) { return new Pair(calm(p.a + q.b), q.a); }
 function wrap(p) { return { in: p, a: p.a, b: 1 }; }
 function detach() { gone.buffer.transfer(); return gone.length + ' ' + gone[0]; }
