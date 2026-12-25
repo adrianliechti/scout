@@ -549,7 +549,11 @@ func (r *Runtime) initLocale(ns *Object) {
 	})
 	info("getTextInfo", func(li intl.LocaleInfo) Value {
 		o := r.newPlainObject()
-		r.setData(o, "direction", StringValue(li.TextDirection()))
+		dir := Undefined
+		if s := li.TextDirection(); s != "" {
+			dir = StringValue(s)
+		}
+		r.setData(o, "direction", dir)
 		return objVal(o)
 	})
 	info("getWeekInfo", func(li intl.LocaleInfo) Value {

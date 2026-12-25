@@ -451,20 +451,36 @@ func (li LocaleInfo) TimeZones() []string {
 	return out
 }
 
-// TextDirection is "rtl" or "ltr".
+// TextDirection returns the default direction of the explicit or likely
+// script. The empty string denotes an unknown or unwritten direction.
 func (li LocaleInfo) TextDirection() string {
-	t := li.Tag
-	script := t.Script
+	script := li.Tag.Script
 	if script == "" {
-		if m, ok := maximizeTag(t); ok {
-			script = m.Script
-		}
+		script = Maximize(li.Tag).Script
 	}
+	// The RTL field of CLDR common/properties/scriptMetadata.txt.
 	switch script {
-	case "Arab", "Hebr", "Thaa", "Syrc", "Nkoo", "Adlm", "Rohg", "Mand", "Samr", "Mend":
+	case "Aran", "Syre", "Syrj", "Syrn": // Arabic and Syriac script variants
 		return "rtl"
+	case "Adlm", "Arab", "Armi", "Avst", "Chrs", "Cprt", "Elym", "Gara",
+		"Hatr", "Hebr", "Hung", "Khar", "Lydi", "Mand", "Mani", "Mend",
+		"Merc", "Mero", "Narb", "Nbat", "Nkoo", "Orkh", "Ougr", "Palm",
+		"Phli", "Phlp", "Phnx", "Prti", "Rohg", "Samr", "Sarb", "Sidt",
+		"Sogd", "Sogo", "Syrc", "Thaa", "Yezi":
+		return "rtl"
+	case "", "Zyyy", "Zinh", "Zzzz", "Zxxx", "Brai":
+		return ""
+	case "Latn", "Cyrl", "Grek", "Hans", "Hant", "Hani", "Hang", "Kore", "Jpan", "Deva":
+		return "ltr"
 	}
-	return "ltr"
+	// A well-formed script subtag need not represent a known script.
+	if script >= "Qaaa" && script <= "Qabx" {
+		return ""
+	}
+	if _, ok := dataLocale("en").lookup(catRegion, "s/"+script); ok {
+		return "ltr"
+	}
+	return ""
 }
 
 var dayNum = map[string]int{"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 7}

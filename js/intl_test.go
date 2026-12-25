@@ -677,3 +677,15 @@ func TestLocaleRegionPreference(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLocaleTextDirection(t *testing.T) {
+	got := runJS(t, `
+  ["en","ar","en-Hebr","ar-Latn","ur-Aran","abcdefgh","und-Zyyy","en-Qaaq"].map(tag=>{
+    const info=new Intl.Locale(tag).getTextInfo();
+    return Object.hasOwn(info,"direction")?String(info.direction):"missing";
+  }).join()
+ `)
+	if got != "ltr,rtl,rtl,ltr,rtl,undefined,undefined,undefined" {
+		t.Fatal(got)
+	}
+}
