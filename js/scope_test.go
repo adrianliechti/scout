@@ -69,3 +69,45 @@ func TestCompilerScopesOnError(t *testing.T) {
 		t.Fatal("compiler retained scopes after an error")
 	}
 }
+
+// Dynamic bindings are selected once, even if the value computation
+// changes which identifier a subsequent lookup would reach.
+func TestAssignmentReference(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"getter deletes property", `
+			var x = 20, o = {get x() { delete this.x; return 4; }};
+			with (o) { var result = x += 3; }
+			return [result, o.x, x];`, "7,7,20"},
+		{"right side adds property", `
+			var x = 20, o = {};
+			with (o) { x = (o.x = 7, 8); }
+			return [o.x, x];`, "7,8"},
+		{"updates", `
+			var x = 20, o = {get x() { delete this.x; return 4; }};
+			with (o) { var result = [x++, ++x, x ||= 9, x &&= 11]; }
+			return [result, o.x, x];`, "4,6,6,11,11,20"},
+		{"proxy", `
+			var log = [], p = new Proxy({x: 1}, {
+				has(t, k) { if (k === "x") log.push("has"); return k in t; },
+				get(t, k) { log.push(k === Symbol.unscopables ? "unscopables" : k); return t[k]; },
+				set(t, k, v) { log.push("set"); t[k] = v; return true; }
+			});
+			with (p) { x++; }
+			return log;`, "has,unscopables,has,x,has,set"},
+		{"strict closure", `
+			var x = 3, o = {get x() { delete this.x; return 4; }};
+			with (o) { try { (function () { "use strict"; x++; })() } catch (e) { return [e.name,x]; } }
+			return "no error";`, "ReferenceError,3"},
+		{"direct eval", `
+			var x = 2;
+			var inner = (function () { x = eval("var x = 3; 4"); return x; })();
+			return [x, inner];`, "4,3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runJS(t, "function test() {"+tc.src+"} var result; for(var i=0;i<500;i++) result=String(test()); result")
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

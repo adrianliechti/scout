@@ -349,7 +349,7 @@ func jumps(in *instr) (a, b, next bool) {
 		return true, false, true
 	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume, OpFieldInit:
 		return true, false, true
-	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult, OpAsyncIterClose, OpYieldStar:
+	case OpWithGet, OpWithGetRef, OpWithResolve, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult, OpAsyncIterClose, OpYieldStar:
 		return false, true, true
 	case OpYieldStarResult:
 		return true, true, true
@@ -400,6 +400,8 @@ func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
 		return 1, sp - 1, 0, sp
 	case OpWithGetRef:
 		return 1, sp - 1, 0, sp + 1
+	case OpWithResolve:
+		return 1, sp - 1, 0, sp + in.c
 	case OpWithPut:
 		return 2, sp - 1, 0, sp - 2
 	case OpForInNext, OpIterNext:

@@ -670,7 +670,7 @@ func (fs *funcState) jump(op Op, l *label, b int32) {
 		target = fs.depth - 1 - int(b)
 	case OpFieldInit:
 		target = fs.depth - 2
-	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete:
+	case OpWithGet, OpWithGetRef, OpWithResolve, OpWithPut, OpWithDelete:
 		// handled by caller
 		target = -1
 	default:
@@ -1077,17 +1077,66 @@ func (fs *funcState) emitGetNameRef(name string, sc *scope) {
 	}
 }
 
-// emitPutName assigns the value on the stack to identifier name (consumes).
-func (fs *funcState) emitPutName(name string, sc *scope) {
+// emitNameTarget resolves an assignment before evaluating its right hand
+// side. Keep the selected with or eval object below the value on the stack,
+// or undefined if the reference reached the static binding. In particular,
+// a getter may delete the property while it is being read.
+func (fs *funcState) emitNameTarget(name string, sc *scope, read bool) resolution {
 	res := fs.resolve(name, sc)
-	var end *label
-	if len(res.dyn) > 0 {
-		end = fs.newLabel()
+	var found *label
+	if len(res.dyn) != 0 {
+		found = fs.newLabel()
+		var load int32
+		if read {
+			load = 1
+		}
 		for _, d := range res.dyn {
 			fs.emitGetVarRaw(d)
-			i := fs.emit(OpWithPut, fs.atom(name), 0)
-			fs.labelRef(i, end, 1)
+			i := fs.emit3(OpWithResolve, fs.atom(name), 0, load)
+			fs.labelRef(i, found, 1)
 		}
+		fs.op(OpUndef)
+	}
+	if read {
+		if res.v != nil {
+			fs.emitGetVar(res.v)
+		} else {
+			fs.emit(OpGetGlobal, fs.atom(name), 0)
+		}
+	}
+	if found != nil {
+		fs.bind(found)
+	}
+	return res
+}
+
+// emitPutName assigns a value already on the stack.
+func (fs *funcState) emitPutName(name string, sc *scope) {
+	res := fs.emitNameTarget(name, sc, false)
+	if len(res.dyn) != 0 {
+		fs.op(OpSwap)
+	}
+	fs.emitTargetPut(name, res, false)
+}
+
+// keepNameValue leaves a copy of the value below the reference.
+func (fs *funcState) keepNameValue(res resolution) {
+	if len(res.dyn) != 0 {
+		fs.op(OpInsert2)
+	} else {
+		fs.op(OpDup)
+	}
+}
+
+func (fs *funcState) emitTargetPut(name string, res resolution, keep bool) {
+	if keep {
+		fs.keepNameValue(res)
+	}
+	var end *label
+	if len(res.dyn) != 0 {
+		end = fs.newLabel()
+		i := fs.emit(OpWithPut, fs.atom(name), 0)
+		fs.labelRef(i, end, 1)
 	}
 	if res.v != nil {
 		fs.emitPutVar(res.v)
@@ -2132,6 +2181,10 @@ func (fs *funcState) emitVarDecl(n *parser.VarDecl, sc *scope) {
 		name := ""
 		if id, ok := d.Target.(*parser.Identifier); ok {
 			name = id.Name
+			if n.Kind == parser.DeclVar {
+				fs.emitSimpleAssign(id, d.Init, d.Pos(), sc, false)
+				continue
+			}
 		}
 		if fs.emitSwap(d.Target, d.Init, sc, true) {
 			continue

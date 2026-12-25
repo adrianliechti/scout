@@ -220,27 +220,35 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			sp++
 			pc = int(in.b)
 		}
-	case OpWithGetRef:
+	case OpWithGetRef, OpWithResolve:
 		sp--
 		obj := stack[sp].obj()
 		if r.withHas(obj, Atom(in.a)) {
-			if obj.class == classVarObject {
+			if in.op == OpWithGetRef && obj.class == classVarObject {
 				stack[sp] = Undefined
-			} else {
-				stack[sp] = objVal(obj)
 			}
-			stack[sp+1] = r.withGetValue(obj, Atom(in.a), strict)
-			sp += 2
+			sp++
+			if in.op == OpWithGetRef || in.c != 0 {
+				stack[sp] = r.withGetValue(obj, Atom(in.a), strict)
+				sp++
+			}
 			pc = int(in.b)
 		}
 	case OpWithPut:
 		sp--
-		obj := stack[sp].obj()
-		if r.withHas(obj, Atom(in.a)) {
-			sp--
-			if !r.set(obj, Atom(in.a), stack[sp], objVal(obj)) && strict {
-				panic(r.setFailure(obj, Atom(in.a)))
+		if base := stack[sp-1]; base.IsUndefined() {
+			stack[sp-1] = stack[sp]
+		} else {
+			obj, key := base.obj(), Atom(in.a)
+			// SetMutableBinding checks the property again on the original
+			// object. It does not look at unscopables or outer scopes.
+			if !r.hasProperty(obj, key) && strict {
+				panic(r.newReferenceError("%s is not defined", r.atoms.goString(key)))
 			}
+			if !r.set(obj, key, stack[sp], base) && strict {
+				panic(r.setFailure(obj, key))
+			}
+			sp--
 			pc = int(in.b)
 		}
 	case OpWithDelete:

@@ -67,10 +67,11 @@ const (
 	OpCheckThisInit   // v -> v throws if uninit
 	OpGlobalDecl      // A=global declaration table index
 
-	OpWithGet    // A=atom B=label: obj -> (found: value, jump)
-	OpWithGetRef // obj -> (found: obj value, jump)
-	OpWithPut    // val obj -> (found: , jump) | (not: val)
-	OpWithDelete // obj -> (found: bool, jump)
+	OpWithGet     // A=atom B=label: obj -> (found: value, jump)
+	OpWithGetRef  // obj -> (found: obj value, jump)
+	OpWithResolve // obj -> (found: obj, also value if C, jump)
+	OpWithPut     // resolved obj val -> (found: jump) | (undefined: val)
+	OpWithDelete  // obj -> (found: bool, jump)
 
 	OpGetField    // A=atom B=cache: obj -> v, or C=1 (super.name): this obj -> this v
 	OpGetField2   // obj -> obj v
@@ -255,7 +256,7 @@ var opNames = [...]string{
 	"get_cell", "put_cell", "set_cell", "get_cell_chk", "put_cell_chk", "new_cell", "copy_cell",
 	"get_clo", "put_clo", "set_clo", "get_clo_chk", "put_clo_chk",
 	"get_global", "get_global_typeof", "put_global", "delete_var", "throw_const", "throw_if_init", "check_this_init", "global_decl",
-	"with_get", "with_get_ref", "with_put", "with_delete",
+	"with_get", "with_get_ref", "with_resolve", "with_put", "with_delete",
 	"get_field", "get_field2", "put_field", "get_elem", "get_elem2", "put_elem", "delete_field", "delete_elem",
 	"get_super", "get_super2", "put_super", "get_private", "get_private2", "put_private", "def_private", "has_private", "private_sym", "to_prop_key", "to_prop_key_ref",
 	"object", "array", "array_push", "array_hole", "array_spread", "define_field", "define_elem", "define_method", "define_method_e",
@@ -352,7 +353,7 @@ var opStack = [OpLast][2]int8{
 	OpGetField: {1, 1}, OpGetField2: {1, 2}, OpPutField: {2, 0}, OpGetElem: {2, 1}, OpGetElem2: {2, 2}, OpPutElem: {3, 0},
 	OpDeleteField: {1, 1}, OpDeleteElem: {2, 1}, OpSuperBase: {2, 2}, OpGetSuper: {3, 1}, OpGetSuper2: {3, 2}, OpPutSuper: {4, 0},
 	OpGetPrivate: {2, 1}, OpGetPrivate2: {2, 2}, OpPutPrivate: {3, 0}, OpHasPrivate: {2, 1},
-	OpWithGet: {1, 0}, OpWithGetRef: {1, 0}, OpWithPut: {1, 0}, OpWithDelete: {1, 0},
+	OpWithGet: {1, 0}, OpWithGetRef: {1, 0}, OpWithResolve: {1, 0}, OpWithPut: {1, 0}, OpWithDelete: {1, 0},
 	OpSetHome: {2, 1}, OpSetPrivateMethod: {2, 0}, OpDefineVarObj: {1, 0}, OpAsyncIterClose: {0, 1},
 	OpPrivateSym: {0, 1}, OpToPropKey: {1, 1}, OpToPropKeyRef: {1, 1},
 	OpToLength: {1, 1}, OpCallable: {1, 1}, OpObject: {0, 1}, OpArrayPush: {2, 1}, OpArrayHole: {1, 1}, OpArraySpread: {2, 1}, OpDefineField: {2, 1},

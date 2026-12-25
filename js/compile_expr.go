@@ -953,14 +953,11 @@ func (fs *funcState) emitAssign(n *parser.AssignExpr, sc *scope, needValue bool)
 	op := compoundOp(n.Op)
 	switch t := n.Target.(type) {
 	case *parser.Identifier:
-		fs.emitGetName(t.Name, sc, false)
+		res := fs.emitNameTarget(t.Name, sc, true)
 		fs.emitExpr(n.Value, sc)
 		fs.setPos(n)
 		fs.op(op)
-		if needValue {
-			fs.op(OpDup)
-		}
-		fs.emitPutName(t.Name, sc)
+		fs.emitTargetPut(t.Name, res, needValue)
 	case *parser.MemberExpr:
 		fs.emitMemberRef(t, sc, false)
 		fs.emitRefDup(t)
@@ -1103,11 +1100,9 @@ func (fs *funcState) emitRefPut(t *parser.MemberExpr, needValue bool) {
 func (fs *funcState) emitSimpleAssign(target, value parser.Expr, at int, sc *scope, needValue bool) {
 	switch t := target.(type) {
 	case *parser.Identifier:
+		res := fs.emitNameTarget(t.Name, sc, false)
 		fs.emitExprNamed(value, sc, t.Name)
-		if needValue {
-			fs.op(OpDup)
-		}
-		fs.emitPutName(t.Name, sc)
+		fs.emitTargetPut(t.Name, res, needValue)
 	case *parser.MemberExpr:
 		fs.emitMemberRef(t, sc, true)
 		fs.emitExpr(value, sc)
@@ -1146,13 +1141,21 @@ func (fs *funcState) emitLogicalAssign(n *parser.AssignExpr, sc *scope, needValu
 	}
 	switch t := n.Target.(type) {
 	case *parser.Identifier:
-		fs.emitGetName(t.Name, sc, false)
-		end := fs.newLabel()
-		fs.jump(jop, end, 0)
+		res := fs.emitNameTarget(t.Name, sc, true)
+		skip := fs.newLabel()
+		fs.jump(jop, skip, 0)
 		fs.emitExprNamed(n.Value, sc, t.Name)
-		fs.op(OpDup)
-		fs.emitPutName(t.Name, sc)
-		fs.bind(end)
+		fs.emitTargetPut(t.Name, res, true)
+		if len(res.dyn) == 0 {
+			fs.bind(skip)
+		} else {
+			end := fs.newLabel()
+			fs.jump(OpJmp, end, 0)
+			fs.bind(skip)
+			fs.op(OpSwap)
+			fs.op(OpPop)
+			fs.bind(end)
+		}
 	case *parser.MemberExpr:
 		size := refSize(t)
 		fs.emitMemberRef(t, sc, false)
@@ -1189,18 +1192,13 @@ func (fs *funcState) emitUpdate(n *parser.UpdateExpr, sc *scope, needValue bool)
 	fs.setPos(n)
 	switch t := n.X.(type) {
 	case *parser.Identifier:
-		fs.emitGetName(t.Name, sc, false)
-		if n.Prefix || !needValue {
-			fs.op(op)
-			if needValue {
-				fs.op(OpDup)
-			}
-		} else {
+		res := fs.emitNameTarget(t.Name, sc, true)
+		if !n.Prefix && needValue {
 			fs.op(OpToNumeric)
-			fs.op(OpDup)
-			fs.op(op)
+			fs.keepNameValue(res)
 		}
-		fs.emitPutName(t.Name, sc)
+		fs.op(op)
+		fs.emitTargetPut(t.Name, res, n.Prefix && needValue)
 	case *parser.MemberExpr:
 		fs.emitMemberRef(t, sc, false)
 		fs.emitRefDup(t)
