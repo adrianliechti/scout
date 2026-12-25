@@ -32,11 +32,16 @@ func TestPageConfig(t *testing.T) {
 	}))
 	defer site.Close()
 	for _, enabled := range []bool{false, true} {
-		args := []string{"text", site.URL, "-no-js"}
+		var o options
+		args := []string{site.URL, "-no-js"}
 		if enabled {
 			args = append(args, "-config", config)
 		}
-		out, err := scout(t, args...)
+		pos, err := parseInterleaved(newFlags(&o), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := run(t.Context(), "text", pos, o)
 		if err != nil || !strings.Contains(out, "News") || strings.Contains(out, "Cookies") == enabled {
 			t.Errorf("filtered=%t: text %q, %v", enabled, out, err)
 		}

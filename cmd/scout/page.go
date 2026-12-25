@@ -7,12 +7,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/adrianliechti/scout/agent"
@@ -20,221 +24,295 @@ import (
 	"github.com/adrianliechti/scout/js"
 )
 
-func markdownCommand(fs *flag.FlagSet, o *options) runFunc {
-	selector := selectorFlag(fs)
-	images := fs.Bool("images", false, "include images")
-	noLinks := fs.Bool("no-links", false, "leave out the addresses of links")
-	noMeta := fs.Bool("no-meta", false, "leave out the front matter (title, author, date, description)")
-	return o.read(func(ctx context.Context, s *agent.Session) (string, error) {
-		md, _, _, err := s.Markdown(ctx, agent.MarkdownOptions{Max: math.MaxInt32, Links: !*noLinks, Images: *images, Selector: *selector, Meta: !*noMeta})
-		return md, err
-	})
+type options struct {
+	selector, waitFor, until, userAgent, timeZone, viewport, logLevel, cpuProfile string
+	config, traceProbes                                                           string
+	out                                                                           string
+	links, images, meta, verbose, noJS, full, media, dark, systemFonts            bool
+	wait, timeout                                                                 time.Duration
+	max, quality                                                                  int
+	scale                                                                         float64
 }
 
-func textCommand(fs *flag.FlagSet, o *options) runFunc {
-	selector := selectorFlag(fs)
-	return o.read(func(_ context.Context, s *agent.Session) (string, error) { return s.Active().Text(*selector) })
-}
-
-func htmlCommand(fs *flag.FlagSet, o *options) runFunc {
-	selector := selectorFlag(fs)
-	return o.read(func(_ context.Context, s *agent.Session) (string, error) { return s.Active().HTML(*selector) })
-}
-
-func stateCommand(fs *flag.FlagSet, o *options) runFunc {
-	limit := fs.Int("max", 6000, "cut the text to about this many `characters`")
-	return o.read(func(ctx context.Context, s *agent.Session) (string, error) {
-		return s.State(ctx, agent.StateOptions{Max: *limit})
-	})
-}
-
-func selectorFlag(fs *flag.FlagSet) *string {
-	return fs.String("selector", "", "only this `element` (CSS selector)")
-}
-
-func evalCommand(_ *flag.FlagSet, o *options) runFunc {
-	return func(ctx context.Context, args []string, out io.Writer) error {
-		if o.noJS {
-			return usageError("eval needs JavaScript: drop -no-js")
-		}
-		return o.open(ctx, args[0], false, func(s *agent.Session) error {
-			v, res, err := s.Eval(ctx, args[1], o.timeout)
-			o.report(res)
-			if err != nil {
-				return err
-			}
-			return printText(out, v)
-		})
+// runPage runs a page command (markdown, text, html, state, eval,
+// screenshot) with its arguments.
+func runPage(cmd string, args []string) {
+	if cmd == "md" {
+		cmd = "markdown"
 	}
-}
-
-func screenshotCommand(fs *flag.FlagSet, o *options) runFunc {
-	o.wait.until = "load" // (images, late layout)
-	selector := selectorFlag(fs)
-	full := fs.Bool("full", false, "the whole page, not just the window")
-	scale := fs.Float64("scale", 1, "draw a CSS pixel with this `number` of pixels, such as 2 for retina")
-	quality := fs.Int("quality", 85, "JPEG quality, a `number` from 1 to 100")
-	return func(ctx context.Context, args []string, out io.Writer) error {
-		file, format := "screenshot.png", "png"
-		if len(args) > 1 {
-			file = args[1]
-		}
-		switch ext := strings.ToLower(filepath.Ext(file)); {
-		case ext == ".jpg" || ext == ".jpeg":
-			format = "jpeg"
-		case ext != ".png" && file != "-":
-			return usageError(fmt.Sprintf("cannot write a screenshot to %q: want a .png, .jpg or .jpeg file, or -", file))
-		}
-		return o.open(ctx, args[0], o.once(), func(s *agent.Session) error {
-			data, err := s.Active().Page.Screenshot(ctx, browser.ScreenshotOptions{Format: format, Quality: *quality, FullPage: *full,
-				Selector: *selector, Scale: *scale})
-			if err != nil {
-				return err
-			}
-			if file == "-" {
-				_, err := out.Write(data)
-				return err
-			}
-			if err := os.WriteFile(file, data, 0o644); err != nil {
-				return err
-			}
-			return printText(out, fmt.Sprintf("wrote %s (%d bytes)", file, len(data)))
-		})
+	var o options
+	fs := newFlags(&o)
+	pos, err := parseInterleaved(fs, args)
+	if err != nil {
+		os.Exit(2)
 	}
-}
+	if cmd == "screenshot" {
+		// screenshots wait for the load event (images, late layout) unless
+		// told otherwise
+		set := false
+		fs.Visit(func(f *flag.Flag) { set = set || f.Name == "until" })
+		if !set {
+			o.until = "load"
+		}
+	}
+	want := 1
+	if cmd == "eval" {
+		want = 2
+	}
+	if len(pos) != want {
+		if cmd == "eval" {
+			fatalf("eval needs a page and an expression: scout eval URL 'document.title'")
+		}
+		fatalf("%s needs exactly one page (URL, file or -)", cmd)
+	}
 
-func probesCommand(_ *flag.FlagSet, o *options) runFunc {
-	o.wait.until = "load"
-	return func(ctx context.Context, args []string, out io.Writer) error {
-		w := bufio.NewWriter(out)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if o.cpuProfile != "" {
+		f, err := os.Create(o.cpuProfile)
+		if err != nil {
+			fatalf("%v", err)
+		}
+		if err := pprof.StartCPUProfile(f); err != nil {
+			fatalf("%v", err)
+		}
+		defer pprof.StopCPUProfile()
+	}
+	closeTrace := func() {}
+	if o.traceProbes != "" {
+		f, err := os.Create(o.traceProbes)
+		if err != nil {
+			fatalf("%v", err)
+		}
+		tw := bufio.NewWriter(f)
 		var mu sync.Mutex
 		js.Trace = func(line string) {
 			mu.Lock()
-			defer mu.Unlock()
-			w.WriteString(line)
-			w.WriteByte('\n')
+			tw.WriteString(line)
+			tw.WriteByte('\n')
+			mu.Unlock()
 		}
-		err := o.open(ctx, args[0], false, func(*agent.Session) error { return nil })
-		mu.Lock()
-		defer mu.Unlock()
-		js.Trace = nil
-		// (also when the page failed to load: that is what one traces)
-		return errors.Join(err, w.Flush())
+		closeTrace = func() {
+			mu.Lock()
+			js.Trace = nil
+			tw.Flush()
+			f.Close()
+			mu.Unlock()
+		}
 	}
-}
-
-// read returns the run function of a command that prints what show returns
-// of the loaded page.
-func (o *options) read(show func(context.Context, *agent.Session) (string, error)) runFunc {
-	return func(ctx context.Context, args []string, out io.Writer) error {
-		return o.open(ctx, args[0], o.once(), func(s *agent.Session) error {
-			text, err := show(ctx, s)
-			if err != nil {
-				return err
-			}
-			return printText(out, text)
-		})
+	out, err := run(ctx, cmd, pos, o)
+	closeTrace() // before fatalf exits: a failed navigation is what one traces
+	if errors.Is(err, context.Canceled) {
+		fatalf("interrupted")
 	}
-}
-
-func printText(w io.Writer, s string) error {
-	if s != "" && !strings.HasSuffix(s, "\n") {
-		s += "\n"
-	}
-	_, err := io.WriteString(w, s)
-	return err
-}
-
-// once reports whether the page's scripts can stop once it has loaded: a
-// command that takes one snapshot does not wait for ads and trackers,
-// unless -wait gives the page more time.
-func (o *options) once() bool {
-	return o.wait.until != "idle" && o.wait.time == 0 && o.wait.selector == ""
-}
-
-// open opens the page that arg names in a new browser, waits as -wait says
-// and calls use. With stop, the page's scripts stop once it has loaded.
-func (o *options) open(ctx context.Context, arg string, stop bool, use func(*agent.Session) error) error {
-	start := time.Now()
-	page, files, err := pageURL(arg)
 	if err != nil {
-		return err
+		fatalf("%v", err)
 	}
-	bo, err := o.browser(ctx)
+	fmt.Print(out)
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		fmt.Println()
+	}
+}
+
+func newFlags(o *options) *flag.FlagSet {
+	fs := flag.NewFlagSet("scout", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.StringVar(&o.config, "config", "", configHelp)
+	fs.StringVar(&o.selector, "selector", "", "only this element (CSS selector): markdown, text, html, screenshot")
+	fs.StringVar(&o.out, "o", "screenshot.png", "screenshot: output file (.png, .jpg or .jpeg; - for stdout)")
+	fs.BoolVar(&o.full, "full", false, "screenshot: the whole page, not just the viewport")
+	fs.Float64Var(&o.scale, "scale", 1, "screenshot: device scale factor, e.g. 2 for retina")
+	fs.IntVar(&o.quality, "quality", 85, "screenshot: JPEG quality (1-100)")
+	fs.BoolVar(&o.links, "links", true, "markdown: include link URLs")
+	fs.BoolVar(&o.images, "images", false, "markdown: include images")
+	fs.BoolVar(&o.meta, "meta", true, "markdown: start with the page's metadata (title, author, date, description) as front matter")
+	fs.IntVar(&o.max, "max", 0, "state: character budget (default 6000)")
+	fs.StringVar(&o.waitFor, "wait-for", "", "wait until an element matching this CSS selector exists")
+	fs.StringVar(&o.until, "until", "dcl", "when the page counts as loaded: dcl (DOMContentLoaded), load, or idle (network quiet too); then up to 500ms for scripts to render, unless idle")
+	fs.DurationVar(&o.wait, "wait", 0, "extra time to let the page run after loading, e.g. 2s")
+	fs.BoolVar(&o.noJS, "no-js", false, "do not run the page's JavaScript (fastest for server-rendered pages)")
+	fs.DurationVar(&o.timeout, "timeout", 30*time.Second, "navigation and wait timeout")
+	fs.StringVar(&o.userAgent, "user-agent", "", "user agent (default: scout.UserAgent, Chrome on macOS)")
+	fs.StringVar(&o.timeZone, "timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
+	fs.BoolVar(&o.systemFonts, "system-fonts", false, "set text in the fonts installed on this computer that pages name (default: the embedded fonts only)")
+	fs.BoolVar(&o.media, "media", false, "play audio and video, of the types Chrome plays: media load, and canPlayType and MediaSource answer as Chrome's (default: no media)")
+	fs.StringVar(&o.viewport, "viewport", "1440x900", "viewport size WxH")
+	fs.BoolVar(&o.dark, "dark", false, "prefer the dark color scheme (prefers-color-scheme: dark): pages that support it render dark")
+	fs.BoolVar(&o.verbose, "v", false, "print what happened (navigation, dialogs, page errors) to stderr")
+	fs.StringVar(&o.logLevel, "log", "error", "browser log level (stderr): debug, info, warn, error")
+	fs.StringVar(&o.cpuProfile, "cpuprofile", "", "write a CPU profile to this file (go tool pprof)")
+	fs.StringVar(&o.traceProbes, "trace-probes", "", "write what the page's scripts probe (native calls, computed property reads and 'in' tests on browser objects) to this file, to see what a bot check looks at")
+	return fs
+}
+
+// parseInterleaved parses flags that may come before, between or after the
+// positional arguments. Everything after "--" is positional.
+func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		if n := len(args) - len(rest); n > 0 && args[n-1] == "--" {
+			return append(pos, rest...), nil
+		}
+		if len(rest) == 0 {
+			return pos, nil
+		}
+		pos = append(pos, rest[0])
+		args = rest[1:]
+	}
+}
+
+func run(ctx context.Context, cmd string, pos []string, o options) (string, error) {
+	var lvl slog.Level
+	if err := lvl.UnmarshalText([]byte(o.logLevel)); err != nil {
+		return "", fmt.Errorf("bad -log: %v", err)
+	}
+	w, h, err := parseSize(o.viewport)
 	if err != nil {
-		return err
+		return "", fmt.Errorf("bad -viewport: %v", err)
 	}
-	bo.AllowFileURLs = files
-	b := browser.New(bo)
+	if err := browser.CheckTimeZone(o.timeZone); err != nil {
+		return "", fmt.Errorf("bad -timezone: %v", err)
+	}
+	page, allowFiles, err := pageURL(pos[0])
+	if err != nil {
+		return "", err
+	}
+	blocker, err := loadBlocker(ctx, o.config)
+	if err != nil {
+		return "", fmt.Errorf("-config: %w", err)
+	}
+	b := browser.New(browser.Options{
+		ContentBlocker:    blocker,
+		UserAgent:         o.userAgent,
+		AllowFileURLs:     allowFiles,
+		TimeZone:          o.timeZone,
+		NavigationTimeout: o.timeout,
+		ViewportWidth:     w,
+		ViewportHeight:    h,
+		PrefersDark:       o.dark,
+		SystemFonts:       o.systemFonts,
+		Logger:            slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})),
+	}.WithMedia(o.media))
 	defer b.Close()
-	until := o.wait.until
-	if until == "dcl" {
-		until = "domcontentloaded"
+	until := map[string]string{"dcl": "domcontentloaded", "domcontentloaded": "domcontentloaded", "load": "load", "idle": "idle"}[o.until]
+	if until == "" {
+		return "", fmt.Errorf("bad -until %q: want dcl, load or idle", o.until)
 	}
-	s := agent.New(b, agent.Options{NavigationWait: o.timeout, WaitUntil: until, AllowFileURLs: files, StopScriptsAfterLoad: stop})
-	defer s.Close()
+	s := agent.New(b, agent.Options{
+		StateMax:       o.max,
+		NavigationWait: o.timeout,
+		WaitUntil:      until,
+		AllowFileURLs:  allowFiles,
+		// Reading commands take one snapshot of the page: stop the page's
+		// scripts once it has loaded (unless -wait/-wait-for give them
+		// more time), so ads and trackers don't delay the result.
+		StopScriptsAfterLoad: cmd != "eval" && until != "idle" && o.wait == 0 && o.waitFor == "",
+	})
 	if o.noJS {
+		if cmd == "eval" {
+			return "", errors.New("eval needs JavaScript: drop -no-js")
+		}
 		s.NewTab().Page.SetScriptsEnabled(false)
 	}
-	if err := o.load(ctx, s, page); err != nil {
-		return err
+	defer s.Close()
+
+	if err := open(ctx, s, page, o); err != nil {
+		return "", err
 	}
-	err = use(s)
-	if o.note && err == nil {
-		fmt.Fprintf(os.Stderr, "scout: done in %.2fs\n", time.Since(start).Seconds())
+	t := s.Active()
+	if o.verbose {
+		defer func() { fmt.Fprintf(os.Stderr, "scout: %s done (%.2fs)\n", cmd, time.Since(start).Seconds()) }()
 	}
-	return err
+
+	switch cmd {
+	case "markdown":
+		md, _, _, err := s.Markdown(ctx, agent.MarkdownOptions{Max: math.MaxInt32, Links: o.links, Images: o.images, Selector: o.selector, Meta: o.meta})
+		return md, err
+	case "text":
+		return t.Text(o.selector)
+	case "html":
+		return t.HTML(o.selector)
+	case "state":
+		return s.State(ctx, agent.StateOptions{Max: o.max})
+	case "eval":
+		v, res, err := s.Eval(ctx, pos[1], o.timeout)
+		report(o, res)
+		return v, err
+	case "screenshot":
+		return screenshot(ctx, t.Page, o)
+	}
+	return "", nil
 }
 
-func (o *options) load(ctx context.Context, s *agent.Session, page string) error {
-	target := page
-	var src []byte
+// screenshot renders the page into o.out.
+func screenshot(ctx context.Context, p *browser.Page, o options) (string, error) {
+	format := "png"
+	if ext := strings.ToLower(filepath.Ext(o.out)); ext == ".jpg" || ext == ".jpeg" {
+		format = "jpeg"
+	}
+	t0 := time.Now()
+	data, err := p.Screenshot(ctx, browser.ScreenshotOptions{Format: format, Quality: o.quality, FullPage: o.full,
+		Selector: o.selector, Scale: o.scale})
+	if err != nil {
+		return "", err
+	}
+	if o.out == "-" {
+		_, err := os.Stdout.Write(data)
+		return "", err
+	}
+	if err := os.WriteFile(o.out, data, 0o644); err != nil {
+		return "", err
+	}
+	if o.verbose {
+		fmt.Fprintf(os.Stderr, "scout: rendered in %.0fms\n", time.Since(t0).Seconds()*1000)
+	}
+	return fmt.Sprintf("wrote %s (%d bytes)", o.out, len(data)), nil
+}
+
+// open loads the page and waits as the flags ask.
+func open(ctx context.Context, s *agent.Session, page string, o options) error {
+	var res agent.Result
+	var err error
 	if page == "-" {
-		var err error
-		if src, err = io.ReadAll(os.Stdin); err != nil {
+		src, rerr := io.ReadAll(os.Stdin)
+		if rerr != nil {
+			return rerr
+		}
+		if res, err = s.Navigate(ctx, "about:blank", false); err != nil {
 			return err
 		}
-		target = "about:blank"
-	}
-	res, err := s.Navigate(ctx, target, false)
-	if err != nil {
-		return err
-	}
-	if page == "-" {
 		cctx, cancel := context.WithTimeout(ctx, o.timeout)
 		defer cancel()
 		if err := s.Active().Page.SetContent(cctx, string(src)); err != nil {
 			return err
 		}
 		res.Summary = fmt.Sprintf("loaded %d bytes of HTML from stdin", len(src))
+	} else {
+		res, err = s.Navigate(ctx, page, false)
+		if err != nil {
+			return err
+		}
 	}
-	o.report(res)
-	if o.wait.time > 0 {
+	report(o, res)
+	if o.wait > 0 {
 		select {
-		case <-time.After(o.wait.time):
+		case <-time.After(o.wait):
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
-	if o.wait.selector != "" {
-		res, err := s.Wait(ctx, o.wait.selector, "", o.timeout)
-		o.report(res)
-		return err
+	if o.waitFor != "" {
+		res, err := s.Wait(ctx, o.waitFor, "", o.timeout)
+		report(o, res)
+		if err != nil {
+			return err
+		}
 	}
 	return nil
-}
-
-// report tells what happened, with -v.
-func (o *options) report(res agent.Result) {
-	if !o.note {
-		return
-	}
-	if res.Summary != "" {
-		fmt.Fprintln(os.Stderr, "scout:", res.Summary)
-	}
-	for _, n := range res.Notes {
-		fmt.Fprintln(os.Stderr, "scout: note:", n)
-	}
 }
 
 // pageURL resolves the page argument and reports whether the user explicitly
@@ -254,7 +332,21 @@ func pageURL(arg string) (string, bool, error) {
 		return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String(), true, nil
 	}
 	if strings.ContainsAny(arg, " \t") || !strings.Contains(arg, ".") && !strings.HasPrefix(arg, "localhost") {
-		return "", false, usageError(fmt.Sprintf("%q is neither a URL nor a file", arg))
+		return "", false, fmt.Errorf("%q is neither a URL nor a file", arg)
 	}
 	return "https://" + arg, false, nil
+}
+
+var start = time.Now()
+
+func report(o options, res agent.Result) {
+	if !o.verbose {
+		return
+	}
+	if res.Summary != "" {
+		fmt.Fprintf(os.Stderr, "scout: %s (%.2fs)\n", res.Summary, time.Since(start).Seconds())
+	}
+	for _, n := range res.Notes {
+		fmt.Fprintln(os.Stderr, "scout: note:", n)
+	}
 }

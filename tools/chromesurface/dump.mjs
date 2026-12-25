@@ -183,7 +183,7 @@ try {
     execFileSync('go', ['build', '-o', scoutBin, './cmd/scout'], { cwd: root, stdio: 'inherit' });
   }
   const port = 20000 + Math.floor(Math.random() * 20000);
-  scout = spawn(scoutBin, ['cdp', `127.0.0.1:${port}`], { stdio: 'ignore' });
+  scout = spawn(scoutBin, ['cdp', '-addr', `127.0.0.1:${port}`], { stdio: 'ignore' });
   for (let i = 0; ; i++) {
     try { await fetch(`http://127.0.0.1:${port}/json/version`); break; } catch (e) { if (i > 100) throw e; }
     await new Promise((r) => setTimeout(r, 50));

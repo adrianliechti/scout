@@ -81,24 +81,19 @@ Only install from a tap you trust. Direct downloads may still trigger a
 
 ## Command line
 
-| Read a page | Output |
-|---|---|
-| `scout markdown PAGE` (or `md`) | page content as Markdown |
-| `scout text PAGE` | page content as plain text |
-| `scout html PAGE` | the DOM serialized as HTML, after scripts ran |
-| `scout state PAGE` | what an agent sees: content plus interactive `[id]`s |
-| `scout eval PAGE EXPRESSION` | the value of a JavaScript expression evaluated in the page |
-| `scout screenshot PAGE [FILE]` | a PNG or JPEG of the page |
-| `scout probes PAGE` | what the page's scripts look at, as bot checks do |
+```sh
+scout <command> [flags] <url|file|-> [args]
+scout <server> [flags]
+```
 
-| Serve the browser | Protocol |
+| Command | Output |
 |---|---|
-| `scout mcp [ADDRESS]` | Model Context Protocol tools for AI agents, on stdin and stdout or over HTTP |
-| `scout cdp [ADDRESS]` | Chrome DevTools Protocol, on 127.0.0.1:9222 |
-| `scout driver [ADDRESS]` | WebDriver classic and BiDi, on 127.0.0.1:4444 |
-
-`scout help` lists the commands, and `scout help COMMAND` a command's flags.
-An `ADDRESS` is a port of this computer, or `HOST:PORT`.
+| `markdown`, `md` | page content as Markdown |
+| `text` | page content as plain text |
+| `html` | the DOM serialized as HTML, after scripts ran |
+| `state` | what an agent sees: content plus interactive `[id]`s |
+| `eval` | the value of a JavaScript expression evaluated in the page |
+| `screenshot` | a PNG or JPEG of the page |
 
 The page is a URL (`https://` is added when the scheme is missing), a local
 HTML file, or `-` for HTML on stdin. Only a local path or an explicit
@@ -114,30 +109,37 @@ scroller or carousel, or that `content-visibility: auto` skips while it is
 off screen. Tables that lay out the page become rows of text;
 tables of data become Markdown tables. The page's Markdown starts with its
 metadata (title, site, author, publication date, language, description)
-as YAML front matter; `-no-meta` leaves it out.
+as YAML front matter; `-meta=false` leaves it out.
 
 ```sh
 scout md example.com
 scout md -selector main -images https://go.dev/doc/
-scout state -wait '#results' 'https://duckduckgo.com/html/?q=scout'
-scout eval example.com 'document.links.length'
-scout screenshot -full -scale 2 go.dev go.png
+scout state -wait-for '#results' 'https://duckduckgo.com/html/?q=scout'
+scout eval https://example.com 'document.querySelectorAll("a").length'
+scout screenshot -full -scale 2 -o go.png https://go.dev
 curl -s https://example.com | scout text -
 ```
 
 Reading commands take their snapshot shortly after `DOMContentLoaded` and
-then stop the page's scripts. For pages that render late, use `-wait load`,
-`-wait idle`, `-wait 2s` or `-wait SELECTOR`, or several of them. `-no-js`
-skips JavaScript entirely, which is fastest for server-rendered pages.
+then stop the page's scripts. For pages that render late, use `-until load`,
+`-until idle`, `-wait 2s` or `-wait-for SELECTOR`. `-no-js` skips
+JavaScript entirely, which is fastest for server-rendered pages. Run
+`scout help` for all flags, and `scout <server> -h` for a server's.
 
-When a site's bot check rejects scout, `scout probes` prints what the
+When a site's bot check rejects scout, `-trace-probes FILE` writes what the
 page's scripts looked at: every native call, and every computed property
 read or `in` test on a browser object, with the values scout returned.
 Compare them with what Chrome returns for the same expressions.
 
 ```sh
-scout probes https://example.com > probes.txt
+scout eval -trace-probes probes.txt https://example.com 'document.title'
 ```
+
+| Server | Protocol |
+|---|---|
+| `mcp` | Model Context Protocol tools for AI agents |
+| `cdp` | Chrome DevTools Protocol, on 127.0.0.1:9222 |
+| `driver` | WebDriver classic and BiDi, on 127.0.0.1:4444 |
 
 ### Content blocking
 
@@ -191,11 +193,11 @@ speaks MCP over stdin and stdout:
 }
 ```
 
-With an address it serves streamable HTTP instead, and each client session
+With `-port` it serves streamable HTTP instead, and each client session
 gets its own tabs:
 
 ```sh
-scout mcp 8931
+scout mcp -port 8931
 ```
 
 ```json
@@ -225,7 +227,7 @@ as a CDN, works in full only when those are allowed too.
 scripts can drive scout:
 
 ```sh
-scout cdp
+scout cdp -addr 127.0.0.1:9222
 ```
 
 ```js
@@ -247,7 +249,7 @@ port with no extra flag: a classic session that asks for
 BiDi `sharedId`s, so one session can mix both protocols.
 
 ```sh
-scout driver
+scout driver -addr 127.0.0.1:4444
 ```
 
 ```python
@@ -327,8 +329,8 @@ the embedded fonts. With `browser.Options{LoadFonts: true}` a page fetches
 the fonts its text needs as Chrome does, and its load event waits for
 them. With `SystemFonts: true` pages also find the fonts installed on the
 computer, and get the generic families Chrome takes there, as in the
-desktop app and with the command line's `-system-fonts`; otherwise they
-look the same on every computer.
+desktop app and with `scout -system-fonts`; otherwise they look the same on
+every computer.
 
 A painted page fetches its images nearest the viewport first and shows
 each as it arrives. An image whose source changes keeps showing until the
