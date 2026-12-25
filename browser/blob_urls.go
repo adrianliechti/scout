@@ -98,10 +98,12 @@ func (p *Page) fetchBlobURL(u *url.URL) (*resourceResponse, error) {
 }
 
 func (e blobEntry) response(u *url.URL) *resourceResponse {
-	h := http.Header{"Content-Length": {strconv.Itoa(len(e.data))}}
-	if e.typ != "" {
-		h.Set("Content-Type", e.typ)
+	// Fetch exposes a Content-Type header even for a Blob with no type.
+	typ := e.typ
+	if mimeEssence(typ) == "" {
+		typ = ""
 	}
+	h := http.Header{"Content-Length": {strconv.Itoa(len(e.data))}, "Content-Type": {typ}}
 	return &resourceResponse{url: u, status: 200, statusText: "OK", headers: h, body: e.data}
 }
 

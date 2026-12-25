@@ -7,6 +7,24 @@ import (
 	"testing"
 )
 
+func TestBlobFetchHeaders(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<body>")
+	got := evalAsync(t, p, `
+		const results = [];
+		for (const type of ["", "bad", "Text/Plain;charset=utf-8"]) {
+			const url = URL.createObjectURL(new Blob(["test"], {type}));
+			const request = fetch(url);
+			URL.revokeObjectURL(url);
+			const response = await request;
+			results.push([response.headers.get("content-type"), response.headers.get("content-length"), await response.text()]);
+		};
+		JSON.stringify(results)`)
+	if got != `[["","4","test"],["","4","test"],["text/plain;charset=utf-8","4","test"]]` {
+		t.Errorf("blob headers and body = %s", got)
+	}
+}
+
 func TestBlobModuleOrigin(t *testing.T) {
 	_, p := newTestPage(t)
 	loadHTML(t, p, `<base href="https://other.test/"><body>`)
