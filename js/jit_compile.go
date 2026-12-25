@@ -284,7 +284,6 @@ func (j jitJob) compile(background bool) bool {
 	defer jitAsms.Put(a)
 	var c *jitCompiler
 	for round, not := 0, (notLoops{}); ; round++ {
-		a.Reset()
 		c = &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: j.seen, calls: j.calls}, not: not, round: round}
 		if round == loopRounds {
 			c.not = nil // (nothing is expected of loops)
@@ -292,6 +291,14 @@ func (j jitJob) compile(background bool) bool {
 		if !c.analyze() {
 			fc.jitTries.Store(-1)
 			return false
+		}
+		// Most nontrivial functions use roughly this much machine code
+		// and branch metadata per bytecode instruction. Reuse capacity
+		// from previous compilations and bound the initial reservation.
+		if n := min(len(fc.code), 16384); n >= 128 {
+			a.ResetFor(n*128, n*3, n*6)
+		} else {
+			a.Reset()
 		}
 		if c.compile(); !c.again {
 			break
