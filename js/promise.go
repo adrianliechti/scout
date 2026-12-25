@@ -685,18 +685,19 @@ func (r *Runtime) initPromise() {
 		if !this.IsObject() {
 			panic(r.newTypeError("Promise.try called on non-object"))
 		}
-		cap := r.newPromiseCapability(this)
 		var res Value
 		var rest []Value
 		if len(args) > 1 {
 			rest = args[1:]
 		}
 		if exc := r.tryCall(func() { res = r.call(arg(args, 0), Undefined, rest...) }); exc != nil {
+			cap := r.newPromiseCapability(this)
 			cap.doReject(r, exc.val)
-		} else {
-			cap.doResolve(r, res)
+			return cap.promise
 		}
-		return cap.promise
+		// PromiseResolve preserves the identity of a matching promise,
+		// including one returned from a subclass.
+		return r.promiseResolve(this.obj(), res)
 	})
 	r.defineFunc(ctor, "all", 1, func(r *Runtime, this Value, args []Value) Value {
 		return r.promiseCombinator(this, arg(args, 0), combAll)
@@ -890,6 +891,9 @@ func (r *Runtime) promiseCombinator(ctor Value, iterable Value, kind combKind) V
 		return cap.promise
 	}
 	c := &combinator{kind: kind, cap: cap, remaining: 1}
+	// IteratorStepValue errors do not close the iterator. Failures while
+	// resolving a yielded value or invoking then do.
+	processing := false
 	exc = r.tryCall(func() {
 		for i := 0; ; i++ {
 			v, ok := r.iterStep(it)
@@ -900,27 +904,31 @@ func (r *Runtime) promiseCombinator(ctor Value, iterable Value, kind combKind) V
 				c.values = append(c.values, Undefined)
 				c.remaining++
 			}
+			processing = true
 			var next Value
 			if promiseResolve.IsObject() && promiseResolve.obj() == r.promiseResolveFn {
 				next = r.promiseResolve(ctor.obj(), v)
 			} else {
 				next = r.call(promiseResolve, ctor, v)
 			}
-			r.combineThen(c, i, it, next)
+			r.combineThen(c, i, next)
+			processing = false
 		}
 		if kind != combRace {
 			c.done(r)
 		}
 	})
 	if exc != nil {
+		if processing {
+			r.iteratorCloseQuiet(it)
+		}
 		cap.doReject(r, exc.val)
 	}
 	return cap.promise
 }
 
-// combineThen calls the then method of p, number i of the promises that c is
-// for, and closes the iterator if it throws.
-func (r *Runtime) combineThen(c *combinator, i int, it *iterRecord, p Value) {
+// combineThen calls the then method of p, the i-th input promise.
+func (r *Runtime) combineThen(c *combinator, i int, p Value) {
 	if c.cap.native != nil && p.IsObject() && r.plainPromise(p.obj()) {
 		// nobody gets the functions that then is called with, or the promise
 		// that it returns
@@ -935,10 +943,7 @@ func (r *Runtime) combineThen(c *combinator, i int, it *iterRecord, p Value) {
 	} else if onR.IsUndefined() {
 		onR = c.cap.rejectValue(r)
 	}
-	if exc := r.tryCall(func() { r.invoke(p, atomThen, onF, onR) }); exc != nil {
-		r.iteratorCloseQuiet(it)
-		panic(exc)
-	}
+	r.invoke(p, atomThen, onF, onR)
 }
 
 func (c *promiseCapability) resolveValue(r *Runtime) Value {

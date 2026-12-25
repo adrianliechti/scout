@@ -93,3 +93,55 @@ func TestPromisesLikeV8(t *testing.T) {
 		}
 	}
 }
+
+func TestPromiseTryIdentity(t *testing.T) {
+	r := New()
+	v, err := r.RunScript("try.js", `
+		const events = [];
+		class P extends Promise {
+			constructor(f) {events.push("new"); super(f)}
+		}
+		const p = Promise.resolve(1), q=P.resolve(2);
+		events.length=0;
+		events.push(Promise.try(()=>p)===p, P.try(()=>q)===q);
+		P.try(()=>{events.push("called");return 3});
+		events.join()
+	`)
+	if err != nil || v.String() != "true,true,called,new" {
+		t.Fatalf("Promise.try: %v (%v)", v, err)
+	}
+}
+
+func TestPromiseCombinatorIteratorClose(t *testing.T) {
+	r := New()
+	_, err := r.RunScript("close.js", `
+		let outcomes = [], closed = 0;
+		class Bad extends Promise { static resolve(v) {throw v} }
+		const iter = {
+			[Symbol.iterator]() {return this;},
+			next() {return {value:"original", done:false}},
+			return() {closed++; throw "ignored"}
+		};
+		for (let name of ["all","race","any","allSettled"]) {
+			Bad[name](iter).catch(e=>outcomes.push(e));
+		}
+		iter.next = () => { throw "step"; };
+		Bad.all(iter).catch(e=>outcomes.push(e));
+		const prototype=Object.getPrototypeOf([][Symbol.iterator]());
+		class Mutating extends Promise {
+			static resolve() {
+				prototype.return = function() { outcomes.push(this.next().value); return {}; };
+				throw "last";
+			}
+		}
+		Mutating.race([1,2]).catch(e => outcomes.push(e));
+		delete prototype.return;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "4:2,original,original,original,original,step,last"
+	if got, err := r.RunScript("outcomes.js", "closed+':'+outcomes.join()"); err != nil || got.String() != want {
+		t.Fatalf("got %v (%v), want %s", got, err, want)
+	}
+}

@@ -416,15 +416,22 @@ func (r *Runtime) iterRest(it *iterRecord) *Object {
 	return r.newArrayFrom(vals)
 }
 
-// materializeList is for closing it. The iterators of Map and Set have no
-// method return, unless a script has given them one.
-func (r *Runtime) materializeList(it *iterRecord) {
-	if it.list == nil || it.done {
+// prepareIteratorClose materializes a fast iterator only when a return
+// method might be observable. A script can add it after iteration began.
+func (r *Runtime) prepareIteratorClose(it *iterRecord) {
+	if it.done {
 		return
 	}
 	p := it.iter
-	if p == nil {
-		p = r.listProto(it)
+	switch {
+	case it.arr != nil:
+		p = r.arrayIteratorProto
+	case it.list != nil:
+		if p == nil {
+			p = r.listProto(it)
+		}
+	default:
+		return
 	}
 	for ; p != nil; p = p.proto {
 		if p.isExotic() || p.shape.find(atomReturn) >= 0 {
@@ -446,9 +453,8 @@ func (r *Runtime) listProto(it *iterRecord) *Object {
 
 // iteratorClose implements §7.4.10 IteratorClose for a normal completion.
 func (r *Runtime) iteratorClose(it *iterRecord) {
-	r.materializeList(it)
-	if it.done || it.arr != nil {
-		it.done = true
+	r.prepareIteratorClose(it)
+	if it.done {
 		return
 	}
 	it.done = true
@@ -465,9 +471,8 @@ func (r *Runtime) iteratorClose(it *iterRecord) {
 // iteratorCloseQuiet implements IteratorClose for a throw completion: errors
 // from the return method are ignored.
 func (r *Runtime) iteratorCloseQuiet(it *iterRecord) {
-	r.materializeList(it)
-	if it.done || it.arr != nil {
-		it.done = true
+	r.prepareIteratorClose(it)
+	if it.done {
 		return
 	}
 	it.done = true
