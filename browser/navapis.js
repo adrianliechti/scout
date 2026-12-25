@@ -464,7 +464,7 @@
       estimate() {
         // The origin private file system's files count (opfs.js).
         const usage = N.opfsAvailable && N.opfsAvailable() ? N.opfsUsage() : 0;
-        return Promise.resolve({ quota: 1024 * 1024 * 1024, usage, usageDetails: usage > 0 ? { fileSystem: usage } : {} });
+        return Promise.resolve({ quota: N.opfsQuota, usage, usageDetails: usage > 0 ? { fileSystem: usage } : {} });
       }
       persist() { return Promise.resolve(false); }
       persisted() { return Promise.resolve(false); }

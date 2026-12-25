@@ -141,7 +141,9 @@ type Options struct {
 	// API caches and origin private file system. What a page changes is
 	// written within a second, and when the browser closes. A DirCache
 	// keeps them in a directory (use another than the Cache's); with nil
-	// they last as long as the browser. See profile.go.
+	// they last as long as the browser. A directory-backed Storage
+	// keeps OPFS files on disk. With only a directory-backed Cache,
+	// OPFS uses temporary files there until Close. See profile.go.
 	Storage CacheFS
 	// PrefersDark makes the preferred color scheme of new pages dark
 	// (prefers-color-scheme: dark), as an operating system in dark mode
@@ -315,6 +317,11 @@ func (b *Browser) Close() {
 	if b.profile != nil {
 		b.profile.close() // (what the pages stored last)
 	}
+	b.mu.Lock()
+	for _, s := range b.origins {
+		s.closeOPFS()
+	}
+	b.mu.Unlock()
 }
 
 // storageFor is the localStorage area of a storage key.

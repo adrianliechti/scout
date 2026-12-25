@@ -296,6 +296,8 @@ The profile keeps what you would expect a browser to remember, in
 - `Storage`: what pages store, through `browser.Options.Storage`. It
   holds cookies that have an expiry, and each origin's localStorage,
   IndexedDB databases, Cache API caches and origin private file system.
+  Scout stores OPFS files separately on disk so a site can read part of
+  a large file without loading the full file into memory.
   Session cookies, sessionStorage and service worker registrations end
   when Scout quits, as in Chrome when it doesn't restore the session.
   Changes are written within a second and when Scout quits.
@@ -303,7 +305,10 @@ The profile keeps what you would expect a browser to remember, in
 - `settings.json` holds the [settings](#settings).
 
 Set `SCOUT_PROFILE` to use another directory, or `SCOUT_PROFILE=off` to
-keep nothing on disk. Only one Scout should use a profile at a time.
+disable the persistent profile. With the disk cache enabled, OPFS then
+uses temporary files in the cache directory until Scout quits. Set
+`SCOUT_CACHE=off` as well to disable the HTTP cache and keep OPFS in
+memory. Only one Scout should use a profile at a time.
 
 File › New Private Window (⇧⌘N, Ctrl+Shift+N) opens a window with dark
 bars and a Private badge. As with Chrome's incognito windows, its tabs

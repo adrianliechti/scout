@@ -446,6 +446,18 @@ b := browser.New(browser.Options{Storage: storage})
 defer b.Close() // (writes what the pages stored last)
 ```
 
+With a directory-backed `Storage`, Scout keeps each origin private file
+system (OPFS) file on disk, separate from its directory index. Existing
+inline files migrate when the origin opens. A page can use
+`navigator.storage.getDirectory()` and read slices or stream a file
+without loading it all into memory.
+
+If only `Cache` points to a directory and `Storage` is nil, OPFS uses
+temporary files there and removes them on `Browser.Close`. HTTP cache
+eviction leaves those files alone. OPFS allows 1 GiB per storage key,
+including pending writes. Memory-only sessions also limit each file to
+64 MiB.
+
 By default, the browser blocks `file:` navigations and subresources. For
 trusted local content, set `browser.Options{AllowFileURLs: true}`. If you
 use an agent session, also set `agent.Options{AllowFileURLs: true}` to

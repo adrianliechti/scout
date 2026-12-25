@@ -1,12 +1,14 @@
 package browser
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"io/fs"
 	"math"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -27,7 +29,9 @@ import (
 // a name made of its hash and the part (".local", ".idb", ".caches",
 // ".opfs"). A file starts with storeMagic and the storage key it is
 // for; its values are in a binary form of their own (storeWriter), which
-// keeps strings as they are (WTF-8: JSON would not).
+// keeps strings as they are (WTF-8: JSON would not). A directory-backed
+// OPFS uses a separate index format and one file per body. The old
+// inline form remains readable and is still used by memory profiles.
 
 // The parts of a storage key's storage.
 const (
@@ -42,6 +46,7 @@ var partNames = [storeParts]string{".local", ".idb", ".caches", ".opfs"}
 
 const (
 	storeMagic    = "scout-storage\x00\x01"
+	opfsMagic     = "scout-opfs\x00\x01"
 	cookiesFile   = "cookies"
 	hstsFile      = "hsts" // the hosts to ask over https only (hsts.go), as JSON
 	storeInterval = time.Second
@@ -121,7 +126,13 @@ func (p *profile) load(key string, s *originStorage) {
 			continue
 		}
 		r := &storeReader{buf: data}
-		if r.header() != key {
+		external := part == partOPFS && bytes.HasPrefix(data, []byte(opfsMagic))
+		if external {
+			r.buf = r.buf[len(opfsMagic):]
+			if r.str() != key || s.files.profile == nil {
+				continue
+			}
+		} else if r.header() != key {
 			continue // (a hash collision, or damaged)
 		}
 		switch part {
@@ -136,10 +147,27 @@ func (p *profile) load(key string, s *originStorage) {
 		case partCaches:
 			s.caches = r.caches()
 		case partOPFS:
-			s.opfs = r.opfs(nil, 0)
+			var files *opfsFiles
+			if external {
+				files = &s.files
+				r.bodies = make(map[string]bool)
+			}
+			s.opfs = r.opfs(nil, 0, files)
+			if r.missing {
+				p.b.log.Warn("profile: missing or invalid OPFS file", "key", key)
+			}
+			if r.err == nil && s.opfs != nil {
+				if s.files.restore(s.opfs) {
+					s.edits[partOPFS]++
+				}
+			}
 		}
 		if r.err != nil {
 			p.b.log.Warn("profile: storage", "key", key, "part", partNames[part], "err", r.err)
+			if part == partOPFS {
+				s.opfs = nil
+				continue
+			}
 			// (none of it rather than half)
 			s.local, s.idb, s.caches, s.opfs = newStorageArea(), map[string]*idbDatabase{}, nil, nil
 			return
@@ -177,22 +205,45 @@ func (p *profile) flush() {
 	for i, s := range stores {
 		key := keys[i]
 		saved := p.saved[key]
-		var data [storeParts][]byte
-		var empty [storeParts]bool
 		edits := s.editCounts()
 		for part := range storeParts {
-			if edits[part] == saved[part] {
-				continue
-			}
-			edits[part], data[part], empty[part] = s.encodePart(key, part)
-		}
-		for part := range storeParts {
-			if edits[part] != saved[part] && p.write(storeName(key, part), empty[part], func() []byte { return data[part] }) {
-				saved[part] = edits[part]
+			if edits[part] != saved[part] {
+				p.savePart(key, s, part)
 			}
 		}
-		p.saved[key] = saved
 	}
+}
+
+// savePart writes a changed part with p.mu held. The edits count comes
+// from the same snapshot as the bytes, even if other pages keep writing.
+func (p *profile) savePart(key string, s *originStorage, part int) bool {
+	revision, data, empty := s.encodePart(key, part)
+	if !p.write(storeName(key, part), empty, func() []byte { return data }) {
+		return false
+	}
+	saved := p.saved[key]
+	saved[part] = revision
+	p.saved[key] = saved
+	if part == partOPFS {
+		s.opfsSaved(revision)
+	}
+	return true
+}
+
+// FileSystemSyncAccessHandle.flush also publishes the index that lets a
+// new browser find the file. It needn't serialize any other site data.
+func (p *profile) syncOPFS(key string, s *originStorage) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s.editCounts()[partOPFS] != p.saved[key][partOPFS] && !p.savePart(key, s, partOPFS) {
+		return false
+	}
+	f, err := s.files.root.OpenFile(storeName(key, partOPFS), os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	err = f.Sync()
+	return f.Close() == nil && err == nil
 }
 
 // write writes a file of the profile, or removes it when it would be
@@ -228,7 +279,12 @@ func (s *originStorage) editCounts() [storeParts]int64 {
 // and whether it is empty.
 func (s *originStorage) encodePart(key string, part int) (int64, []byte, bool) {
 	w := &storeWriter{}
-	w.header(key)
+	if part == partOPFS && s.files.profile != nil {
+		w.buf = append(w.buf, opfsMagic...)
+		w.str(key)
+	} else {
+		w.header(key)
+	}
 	if part == partLocal {
 		a := s.local
 		a.mu.Lock()
@@ -254,7 +310,7 @@ func (s *originStorage) encodePart(key string, part int) (int64, []byte, bool) {
 		if s.opfs == nil {
 			w.bool(false)
 		} else {
-			w.opfs(s.opfs)
+			w.opfs(s.opfs, s.files.profile != nil)
 		}
 		empty = s.opfs == nil || len(s.opfs.kids) == 0
 	}
@@ -408,15 +464,21 @@ func (w *storeWriter) caches(caches []*cacheList) {
 
 // opfs writes the tree of n: a node is present (true), then its name, its
 // kind, its time, its data and its children.
-func (w *storeWriter) opfs(n *opfsNode) {
+func (w *storeWriter) opfs(n *opfsNode, external bool) {
 	w.bool(true)
 	w.str(n.name)
 	w.bool(n.dir)
 	w.time(n.modified)
-	w.bytes(n.data)
+	if external {
+		w.str(n.data.id)
+		n.data.indexed = n.data.id != ""
+	}
+	if n.data.id == "" {
+		w.bytes(n.data.mem)
+	}
 	w.uvarint(uint64(len(n.kids)))
 	for _, k := range n.kids {
-		w.opfs(k)
+		w.opfs(k, external)
 	}
 }
 
@@ -462,8 +524,10 @@ var errBadStore = errors.New("damaged storage file")
 // storeReader reads what a storeWriter wrote. Past an error it reads
 // zero values, and err tells.
 type storeReader struct {
-	buf []byte
-	err error
+	buf     []byte
+	err     error
+	bodies  map[string]bool // a disk file must belong to only one entry
+	missing bool
 }
 
 func (r *storeReader) fail() {
@@ -623,7 +687,7 @@ func (r *storeReader) caches() []*cacheList {
 	return out
 }
 
-func (r *storeReader) opfs(parent *opfsNode, depth int) *opfsNode {
+func (r *storeReader) opfs(parent *opfsNode, depth int, files *opfsFiles) *opfsNode {
 	if !r.bool() {
 		return nil
 	}
@@ -633,10 +697,35 @@ func (r *storeReader) opfs(parent *opfsNode, depth int) *opfsNode {
 	}
 	n := &opfsNode{name: r.str(), dir: r.bool(), parent: parent}
 	n.modified = r.time()
-	n.data = r.bytes()
+	var id string
+	if files != nil {
+		id = r.str()
+	}
+	if id == "" {
+		data := r.bytes()
+		n.data = opfsData{mem: data, size: int64(len(data))}
+	} else {
+		if n.dir {
+			r.fail()
+			return nil
+		}
+		if !r.bodies[id] {
+			n.data = files.attach(id)
+			r.bodies[id] = true
+		}
+	}
 	k := r.count()
+	if id != "" && n.data.id == "" {
+		// A lost body doesn't make its siblings unreadable. Don't rewrite
+		// the index just because loading a file failed.
+		if k != 0 {
+			r.fail()
+		}
+		r.missing = true
+		return nil
+	}
 	for range k {
-		if kid := r.opfs(n, depth+1); kid != nil {
+		if kid := r.opfs(n, depth+1, files); kid != nil {
 			n.kids = append(n.kids, kid)
 		}
 	}
