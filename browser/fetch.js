@@ -783,6 +783,7 @@
         try { parsed = new URL(urlString, docBase()); } catch (e) { throw new TypeError(`Failed to construct 'Request': Failed to parse URL from ${urlString}`); }
         if (parsed.username || parsed.password) throw new TypeError(`Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: ${urlString}`);
         r = { url: parsed.href, method: 'GET', mode: 'cors', credentials: 'same-origin', cache: 'default', redirect: 'follow', referrer: 'about:client', referrerPolicy: '', integrity: '', keepalive: false, priority: 'auto', destination: '' };
+        if (parsed.protocol === 'blob:') r.blob = N.requestBlob(r.url);
         fallbackMode = 'cors';
       } else {
         const s = rq(src);
@@ -1065,9 +1066,11 @@
         for (const e of hs(st.headers).list) pairs.push([e[0], e[1]]);
         const res = await new Promise((ok, fail) => {
           try {
-            reqId = N.request({
+            const spec = {
               method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache, asker: r.asker, integrity: r.integrity, keepalive: r.keepalive,
-            }, (x) => {
+            };
+            if (url.startsWith('blob:')) spec.blob = r.blob;
+            reqId = N.request(spec, (x) => {
               reqId = null;
               if (source) sourceEnd(source, x ? { reason: new TypeError('network error') } : null);
               else ok(x);

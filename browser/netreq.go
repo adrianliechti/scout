@@ -34,7 +34,16 @@ import (
 // arrives: onHead(result without its body), onData(ArrayBuffer) for each
 // part, and at the end callback(null), or callback(error result).
 
+// A Request or XMLHttpRequest keeps its own resolved Blob URL, including
+// across cloning. Keep the native reference on a private JS object so it
+// is collected with the last request that uses it.
+type requestBlob struct {
+	url   string
+	entry *blobEntry
+}
+
 type netRequests struct {
+	blobs    js.ObjectMap[requestBlob]
 	seq      int
 	inflight map[int]context.CancelFunc
 	onStop   map[int]func() // window.stop(): ends a request as aborted (navigation.go)
@@ -154,7 +163,7 @@ func (c *Context) headerPairs(h http.Header) js.Value {
 }
 
 // buildRequest turns a JS request spec into a resourceRequest.
-func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration) {
+func (c *Context) buildRequest(spec *js.Object, reqs *netRequests) (resourceRequest, time.Duration) {
 	str := func(k, def string) string {
 		v := jsGet(spec, k)
 		if isNullish(v) {
@@ -290,7 +299,13 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 		}
 		return nil
 	}
-	c.bindBlob(&request)
+	if u.Scheme == "blob" && request.method == http.MethodGet {
+		if ref := jsGet(spec, "blob"); ref.IsUndefined() {
+			c.bindBlob(&request)
+		} else if b := reqs.blobs.Get(ref.Object()); b.entry != nil && b.url == u.String() && b.entry.originKey == c.originKey() {
+			request.blob = b.entry
+		}
+	}
 	timeout := c.page.b.opts.NavigationTimeout
 	if t := jsGet(spec, "timeout"); !isNullish(t) && toInt(t) > 0 {
 		timeout = time.Duration(toInt(t)) * time.Millisecond
@@ -398,9 +413,19 @@ func (c *Context) installNetRequest(n *js.Object) {
 	// which its URL does not tell for srcdoc, blank and sandboxed ones.
 	_ = n.Set("documentOrigin", newFn(vm, "documentOrigin", func(*js.Call) (js.Value, error) { return js.Str(c.origin()), nil }))
 	_ = n.Set("corsDisabled", newFn(vm, "corsDisabled", func(*js.Call) (js.Value, error) { return js.Bool(c.page.b.corsDisabled()), nil }))
+	_ = n.Set("requestBlob", newFn(vm, "requestBlob", func(fc *js.Call) (js.Value, error) {
+		raw := fc.String(0)
+		entry, ok := c.localBlob(raw)
+		if !ok {
+			return js.Null, nil
+		}
+		ref := vm.NewObject()
+		reqs.blobs.Set(ref, requestBlob{url: raw, entry: entry})
+		return ref.Value(), nil
+	}))
 	_ = n.Set("request", newFn(vm, "request", func(fc *js.Call) (js.Value, error) {
 		spec := toObj(fc.Arg(0))
-		req, timeout := c.buildRequest(spec)
+		req, timeout := c.buildRequest(spec, reqs)
 		p := c.page
 		origin, integrity := c.origin(), ""
 		if v := jsGet(spec, "integrity"); !isNullish(v) {
@@ -580,7 +605,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 	// arrive (EventSource). onEnd(errorKind or null) ends it.
 	_ = n.Set("requestStream", newFn(vm, "requestStream", func(fc *js.Call) (js.Value, error) {
 		spec := toObj(fc.Arg(0))
-		req, _ := c.buildRequest(spec)
+		req, _ := c.buildRequest(spec, reqs)
 		onResponse, _ := assertFunction(fc.Arg(1))
 		onChunk, _ := assertFunction(fc.Arg(2))
 		onEnd, _ := assertFunction(fc.Arg(3))

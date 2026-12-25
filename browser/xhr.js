@@ -420,6 +420,7 @@
       s.uploadListener = false;
       s.method = method;
       s.url = parsed.href;
+      s.blob = parsed.protocol === 'blob:' ? N.requestBlob(s.url) : undefined;
       s.sync = !async;
       s.headers = [];
       s.body = null;
@@ -483,6 +484,7 @@
         method: s.method, url: s.url, headers: s.headers.map((h) => [h[0], h[1]]), body: bytes,
         type: 'XHR', preflight: s.uploadListener, credentials: s.withCredentials ? 'include' : 'same-origin', timeout: s.sync ? s.timeout : 0,
       };
+      if (s.blob !== undefined) spec.blob = s.blob;
       if (s.sync) {
         const res = N.request(spec);
         s.uploadComplete = true;

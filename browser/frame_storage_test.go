@@ -273,3 +273,28 @@ func TestBlobWorkerURLSnapshot(t *testing.T) {
 		t.Errorf("worker before and after cross-window revocation = %q", got)
 	}
 }
+
+func TestBlobRequestSnapshot(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<body>")
+	got := evalAsync(t, p, `
+		const url=URL.createObjectURL(new Blob(["snapshot"],{type:"text/plain"}));
+		const xhr=new XMLHttpRequest();
+		const request=new Request(url+"#part");
+		xhr.open("GET",url);
+		URL.revokeObjectURL(url);
+		const send=()=>new Promise(r=>{
+			xhr.onload=()=>r(xhr.responseText);
+			xhr.onerror=()=>r("error");
+			xhr.send();
+		});
+		const read=async r=>{try {return await (await fetch(r)).text()} catch(e) {return e.name}};
+		const clone=request.clone();
+		const one=await send();
+		xhr.open("GET",url);
+		const result=await Promise.all([read(request),read(clone),read(new Request(request)),read(url),read(new Request(request,{method:"POST"})),one,send()]);
+		result.join(",")`)
+	if got != "snapshot,snapshot,snapshot,TypeError,TypeError,snapshot,error" {
+		t.Errorf("Blob requests = %q", got)
+	}
+}
