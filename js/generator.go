@@ -448,9 +448,14 @@ func (r *Runtime) asyncGenResumeNext(gs *genState) {
 			continue
 		}
 		// resume the generator body
-		fr := gs.fr
-		r.resumeFrame(fr, req.mode, req.val)
 		gs.state = genExecuting
+		if req.mode == resumeReturn {
+			// AsyncGeneratorUnwrapYieldResumption awaits the caller's
+			// value before yield* looks up the inner return method.
+			r.awaitValue(gs, req.val)
+			return
+		}
+		r.resumeFrame(gs.fr, req.mode, req.val)
 		r.runCoroutine(gs)
 		return
 	}

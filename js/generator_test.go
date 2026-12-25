@@ -76,3 +76,78 @@ func TestAsyncFrameReuse(t *testing.T) {
 		}
 	}
 }
+
+func TestAsyncGeneratorReturnOrder(t *testing.T) {
+	r := New()
+	_, err := r.RunScript("return.js", `
+		let events = [];
+		async function* bare() { return; }
+		async function* explicit() { return undefined; }
+		Promise.resolve().then(() => events.push("one")).then(() => events.push("two"));
+		bare().next().then(() => events.push("bare"));
+		explicit().next().then(() => events.push("explicit"));
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.RunScript("order.js", "events.join()"); err != nil || got.String() != "one,bare,two,explicit" {
+		t.Fatalf("return order: %v (%v)", got, err)
+	}
+	_, err = r.RunScript("delegate.js", `
+		events.length = 0;
+		const inner = {
+			[Symbol.asyncIterator]() {return this;},
+			next() {return {value:1,done:false};},
+			get return() {
+				events.push("return");
+				return x => ({done:true, value:x});
+			},
+			throw(e) {events.push("throw " + e); return {done:true};}
+		};
+		async function* wrap() {yield* inner}
+		(async function() {
+			let a=wrap();
+			await a.next();
+			let v=await a.return({get then(){events.push("then");return resolve=>resolve(17)}});
+			events.push(v.value);
+			let b=wrap();
+			await b.next();
+			await b.return(Promise.reject(42));
+		})();
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.RunScript("delegated.js", "events.join()"); err != nil || got.String() != "then,return,17,throw 42" {
+		t.Fatalf("delegation order: %v (%v)", got, err)
+	}
+}
+
+func TestAsyncFromSyncClose(t *testing.T) {
+	rt := New()
+	_, err := rt.RunScript("close.js", `
+		let log = [];
+		async function check(poisonValue) {
+			const it = {
+				[Symbol.iterator]() { return this; },
+				next() {
+					return {done:false, get value() {
+						if (poisonValue) throw "value";
+						const p = Promise.resolve(1);
+						Object.defineProperty(p,"constructor",{get(){throw "constructor"}});
+						return p;
+					}};
+				},
+				return() {log.push("closed");throw "ignored";}
+			};
+			try {for await (let _ of it) {break}} catch(e) {log.push(e);}
+		}
+		check(true).then(()=>check(false));
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := rt.RunScript("log.js", "log.join()"); err != nil || got.String() != "value,closed,constructor" {
+		t.Fatalf("iterator close: %v (%v)", got, err)
+	}
+}

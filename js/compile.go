@@ -1873,7 +1873,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	if f.ExprBody != nil {
 		fs.setPos(f.ExprBody)
 		fs.emitExpr(f.ExprBody, sc)
-		fs.emitReturn(f.ExprBody)
+		fs.emitReturn()
 		return
 	}
 	switch fs.kind {
@@ -1943,10 +1943,7 @@ func (fs *funcState) emitFieldInitCall() {
 
 // emitReturn emits a return of the value on the stack, running enclosing
 // finally blocks and closing iterators.
-func (fs *funcState) emitReturn(n parser.Node) {
-	if fs.isAsync && fs.isGen {
-		fs.op(OpAwait)
-	}
+func (fs *funcState) emitReturn() {
 	needCleanup := false
 	for e := fs.ctrl; e != nil; e = e.parent {
 		if e.kind == ctrlTry || e.kind == ctrlFinally || e.kind == ctrlIter || e.kind == ctrlDispose {
@@ -2100,10 +2097,14 @@ func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	case *parser.ReturnStmt:
 		if n.X != nil {
 			fs.emitExpr(n.X, sc)
+			// A bare return skips the Await of a return expression.
+			if fs.isAsync && fs.isGen {
+				fs.op(OpAwait)
+			}
 		} else {
 			fs.op(OpUndef)
 		}
-		fs.emitReturn(n)
+		fs.emitReturn()
 	case *parser.ThrowStmt:
 		fs.emitExpr(n.X, sc)
 		fs.setPos(n)

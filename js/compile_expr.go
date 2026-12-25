@@ -1642,7 +1642,7 @@ func (fs *funcState) emitResume() {
 	d := fs.depth
 	fs.jump(OpJmp, over, 0)
 	fs.bindDepth(retPath, d)
-	fs.emitReturn(nil)
+	fs.emitReturn()
 	fs.bindDepth(over, d)
 }
 
@@ -1662,9 +1662,14 @@ func (fs *funcState) emitYieldStar(n *parser.YieldExpr, sc *scope) {
 	ret := fs.newLabel()
 	d := fs.depth
 	fs.bind(loop)
-	// received -> innerResult (or jump to ret with received)
+	// Only a missing return method requires another Await of the
+	// received value. A delegated return result is already resolved.
+	noMethod := ret
+	if async != 0 {
+		noMethod = fs.newLabel()
+	}
 	i := fs.emit3(OpYieldStar, int32(iter), 0, async)
-	fs.labelRef(i, ret, 1)
+	fs.labelRef(i, noMethod, 1)
 	if async != 0 {
 		fs.op(OpAwait)
 	}
@@ -1673,8 +1678,12 @@ func (fs *funcState) emitYieldStar(n *parser.YieldExpr, sc *scope) {
 	fs.labelRef(j, ret, 1)
 	fs.emit(OpYieldRaw, async, 0)
 	fs.jump(OpJmp, loop, 0)
+	if async != 0 {
+		fs.bindDepth(noMethod, d)
+		fs.op(OpAwait)
+	}
 	fs.bindDepth(ret, d)
-	fs.emitReturn(nil)
+	fs.emitReturn()
 	fs.bindDepth(done, d)
 }
 

@@ -196,12 +196,16 @@ func (r *Runtime) asyncFromSyncContinuation(result *Object, cap *promiseCapabili
 	exc := r.tryCall(func() {
 		done = toBoolean(r.get(result, atomDone, objVal(result)))
 		value = r.get(result, atomValue, objVal(result))
-		vp = r.promiseResolveIntrinsic(value)
 	})
 	if exc != nil {
-		if !done && closeOnRejection && vp == nil {
-			// value retrieval failed: close the iterator only when the
-			// promise resolution failed
+		cap.doReject(r, exc.val)
+		return
+	}
+	// Only an abrupt PromiseResolve, not a failed read of done or value,
+	// closes the still-open synchronous iterator here.
+	if exc = r.tryCall(func() { vp = r.promiseResolveIntrinsic(value) }); exc != nil {
+		if !done && closeOnRejection {
+			r.iteratorCloseQuiet(it)
 		}
 		cap.doReject(r, exc.val)
 		return

@@ -433,6 +433,9 @@ func (r *Runtime) promiseReactionJob(re *promiseReaction, kind jobKind, argument
 		gs, mode := re.awaiter(), resumeNext
 		if kind == jobRejected {
 			mode = resumeThrow
+		} else if op := gs.fr.suspendOp; op == OpYield || op == opYieldRawAsync {
+			// A reaction while stopped at yield unwraps a return request.
+			mode = resumeReturn
 		}
 		r.resumeFrame(gs.fr, mode, argument)
 		r.runCoroutine(gs)
