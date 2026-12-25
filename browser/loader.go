@@ -44,8 +44,9 @@ type fetchedDocument struct {
 	// from is the policy of a document that comes from no server
 	// (makerPolicy). An opaque document in place of a refused response
 	// has no origin.
-	from   *securityPolicy
-	opaque bool
+	from          *securityPolicy
+	opaque        bool
+	javascriptURL bool // string completion replacing a document without beforeunload
 }
 
 type resourceRequest struct {
@@ -131,6 +132,26 @@ func (b *Browser) recoverLoad(kind string, failure *error) {
 	}
 }
 
+// These responses leave the previous document active. A successful file
+// handoff has its own result (ErrDownload) before we reach this point.
+var errNoDocument = fmt.Errorf("navigation returned no document: %w", context.Canceled)
+
+func (res *resourceResponse) noDocument() bool {
+	if res.status == http.StatusNoContent || res.status == http.StatusResetContent {
+		return true
+	}
+	// Keep HTTP error pages navigable even when their response happens
+	// to carry a filename.
+	if res.status < 200 || res.status >= 300 {
+		return false
+	}
+	if v := res.headers.Get("Content-Disposition"); v != "" {
+		disposition, _, _ := mime.ParseMediaType(v)
+		return disposition == "attachment"
+	}
+	return false
+}
+
 // fetchDocument fetches a navigation's document; dest is its fetch
 // destination (document, iframe, frame...) and initiator the URL of the
 // document that started it (nil for the user).
@@ -190,13 +211,20 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 			return nil
 		},
 	}
-	res, err := p.loadNavigation(ctx, fetch)
+	load := func() (*resourceResponse, error) {
+		res, err := p.loadNavigation(ctx, fetch)
+		if err == nil && res.noDocument() {
+			return nil, errNoDocument
+		}
+		return res, err
+	}
+	res, err := load()
 	if err == nil && fetch.dest == "document" {
 		sent := p.b.acceptedHints(urlOrigin(res.url))
 		p.b.acceptHints(res.url, res.headers)
 		if method == http.MethodGet && p.b.missesCriticalHints(res.url, res.headers, sent) && p.profile().Chromium {
 			fetch.url = res.url
-			res, err = p.loadNavigation(ctx, fetch)
+			res, err = load()
 		}
 	}
 	if err != nil {
@@ -488,6 +516,12 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		}
 	}
 	defer resp.Body.Close()
+	// Skip speculative Link requests, decompression and body buffering
+	// when no document can be committed. A worker forwarding a request
+	// must still be able to read and transform the original response.
+	if r.mode == "navigate" && !r.noWorker && res.noDocument() {
+		return res, nil
+	}
 	if hint := r.prefetch; hint != nil {
 		// The cache stores the response as it arrives. Never keep a
 		// second copy or interpret an unrequested response body.

@@ -14,6 +14,67 @@ import (
 	"time"
 )
 
+func TestNavigationWithoutDocument(t *testing.T) {
+	const start = "https://example.org/"
+	var reads, preloads atomic.Int32
+	site := downloadSite(func(r *http.Request) *http.Response {
+		res := &http.Response{Header: http.Header{"Content-Type": {"text/html"}}}
+		switch r.URL.Path {
+		case "/":
+			res.Body = io.NopCloser(strings.NewReader("<title>original</title>"))
+			return res
+		case "/204":
+			res.StatusCode = http.StatusNoContent
+		case "/205":
+			res.StatusCode = http.StatusResetContent
+		case "/attachment":
+			res.Header.Set("Content-Disposition", `Attachment; filename="report.html"`)
+		default:
+			preloads.Add(1)
+			return res
+		}
+		res.Header.Set("Link", "</unused.js>; rel=preload; as=script")
+		res.Body = io.NopCloser(unwantedBody{&reads})
+		return res
+	})
+	b := New(Options{Transport: site})
+	defer b.Close()
+	p := b.NewPage()
+	if err := p.Navigate(t.Context(), start); err != nil {
+		t.Fatal(err)
+	}
+	before, i := p.HistoryEntries()
+	aborted, failed := 0, 0
+	p.Subscribe(func(e Event) {
+		switch e := e.(type) {
+		case FrameEvent:
+			if e.Kind == FrameAborted {
+				aborted++
+			}
+		case NavigationFailedEvent, NavigationDownloadEvent:
+			failed++
+		}
+	})
+	for _, path := range []string{"204", "205", "attachment"} {
+		if err := p.Navigate(t.Context(), start+path); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: got %v, want canceled navigation", path, err)
+		}
+		if after, j := p.HistoryEntries(); !slices.Equal(before, after) || i != j || p.Title() != "original" || p.URL() != start {
+			t.Fatalf("%s replaced the document or changed history: %v at %d", path, after, j)
+		}
+	}
+	if aborted != 3 || failed != 0 || reads.Load() != 0 || preloads.Load() != 0 {
+		t.Errorf("aborted=%d failed=%d reads=%d preloads=%d", aborted, failed, reads.Load(), preloads.Load())
+	}
+}
+
+type unwantedBody struct{ reads *atomic.Int32 }
+
+func (r unwantedBody) Read([]byte) (int, error) {
+	r.reads.Add(1)
+	return 0, io.EOF
+}
+
 // Even with a server that sends no headers, input reaches the previous
 // document. Stopping or superseding the fetch ends it exactly once.
 func TestNavigationDuringFetch(t *testing.T) {

@@ -233,7 +233,9 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 	if old != nil {
 		// contentDocument and the WindowProxy still point at old until
 		// its unload handlers finish. They may remove this very iframe.
-		old.beforeUnload()
+		if !res.javascriptURL {
+			old.beforeUnload()
+		}
 		old.dispose()
 		if f.discarded || f.ctx != old {
 			return nil
@@ -360,21 +362,33 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			if superseded() {
 				return
 			}
+			// Of the two literal frame sources, a javascript: string
+			// completion replaces the active entry. srcdoc navigates.
+			jsURL := req.content != nil && req.replace
+			if jsURL {
+				p.frameHistory(f).nextReplace = true
+			}
 			f.commit(&fetchedDocument{url: u, status: 200, body: []byte(body), contentType: "text/html", loaderID: loaderID,
-				from: req.makerPolicy(initiator, in, f.ctx)}, initiator)
+				javascriptURL: jsURL,
+				from:          req.makerPolicy(initiator, in, f.ctx)}, initiator)
 		})
 		return
 	}
 	checkAncestors := f.parent != nil && !req.browserUI && req.method != http.MethodPost
-	abort := func() {
+	abort := func(recursive bool) {
 		p.emit(FrameEvent{Kind: FrameAborted, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID})
 		f.stopDelay()
-		if cur != nil && !cur.disposed {
+		if h := p.frameHist[f]; h != nil {
+			h.pending, h.nextReplace = nil, false
+		}
+		// A response without a document doesn't settle navigation
+		// promises, or dispatch navigatesuccess or navigateerror.
+		if recursive && cur != nil && !cur.disposed {
 			cur.navAbortOngoing(false)
 		}
 	}
 	if checkAncestors && f.repeatsURL(u, true) {
-		abort()
+		abort(true)
 		return
 	}
 	if req.method == "" {
@@ -426,8 +440,8 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			// A redirect can lead back to an ancestor even when the
 			// original URL was safe. Check the final URL on the page loop.
 			recurs := err == nil && checkAncestors && res.url != u && res.url.Scheme != "about" && f.repeatsURL(res.url, true)
-			if errors.Is(err, ErrDownload) || recurs {
-				abort()
+			if recurs || errors.Is(err, ErrDownload) || errors.Is(err, errNoDocument) {
+				abort(recurs)
 				return
 			}
 			if err == nil && !f.framingAllowed(res) {

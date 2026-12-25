@@ -680,7 +680,8 @@ func (p *Page) config() ([]InitScript, []Binding, http.Header) {
 // Public navigation API
 
 // Navigate loads rawURL and waits for the load event or ctx's end.
-// It returns ErrDownload if Options.Download takes over the response.
+// It returns ErrDownload if Options.Download takes over the response, or
+// an error wrapping context.Canceled if the server returns no document.
 func (p *Page) Navigate(ctx context.Context, rawURL string) error {
 	u, err := p.resolveURL(rawURL)
 	if err != nil {
@@ -1083,11 +1084,13 @@ func (c *Context) setNavigationPolicy(req *navRequest, policy *responsePolicy, f
 
 func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string, top Frame, res *fetchedDocument, err error) {
 	u := req.url
-	if errors.Is(err, ErrDownload) {
-		if req.userActivated && req.initiator != nil {
-			req.initiator.consumeActivation()
+	if download := errors.Is(err, ErrDownload); download || errors.Is(err, errNoDocument) {
+		if download {
+			if req.userActivated && req.initiator != nil {
+				req.initiator.consumeActivation()
+			}
+			p.emit(NavigationDownloadEvent{URL: u.String(), LoaderID: loaderID})
 		}
-		p.emit(NavigationDownloadEvent{URL: u.String(), LoaderID: loaderID})
 		if !top.IsZero() {
 			p.emit(FrameEvent{Kind: FrameAborted, Frame: top, URL: u.String(), LoaderID: loaderID})
 		}
