@@ -8,6 +8,40 @@ import (
 	"time"
 )
 
+func TestWorkerNestedErrors(t *testing.T) {
+	for _, kind := range []string{"classic", "module"} {
+		t.Run(kind, func(t *testing.T) {
+			site := &policySite{pages: map[string]string{
+				"page.test/":     "\n\n<!doctype html>",
+				"page.test/w.js": "\n\nself.onerror = () => { throw new Error('nested') }; throw new Error('original')",
+			}}
+			p, _ := policyPage(t, site, Options{}, "https://page.test/")
+			got := evalAsync(t, p, `
+				const worker = new Worker('/w.js', {type:'`+kind+`'});
+				const messages = [];
+				await new Promise(resolve => {
+					function record(where, e) {
+						messages.push(where + ':' + e.message.split(' ').pop() + ':' + (e.error === null));
+						if (messages.length === 3) resolve();
+					}
+					worker.onerror = e => {
+						if (e.message.includes('nested')) e.preventDefault();
+						record('worker', e);
+					};
+					window.addEventListener('error', e => {
+						e.preventDefault();
+						record('window', e);
+					});
+				});
+				worker.terminate();
+				messages.sort().join()`)
+			if got != "window:original:true,worker:nested:true,worker:original:true" {
+				t.Errorf("error events = %s", got)
+			}
+		})
+	}
+}
+
 func TestWorkerRejectsCSSImportBeforeFetching(t *testing.T) {
 	var requests atomic.Int32
 	site := siteFunc(func(r *http.Request) *http.Response {

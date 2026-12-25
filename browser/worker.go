@@ -603,18 +603,22 @@ func (ws *workerState) toOwner(f func()) {
 // uncaughtError forwards an exception not handled in the worker to the
 // Worker object, as a cancelable ErrorEvent (its error is null).
 func (ws *workerState) uncaughtError(msg, file string, line, col int) {
-	if ws.terminated || ws.shared {
+	if ws.terminated || ws.shared || ws.service != nil {
 		return
 	}
 	ws.toOwner(func() {
 		o := ws.owner
 		ev := o.newEventObject("ErrorEvent", "error", false, true)
-		o.setEventField(ev, "message", msg)
+		o.setEventField(ev, "message", "Uncaught "+msg)
 		o.setEventField(ev, "filename", file)
 		o.setEventField(ev, "lineno", line)
 		o.setEventField(ev, "colno", col)
 		o.setEventField(ev, "error", js.Null)
-		o.dispatch(ws.obj, ev)
+		if o.dispatch(ws.obj, ev) && !o.disposed {
+			// An uncanceled event also reaches the owner's global. The
+			// original exception object never crosses worker boundaries.
+			o.dispatchErrorEventAt(msg, js.Null, file, line, col)
+		}
 	})
 }
 
