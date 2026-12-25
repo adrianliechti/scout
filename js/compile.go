@@ -1149,6 +1149,9 @@ func (fs *funcState) keepNameValue(res resolution) {
 }
 
 func (fs *funcState) emitTargetPut(name string, res resolution, keep bool) {
+	if len(res.dyn) == 0 {
+		fs.noteExecLocal(res.v)
+	}
 	if res.checkGlobal && len(res.dyn) == 0 {
 		fs.emit(OpCheckGlobal, fs.atom(name), 0)
 	}
@@ -1194,6 +1197,7 @@ func (fs *funcState) emitInitBinding(name string, v *variable) {
 		}
 		return
 	}
+	fs.noteExecLocal(v)
 	fs.emitInitVar(v)
 	switch v.kind {
 	case vkLet, vkConst, vkClass:
@@ -1460,13 +1464,21 @@ func (fs *funcState) newCode() *funcCode {
 }
 
 func (fs *funcState) finish(fc *funcCode) {
+	var matches, handlers bool
 	for i := range fs.insts {
 		switch fs.insts[i].op {
+		case OpCall:
+			matches = matches || fs.insts[i].c < 0
+		case OpTry, OpGosub, OpRet:
+			handlers = true
 		case OpAwait:
 			fc.awaits = true
 		case OpArguments, OpRestArgs, OpArgCount, OpGetArg, OpEval:
 			fc.readsArgs = true
 		}
+	}
+	if matches {
+		fs.planMatches(handlers)
 	}
 	// (the code outlives the compiler: it is kept without the slack the
 	// slices grew by, and they are the next function's)

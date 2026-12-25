@@ -331,7 +331,12 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 		}
 		if c == nil {
 			r.pushNativeFrame(fn.obj(), this, nil)
-			v := nf.fn(r, this, args)
+			var v Value
+			if in.c < 0 && fn.obj() == r.regexpExecFn {
+				v = r.localExec(fr, in.c, this, args)
+			} else {
+				v = nf.fn(r, this, args)
+			}
 			r.popFrame()
 			clear(fr.stack[base+1 : fr.sp])
 			fr.stack[base] = v
@@ -491,7 +496,12 @@ func (r *Runtime) callDirect(fr *frame, exit *jitExit) bool {
 		return false
 	}
 	r.pushNativeFrame(f, vals[0], nil)
-	v := nf.fn(r, vals[0], vals[2:])
+	var v Value
+	if exit.in.c < 0 && exit.inl == 0 && f == r.regexpExecFn {
+		v = r.localExec(fr, exit.in.c, vals[0], vals[2:])
+	} else {
+		v = nf.fn(r, vals[0], vals[2:])
+	}
 	r.popFrame()
 	for i := range vals[1:] { // (not kept from the collector)
 		vals[i+1].n, vals[i+1].p = 0, nil

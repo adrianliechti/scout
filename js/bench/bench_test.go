@@ -178,6 +178,8 @@ var workloads = []struct{ name, src string }{
 	{"Closure", `function mk() { let c = 0; return () => ++c } const f = mk(); function run(n) { let s = 0; for (let i = 0; i < n; i++) s += f(); return s }`},
 	{"JSONRoundTrip", `const o = {a: [1, 2, 3], b: "str", c: {d: true, e: null}}; function run(n) { let s = 0; for (let i = 0; i < n; i++) s += JSON.parse(JSON.stringify(o)).a.length; return s }`},
 	{"RegExp", `const re = /(\w+)@(\w+)\.com/; function run(n) { let s = 0; for (let i = 0; i < n; i++) if (re.test("mail me: someone@example.com now")) s++; return s }`},
+	{"RegExpExecLocal", `const re = /([a-z])([0-9])?/y, s = "ab1c"; function run(n) { let m, count = 0; for (let i = 0; i < n; i++) { re.lastIndex = i & 3; if (m = re.exec(s)) count += m[1].length + (m[2] !== undefined); } return count }`},
+	{"RegExpExecEscape", `const re = /([a-z])([0-9])?/y, s = "ab1c"; function run(n) { let m, out = []; for (let i = 0; i < n; i++) { re.lastIndex = i & 3; if (m = re.exec(s)) out.push(m); } return out.length }`},
 	{"RegExpLiteralLong", `const s = "x".repeat(10000) + "needle" + "y".repeat(100); const re = /needle/; function run(n) { let c = 0; for (let i = 0; i < n; i++) if (re.test(s)) c++; return c }`},
 	{"RegExpTrim", `const s = "   hello world, this is a test   "; const re = /^\s+|\s+$/g; function run(n) { let c = 0; for (let i = 0; i < n; i++) c += s.replace(re, "").length; return c }`},
 	{"RegExpSplit", `const s = "alpha, beta,gamma,  delta, epsilon,zeta, eta, theta"; function run(n) { let c = 0; for (let i = 0; i < n; i++) c += s.split(/,\s*/).length; return c }`},

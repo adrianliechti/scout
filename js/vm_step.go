@@ -585,7 +585,14 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		if !fn.IsObject() || fn.obj().flags&objCallable == 0 {
 			r.throwNotFunction(fn, in.b, consts)
 		}
-		res := r.callObj(fn.obj(), stack[base], stack[base+2:sp])
+		var res Value
+		if in.c < 0 && fn.obj() == r.regexpExecFn && Trace == nil {
+			r.pushNativeFrame(fn.obj(), stack[base], nil)
+			res = r.localExec(fr, in.c, stack[base], stack[base+2:sp])
+			r.popFrame()
+		} else {
+			res = r.callObj(fn.obj(), stack[base], stack[base+2:sp])
+		}
 		for i := base + 1; i < sp; i++ {
 			stack[i] = Undefined
 		}

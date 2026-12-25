@@ -119,7 +119,7 @@ const (
 	OpClass        // A=ctor function index, B=has heritage: [heritage] -> ctor proto
 	OpSetFieldInit // ctor fn -> ctor
 	OpFieldInit    // A=label: this func -> this init | (it has no fields: jump)
-	OpCall         // A=argc: this fn args... -> v
+	OpCall         // A=argc, C<0 for private exec results: this fn args... -> v
 	OpNew          // A=argc: fn args... -> v
 	OpApply        // A=mode: this fn arr -> v  (mode 1: fn newTarget arr; 2: super)
 	OpSuperCall    // A=argc: func newTarget args... -> this  (B=1: the function's own arguments)
@@ -388,4 +388,24 @@ func (fc *funcCode) disassemble() string {
 		b.WriteString(f.disassemble())
 	}
 	return b.String()
+}
+
+// jumps returns whether an instruction jumps to in.a and in.b, and whether
+// the next one follows it.
+func jumps(in *instr) (a, b, next bool) {
+	switch in.op {
+	case OpJmp:
+		return true, false, false
+	case OpGosub: // (a finally block comes back by OpRet)
+		return true, false, true
+	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume, OpFieldInit:
+		return true, false, true
+	case OpWithGet, OpWithGetRef, OpWithResolve, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult, OpAsyncIterClose, OpYieldStar:
+		return false, true, true
+	case OpYieldStarResult:
+		return true, true, true
+	case OpReturn, OpReturnUndef, OpDerivedReturn, OpThrow, OpThrowError, OpThrowConst, OpRet:
+		return false, false, false
+	}
+	return false, false, true
 }

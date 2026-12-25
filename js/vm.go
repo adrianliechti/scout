@@ -468,7 +468,14 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			} else if c := fn.obj().closure(); c != nil && !r.jit.off {
 				fr.inst.noteClosure(fr.code, fr.pc, fn.obj(), c)
 			}
-			res := r.callObj(fn.obj(), stack[base], stack[base+2:sp])
+			var res Value
+			if in.c < 0 && fn.obj() == r.regexpExecFn && Trace == nil {
+				r.pushNativeFrame(fn.obj(), stack[base], nil)
+				res = r.localExec(fr, in.c, stack[base], stack[base+2:sp])
+				r.popFrame()
+			} else {
+				res = r.callObj(fn.obj(), stack[base], stack[base+2:sp])
+			}
 			for i := base + 1; i < sp; i++ {
 				stack[i] = Undefined
 			}

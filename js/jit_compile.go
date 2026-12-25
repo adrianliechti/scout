@@ -339,26 +339,6 @@ func (j jitJob) compile(background bool) bool {
 	return true
 }
 
-// jumps returns whether an instruction jumps to in.a and in.b, and whether
-// the next one follows it.
-func jumps(in *instr) (a, b, next bool) {
-	switch in.op {
-	case OpJmp:
-		return true, false, false
-	case OpGosub: // (a finally block comes back by OpRet)
-		return true, false, true
-	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume, OpFieldInit:
-		return true, false, true
-	case OpWithGet, OpWithGetRef, OpWithResolve, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult, OpAsyncIterClose, OpYieldStar:
-		return false, true, true
-	case OpYieldStarResult:
-		return true, true, true
-	case OpReturn, OpReturnUndef, OpDerivedReturn, OpThrow, OpThrowError, OpThrowConst, OpRet:
-		return false, false, false
-	}
-	return false, false, true
-}
-
 // stackEffect returns how many values in takes and leaves when the next
 // instruction follows, and the height it leaves for in.a and in.b.
 func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {

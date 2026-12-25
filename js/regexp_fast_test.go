@@ -106,3 +106,80 @@ func TestRegExpLiteralSnapshot(t *testing.T) {
 		t.Fatal("mutating one literal changed another")
 	}
 }
+
+// An indexed match can stay private, but exposing the result, even to an
+// inherited getter or a closure, must always yield ordinary distinct arrays.
+func TestLocalRegExpResults(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{`function f(re,s) {
+            let m,out="";
+            for (let i=0;i<40;i++){
+                re.lastIndex=i;
+                if (m=re.exec(s)) out+=m[0]+(m[1]||"-");
+            }
+            return out+":"+re.lastIndex+":"+RegExp.lastMatch
+        }
+        f(/(b)?a/gy,"abaa")`, "a-baba-a-:0:a"},
+		{`function f(re) {
+            let m,a=[];
+            for(let i=0;i<2;i++)if(m=re.exec("ab"))a.push(m);
+            return [a[0]===a[1],a[0][0],a[1].index,a[0].input,a[0].length].join()
+        }
+        f(/./g)`, "false,a,1,ab,1"},
+		{`function f(re) {
+            let m,a;
+            for(let i=0;i<2;i++){m=re.exec("ab");if(!i)a=m}
+            return [a===m,a[0],m[0]].join()
+        }
+        f(/./g)`, "false,a,b"},
+		{`function f(re){
+            let old, out="";
+            for (let i=0;i<2;i++){
+                let m=re.exec("ab");
+                if (i===0) old=()=>m;
+                out+=m[0]
+            }
+            return out+old()[0]
+        }
+        f(/./g)`, "aba"},
+		{`function f(re) {let m;let old;
+            for(let i=0;i<2;i++){m=re.exec("ab");if(!i)old=eval("m")}
+            return old[0]+m[0]
+        }
+        f(/./g)`, "ab"},
+		{`function f(re) {let m;
+            try {m=re.exec("a");throw 1} catch(e){return m.input+":"+m.index}
+        }
+        f(/a/)`, "a:0"},
+		{`function f(re) {let m; if(m=re.exec("abc"))return m[0]; return "none"}
+        [f(/a/),f({exec:()=>["custom"]}),f({exec:()=>0}),f(/b/)].join()`, "a,custom,none,b"},
+		{`let old,seen=0;
+        function f(re) {let s="";for(let i=0;i<2;i++){let m=re.exec("ab");s+=m[1]}return s}
+        Object.defineProperty(Array.prototype,1,{get(){seen++; if(!old)old=this;return this[0]},configurable:true});
+        let s=f(/./g);delete Array.prototype[1];[seen,s,old[0],old.index,old.input].join()`, "2,ab,a,0,ab"},
+		{`function* g(re,s) {let m; while(m=re.exec(s)){yield m[0];yield m[1]}}
+        const a=g(/(.)/g,"ab"),b=g(/(.)/g,"xy");
+        [a.next(),b.next(),a.next(),b.next(),a.next(),b.next()].map(x=>x.value).join("")`, "axaxby"},
+		{`function f(re,n){let m; if(m=re.exec(""+n))return (n?f(re,n-1):"")+m[0]} f(/./,5)`, "012345"},
+		{`function f(re,s){
+            let m, out="";
+            for(let i=0;i<s.length;i++){
+                if(i%2){m=re.exec(s[i]);out+=m[1]}
+                else {m=/./.exec(s[i]);out+=m[0]}
+            }
+            return out
+        }
+        f(/(.)/d,"abcd")`, "abcd"},
+		{`function f(re){let m; if(m=re.exec("a"))return m[0]();}
+        f({exec(){return {x:17,0(){return this.x}}}})`, "17"},
+		{`function f(re){return re.exec("x")||42}
+        let m=f(/x/);[Array.isArray(m),m.length,m.index,f(/a/)].join()`, "true,1,0,42"},
+		{`function f(re){if(re.exec("ab"))return re.lastIndex;return -1}
+        let re=/a/g; [f(re), f(re),re.lastIndex].join()`, "1,-1,0"},
+	}
+	for _, tc := range cases {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}

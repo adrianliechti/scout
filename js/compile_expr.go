@@ -799,7 +799,10 @@ func (fs *funcState) emitCall(n *parser.CallExpr, sc *scope) {
 	if isEval {
 		fs.emit(OpEval, int32(len(n.Args)), evalIdx)
 	} else {
-		fs.emit(OpCall, int32(len(n.Args)), fs.calleeAtom(n.Callee))
+		pc := fs.emit(OpCall, int32(len(n.Args)), fs.calleeAtom(n.Callee))
+		if m, ok := n.Callee.(*parser.MemberExpr); ok && !m.Computed && m.Name == "exec" && len(n.Args) == 1 {
+			fs.insts[pc].c = execTestOnly
+		}
 	}
 }
 
