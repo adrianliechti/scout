@@ -507,25 +507,26 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 	// do runs fn on the page's event loop, giving up after wait: a page
 	// whose scripts keep the loop busy must not block the runner.
 	do := func(wait time.Duration, fn func(c *browser.Context)) bool {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_ = p.Do(fn)
-		}()
+		done := make(chan error, 1)
+		go func() { done <- p.Do(fn) }()
 		select {
-		case <-done:
-			return true
+		case err := <-done:
+			return err == nil
 		case <-time.After(wait):
 			return false
 		}
 	}
 	collect := func() string {
 		var s string
-		do(time.Second, func(c *browser.Context) {
+		if !do(time.Second, func(c *browser.Context) {
 			if v, err := c.Evaluate("typeof window.__wptResults === 'string' ? window.__wptResults : ''"); err == nil {
 				s = v.String()
 			}
-		})
+		}) {
+			// The page task may still run after the deadline. Only read
+			// its result after Do confirms the task has finished.
+			return ""
+		}
 		return s
 	}
 	deadline := time.Now().Add(timeout)
