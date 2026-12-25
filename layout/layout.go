@@ -192,6 +192,7 @@ func (lc *lctx) position() {
 	lc.anchors, lc.placed, lc.docW = nil, nil, -1
 	lc.absPass(r, 0, 0, r.Style.Position == PositionFixed)
 	lc.positionOutOfFlow(r)
+	lc.flexItems = nil // the tree outlives this pass
 	t.scrollSizes()
 }
 
@@ -493,8 +494,9 @@ type lctx struct {
 	placed     map[*Box]bool
 	docW, docH float64
 	fm         map[*Style]*fmetrics
-	layouts    int      // boxes laid out, not from the cache
-	results    []result // unused cache entries for this pass
+	layouts    int        // boxes laid out, not from the cache
+	results    []result   // unused cache entries for this pass
+	flexItems  []flexItem // spare measurements during this layout pass
 }
 
 // cons are the constraints a box is laid out under: besides its subtree,
