@@ -394,3 +394,44 @@ func TestCSSViewportRandom(t *testing.T) {
 		return ""
 	})
 }
+
+// Mix frequently absent properties with more names than the small
+// per-element cache holds. A declaration can change an inherited value
+// without changing any of the rules matched by the descendant.
+func TestCSSMissingCustomProperties(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<style>
+		#leaf {width:var(--v0, 15px); height:var(--v64, 24px)}
+		#leaf::before {content:var(--label,"missing")}
+	</style><div id="outer"><div id="middle"><div id="leaf"></div></div></div>`)
+	expect(t, p, `
+		const outerStyle=document.querySelector("#outer").style;
+		const middleStyle=document.querySelector("#middle").style;
+		const leafEl=document.querySelector("#leaf");
+		const style=getComputedStyle(leafEl), before=getComputedStyle(leafEl,"::before");
+		const names=Array.from({length:65},(_,i)=>"--v"+i);
+		const inspect=()=>[style.width,style.height,before.content,...names.map(n=>style.getPropertyValue(n)).filter(Boolean)].join("|");
+		inspect()
+	`, `15px|24px|"missing"`)
+	expect(t, p, `outerStyle.setProperty("--v17","17px"); inspect()`, `15px|24px|"missing"|17px`)
+	expect(t, p, `outerStyle.removeProperty("--v17"); inspect()`, `15px|24px|"missing"`)
+	expect(t, p, `
+		outerStyle.setProperty("--v0","32px");
+		outerStyle.setProperty("--v17","19px");
+		outerStyle.setProperty("--v64","41px");
+		outerStyle.setProperty("--label",'"present"');
+		inspect()
+	`, `32px|41px|"present"|32px|19px|41px`)
+	expect(t, p, `
+		middleStyle.setProperty("--v0","initial");
+		middleStyle.setProperty("--v64","54px");
+		outerStyle.removeProperty("--v17");
+		outerStyle.removeProperty("--label");
+		inspect()
+	`, `15px|54px|"missing"|54px`)
+	expect(t, p, `outerStyle.cssText="";middleStyle.cssText="";inspect()`, `15px|24px|"missing"`)
+	expect(t, p, `
+		CSS.registerProperty({ name:"--v17", syntax:"<length>", inherits:true, initialValue:"12px" });
+		inspect()
+	`, `15px|24px|"missing"|12px`)
+}

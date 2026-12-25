@@ -68,15 +68,18 @@ type cssState struct {
 	matchKept map[*html.Node]bool
 	// the attributes attr() read, and whether sibling-index() or
 	// sibling-count() was computed
-	attrReads    map[string]bool
-	attrUses     uint64 // increases on each substitution derived from attr()
-	siblingReads bool
-	passesLate   bool // a style has a block that does (cssDeclBlock.passesLate)
-	substCustom  bool // replacing the functions of a custom property
-	substDepth   int  // substitutions that start a fresh token sequence
-	randomSeed   uint64
-	randomCalls  int  // the calls of random() in the value being computed
-	rematch      bool // they are matched again nevertheless: other query containers
+	attrReads map[string]bool
+	attrUses  uint64 // increases on each substitution derived from attr()
+	// Each of the first 32 missing inherited custom property names
+	// gets one bit in cssElemStyle.missing for this document.
+	missingCustom map[string]uint32
+	siblingReads  bool
+	passesLate    bool // a style has a block that does (cssDeclBlock.passesLate)
+	substCustom   bool // replacing the functions of a custom property
+	substDepth    int  // substitutions that start a fresh token sequence
+	randomSeed    uint64
+	randomCalls   int  // the calls of random() in the value being computed
+	rematch       bool // they are matched again nevertheless: other query containers
 	// styles that other rules dropped before they were computed again:
 	// no computed value is reusable, but a transition starts from them
 	// (the before-change style, CSS Transitions 1 §3)
@@ -1481,6 +1484,7 @@ type cssElemStyle struct {
 	// a value of the element or of a pseudo-element of it has
 	// sibling-index() or sibling-count()
 	siblings   bool
+	missing    uint32
 	inProgress []string // the properties being computed (cycles), innermost last
 	cyclic     []string // those of them in a cycle
 

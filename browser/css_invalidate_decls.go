@@ -413,7 +413,7 @@ func (w *cssDeclWalk) element(n *html.Node, d cssDeclChange, env *cssEnv) bool {
 		}
 		if len(props) == 0 {
 			if len(d.names) > 0 {
-				w.drops = append(w.drops, func() { es.forget(d.names); es.env = env })
+				w.drops = append(w.drops, func() { es.forget(d.names, st.missingCustom); es.env = env })
 			}
 			continue
 		}
@@ -506,9 +506,12 @@ func (w *cssDeclWalk) effects(a *cssAnimState, n *html.Node, names []string) boo
 }
 
 // forget drops the values of custom properties es inherited.
-func (es *cssElemStyle) forget(names []string) {
+func (es *cssElemStyle) forget(names []string, missing map[string]uint32) {
 	for _, n := range names {
 		delete(es.inherited, n)
+		if es.missing != 0 {
+			es.missing &^= missing[n]
+		}
 	}
 }
 

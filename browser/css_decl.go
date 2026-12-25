@@ -21,18 +21,18 @@ const (
 )
 
 type cssStyleDecl struct {
-	c      *Context
-	kind   cssDeclKind
-	n      *html.Node
-	pseudo string
-	rule   *cssRule
-	data   *cssDeclData
+	c    *Context
+	kind cssDeclKind
+	n    *html.Node
+	data *cssDeclData
 }
 
-// Computed styles have no mutable declaration block. Keep the inline
-// parsing state and script-defined properties off the read-only path.
+// The common getComputedStyle(element) result needs only the element
+// and context. Keep rule, pseudo and mutable state off that path.
 type cssDeclData struct {
-	blk *cssDeclBlock
+	rule   *cssRule
+	pseudo string
+	blk    *cssDeclBlock
 	// inline: the attribute text blk was parsed from
 	inlineText string
 	parsed     bool
@@ -59,10 +59,11 @@ func (d *cssStyleDecl) block() *cssDeclBlock {
 		}
 		return data.blk
 	case sdRule:
-		if d.rule.decls == nil {
-			d.rule.decls = &cssDeclBlock{rule: d.rule}
+		r := d.data.rule
+		if r.decls == nil {
+			r.decls = &cssDeclBlock{rule: r}
 		}
-		return d.rule.decls
+		return r.decls
 	}
 	data := d.mutable()
 	if data.blk == nil {
@@ -143,7 +144,11 @@ func cssJSPropName(key string) (string, bool) {
 // a script reads it.
 func (d *cssStyleDecl) get(name string) string {
 	if d.kind == sdComputed {
-		return cssExposedValue(name, d.c.cssComputedValue(d.n, d.pseudo, name))
+		var pseudo string
+		if d.data != nil {
+			pseudo = d.data.pseudo
+		}
+		return cssExposedValue(name, d.c.cssComputedValue(d.n, pseudo, name))
 	}
 	if d.block().isFace() {
 		return d.block().get(name)
@@ -341,14 +346,18 @@ func (c *Context) cssRuleStyle(r *cssRule) js.Value {
 	if r.decls == nil {
 		r.decls = &cssDeclBlock{rule: r}
 	}
-	o := c.cssDeclObject(&cssStyleDecl{c: c, kind: sdRule, rule: r})
+	o := c.cssDeclObject(&cssStyleDecl{c: c, kind: sdRule, data: &cssDeclData{rule: r}})
 	r.styleObj = o
 	return o.Value()
 }
 
 // cssComputedStyle returns a new live computed style object.
 func (c *Context) cssComputedStyle(n *html.Node, pseudo string) js.Value {
-	return c.cssDeclObject(&cssStyleDecl{c: c, kind: sdComputed, n: n, pseudo: pseudo}).Value()
+	d := &cssStyleDecl{c: c, kind: sdComputed, n: n}
+	if pseudo != "" {
+		d.data = &cssDeclData{pseudo: pseudo}
+	}
+	return c.cssDeclObject(d).Value()
 }
 
 func (c *Context) cssInstallStyleDecl() {
@@ -385,7 +394,7 @@ func (c *Context) cssInstallStyleDecl() {
 	cl.getter("parentRule", func(this js.Value) (js.Value, error) {
 		d := get(this)
 		if d.kind == sdRule {
-			return c.cssRuleObject(d.rule), nil
+			return c.cssRuleObject(d.data.rule), nil
 		}
 		return js.Null, nil
 	})

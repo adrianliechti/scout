@@ -747,12 +747,32 @@ func (c *Context) cssLonghandFromShorthand(shorthand, value, prop string) (strin
 // ---------------------------------------------------------------------------
 // Custom properties and var()
 
+// missingBit shares the keys for absent variables across descendants.
+// Fall back to the ordinary map for further names or very long ones.
+func (st *cssState) missingBit(name string) uint32 {
+	if bit := st.missingCustom[name]; bit != 0 {
+		return bit
+	}
+	if len(st.missingCustom) >= 32 || len(name) > 128 {
+		return 0
+	}
+	if st.missingCustom == nil {
+		st.missingCustom = make(map[string]uint32)
+	}
+	bit := uint32(1) << len(st.missingCustom)
+	st.missingCustom[strings.Clone(name)] = bit
+	return bit
+}
+
 // cssCustom returns the computed value of a custom property.
 func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	key := name
+	if es.missing != 0 && es.missing&c.cssState().missingCustom[key] != 0 {
+		return "", false
+	}
 	v, ok := es.inherited[key]
-	if !ok {
-		v, ok = es.computedVals().m[key]
+	if !ok && es.vals != nil {
+		v, ok = es.vals.m[key]
 	}
 	if ok {
 		if es.vals != nil && es.vals.uses != 0 {
@@ -860,6 +880,13 @@ resolve:
 	if len(es.cyclic) > 0 && slices.Contains(es.cyclic, key) {
 		if es.cyclic = slices.DeleteFunc(es.cyclic, func(p string) bool { return p == key }); own {
 			valid = false
+		}
+	}
+	// Attribute taint and unit dependencies must be replayed on a hit.
+	if !own && !valid && st.attrUses == attrUses && c.unitReads == reads {
+		if bit := st.missingBit(key); bit != 0 {
+			es.missing |= bit
+			return "", false
 		}
 	}
 	vals := es.inherited

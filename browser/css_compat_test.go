@@ -50,3 +50,22 @@ func TestCSSChromeCompat(t *testing.T) {
 		}
 	}
 }
+
+func TestCSSDeclarationState(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<style>#box::before{content:"";padding-left:7px}</style><div id="box" style="padding-left:2px"></div>`)
+	expect(t, p, `
+		const boxNode=document.querySelector("#box");
+		const sheetRule=document.styleSheets[0].cssRules[0];
+		const a=getComputedStyle(boxNode), b=getComputedStyle(boxNode), pseudo=getComputedStyle(boxNode,"::before");
+		a.customFlag="first";
+		pseudo.customFlag="pseudo";
+		sheetRule.style.customFlag="rule";
+		[a!==b, a.parentRule===null, pseudo.parentRule===null, sheetRule.style.parentRule===sheetRule, a.paddingLeft, pseudo.paddingLeft].join("|")
+	`, "true|true|true|true|2px|7px")
+	expect(t, p, `
+		boxNode.style.paddingLeft="4px";
+		sheetRule.style.paddingLeft="11px";
+		[a.paddingLeft,b.paddingLeft,pseudo.paddingLeft,a.customFlag,b.customFlag,pseudo.customFlag,sheetRule.style.customFlag].join("|")
+	`, "4px|4px|11px|first||pseudo|rule")
+}
