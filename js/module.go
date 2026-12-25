@@ -225,7 +225,7 @@ func (r *Runtime) link(m *moduleRecord) {
 			m.cells[slot] = r.namespaceCell(dep)
 			continue
 		}
-		cell := r.resolveExport(dep, im.name, nil)
+		cell := r.resolveExport(dep, im.name)
 		if cell == nil {
 			panic(r.newSyntaxError("module '%s' does not provide an export named '%s'", dep.name, im.name))
 		}
@@ -233,7 +233,7 @@ func (r *Runtime) link(m *moduleRecord) {
 	}
 	// indirect exports must resolve too (InitializeEnvironment step 1)
 	for _, e := range m.info.exports {
-		if e.slot < 0 && !e.namespace && r.resolveExport(m, e.name, nil) == nil {
+		if e.slot < 0 && !e.namespace && r.resolveExport(m, e.name) == nil {
 			panic(r.newSyntaxError("module '%s' does not provide an export named '%s'", e.source, e.importName))
 		}
 	}
@@ -283,22 +283,29 @@ func (mi *moduleInfo) namedExport(name string) *moduleExport {
 	return nil
 }
 
-// resolveExport implements §16.2.1.6.3 ResolveExport, returning the cell
-// holding the binding (nil if not found / ambiguous).
-func (r *Runtime) resolveExport(m *moduleRecord, name string, set map[resolveKey]bool) *Cell {
+// resolveExport returns nil for both missing and ambiguous exports.
+func (r *Runtime) resolveExport(m *moduleRecord, name string) *Cell {
+	cell, _ := r.resolveExportPath(m, name, nil)
+	return cell
+}
+
+// resolveExportPath implements ResolveExport. A missing name allows
+// another star export to supply it. An ambiguous result is final at every
+// level, even if a sibling would resolve the same name.
+func (r *Runtime) resolveExportPath(m *moduleRecord, name string, set map[resolveKey]bool) (cell *Cell, ambiguous bool) {
 	if m.synthetic != nil {
-		return m.synthetic[name]
+		return m.synthetic[name], false
 	}
 	e := m.info.namedExport(name)
 	if e != nil && e.slot >= 0 {
-		return m.cells[e.slot]
+		return m.cells[e.slot], false
 	}
 	if set == nil {
 		set = map[resolveKey]bool{}
 	}
 	k := resolveKey{m, name}
 	if set[k] {
-		return nil
+		return nil, false
 	}
 	set[k] = true
 	if e != nil {
@@ -309,25 +316,25 @@ func (r *Runtime) resolveExport(m *moduleRecord, name string, set map[resolveKey
 			r.linkModule(dep)
 		}
 		if e.namespace {
-			return r.namespaceCell(dep)
+			return r.namespaceCell(dep), false
 		}
-		return r.resolveExport(dep, e.importName, set)
+		return r.resolveExportPath(dep, e.importName, set)
 	}
 	if name == "default" {
-		return nil
+		return nil, false
 	}
 	var found *Cell
 	for _, src := range m.info.starExports {
 		dep := m.requested[src]
-		c := r.resolveExport(dep, name, set)
+		c, ambiguous := r.resolveExportPath(dep, name, set)
+		if ambiguous || c != nil && found != nil && c != found {
+			return nil, true
+		}
 		if c != nil {
-			if found != nil && found != c {
-				return nil // ambiguous
-			}
 			found = c
 		}
 	}
-	return found
+	return found, false
 }
 
 // exportedNames gathers namespace candidates across star exports. Resolve
@@ -666,7 +673,7 @@ func (r *Runtime) moduleNamespace(m *moduleRecord) *Object {
 	r.addProp(o, symToStringTag, StringValue("Module"), 0)
 	m.namespace = o // before resolving: export * as ns from itself
 	for _, n := range names {
-		c := r.resolveExport(m, n, nil)
+		c := r.resolveExport(m, n)
 		if c == nil {
 			continue
 		}

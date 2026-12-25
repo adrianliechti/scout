@@ -1058,3 +1058,32 @@ func TestModuleQuotedExportNames(t *testing.T) {
 		t.Fatal("named star re-export must resolve")
 	}
 }
+
+func TestModuleNestedStarResolution(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		r := New()
+		src := map[string]string{
+			"a":     `export const value=1;`,
+			"b":     `export const value=2;`,
+			"via":   `export * from "a"; export * from "b"`,
+			"outer": `export * from "via"; export * from "other"`,
+			"other": `export {value} from "a"`,
+		}
+		if same {
+			src["b"] = `export {value} from "a"`
+		}
+		r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, src[spec], nil })
+		re := r.Realm()
+		ns, err := re.RunModule("ns", `import * as outer from "outer"; export const present="value" in outer`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := ns.Get("present"); v != Bool(same) {
+			t.Errorf("same binding %t, present = %v", same, v)
+		}
+		_, err = re.RunModule("direct", `import {value} from "outer"`)
+		if (err == nil) != same {
+			t.Errorf("same binding %t, named import error = %v", same, err)
+		}
+	}
+}
