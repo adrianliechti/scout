@@ -1,5 +1,4 @@
-// Package engine drives the tabs of the Scout apps (app/desktop, app/web):
-// each tab's page, its compositor and its web inspector.
+// Package engine drives the pages, compositors and web inspectors in Scout's apps.
 package engine
 
 import (
@@ -563,6 +562,30 @@ func (t *Tab) MouseMove(x, y float64, buttons int) {
 	t.move = &mouseMove{x, y, buttons}
 	t.mu.Unlock()
 	t.signal(t.wake)
+}
+
+// Tap clicks once in viewport CSS pixels. Report the field that actually
+// received focus, including when a label or click handler moved it.
+func (t *Tab) Tap(x, y float64, keyboard func(string)) {
+	t.post(func() {
+		var kind string
+		if t.do(func(c *browser.Context) {
+			m := browser.MouseInit{X: x, Y: y}
+			c.MouseEvent("mouseMoved", m)
+			m.ClickCount = 1
+			if !c.Disposed() {
+				c.MouseEvent("mousePressed", m)
+			}
+			if !c.Disposed() {
+				c.MouseEvent("mouseReleased", m)
+			}
+			if !c.Disposed() {
+				kind = c.TextInputType()
+			}
+		}) {
+			keyboard(kind)
+		}
+	})
 }
 
 // MouseDown and MouseUp press and release button (0 left, 1 middle, 2

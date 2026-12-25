@@ -13,6 +13,20 @@ import (
 // Editing the text of fields, and what editing them and editing hosts
 // (edit_text.go) have in common.
 
+// TextInputType reports the focused field's input type for an on-screen
+// keyboard, "textarea" for multiline editing, or "" to dismiss the keyboard.
+func (c *Context) TextInputType() string {
+	c = c.focusedContext()
+	n := c.keyTarget()
+	if n == nil || !c.selReadWrite(n) || strings.EqualFold(attr(n, "inputmode"), "none") {
+		return ""
+	}
+	if isTag(n, "input") {
+		return inputType(n)
+	}
+	return "textarea"
+}
+
 // InsertText inserts text at the caret of the focused editable element,
 // firing beforeinput and input.
 func (c *Context) InsertText(text string) {

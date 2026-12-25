@@ -1,0 +1,6 @@
+build/
+.task/
+*.mobileprovision
+*.p12
+*.p8
+__pycache__/
