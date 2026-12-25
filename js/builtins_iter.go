@@ -561,6 +561,48 @@ func (r *Runtime) initIteratorHelpers() {
 			n++
 		}
 	})
+	r.defineFunc(ip, "join", 1, func(r *Runtime, this Value, args []Value) Value {
+		if !this.IsObject() {
+			panic(r.newTypeError("Iterator.prototype.join called on non-object"))
+		}
+		// Coercion errors close the receiver, including when the separator
+		// throws before we read next. Errors from next itself propagate.
+		it := iterRecord{iter: this.obj()}
+		convert := func(v Value) (s *String) {
+			if v.IsString() {
+				return v.str()
+			}
+			if exc := r.tryCall(func() { s = r.toString(v) }); exc != nil {
+				r.iteratorCloseQuiet(&it)
+				panic(exc)
+			}
+			return s
+		}
+		sep := asciiString(",")
+		if v := arg(args, 0); !v.IsUndefined() {
+			sep = convert(v)
+		}
+		it.next = r.get(it.iter, atomNext, this)
+		var b stringBuilder
+		write := func(s *String) {
+			if s.Len() > maxStringLength-b.len() {
+				argError(this, r.newRangeError("Invalid string length"))
+			}
+			b.writeString(s)
+		}
+		for first := true; ; first = false {
+			v, ok := r.iterStep(&it)
+			if !ok {
+				return strVal(b.String())
+			}
+			if !first {
+				write(sep)
+			}
+			if !v.IsNullish() {
+				write(convert(v))
+			}
+		}
+	})
 	r.defineFunc(ip, "toArray", 0, func(r *Runtime, this Value, args []Value) Value {
 		u := getDirect(this)
 		var vals []Value
