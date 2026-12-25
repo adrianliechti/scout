@@ -144,7 +144,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 					continue
 				}
 			case OpDerivedReturn:
-				v := r.derivedReturn(fr.stack[fr.sp-2], fr.stack[fr.sp-1])
+				v := derivedResult(fr.stack[fr.sp-2], fr.stack[fr.sp-1])
 				if len(r.frames)-1 == base {
 					return v, false, nil
 				}
@@ -644,8 +644,13 @@ func (r *Runtime) jitReturn(v Value) {
 		r.stepOut(0, v, stepDone)
 		return
 	}
+	// Same-realm calls pushed by jitSuper skip constructClosure.
+	derived := r.frames[top].code.isDerived
 	r.releaseFrame(r.frames[top])
 	r.frames = r.frames[:top]
+	if derived {
+		r.checkDerivedResult(v)
+	}
 	r.jitResult(v)
 }
 

@@ -1302,7 +1302,10 @@ func (r *Runtime) callObj(f *Object, this Value, args []Value) Value {
 	switch fi := f.internal().(type) {
 	case *closure:
 		if f.flags&objClassCtor != 0 {
-			panic(r.newTypeError("Class constructor %s cannot be invoked without 'new'", fi.code.name))
+			// [[Call]] enters the class's realm before the class check.
+			r.inRealm(fi.realm, func() {
+				panic(r.newTypeError("Class constructor %s cannot be invoked without 'new'", fi.code.name))
+			})
 		}
 		return r.callClosure(f, fi, this, args, nil)
 	case *nativeFunc:
@@ -1470,7 +1473,12 @@ func (r *Runtime) getPrototypeFromConstructor(newTarget *Object, def *Object) *O
 	if p.IsObject() {
 		return p.obj()
 	}
-	if re := realmOf(newTarget); re != nil && re != r.realm && def != nil {
+	// Reading prototype can revoke the new target, even through a bound function.
+	re, revoked := functionRealm(newTarget)
+	if revoked {
+		panic(r.newTypeError("cannot perform operation on a revoked proxy"))
+	}
+	if re != nil && re != r.realm && def != nil {
 		if o := r.intrinsicIn(re, def); o != nil {
 			return o // the default of the constructor's realm
 		}
@@ -1516,7 +1524,9 @@ func (r *Runtime) intrinsicIn(re *realm, def *Object) *Object {
 func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarget *Object) Value {
 	code := c.code
 	if code.isDerived {
+		// [[Construct]] validates the return value after restoring the caller.
 		res := r.callClosure(f, c, uninit, args, newTarget)
+		r.checkDerivedResult(res)
 		return res
 	}
 	this := r.createThis(newTarget)
@@ -1781,33 +1791,40 @@ func (r *Runtime) objectRealm(o *Object) *realm {
 	return r.realm
 }
 
-// realmOf implements GetFunctionRealm (§7.3.24); nil for non-functions and
-// revoked proxies.
+// realmOf is the non-throwing form of GetFunctionRealm, used by jobs
+// and the host API. A revoked proxy has no available realm there.
 func realmOf(o *Object) *realm {
 	if o != nil {
 		if c := o.closure(); c != nil {
 			return c.realm
 		}
 	}
+	re, _ := functionRealm(o)
+	return re
+}
+
+// functionRealm also reports revocation for operations that propagate
+// the abrupt completion of GetFunctionRealm (§7.3.24).
+func functionRealm(o *Object) (re *realm, revoked bool) {
 	for depth := 0; o != nil && depth < 10000; depth++ {
 		switch d := o.internal().(type) {
 		case *closure:
-			return d.realm
+			return d.realm, false
 		case *nativeFunc:
-			return d.realm
+			return d.realm, false
 		case *boundFunc:
 			o = d.target
 			continue
 		case *proxyData:
 			if d.handler == nil {
-				return nil
+				return nil, true
 			}
 			o = d.target
 			continue
 		}
-		return nil
+		return nil, false
 	}
-	return nil
+	return nil, false
 }
 
 // RunJobs runs pending microtasks until the queue is empty. Exceptions

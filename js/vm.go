@@ -479,7 +479,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 		case OpReturnUndef:
 			return Undefined, false, nil
 		case OpDerivedReturn:
-			return r.derivedReturn(stack[sp-2], stack[sp-1]), false, nil
+			return derivedResult(stack[sp-2], stack[sp-1]), false, nil
 
 		case OpJmpFalse, OpJmpTrue, OpEqJmp, OpNeJmp, OpStrictEqJmp, OpStrictNeJmp, OpLtJmp, OpLeJmp, OpGtJmp, OpGeJmp:
 			var truth bool
@@ -685,18 +685,23 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 	}
 }
 
-// derivedReturn is what a derived constructor that returns v results in.
-func (r *Runtime) derivedReturn(v, this Value) Value {
+// derivedResult preserves uninitialized this until [[Construct]] checks
+// the result in the caller's realm. A returned object always takes priority.
+func derivedResult(v, this Value) Value {
+	if v.IsUndefined() {
+		return this
+	}
+	return v
+}
+
+func (r *Runtime) checkDerivedResult(v Value) {
 	if v.IsObject() {
-		return v
+		return
 	}
-	if !v.IsUndefined() {
-		panic(r.newTypeError("derived class constructor must return an object or undefined"))
-	}
-	if this.isUninit() {
+	if v.isUninit() {
 		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 	}
-	return this
+	panic(r.newTypeError("derived class constructor must return an object or undefined"))
 }
 
 // opYieldRawAsync marks a yield* step of an async generator.
