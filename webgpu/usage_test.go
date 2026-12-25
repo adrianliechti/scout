@@ -45,6 +45,18 @@ func checkFragmentStorage(t *testing.T, d *Device) {
 	view := checked[*TextureView](t)(color.CreateView(ViewDescriptor{}))
 	buffer := checked[*Buffer](t)
 	counts := buffer(d.CreateBuffer(8, Storage|CopySrc, false))
+	// When compute and rasterization use separate copies of a buffer,
+	// the second dispatch must see the fragment shader's changes.
+	readCounts := func() []uint32 {
+		return computeWords(t, d, d.CreateCommandEncoder(), `
+@group(0) @binding(0) var<storage,read> counts: vec2u;
+@group(0) @binding(1) var<storage,read_write> result: vec2u;
+@compute @workgroup_size(1) fn main() { result = counts; }`,
+			[]Binding{{Binding: 0, BufferBinding: BufferBinding{Buffer: counts, Size: 8}}}, 2)
+	}
+	if v := readCounts(); v[0] != 0 || v[1] != 0 {
+		t.Fatalf("initial counts %v", v)
+	}
 	pixels := buffer(d.CreateBuffer(w*h*4, Storage|CopySrc, false))
 	out := buffer(d.CreateBuffer(pixels.Size+8, MapRead|CopyDst, false))
 	l := checked[*BindGroupLayout](t)(pipe.BindGroupLayout(0))
@@ -72,6 +84,9 @@ func checkFragmentStorage(t *testing.T, d *Device) {
 	b := out.ReadMapped(0, out.Size)
 	out.Unmap()
 	got := [2]uint32{binary.LittleEndian.Uint32(b), binary.LittleEndian.Uint32(b[4:])}
+	if v := readCounts(); [2]uint32(v) != got {
+		t.Errorf("compute read %v, copied counts %v", v, got)
+	}
 	const n = (w - 1) / 3 * (h - 1)
 	if want := [2]uint32{n, (w-1)*(h-1) - n}; got != want {
 		t.Errorf("fragment counts %v, want %v", got, want)

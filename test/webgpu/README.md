@@ -79,3 +79,31 @@ after submission and checks color variation. For animations it requires
 two different rendered frames. It moves the pointer over the Three.js
 canvas to disturb the particles. The test checks for visible output and
 activity. The local fixtures provide exact pixel and buffer checks.
+
+## wllama
+
+The opt-in test opens the app embedded by the
+[wllama Space](https://huggingface.co/spaces/ngxson/wllama). It uses the
+model manager to download the [SmolLM2-135M-Instruct Q4_0
+GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
+(about 92 MB) into a temporary disk profile. It then loads the model
+and asks for the capital of France through the app's local chat API.
+The test checks for Paris in a 20-token completion. The hardware runs
+also require buffer compute dispatches during generation, counted
+separately from startup. Each run downloads the model afresh.
+
+```sh
+# Apple silicon
+CGO_ENABLED=0 go test -tags metal -count=1 -v -run '^TestWllama$' ./test/webgpu -wllama metal
+
+# Linux with an NVIDIA GPU, the CUDA driver and CUDA development headers
+CGO_ENABLED=1 go test -tags cuda -count=1 -v -run '^TestWllama$' ./test/webgpu -wllama cuda
+
+# CPU comparison with WebGPU disabled
+CGO_ENABLED=0 go test -count=1 -v -run '^TestWllama$' ./test/webgpu -wllama wasm
+```
+
+The CUDA build looks for `cuda.h` in `/usr/local/cuda/include` and the
+compiler's include path. Set `CGO_CFLAGS=-I/path/to/include` for another
+installation. Run `CGO_ENABLED=1 go test -tags cuda ./gpu ./webgpu` to
+check the driver locally without downloading the model.

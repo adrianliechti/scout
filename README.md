@@ -1,6 +1,7 @@
 # scout
 
-A headless browser for AI agents, written in pure Go (no cgo).
+A headless browser for AI agents, written in Go. The default build and
+the Metal backend run without cgo.
 
 scout loads web pages, runs their JavaScript and gives you the result as
 Markdown, plain text, HTML, a compact agent view with numbered interactive
@@ -395,6 +396,14 @@ If the factory returns an error, `requestAdapter()` resolves to `null` and
 WebGL context creation fails. A page can request the software driver with
 `requestAdapter({forceFallbackAdapter: true})`. Check
 `adapter.info.isFallbackAdapter` to see which driver it received.
+
+On Linux, an experimental [CUDA driver](gpu/cuda) runs WebGPU compute
+shaders that operate on buffers. Build with `CGO_ENABLED=1` and
+`-tags cuda`, import `github.com/adrianliechti/scout/gpu/cuda`, and pass
+`browser.Options{WebGPU: cuda.New}`. This opt-in driver uses the system
+NVIDIA driver and CUDA headers. Scout generates PTX directly. Graphics
+and texture operations still run in software. See the
+[wllama test](test/webgpu/README.md#wllama) for a live example.
 
 To enable [content blocking](#content-blocking) in Go, supply the text of
 one or more lists. The library leaves downloads and updates to the caller.
