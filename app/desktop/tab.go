@@ -50,7 +50,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1),
-		mediaHost: newMediaHost(renderer), app: a, private: private}
+		mediaHost: newMediaHost(renderer), app: a, private: private, window: window, hidden: open.Hidden}
 	defer v.mediaHost.close()
 	var native *nativePage
 	if renderer != nil && open.validViewport() {
@@ -118,7 +118,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 			v.showHistoryPageMenu(strings.Fields(in.Text))
 			continue
 		case "resize", "scroll", "hidden", "disconnect", "cover":
-			if hasSurface && (in.Type != "resize" || in.validViewport()) && (in.Type != "scroll" || in.validPinch()) {
+			if (hasSurface || in.Type == "hidden") && (in.Type != "resize" || in.validViewport()) && (in.Type != "scroll" || in.validPinch()) {
 				select {
 				case v.events <- event{"viewport", in}:
 				case <-ctx.Done():
@@ -230,6 +230,8 @@ func (in input) apply(t *engine.Tab) {
 		t.SetPrefersDark(in.Dark)
 	case "navigate":
 		t.Navigate(in.Text)
+	case "exit-fullscreen":
+		t.ExitFullscreen()
 	case "home":
 		t.Home()
 	case "back":
@@ -281,6 +283,8 @@ type view struct {
 	painted chan struct{}
 	*mediaHost
 	app       *app        // opens windows
+	window    string      // owning shell window
+	hidden    bool        // initial visibility
 	tab       *engine.Tab // what the context menu acts on
 	private   bool        // the window is private
 	exporting atomic.Bool // an export of the page runs
@@ -321,6 +325,26 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 	if native != nil {
 		defer native.surface.Close()
 	}
+	hidden := v.hidden
+	var leave func()
+	var notice <-chan time.Time
+	setFullscreen := func(on bool) {
+		if on == (leave != nil) {
+			return
+		}
+		if on {
+			leave = enterWindowFullscreen(v.window)
+			notice = time.After(3 * time.Second)
+		} else {
+			leave()
+			leave = nil
+			notice = nil
+		}
+		if native != nil {
+			native.exitNotice = on
+		}
+	}
+	defer setFullscreen(false)
 	frames := v.frames
 	firstFrame := true
 	waitReset := false
@@ -347,6 +371,7 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 				continue
 			}
 			waitReset = false
+			setFullscreen(req.frame.Fullscreen && !hidden)
 			packet, err := req.encode(native)
 			if err != nil {
 				if native != nil {
@@ -372,7 +397,21 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 			if native == nil {
 				frames = nil
 			}
+		case <-notice:
+			notice = nil
+			if native != nil {
+				native.exitNotice = false
+				if err := native.present(); err != nil {
+					fallback(err)
+				}
+			}
 		case msg := <-v.events:
+			if in, ok := msg.Data.(input); msg.Type == "viewport" && ok && in.Type == "hidden" {
+				hidden = in.Hidden
+				if hidden {
+					setFullscreen(false)
+				}
+			}
 			if native != nil && native.event(msg) {
 				if err := native.present(); err != nil {
 					fallback(err)

@@ -87,6 +87,8 @@ func (in input) apply(t *engine.Tab) {
 		t.SetPrefersDark(in.Dark)
 	case "navigate":
 		t.Navigate(in.Text)
+	case "exit-fullscreen":
+		t.ExitFullscreen()
 	case "home":
 		t.Home()
 	case "back":

@@ -398,6 +398,9 @@ which decodes the samples Scout gives it ahead of the element's clock
 plays them on that clock.
 `native.go` puts a video's frames where the compositor's video layer is,
 in paint order among the page's layers, fitted by its `object-fit`.
+Sites can put a player and its controls in fullscreen. Videos with built-in
+controls also have a fullscreen button. Press Escape to leave fullscreen
+or switch tabs to restore the browser controls.
 What plays is what go-shell decodes (`shell.Decodes`): H.264 and HEVC
 with AAC, MP3 or Opus in MP4, VP9 and AV1 where the platform decodes them
 (on Windows, HEVC, VP9 and AV1 with their Store extensions), and MP3
