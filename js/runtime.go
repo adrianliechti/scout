@@ -164,7 +164,8 @@ type Runtime struct {
 	imageRuntime *Runtime
 	code         codeCache      // compiled scripts and modules (codecache.go)
 	evals        codeCache      // compiled code of eval and new Function
-	tz           *time.Location // the local time zone of Date (nil: time.Local)
+	tz           *time.Location // the local time zone of Date, Temporal and Intl (nil: time.Local)
+	localZone    *temporalZone  // last Temporal.Now zone
 	locale       string         // the default locale of Intl ("": en-US)
 	localeFmt    localeCaches   // builtins_intl.go
 	rootShape    *Shape

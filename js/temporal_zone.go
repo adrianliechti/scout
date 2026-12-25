@@ -19,33 +19,41 @@ type temporalZone struct {
 
 var (
 	utcZone       = &temporalZone{id: "UTC", name: sharedString("UTC"), loc: time.UTC}
-	temporalZones sync.Map // canonical spelling -> *temporalZone
+	temporalZones sync.Map // IANA spelling (string) or offset minutes (int) -> *temporalZone
 )
 
 func lookupTemporalZone(id string) *temporalZone {
 	if id == "UTC" {
 		return utcZone
 	}
+	// All three offset spellings share a cache entry. Only construct
+	// the normalized identifier on a miss.
+	if minutes, ok := intl.ParseOffsetZone(id); ok {
+		if cached, ok := temporalZones.Load(minutes); ok {
+			return cached.(*temporalZone)
+		}
+		id, _ = intl.CanonicalZone(id)
+		z := &temporalZone{id: id, name: sharedString(id), fixed: int64(minutes) * nsMinute}
+		actual, _ := temporalZones.LoadOrStore(minutes, z)
+		return actual.(*temporalZone)
+	}
 	if cached, ok := temporalZones.Load(id); ok {
 		return cached.(*temporalZone)
 	}
-	var loc *time.Location
-	var fixed int64
-	if minutes, ok := intl.ParseOffsetZone(id); ok {
-		id, _ = intl.CanonicalZone(id)
-		fixed = int64(minutes) * nsMinute
-	} else {
-		id, ok = intl.ZoneIdentifier(id)
-		if !ok {
-			return nil
-		}
-		if id == "UTC" {
-			return utcZone
-		}
-		loc = intl.LoadZone(id)
+	name, ok := intl.ZoneIdentifier(id)
+	if !ok {
+		return nil
 	}
-	z := &temporalZone{id: id, name: sharedString(id), loc: loc, fixed: fixed}
-	actual, _ := temporalZones.LoadOrStore(id, z)
+	if name == "UTC" {
+		return utcZone
+	}
+	if name != id {
+		if cached, ok := temporalZones.Load(name); ok {
+			return cached.(*temporalZone)
+		}
+	}
+	z := &temporalZone{id: name, name: sharedString(name), loc: intl.LoadZone(name)}
+	actual, _ := temporalZones.LoadOrStore(name, z)
 	return actual.(*temporalZone)
 }
 
@@ -54,12 +62,14 @@ func (r *Runtime) systemZone() *temporalZone {
 	if loc == time.UTC {
 		return utcZone
 	}
-	id := r.TimeZoneName()
-	if z := lookupTemporalZone(id); z != nil && (loc == time.Local || z.loc == loc || loc.String() == id) {
+	// Honor the embedder's location, even when it is a fixed offset
+	// whose display name is also a valid IANA identifier.
+	if z := r.localZone; z != nil && z.loc == loc {
 		return z
 	}
-	// An embedder can supply a time.FixedZone with a non-IANA name.
-	return &temporalZone{id: id, name: NewString(id), loc: loc}
+	id := r.TimeZoneName()
+	r.localZone = &temporalZone{id: id, name: NewString(id), loc: loc}
+	return r.localZone
 }
 
 func (r *Runtime) temporalZoneID(id string) *temporalZone {
@@ -313,6 +323,6 @@ func (x temporalValue) roundZoned(r *Runtime, unit temporalUnit, step int64, mod
 		}
 		return x.inZone(start)
 	}
-	wall := x.temporalTime.roundClock(step, mode)
+	wall := x.temporalTime.roundTime(step, mode, false)
 	return x.inZone(x.zone.interpret(r, wall, x.utcOffset(), "compatible", "prefer", false))
 }

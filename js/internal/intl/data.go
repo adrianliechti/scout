@@ -41,6 +41,11 @@ const (
 
 var catFiles = [numCats]string{"num", "cur", "unit", "date", "field", "tz", "lang", "names", "list", "cal"}
 
+type sectionKey struct {
+	lang     string
+	category cat
+}
+
 type sectionInfo struct{ off, size, packed int }
 
 var (
@@ -49,7 +54,7 @@ var (
 	locales  []*Locale
 	byName   map[string]*Locale
 	keyLists [numCats][]string
-	loaded   = map[string]bool{} // "lang/cat"
+	loaded   = map[sectionKey]bool{}
 	supps    = map[string]map[string]string{}
 )
 
@@ -148,7 +153,7 @@ func unpack(name string) []byte {
 
 // load unpacks a category of a language's locales; mu is held.
 func load(lang string, c cat) {
-	k := lang + "/" + catFiles[c]
+	k := sectionKey{lang, c}
 	if loaded[k] {
 		return
 	}
@@ -162,7 +167,7 @@ func load(lang string, c cat) {
 		keyLists[c] = keys
 	}
 	keys := keyLists[c]
-	d := unpack("d/" + k)
+	d := unpack("d/" + lang + "/" + catFiles[c])
 	if d == nil {
 		return
 	}

@@ -184,7 +184,7 @@ func (x temporalValue) round(r *Runtime, v Value) temporalValue {
 	if x.kind == temporalZonedDateTime {
 		return x.roundZoned(r, unit, step, mode)
 	}
-	x.temporalTime = x.temporalTime.roundClock(step, mode)
+	x.temporalTime = x.temporalTime.roundTime(step, mode, x.kind == temporalInstant)
 	if x.kind == temporalPlainTime {
 		x.days = 0
 	}

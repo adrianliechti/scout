@@ -327,6 +327,15 @@ func stripAltPattern(p string) string { return p }
 // with ASCII spaces, as V8 does for web compatibility.
 var spaces = strings.NewReplacer("\u202f", " ", "\u2009", " ")
 
+// Most fields (digits, punctuation and ASCII names) need no conversion.
+// The two spaces both start with 0xe2 in UTF-8.
+func dateSpaces(s string) string {
+	if strings.IndexByte(s, 0xe2) < 0 {
+		return s
+	}
+	return spaces.Replace(s)
+}
+
 // fields are the calendar fields of an instant in the formatter's zone.
 type fields struct {
 	t                                   time.Time
@@ -505,7 +514,7 @@ func (f *DateFormatter) formatPattern(pattern string, fl fields) []Part {
 func (f *DateFormatter) walkPattern(pattern string, fl fields, emit func(string, string)) {
 	lit := func(s string) {
 		if s != "" {
-			emit("literal", spaces.Replace(s))
+			emit("literal", dateSpaces(s))
 		}
 	}
 	hasMinute := strings.ContainsRune(pattern, 'm')
@@ -546,7 +555,7 @@ func (f *DateFormatter) walkPattern(pattern string, fl fields, emit func(string,
 		if typ == "" {
 			continue
 		}
-		emit(typ, spaces.Replace(val))
+		emit(typ, dateSpaces(val))
 	}
 }
 

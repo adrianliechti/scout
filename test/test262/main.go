@@ -24,7 +24,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -577,9 +576,9 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 	var total count
 	clusters := map[string][]Result{}
 	for _, r := range all {
-		for _, key := range []string{bucket(r.Path), topLevel(r.Path)} {
+		for i, key := range []string{bucket(r.Path), topLevel(r.Path)} {
 			m := byBucket
-			if key == topLevel(r.Path) {
+			if i == 1 {
 				m = top
 			}
 			c := m[key]
@@ -619,7 +618,7 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 	fmt.Printf("test262: %d runs in %v: %d pass, %d fail, %d skipped (%.1f%%)\n", len(all), elapsed.Round(time.Second), total.pass, total.fail, total.skip, pct(&total))
 	var core count
 	for _, r := range all {
-		if strings.HasPrefix(r.Path, "test/intl402") || slices.Contains(r.Features, "Temporal") || r.Status == "skip" {
+		if strings.HasPrefix(r.Path, "test/intl402") || r.Status == "skip" {
 			continue
 		}
 		if r.Status == "pass" {
@@ -628,7 +627,10 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 			core.fail++
 		}
 	}
-	fmt.Printf("excluding intl402 and Temporal: %d/%d (%.1f%%)\n\n", core.pass, core.pass+core.fail, pct(&core))
+	if core.pass+core.fail > 0 && core.pass+core.fail < total.pass+total.fail {
+		fmt.Printf("excluding intl402: %d/%d (%.1f%%)\n", core.pass, core.pass+core.fail, pct(&core))
+	}
+	fmt.Println()
 	print := func(title string, m map[string]*count) {
 		fmt.Println(title)
 		keys := make([]string, 0, len(m))

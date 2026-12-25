@@ -8,9 +8,8 @@ import (
 	"time"
 )
 
-// SetTimeZone sets the local time zone that Date uses in every realm of
-// the runtime (nil: the process's, time.Local). Embedders call it to
-// emulate a time zone; TimeZoneName then names it.
+// SetTimeZone sets the local time zone for Date, Temporal.Now and Intl
+// in every realm of the runtime. Use nil for the process's time.Local.
 func (r *Runtime) SetTimeZone(loc *time.Location) { r.tz = loc }
 
 // TimeZone returns the runtime's local time zone.

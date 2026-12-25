@@ -26,7 +26,7 @@ func TestTemporalCalendars(t *testing.T) {
 func TestTemporalCalendarYears(t *testing.T) {
 	for i := range names {
 		c := ID(i)
-		for y := 1200; y <= 2350; y++ {
+		for y := 1200; y <= 3000; y++ {
 			days := 0
 			for m := 1; m <= c.MonthsInYear(y); m++ {
 				code := c.MonthCode(y, m)

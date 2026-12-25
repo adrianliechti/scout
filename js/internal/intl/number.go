@@ -506,6 +506,50 @@ func (f *NumberFormatter) FormatString(d Decimal) string {
 	return joinParts(f.Format(d))
 }
 
+// DurationUnit caches the localized pattern for the last plural
+// category of a single field in an Intl.DurationFormat.
+type DurationUnit struct {
+	*NumberFormatter
+	category, pattern string
+}
+
+// Append writes an integral duration field in unit style.
+// Common fields are small enough to have no grouping, fraction or
+// affixes. Apply the locale's plural rule and pattern directly in that
+// case, avoiding the Decimal and the intermediate lists of parts.
+func (u *DurationUnit) Append(dst []byte, n float64, neg bool) []byte {
+	f := u.NumberFormatter
+	if !neg && n <= 1<<53 && len(f.pat.pre) == 0 && len(f.pat.suf) == 0 {
+		var buf [20]byte
+		digits := strconv.AppendInt(buf[:0], int64(n), 10)
+		if f.pat.primary == 0 || len(digits) < f.pat.primary+f.minGrp {
+			category := f.plural.Select(Operands{Int: string(digits)})
+			if category != u.category {
+				u.category, u.pattern = category, f.unitPattern(category)
+			}
+			before, after, ok := strings.Cut(u.pattern, "{0}")
+			dst = append(dst, before...)
+			if !ok {
+				return dst
+			}
+			if f.ns == "latn" {
+				dst = append(dst, digits...)
+			} else {
+				for _, digit := range digits {
+					dst = append(dst, f.digits[digit-'0']...)
+				}
+			}
+			return append(dst, after...)
+		}
+	}
+	d := FromFloat(n)
+	d.Neg = neg
+	for _, p := range f.Format(d) {
+		dst = append(dst, p.Value...)
+	}
+	return dst
+}
+
 func joinParts(ps []Part) string {
 	var b strings.Builder
 	for _, p := range ps {
