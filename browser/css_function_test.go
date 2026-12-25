@@ -59,3 +59,38 @@ func TestCSSSubstitutionSize(t *testing.T) {
 	expect(t, p, `getComputedStyle(document.body).getPropertyValue('--value')`, "ok")
 	expect(t, p, `getComputedStyle(document.body).getPropertyValue('--bounded')`, "ok")
 }
+
+func TestCSSFunctionScopeAndInheritance(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!doctype html><style>
+		@function --inner(--x: initial-value) {
+			--x: local;
+			result: if(style(--x:inherit): wrong; else: inherit(--x));
+		}
+		@function --outer() {
+			--x: parent;
+			result: --inner();
+		}
+		@function --fallback(--arg) { result: var(--arg, fallback); }
+		@function --previous() { result: revert-layer; }
+		@layer a { #child { --v: earlier; } }
+		@layer b { #child { --v: --previous(); } }
+		#parent { --x: outer; --y: attr(data-src); }
+		#child {
+			--x: nested;
+			--a: --outer();
+			--b: --fallback(var(--missing));
+			--c: inherit(--x);
+			--d: inherit(--other, {color, color});
+			background-image: image-set(inherit(--y));
+		}
+	</style><div id=parent data-src="#example"><div id=child></div></div>`); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, p, `getComputedStyle(document.querySelector('#parent')).getPropertyValue('--y')`, `"#example"`)
+	expect(t, p, `['a','b','c','d','v'].map(n=>getComputedStyle(document.querySelector('#child')).getPropertyValue('--'+n)).join('|')`, "parent|fallback|outer|color, color|earlier")
+	expect(t, p, `getComputedStyle(document.querySelector('#child')).backgroundImage`, "none")
+	expect(t, p, `document.querySelector('#parent').style.setProperty('--x','changed');getComputedStyle(document.querySelector('#child')).getPropertyValue('--c')`, "changed")
+}

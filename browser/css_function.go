@@ -138,6 +138,7 @@ type cssFnScope struct {
 
 // cssLocal is a custom property of a call.
 type cssLocal struct {
+	argument  *cssLocal // the initial value of a parameter shadowed in the body
 	text      string
 	typ       *cssRegProp
 	value     string
@@ -169,6 +170,14 @@ func (c *Context) cssVar(es *cssElemStyle, name string) (string, bool) {
 			s.evaluating = append(s.evaluating, l)
 			c.fnScope = s
 			v, ok := c.cssSubstitute(es, l.text, true)
+			if ok {
+				switch strings.ToLower(v) {
+				case "inherit":
+					v, ok = c.cssInheritedVar(es, name)
+				case "initial", "unset", "revert", "revert-layer", "revert-rule":
+					v, ok = l.initial()
+				}
+			}
 			if ok && l.typ != nil {
 				v, ok = c.cssRegisteredValue(es, l.typ, v)
 			}
@@ -182,6 +191,30 @@ func (c *Context) cssVar(es *cssElemStyle, name string) (string, bool) {
 	}
 	c.fnScope = nil
 	return c.cssCustom(es, name)
+}
+
+func (l *cssLocal) initial() (string, bool) {
+	if l.argument == nil {
+		return "", false
+	}
+	return l.argument.value, l.argument.ok
+}
+
+// cssInheritedVar reads the parent of the current function or, outside
+// one, the element's inherited value, including a registered initial value.
+func (c *Context) cssInheritedVar(es *cssElemStyle, name string) (string, bool) {
+	if scope := c.fnScope; scope != nil {
+		c.fnScope = scope.outer
+		defer func() { c.fnScope = scope }()
+		return c.cssVar(es, name)
+	}
+	if parent := c.cssParentStyle(es); parent != nil {
+		return c.cssCustom(parent, name)
+	}
+	if reg := c.cssRegisteredProperty(name); reg != nil && reg.hasInitial {
+		return c.cssRegisteredInitial(es, reg), true
+	}
+	return "", false
 }
 
 // cssCall evaluates a call of a custom function.
@@ -211,10 +244,13 @@ func (c *Context) cssCall(es *cssElemStyle, v *cssValue, depth int) ([]cssValue,
 			}
 		}
 		if !l.ok {
-			if !p.hasDef {
+			if p.hasDef {
+				*l = cssLocal{typ: p.typ, text: p.def} // (it may read other parameters)
+			} else if i >= len(args) {
 				return nil, false
 			}
-			*l = cssLocal{typ: p.typ, text: p.def} // (it may read other parameters)
+			// An invalid supplied argument still shadows the caller. The
+			// body may provide its own var() fallback for that parameter.
 		}
 		call.vars[p.name] = l
 	}
@@ -244,7 +280,14 @@ func (c *Context) cssCall(es *cssElemStyle, v *cssValue, depth int) ([]cssValue,
 		if d.name == "result" {
 			result, found = d.value, true
 		} else {
-			call.vars[d.name] = &cssLocal{text: d.value}
+			l := &cssLocal{text: d.value}
+			if old := call.vars[d.name]; old != nil {
+				l.argument = old.argument
+				if old.done {
+					l.argument = old
+				}
+			}
+			call.vars[d.name] = l
 		}
 	})
 	if !found || call.cyclic {

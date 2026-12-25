@@ -69,6 +69,7 @@ type cssState struct {
 	// the attributes attr() read, and whether sibling-index() or
 	// sibling-count() was computed
 	attrReads    map[string]bool
+	attrUses     uint64 // increases on each substitution derived from attr()
 	siblingReads bool
 	passesLate   bool // a style has a block that does (cssDeclBlock.passesLate)
 	substCustom  bool // replacing the functions of a custom property
@@ -1685,6 +1686,11 @@ func (v *cssVals) extra() map[string]string {
 // cssInvalidCustom marks a custom property invalid at computed-value time.
 const cssInvalidCustom = "\x00"
 
+// CSS Syntax replaces NUL in the input. This prefix is internal to the
+// computed-value cache, and survives inheritance without changing the
+// text observed by scripts.
+const cssAttrCustom = "\x00a"
+
 // baseMatched returns the declarations matched by es, without the
 // animation and transition origins.
 func (es *cssElemStyle) baseMatched() []cssMatched {
@@ -2706,7 +2712,7 @@ func cssKeyOf(m *cssMatched, important bool) cssKey {
 
 // cascaded finds the winning declaration of a longhand (or custom property).
 // below, when set, only considers declarations with a smaller key
-// (revert/revert-layer).
+// (revert-rule/revert-layer).
 func (es *cssElemStyle) cascaded(prop string, below *cssKey, layerOnly bool) (cssDecl, cssKey, *cssMatched, bool) {
 	var best cssDecl
 	var bestKey cssKey
@@ -2729,7 +2735,7 @@ func (es *cssElemStyle) cascaded(prop string, below *cssKey, layerOnly bool) (cs
 				if !kk.less(bb) {
 					continue
 				}
-			} else if k.tier >= below.tier {
+			} else if !k.less(*below) {
 				continue
 			}
 		}

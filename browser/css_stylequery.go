@@ -72,7 +72,7 @@ func cssParseStyleFeature(children []cssValue, names *[]string) (*cssMCond, bool
 	if custom && len(rest) == 0 {
 		note(vals[:1])
 		return &cssMCond{op: "test", text: text, test: func(c *Context) int {
-			v, ok := c.cssCustom(c.cqEval.es, name)
+			v, ok := c.cssVar(c.cqEval.es, name)
 			if reg := c.cssRegisteredProperty(name); ok && reg != nil && reg.hasInitial {
 				ok = v != c.cssRegisteredInitial(c.cqEval.es, reg)
 			}
@@ -110,7 +110,7 @@ func cssParseStyleFeature(children []cssValue, names *[]string) (*cssMCond, bool
 		var nums []cssQuantity
 		for _, p := range parts {
 			if len(p) == 1 && p[0].isToken(tkIdent) && strings.HasPrefix(p[0].tok.value, "--") {
-				v, ok := c.cssCustom(es, p[0].tok.value)
+				v, ok := c.cssVar(es, p[0].tok.value)
 				if !ok {
 					return 0
 				}
@@ -152,7 +152,7 @@ func cssTruth(b bool) int {
 func cssNoteVars(vals []cssValue, names *[]string) {
 	for i := range vals {
 		v := &vals[i]
-		if v.fn && strings.EqualFold(v.tok.value, "var") {
+		if v.fn && (strings.EqualFold(v.tok.value, "var") || strings.EqualFold(v.tok.value, "inherit")) {
 			if args := cssTrimWS(v.children); len(args) > 0 && args[0].isToken(tkIdent) && !slices.Contains(*names, args[0].tok.value) {
 				*names = append(*names, args[0].tok.value)
 			}
@@ -170,6 +170,25 @@ func (c *Context) cssCustomEquals(es *cssElemStyle, name string, want []cssValue
 	got, ok := c.cssVar(es, name)
 	reg := c.cssRegisteredProperty(name)
 	if len(want) == 1 && want[0].isToken(tkIdent) && cssIsWideKeyword(want[0].tok.value) {
+		if scope := c.fnScope; scope != nil {
+			var v string
+			var valid bool
+			switch strings.ToLower(want[0].tok.value) {
+			case "inherit":
+				v, valid = c.cssInheritedVar(es, name)
+			case "initial", "unset":
+				if l := scope.vars[name]; l != nil {
+					if l.argument != nil || l.typ == nil {
+						v, valid = l.initial()
+					} else {
+						v, valid = l.value, l.ok
+					}
+				}
+			default:
+				return false
+			}
+			return ok == valid && got == v
+		}
 		inherits := reg == nil || reg.inherits
 		v, valid := "", false
 		switch kw := strings.ToLower(want[0].tok.value); {

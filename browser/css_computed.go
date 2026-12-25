@@ -758,11 +758,17 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		if es.vals != nil && es.vals.uses != 0 {
 			c.unitReads.read(es.vals.units[key])
 		}
+		if s, tainted := strings.CutPrefix(v, cssAttrCustom); tainted {
+			c.cssState().attrUses++
+			v = s
+		}
 		if v == cssInvalidCustom {
 			return "", false
 		}
 		return v, true
 	}
+	st := c.cssState()
+	attrUses := st.attrUses
 	if !es.begin(key) {
 		// a cycle: each of its properties is invalid at computed-value
 		// time, whatever their fallbacks
@@ -785,60 +791,71 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		}
 		return c.cssRegisteredInitial(es, reg), true
 	}
-	ex, _, _, ok := es.cascaded(name, nil, false)
-	v = ""
-	valid := true
-	own := true // v is not the parent's computed value
-	if !ok {
-		if inherits {
-			if ps := c.cssParentStyle(es); ps != nil {
-				v, valid = c.cssCustom(ps, name)
-				own = false
-			} else {
-				valid = false
-			}
-		} else {
-			valid = false
+	ex, priority, match, found := es.cascaded(name, nil, false)
+	// A substitution can return a CSS-wide keyword. Treat it just like
+	// the literal keyword here, including looking up the next matching
+	// declaration when it rolls back part of the cascade.
+	valid, own := false, true
+resolve:
+	for steps := len(es.matched); found; steps-- {
+		if steps == 0 {
+			found = false
+			break
+		}
+		v, valid = ex.value, true
+		if cssHasSubstText(v) {
+			v, valid = c.cssSubstitute(es, v, true)
 		}
 		if !valid {
-			v, valid = initial()
-			own = own || valid
+			break
 		}
-	} else {
-		raw := ex.value
-		switch strings.ToLower(strings.TrimSpace(raw)) {
-		case "inherit", "unset":
-			if ps := c.cssParentStyle(es); ps != nil && (inherits || strings.TrimSpace(raw) == "inherit") {
-				v, valid = c.cssCustom(ps, name)
-				if !inherits {
-					ps.computedVals().given = true
-				}
-				own = false
-			} else {
-				valid = false
+		if len(v) > len("revert-layer") {
+			break
+		}
+		switch strings.ToLower(v) {
+		case "revert":
+			if match == nil || match.ua {
+				found = false
+				continue
 			}
-		case "initial":
-			valid = false
+			ex, priority, match, found = c.cssUADecl(es, name)
+		case "revert-layer":
+			ex, priority, match, found = c.cssRevertLayer(es, name, match)
+		case "revert-rule":
+			ex, priority, match, found = es.cascaded(name, &priority, false)
 		default:
-			if cssHasSubstText(raw) {
-				v, valid = c.cssSubstitute(es, raw, true)
-			} else {
-				v = raw
-			}
-			if valid && reg != nil {
-				v, valid = c.cssRegisteredValue(es, reg, v)
-			}
-			if !valid && reg != nil && inherits {
-				// invalid at computed-value time: as unset
-				if ps := c.cssParentStyle(es); ps != nil {
-					v, valid = c.cssCustom(ps, name)
-				}
-			}
+			break resolve
 		}
-		if !valid {
-			v, valid = initial()
-			own = own || valid
+	}
+	inherit := !found && inherits
+	if !found {
+		valid = false
+	} else if valid {
+		switch {
+		case strings.EqualFold(v, "initial"):
+			valid = false
+		case strings.EqualFold(v, "inherit"), strings.EqualFold(v, "unset"):
+			inherit = inherits || strings.EqualFold(v, "inherit")
+			valid = false
+		case reg != nil:
+			v, valid = c.cssRegisteredValue(es, reg, v)
+			inherit = !valid && inherits
 		}
+	} else if reg != nil && inherits {
+		inherit = true // invalid at computed-value time: as unset
+	}
+	if inherit {
+		if ps := c.cssParentStyle(es); ps != nil {
+			v, valid = c.cssCustom(ps, name)
+			if !inherits {
+				ps.computedVals().given = true
+			}
+			own = false
+		}
+	}
+	if !valid {
+		v, valid = initial()
+		own = own || valid
 	}
 	if len(es.cyclic) > 0 && slices.Contains(es.cyclic, key) {
 		if es.cyclic = slices.DeleteFunc(es.cyclic, func(p string) bool { return p == key }); own {
@@ -853,12 +870,15 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		vals = map[string]string{}
 		es.inherited = vals
 	}
+	cached := v
 	if !valid {
-		vals[key] = cssInvalidCustom
-		return "", false
+		v, cached = "", cssInvalidCustom
 	}
-	vals[key] = v
-	return v, true
+	if st.attrUses != attrUses {
+		cached = cssAttrCustom + cached
+	}
+	vals[key] = cached
+	return v, valid
 }
 
 // cssRegisteredColor computes the value of a custom property registered

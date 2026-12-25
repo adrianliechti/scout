@@ -31,6 +31,8 @@ func cssIsSubst(name string) bool {
 		return strings.EqualFold(name, "var") || strings.EqualFold(name, "env")
 	case 4:
 		return strings.EqualFold(name, "attr")
+	case 7:
+		return strings.EqualFold(name, "inherit")
 	case 6, 13:
 		return cssIsLateFn(name)
 	}
@@ -87,10 +89,19 @@ func cssSubstValid(vals []cssValue, elem *bool) bool {
 			args := cssTrimWS(v.children)
 			ok := true
 			switch name := strings.ToLower(v.tok.value); name {
-			case "var":
+			case "var", "inherit":
+				if name == "inherit" {
+					*elem = true
+				}
 				ok = len(args) > 0 && args[0].isToken(tkIdent) && len(args[0].tok.value) > 2 && strings.HasPrefix(args[0].tok.value, "--")
 				if rest := cssTrimWS(args[min(1, len(args)):]); ok && len(rest) > 0 {
 					ok = rest[0].isToken(tkComma)
+					if name == "inherit" {
+						fallback := cssTrimWS(rest[1:])
+						if len(fallback) > 1 && slices.ContainsFunc(fallback, func(v cssValue) bool { return v.block == '{' }) {
+							return false
+						}
+					}
 				}
 			case "env":
 				ok = len(args) > 0 && args[0].isToken(tkIdent)
@@ -350,6 +361,10 @@ func (size *cssSubstSize) add(vals []cssValue) bool {
 }
 
 func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]cssValue, bool) {
+	return c.cssSubstSequence(es, vals, depth, false)
+}
+
+func (c *Context) cssSubstSequence(es *cssElemStyle, vals []cssValue, depth int, imageSet bool) ([]cssValue, bool) {
 	if depth > 32 {
 		return nil, false
 	}
@@ -359,6 +374,7 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 	// Substitution is of tokens: words meeting at its edges stay apart
 	// ("4px" and "solid" in "var(--w)solid" with --w: 4px), and the text
 	// the result serializes to is re-tokenized, so spaces keep them apart.
+	st := c.cssState()
 	var size cssSubstSize
 	var out []cssValue
 	if len(vals) > 1 {
@@ -371,9 +387,12 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 			out = append(out, cssSpace)
 		}
 		subst = false
-		if v.fn && cssIsSubst(v.tok.value) && !(cssIsLateFn(v.tok.value) && c.cssState().substCustom) {
+		if v.fn && cssIsSubst(v.tok.value) && !(cssIsLateFn(v.tok.value) && st.substCustom) {
+			before := st.attrUses
 			sub, ok := c.cssSubstFn(es, &v, depth+1)
-			if !ok {
+			// The whole substitution is attr()-tainted, including a URL
+			// selected by a condition that read an attribute.
+			if !ok || !st.substCustom && before != st.attrUses && (imageSet || cssSubstHasURL(sub)) {
 				return nil, false
 			}
 			sub = cssTrimWS(sub)
@@ -392,13 +411,18 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 			subst = true
 			continue
 		}
-		if cssIsImageSet(&v) && slices.ContainsFunc(v.children, func(a cssValue) bool { return a.fn && strings.EqualFold(a.tok.value, "attr") }) {
-			return nil, false // (an attribute cannot name what to load)
-		}
 		if v.fn || v.block != 0 {
-			ch, ok := c.cssSubstVals(es, v.children, depth)
+			before := st.attrUses
+			ch, ok := c.cssSubstSequence(es, v.children, depth, cssIsImageSet(&v))
 			if !ok {
 				return nil, false
+			}
+			if !st.substCustom && before != st.attrUses {
+				// An image-set's type or resolution can select a URL.
+				// A color in a gradient can't influence that selection.
+				if cssURLFunction(&v) || imageSet && !cssGradientFns[strings.ToLower(v.tok.value)] {
+					return nil, false
+				}
 			}
 			v.children = ch
 		}
@@ -410,24 +434,49 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 	return out, true
 }
 
+func cssURLFunction(v *cssValue) bool {
+	return v.fn && (strings.EqualFold(v.tok.value, "url") || strings.EqualFold(v.tok.value, "src"))
+}
+
+func cssSubstHasURL(vals []cssValue) bool {
+	for i := range vals {
+		v := &vals[i]
+		if v.isToken(tkURL) || cssURLFunction(v) || cssIsImageSet(v) || len(v.children) > 0 && cssSubstHasURL(v.children) {
+			return true
+		}
+	}
+	return false
+}
+
 // cssSubstFn returns what a substitution function is replaced by.
 func (c *Context) cssSubstFn(es *cssElemStyle, v *cssValue, depth int) ([]cssValue, bool) {
 	args := cssTrimWS(v.children)
-	switch strings.ToLower(v.tok.value) {
-	case "var":
+	switch name := strings.ToLower(v.tok.value); name {
+	case "var", "inherit":
 		if len(args) == 0 || !args[0].isToken(tkIdent) || !strings.HasPrefix(args[0].tok.value, "--") {
 			return nil, false
 		}
 		// An empty value is a valid one (the "space toggle" idiom relies
 		// on it): only the guaranteed-invalid value takes the fallback.
-		if val, ok := c.cssVar(es, args[0].tok.value); ok {
+		var val string
+		var ok bool
+		if name == "inherit" {
+			val, ok = c.cssInheritedVar(es, args[0].tok.value)
+		} else {
+			val, ok = c.cssVar(es, args[0].tok.value)
+		}
+		if ok {
 			if len(val) > cssMaxSubstBytes {
 				return nil, false
 			}
 			return c.cssSubstVals(es, cssParseComponents(val), depth)
 		}
 		if rest := cssTrimWS(args[1:]); len(rest) > 0 && rest[0].isToken(tkComma) {
-			return c.cssSubstVals(es, rest[1:], depth)
+			fallback := cssTrimWS(rest[1:])
+			if name == "inherit" && len(fallback) == 1 && fallback[0].block == '{' {
+				fallback = fallback[0].children
+			}
+			return c.cssSubstVals(es, fallback, depth)
 		}
 		return nil, false
 	case "env":
@@ -640,6 +689,7 @@ func (c *Context) cssAttrValue(es *cssElemStyle, args []cssValue, depth int) ([]
 		name = strings.ToLower(name)
 	}
 	st := c.cssState()
+	st.attrUses++
 	if st.attrReads == nil {
 		st.attrReads = map[string]bool{}
 	}

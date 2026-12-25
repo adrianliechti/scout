@@ -53,7 +53,7 @@ func (e *cssDecl) varNames() []string {
 				for _, b := range branches {
 					out = append(out, b.names...)
 				}
-			case strings.EqualFold(v.tok.value, "var"):
+			case strings.EqualFold(v.tok.value, "var"), strings.EqualFold(v.tok.value, "inherit"):
 				if args := cssTrimWS(v.children); len(args) > 0 && args[0].isToken(tkIdent) {
 					out = append(out, args[0].tok.value)
 				}
