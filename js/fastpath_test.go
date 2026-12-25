@@ -327,3 +327,25 @@ func TestArrayObservableOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestURIProcessing(t *testing.T) {
+	r := New()
+	plain := NewString("https://example.test/#ok?abc=123")
+	if r.uriEncode(plain, &uriSafe) != plain || r.uriDecode(plain, "") != plain {
+		t.Fatal("unmodified URI was copied")
+	}
+	for _, tt := range []struct{ src, want string }{
+		{`decodeURI("x%20%2f%EF%BF%BD%3F%23%40z")`, "x %2f\uFFFD%3F%23%40z"},
+		{`decodeURIComponent("%ef%bf%bd%2F%3f%23%40")`, "\uFFFD/?#@"},
+		{`encodeURIComponent("Café 中 \u{1F49A} /")`, "Caf%C3%A9%20%E4%B8%AD%20%F0%9F%92%9A%20%2F"},
+		{`decodeURI("a\uD800%20%F0%9F%92%9A\uDC00").length`, "6"},
+		{`["%", "%0", "%0g", "%80", "%C0%AF", "%E0%80%80", "%ED%A0%80", "%F4%90%80%80", "%EF%BF", "%EF%BF%00"].every(s =>
+            [decodeURI, decodeURIComponent].every(fn => {try {fn(s)} catch(e){return e instanceof URIError}}))`, "true"},
+		{`["\ud800","\ud800a","\udc00"].every(s =>
+            [encodeURI, encodeURIComponent].every(fn => {try {fn(s)} catch(e){return e instanceof URIError}}))`, "true"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %q, want %q", tt.src, got, tt.want)
+		}
+	}
+}
