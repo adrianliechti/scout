@@ -46,8 +46,22 @@ func (w window) draw(f browser.CompositorFrame, scroll engine.ScrollState) {
 		red: C.uchar(bg.R), green: C.uchar(bg.G), blue: C.uchar(bg.B), alpha: C.uchar(bg.A),
 	})
 	for _, l := range f.Layers {
-		group := C.ScoutGroup{id: C.int(l.ID), fixed: flag(l.Kind == browser.FixedLayer || l.Fixed)}
-		if l.Kind == browser.StickyLayer {
+		group := C.ScoutGroup{id: C.int(l.ID), fixed: flag(l.Kind == browser.FixedLayer || l.Fixed || l.Video.Fixed)}
+		if l.Kind == browser.VideoLayer {
+			v := l.Video
+			group.video = C.ScoutVideo{
+				player: C.int64_t(v.Player), show: flag(v.Show),
+				x: C.double(v.Rect.X), y: C.double(v.Rect.Y), width: C.double(v.Rect.W), height: C.double(v.Rect.H),
+				clipX: C.double(v.Clip.X), clipY: C.double(v.Clip.Y), clipWidth: C.double(v.Clip.W), clipHeight: C.double(v.Clip.H),
+			}
+			switch v.Fit {
+			case "cover":
+				group.video.fit = 1
+			case "fill":
+				group.video.fit = 2
+			}
+		}
+		if l.Kind == browser.StickyLayer || l.Video.Stuck {
 			k := l.Sticky
 			group.sticky = 1
 			group.horizontal = axis(k.Rect.X, k.Rect.W, k.Container.X, k.Container.W, k.Width, k.Inset[3], k.Inset[1])

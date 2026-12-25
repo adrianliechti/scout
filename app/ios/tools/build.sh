@@ -53,13 +53,15 @@ if $clt; then
     echo '@class EAGLContext;' > "$out/include/OpenGLES/EAGL.h"
     "$clang" "${flags[@]}" -Wno-incompatible-sysroot -I"$out/include" -c ui/main.m -o "$out/ui.o"
     "$clang" "${flags[@]}" -Wno-incompatible-sysroot -I"$out/include" -c ui/PageView.m -o "$out/page.o"
+    "$clang" "${flags[@]}" -Wno-incompatible-sysroot -I"$out/include" -c ui/Media.m -o "$out/media.o"
     ./tools/clt-link.sh "$minimum" "$out/Scout"
 else
     if [[ "$platform" == MACCATALYST ]]; then
         flags+=(-F"$sdk/System/iOSSupport/System/Library/Frameworks")
     fi
-    "$clang" "${flags[@]}" ui/main.m ui/PageView.m "$out/engine.a" -Wl,-dead_strip \
+    "$clang" "${flags[@]}" ui/main.m ui/PageView.m ui/Media.m "$out/engine.a" -Wl,-dead_strip \
         -framework UIKit -framework Foundation -framework CoreFoundation -framework CoreGraphics \
+        -framework AVFoundation -framework CoreMedia -framework VideoToolbox \
         -framework QuartzCore -framework Security -o "$out/Scout"
 fi
 xcrun vtool -show-build "$out/Scout" | grep -Eq "platform +$platform$"

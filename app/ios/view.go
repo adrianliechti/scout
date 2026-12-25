@@ -17,6 +17,12 @@ type display interface {
 	keyboard(kind string)
 }
 
+// The same tab can run on the host for tests without an Apple media stack.
+type mediaDisplay interface {
+	browser.MediaHost
+	players() (*browser.VideoPlayer, *browser.AudioPlayer)
+}
+
 type view struct {
 	display
 	browser *browser.Browser
@@ -41,13 +47,22 @@ func (d device) userAgent() string {
 
 func (v *view) open(screen display, width, height, scale float64, dark bool, d device) {
 	v.display = screen
-	v.browser = browser.New(browser.Options{
+	opts := browser.Options{
 		Cache: browser.MemoryCache(), CacheSize: 32 << 20,
 		LoadImages: true, LoadFonts: true,
 		UserAgent: d.userAgent(),
 		Device:    &browser.Device{Cores: runtime.NumCPU(), Architecture: "arm"},
-	})
-	v.tab = engine.NewTab(v.browser, v, geometry(width, height), width, height, scale, dark, "")
+	}
+	var host engine.View = v
+	if player, ok := screen.(mediaDisplay); ok {
+		opts.Video, opts.Audio = player.players()
+		host = struct {
+			*view
+			browser.MediaHost
+		}{v, player}
+	}
+	v.browser = browser.New(opts)
+	v.tab = engine.NewTab(v.browser, host, geometry(width, height), width, height, scale, dark, "")
 }
 
 func geometry(width, height float64) browser.Window {

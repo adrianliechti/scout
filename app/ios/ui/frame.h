@@ -14,8 +14,15 @@ typedef struct {
 } ScoutAxis;
 
 typedef struct {
+    int64_t player;
+    int show, fit;
+    double x, y, width, height, clipX, clipY, clipWidth, clipHeight;
+} ScoutVideo;
+
+typedef struct {
     int id, fixed, sticky;
     ScoutAxis horizontal, vertical;
+    ScoutVideo video;
 } ScoutGroup;
 
 typedef struct {

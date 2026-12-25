@@ -7,6 +7,11 @@ page tiles independently of the page's event loop. Scout handles nested
 scroll areas and sites that intercept wheel events. The session lives in
 memory. There are no saved tabs, downloads or browser extensions.
 
+Inline media, including video in an iframe, uses AVFoundation. Scout
+handles MP4 and Media Source Extensions, including H.264 with AAC. It
+offers VP9 and AV1 only when the device reports hardware support. Sites
+that require HLS, DRM or a separate verification step may fail to play.
+
 Run commands from `app/ios` on an Apple silicon Mac with Go, [Task](https://taskfile.dev/)
 and Apple's Command Line Tools.
 
@@ -42,7 +47,8 @@ to leave the field. Scroll with the trackpad, mouse wheel or a drag.
    The first installation registers the device and creates development
    signing assets on the team. xtool prefixes the bundle identifier and
    signs a copy of the package. Tap Scout on the device to launch it.
-   `task launch` also works on devices with a debug service available.
+   `task launch` requires a debug service. If xtool reports a debugserver
+   error after installation, open Scout from the Home Screen.
 
 The wrapper downloads a pinned release of xtool under `build/tools` and
 checks the archive digest and macOS code signature. Login validates the key

@@ -1,4 +1,5 @@
 #import "PageView.h"
+#import "media.h"
 
 // Frame preparation runs on Scout's paint goroutine. Copy each changed
 // bitmap once before that goroutine can reuse its storage.
@@ -71,8 +72,32 @@ void updateTile(void *opaque, ScoutTile tile, const unsigned char *pixels, int w
 @interface ScoutLayer : CALayer
 @property(nonatomic) ScoutGroup info;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, CALayer *> *tiles;
+@property(nonatomic, strong) CALayer *videoClip;
 @end
 @implementation ScoutLayer
+- (void)placeVideo:(ScoutVideo)v {
+    CALayer *movie = v.show ? videoLayer(v.player, v.fit) : nil;
+    if (!movie) {
+        [self.videoClip removeFromSuperlayer];
+        self.videoClip = nil;
+        return;
+    }
+    if (!self.videoClip) {
+        self.videoClip = [CALayer layer];
+        self.videoClip.masksToBounds = YES;
+        [self addSublayer:self.videoClip];
+    }
+    CGRect rect = CGRectMake(v.x, v.y, v.width, v.height);
+    CGRect clip = rect;
+    if (v.clipWidth > 0 && v.clipHeight > 0) {
+        clip = CGRectIntersection(rect, CGRectMake(v.clipX, v.clipY, v.clipWidth, v.clipHeight));
+    }
+    self.videoClip.hidden = CGRectIsEmpty(clip);
+    if (self.videoClip.hidden) return;
+    self.videoClip.frame = clip;
+    movie.frame = CGRectOffset(rect, -clip.origin.x, -clip.origin.y);
+    if (movie.superlayer != self.videoClip) self.videoClip.sublayers = @[movie];
+}
 @end
 
 // Same constraints as layout.StickyConstraint.Offset. NaN means "auto".
@@ -139,6 +164,7 @@ static bool canScroll(double delta, double pos, double max) {
             group.tiles = [NSMutableDictionary dictionary];
         }
         group.info = info;
+        if (info.video.player) [group placeVideo:info.video];
         if (info.fixed || info.sticky) [attached addObject:group];
         else group.position = CGPointZero;
         next[@(info.id)] = group;
