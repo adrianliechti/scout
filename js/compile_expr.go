@@ -1707,6 +1707,11 @@ func (fs *funcState) emitYieldStar(n *parser.YieldExpr, sc *scope) {
 // classes
 
 func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) {
+	// Heritage and computed names run in this function, but every
+	// expression in a class definition is strict code.
+	outerStrict := fs.strict
+	fs.strict = true
+	defer func() { fs.strict = outerStrict }()
 	csc := fs.c.scopeOf(cd)
 	fs.setPos(cd)
 	fs.enterScopeVars(csc, false)

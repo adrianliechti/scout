@@ -13,7 +13,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	consts := code.consts
 	stack := fr.stack
 	regs := fr.regs
-	strict := code.strict
+	strict := in.strict
 	switch in.op {
 	case OpNop, OpDebugger:
 	case OpPop:

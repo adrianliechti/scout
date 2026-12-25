@@ -582,7 +582,7 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 		fs.insts = append(make([]instr, 0, 2*n), fs.insts...)
 		fs.pos = append(make([]int32, 0, 2*n), fs.pos...)
 	}
-	fs.insts = append(fs.insts, instr{op: op, a: a, b: b, c: c})
+	fs.insts = append(fs.insts, instr{op: op, strict: fs.strict, a: a, b: b, c: c})
 	fs.pos = append(fs.pos, int32(fs.curPos))
 	switch op {
 	case OpArray:

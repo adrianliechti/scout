@@ -9,9 +9,20 @@ import (
 type Op uint8
 
 type instr struct {
-	op       Op // original instruction for the JIT and stepOp
-	dispatch Op // instruction runInner executes after fusion
+	op       Op   // original instruction for the JIT and stepOp
+	dispatch Op   // instruction runInner executes after fusion
+	strict   bool // class expressions may be stricter than their containing code
 	a, b, c  int32
+}
+
+// headerWord packs the first four bytes of an instruction for a jitExit.
+// Both native compilers resume the same instruction in stepOp.
+func (in *instr) headerWord() uint32 {
+	w := uint32(in.op) | uint32(in.dispatch)<<8
+	if in.strict {
+		w |= 1 << 16
+	}
+	return w
 }
 
 // Opcodes. Stack effects are documented as (inputs -> outputs).

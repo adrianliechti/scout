@@ -324,3 +324,24 @@ func TestSuperConstructorEvaluationOrder(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestClassExpressionStrictness(t *testing.T) {
+	got := runJS(t, `
+	 function check(target,k) {
+	   let n=0;
+	   try {class C{[target.x=1](){}}}catch(e){n+=e instanceof TypeError}
+	   try {class C{[target[k]=1](){}}}catch(e){n+=e instanceof TypeError}
+	   try {class D extends (target.y=1,Object){}}catch(e){n+=e instanceof TypeError}
+	   try {let C=class { [delete target.z](){} }}catch(e){n+=e instanceof TypeError}
+	   try {class D extends (eval("classStrictName=1"),Object){}}catch(e){n+=e instanceof ReferenceError}
+	   target.x=2; target[k]=2;
+	   return n;
+	 }
+	 let target=Object.freeze({z:0}),sum=0;
+	 for(let i=0;i<250;i++)sum+=check(target,"x");
+	 [sum, typeof classStrictName, target.x].join()
+	`)
+	if got != "1250,undefined," {
+		t.Fatal(got)
+	}
+}

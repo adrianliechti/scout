@@ -454,7 +454,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			} else if o := &stack[sp]; o.IsObject() && o.obj().class == classTypedArray {
 				fr.inst.noteElem(fr.code, fr.pc, o.obj())
 			}
-			r.putElem(stack[sp], stack[sp+1], stack[sp+2], fr.code.strict)
+			r.putElem(stack[sp], stack[sp+1], stack[sp+2], in.strict)
 
 		case OpCall:
 			argc := int(in.a)

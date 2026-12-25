@@ -1488,7 +1488,7 @@ func (c *jitCompiler) exitData(pc, sp int) {
 
 func (c *jitCompiler) exitDataOf(in *instr, pc, sp int) {
 	a := c.a
-	a.Word(uint32(in.op) | uint32(in.dispatch)<<16)
+	a.Word(in.headerWord())
 	for _, v := range []int32{in.a, in.b, in.c, int32(pc), int32(sp), c.place} {
 		a.Word(uint32(v))
 	}

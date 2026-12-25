@@ -1646,7 +1646,7 @@ func (fr *inlineFrame) outer(pc int32) int32 {
 // exitData is jitCompiler.exitData, for the instruction in.
 func (e *optEmitter) exitData(in *instr, pc, sp, place int32, next masm.Label) {
 	a := e.a
-	a.Word(uint32(in.op) | uint32(in.dispatch)<<16)
+	a.Word(in.headerWord())
 	for _, v := range []int32{in.a, in.b, in.c, pc, sp, place} {
 		a.Word(uint32(v))
 	}
