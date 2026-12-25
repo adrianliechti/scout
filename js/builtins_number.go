@@ -779,7 +779,6 @@ func (r *Runtime) initBigInt() {
 	}, func(r *Runtime, args []Value, nt *Object) Value {
 		panic(r.newTypeError("BigInt is not a constructor"))
 	}, proto)
-	ctor.flags &^= objConstructor
 	r.setOwn(r.global, atomBigInt, objVal(ctor), propHidden)
 	r.setOwn(proto, symToStringTag, StringValue("BigInt"), propConfigurable)
 	r.defineFunc(ctor, "asIntN", 2, func(r *Runtime, this Value, args []Value) Value {

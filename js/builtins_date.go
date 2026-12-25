@@ -416,7 +416,7 @@ func yearString(y float64) string {
 	if y >= 0 {
 		return pad(y, 4)
 	}
-	return "-" + pad(-y, 6)
+	return "-" + pad(-y, 4)
 }
 
 // dateToString formats a time value: 0 toString, 1 date, 2 time,
@@ -429,10 +429,7 @@ func dateToString(loc *time.Location, t float64, mode int) string {
 	off := localTZA(loc, t, true)
 	lt := t + off
 	y, mon, day := civil(lt)
-	ys := pad(y, 4)
-	if y < 0 {
-		ys = "-" + pad(-y, 6)
-	}
+	ys := yearString(y)
 	date := weekDayNames[int(weekDay(lt))] + " " + monthNames[int(mon)] + " " + pad(day, 2) + " " + ys
 	offMin := off / msPerMinute
 	sign := "+"

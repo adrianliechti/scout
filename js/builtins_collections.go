@@ -377,7 +377,7 @@ func (r *Runtime) initMapSet() {
 		if e, ok := m.get(k); ok {
 			return e.value
 		}
-		v := r.call(f, Undefined, k)
+		v := r.call(f, Undefined, mapKey(k))
 		m.set(k, v)
 		return v
 	})
