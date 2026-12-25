@@ -5,6 +5,7 @@ package js
 import (
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"testing"
 )
 
@@ -319,4 +320,60 @@ func TestOptimizedEnds(t *testing.T) {
 func TestLikeV8AtOnce(t *testing.T) {
 	t.Run("compiled", func(t *testing.T) { compileAtOnce(t); TestLikeV8(t) })
 	t.Run("optimized", func(t *testing.T) { optimizeAtOnce(t); TestLikeV8(t) })
+}
+
+// TestRopesCompiled joins and reads strings in optimized code.
+func TestRopesCompiled(t *testing.T) {
+	optimizeAtOnce(t)
+	defer func(n int) { maxStringLength = n }(maxStringLength)
+	maxStringLength = 5000
+	defer func(on bool) { useMaker = on }(useMaker)
+	const code = `
+		const log = [], all = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+		const part = (n, wide) => wide && n ? all.slice(0, n - 1) + '\u0416' : all.slice(0, n);
+		function three(a, b, c) { return a + b + c; }
+		function right(a, b, c) { return a + (b + c); }
+		function template(a, b) { return ` + "`<${a} and ${b}> of a rather long template`" + `; }
+		function sum(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; }
+		function slow(...parts) { return parts.join(''); }
+		function same(a, b) { return a === b; }
+		function put(o, k, v) { o[k] = v; return o[k + '']; }
+		let n = 0;
+		for (let round = 0; round < 3; round++)
+			for (let i = 0; i < 40; i += 1 + (round > 0))
+				for (let j = 0; j < 40; j += 3)
+					for (let wide = 0; wide < 8; wide++) {
+						const a = part(i, wide & 1), b = part(j, wide & 2), c = part(9, wide & 4);
+						const want = slow(a, b, c);
+						const x = three(a, b, c), y = right(a, b, c), z = three(a, b, c);
+						if (x.length !== want.length) log.push('length ' + [i, j, wide]);
+						if (sum(x) !== sum(want)) log.push('sum ' + [i, j, wide]);
+						if (!same(y, want) || !same(want, z) || same(y + 'long enough to be a rope', want + 'long enough to be A rope')) log.push('same ' + [i, j, wide]);
+						if (!same(three(a, b, c), right(a, b, c))) log.push('both ' + [i, j, wide]);
+						if (put({}, a + b, n) !== n++) log.push('key ' + [i, j, wide]);
+						const tpl = template(a, b);
+						if (sum(tpl) !== sum(slow('<', a, ' and ', b, '> of a rather long template'))) log.push('template ' + [i, j, wide]);
+					}
+		// one that gets longer and longer, up to too long
+		function grow(by, times) { let s = ''; for (let i = 0; i < times; i++) s += by; return s; }
+		for (let i = 0; i < 20; i++) {
+			if (grow('0123456789', 500) !== '0123456789'.repeat(500)) log.push('grow');
+			try { grow('0123456789', 501); log.push('no error'); } catch (e) { if (String(e) !== 'RangeError: Invalid string length') log.push(String(e)); }
+		}
+		// others than strings after all
+		const text = v => typeof v === 'string' ? 'as text and a bit more of that: ' + v : 'as text and a bit more of that: ' + String(v);
+		for (const v of ['x', 'y', 1, null, undefined, 1.5, true, { toString: () => 'obj' }, [1, 2]])
+			for (let i = 0; i < 20; i++)
+				if (!same(three('as text and a bit more ', 'of that: ', v), text(v))) log.push('other ' + text(v));
+		log.slice(0, 5).join() + '|' + n`
+	for _, useMaker = range []bool{false, true} {
+		r := New()
+		v, err := r.RunScript("ropes.js", code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := v.String(); !strings.HasPrefix(got, "|") || len(got) < 4 {
+			t.Errorf("maker %v: %s", useMaker, got)
+		}
+	}
 }

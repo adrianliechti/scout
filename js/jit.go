@@ -100,6 +100,7 @@ type jitState struct {
 	// to do it (exitCollection), and got is what that returns.
 	scratch [4]uint64
 	got     unsafe.Pointer
+	longest uint32 // maxStringLength
 	// lose counts down to where optimized code gives up without a reason, and
 	// lost is what decides how far away the next is (optLose).
 	lose int32
@@ -129,6 +130,8 @@ const (
 	exitRoom              // an array is to have room for another element, likewise
 	exitCollection        // Go is to do something with a map, likewise (collectionHelp)
 	exitNew               // it is to have another object, likewise
+	exitJoin              // two strings are to be one, likewise (joinHelp)
+	exitFlat              // ropes are to be plain strings, likewise (flatHelp)
 	exitTries             // the frame is to have room for another tryEntry, likewise
 	exitGrow              // it needs more room in the frame, for loop Values, and begins at exit
 	exitReturned          // a function returned ret to a frame that has jitStubs.returned
@@ -608,11 +611,12 @@ const (
 	offSymbolAtom   = int32(unsafe.Offsetof(Symbol{}.atom))
 	offSymbolMember = int32(unsafe.Offsetof(Symbol{}.member))
 
-	offStringN    = int32(unsafe.Offsetof(String{}.size))
-	offStringP    = int32(unsafe.Offsetof(String{}.p))
-	offStringForm = int32(unsafe.Offsetof(String{}.form))
-	offStringAtom = int32(unsafe.Offsetof(String{}.atom))
-	offStringHash = int32(unsafe.Offsetof(String{}.hash))
+	offStringN     = int32(unsafe.Offsetof(String{}.size))
+	offStringP     = int32(unsafe.Offsetof(String{}.p))
+	offStringForm  = int32(unsafe.Offsetof(String{}.form))
+	offStringRight = int32(unsafe.Offsetof(String{}.right))
+	offStringAtom  = int32(unsafe.Offsetof(String{}.atom))
+	offStringHash  = int32(unsafe.Offsetof(String{}.hash))
 
 	offTyped       = offObjTyped + int32(unsafe.Offsetof(typedArray{}.kind))
 	offTypedOffset = offObjTyped + int32(unsafe.Offsetof(typedArray{}.offset))
@@ -628,12 +632,17 @@ const (
 	offForInKeys  = int32(unsafe.Offsetof(forInIterator{}.keys))
 	offForInPos   = int32(unsafe.Offsetof(forInIterator{}.pos))
 
+	offRopes     = int32(unsafe.Offsetof(Runtime{}.kinds) + unsafe.Offsetof(kinds{}.rope) + unsafe.Offsetof(kind[String]{}.stock))
+	offRopesList = offRopes + int32(unsafe.Offsetof(stock[String]{}.list))
+	offRopesN    = offRopes + int32(unsafe.Offsetof(stock[String]{}.n))
+
 	offCharStrings = int32(unsafe.Offsetof(Runtime{}.charStrings))
 
 	offNativeIntr = int32(unsafe.Offsetof(nativeFunc{}.intr))
 	offObjDirect  = int32(unsafe.Offsetof(nativeObject{}.fn) + unsafe.Offsetof(nativeFunc{}.direct))
 	offJitSaved   = offJit + int32(unsafe.Offsetof(jitState{}.saved))
 	offJitScratch = offJit + int32(unsafe.Offsetof(jitState{}.scratch))
+	offJitLongest = offJit + int32(unsafe.Offsetof(jitState{}.longest))
 	offJitGot     = offJit + int32(unsafe.Offsetof(jitState{}.got))
 	offJitLose    = offJit + int32(unsafe.Offsetof(jitState{}.lose))
 	offJitArgs    = offJit + int32(unsafe.Offsetof(jitState{}.args))

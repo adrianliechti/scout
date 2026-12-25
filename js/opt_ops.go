@@ -143,7 +143,9 @@ func (b *builder) instr(in *instr) {
 		b.putElem(in)
 
 	case OpAdd:
-		b.arith(in, oAdd, oAddF)
+		if !b.concat() {
+			b.arith(in, oAdd, oAddF)
+		}
 	case OpSub:
 		b.arith(in, oSub, oSubF)
 	case OpMul:
@@ -228,12 +230,16 @@ func (b *builder) instr(in *instr) {
 		if b.unseen() || !b.regexp() {
 			b.step(in)
 		}
-	case OpObject, OpArray, OpArrayPush, OpClosure, OpInstanceof, OpToString,
+	case OpObject, OpArray, OpArrayPush, OpClosure, OpInstanceof,
 		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal,
 		OpPow, OpRequireObjectCoercible, OpArrayHole, OpBuiltin:
 		b.step(in)
 	case OpIn:
 		b.in(in)
+	case OpToString:
+		if v := b.best(b.stack[len(b.stack)-1]); !v.isKind(KindString) && b.site().b != sawString || b.ofKind(v, KindString) == nil {
+			b.step(in)
+		}
 	case OpToObject:
 		if s := b.site(); b.unseen() || s.b != sawObject || b.object(b.stack[len(b.stack)-1]) == nil {
 			b.step(in)
@@ -1349,6 +1355,24 @@ func (b *builder) two() (x, y *value, ok bool) {
 	b.pop()
 	b.pop()
 	return x, y, true
+}
+
+// concat joins two strings, if that is what there was so far.
+func (b *builder) concat() bool {
+	n, s := len(b.stack), b.site()
+	x, y := b.best(b.stack[n-2]), b.best(b.stack[n-1])
+	if !x.isKind(KindString) && s.a != sawString || !y.isKind(KindString) && s.b != sawString {
+		return false
+	}
+	p, q := b.ofKind(x, KindString), b.ofKind(y, KindString)
+	if p == nil || q == nil {
+		return false
+	}
+	b.pop()
+	b.pop()
+	v := b.add(&value{op: oJoin, rep: repPtr, args: []*value{p, q}, state: b.stateNow(), note: noteKind})
+	b.push(b.pair(b.wordConst(int64(KindString)), v, sawString))
+	return true
 }
 
 func (b *builder) arith(in *instr, op, opF oop) {

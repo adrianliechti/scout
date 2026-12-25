@@ -246,6 +246,7 @@ type Runtime struct {
 	optim          optimState // of the optimizer (opt.go)
 	maker          maker
 	kinds          kinds
+	ropes          ropes
 	// recompiled has the builtin scripts the runtime compiled for itself
 	// (scriptInst)
 	recompiled map[*Script]*funcCode
@@ -384,6 +385,7 @@ func New() *Runtime {
 		r.jit.types[k] = r.typeOf(Value{n: uint64(k)})
 	}
 	r.jit.types[KindObject], r.jit.types[KindObject+1] = strVal(r.strObject), strVal(r.strFunction)
+	r.jit.longest = uint32(maxStringLength)
 	r.main = r.newRealm()
 	r.realm = r.main
 	return r

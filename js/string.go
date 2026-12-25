@@ -3,6 +3,7 @@ package js
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf16"
 	"unicode/utf8"
 	"unsafe"
@@ -12,7 +13,7 @@ import (
 
 // String is an immutable JavaScript string (a sequence of UTF-16 code
 // units). Strings whose code units are all ASCII have a byte for each,
-// others 16 bits. Long concatenations produce ropes that are flattened
+// others 16 bits. Concatenations mostly produce ropes that are flattened
 // lazily.
 //
 // Programs make many of them, so that it is small: p is what form says.
@@ -26,6 +27,7 @@ type String struct {
 	// shared strings are package-level constants used by every Runtime; they
 	// never cache runtime-specific atoms.
 	shared bool
+	marked bool // see ropes
 }
 
 type stringForm uint8
@@ -81,7 +83,50 @@ func copyASCII(b []byte) *String {
 	return s
 }
 
-const ropeThreshold = 256
+// Joining two strings makes a rope if the result has ropeLong characters: that
+// is one object, which comes from a shelf, where the string with its characters
+// would take two. From ropeShort on it is only better if nobody reads it, as
+// with what is in between in a + b + c. The runtime finds out (ropes).
+const (
+	ropeLong  = 33
+	ropeShort = 17
+)
+
+// ropes decides whether short strings are made as ropes.
+type ropes struct {
+	made int    // ropes, of which every ropeSample-th is marked
+	flat int    // how many strings not to make as ropes
+	read uint32 // ropesRead when the first of them was made
+}
+
+const (
+	ropeSample  = 16
+	ropeSamples = 64 // to decide on
+	ropeFlat    = 1 << 14
+)
+
+// ropesRead counts the marked ropes that were read, those of all runtimes.
+var ropesRead atomic.Uint32
+
+// rope reports whether to make the next one, and whether to mark it.
+func (p *ropes) rope() (rope, marked bool) {
+	if p.flat > 0 {
+		p.flat--
+		return false, false
+	}
+	if p.made == 0 {
+		p.read = ropesRead.Load()
+	}
+	if p.made++; p.made%ropeSample != 0 {
+		return true, false
+	}
+	if p.made == ropeSample*ropeSamples {
+		if p.made = 0; ropesRead.Load()-p.read > ropeSamples/2 {
+			p.flat = ropeFlat
+		}
+	}
+	return true, true
+}
 
 var emptyString = &String{shared: true}
 
@@ -137,48 +182,51 @@ func (s *String) flatten() {
 	}
 }
 
+// join puts the parts of a rope together, from its end. Most ropes have grown at
+// that, and so there is nothing to remember: later has what is to the left of a
+// right part that is a rope itself.
 func (s *String) join() {
-	// determine if all leaves are ASCII
-	ascii := true
+	var buf [8]*String
+	if s.marked {
+		s.marked = false
+		ropesRead.Add(1)
+	}
+	later, n, end := buf[:0], s, s.Len()
+	b := make([]byte, end)
+	for {
+		switch n.form {
+		case stringRope:
+			later = append(later, (*String)(n.p))
+			n = n.right
+			continue
+		case stringWide:
+			s.joinWide()
+			return
+		}
+		end -= copy(b[end-n.Len():], n.ascii())
+		if len(later) == 0 {
+			break
+		}
+		n = later[len(later)-1]
+		later = later[:len(later)-1]
+	}
+	s.p, s.right, s.form = unsafe.Pointer(unsafe.SliceData(b)), nil, stringASCII
+}
+
+// joinWide is join if a part is wide.
+func (s *String) joinWide() {
+	u := make([]uint16, 0, s.Len())
 	stack := []*String{s}
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if n.form == stringRope {
 			stack = append(stack, n.right, (*String)(n.p))
-		} else if n.isWide() {
-			ascii = false
-			break
+		} else {
+			u = appendU16(u, n)
 		}
 	}
-	if ascii {
-		b := make([]byte, 0, s.Len())
-		stack = append(stack[:0], s)
-		for len(stack) > 0 {
-			n := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if n.form == stringRope {
-				stack = append(stack, n.right, (*String)(n.p))
-			} else {
-				b = append(b, n.ascii()...)
-			}
-		}
-		s.p, s.form = unsafe.Pointer(unsafe.SliceData(b)), stringASCII
-	} else {
-		u := make([]uint16, 0, s.Len())
-		stack = append(stack[:0], s)
-		for len(stack) > 0 {
-			n := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if n.form == stringRope {
-				stack = append(stack, n.right, (*String)(n.p))
-			} else {
-				u = appendU16(u, n)
-			}
-		}
-		s.p, s.form = unsafe.Pointer(unsafe.SliceData(u)), stringWide
-	}
-	s.right = nil
+	s.p, s.right, s.form = unsafe.Pointer(unsafe.SliceData(u)), nil, stringWide
 }
 
 // At returns the code unit at index i.
@@ -276,6 +324,17 @@ func (r *Runtime) concat(a, b *String) *String {
 	if a.Len()+b.Len() > maxStringLength {
 		panic(r.newRangeError("Invalid string length"))
 	}
+	if n := a.Len() + b.Len(); n >= ropeShort && a.Len() > 0 && b.Len() > 0 {
+		rope, marked := true, false
+		if n < ropeLong {
+			rope, marked = r.ropes.rope()
+		}
+		if rope {
+			s := r.kinds.rope.zero(r)
+			s.p, s.right, s.size, s.form, s.marked = unsafe.Pointer(a), b, uint32(n), stringRope, marked
+			return s
+		}
+	}
 	return concatStrings(a, b)
 }
 
@@ -296,7 +355,7 @@ func concatStrings(a, b *String) *String {
 		return a
 	}
 	n := a.Len() + b.Len()
-	if n >= ropeThreshold {
+	if n >= ropeLong {
 		return &String{p: unsafe.Pointer(a), right: b, size: uint32(n), form: stringRope}
 	}
 	a.flatten()

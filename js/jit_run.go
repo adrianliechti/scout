@@ -229,6 +229,14 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
 			j.got = unsafe.Pointer(r.make(r.optimized(fr).objects[rec.id]))
 			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
+		case exitJoin:
+			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
+			j.got = unsafe.Pointer(r.joinHelp(rec.id))
+			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
+		case exitFlat:
+			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
+			r.flatHelp(rec.id)
+			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
 		case exitTries:
 			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
 			fr.tries = slices.Grow(fr.tries, 1)

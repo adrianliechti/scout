@@ -675,7 +675,7 @@ func (e *optEmitter) run(m *mop) {
 		}
 		return 0, false
 	}
-	if optLose > 0 && m.exit != nil && !v.op.helps() {
+	if optLose > 0 && m.exit != nil && (v.op < oRoom || v.op > oPoll) {
 		a.DecMem32(jState, offJitLose, e.exit(m))
 	}
 	switch op := v.op; op {
@@ -1016,6 +1016,8 @@ func (e *optEmitter) run(m *mop) {
 		e.list(m, out)
 	case oNew:
 		e.newObject(m, out)
+	case oJoin:
+		e.join(m, out)
 	case oFind, oDelete, oPut:
 		stub := jitStubs.mapFind
 		if op == oDelete {
@@ -1380,7 +1382,7 @@ var offBigLen = int32(unsafe.Sizeof(uintptr(0))) * 2
 func (e *optEmitter) sameString(m *mop, out masm.R) {
 	a := e.a
 	x, y := m.args[0].gp(), m.args[1].gp()
-	yes, no, done, look := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+	yes, no, done, look, unknown := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
 	a.Br64(masm.EQ, x, y, yes)
 	a.Ld32(jT0, x, offStringN)
 	a.Br32Mem(masm.EQ, jT0, y, offStringN, look)
@@ -1403,15 +1405,81 @@ func (e *optEmitter) sameString(m *mop, out masm.R) {
 		a.MovRF(jT3, jF1)
 		a.Br64Imm(masm.EQ, jT0, 0, yes)
 		a.Br64Imm(masm.EQ, jT0, 1, no)
-		a.Jmp(e.exit(m))
+		// (it is one or none if they are no ropes: they are too long)
+		a.BrMem8Imm(masm.EQ, x, offStringForm, int32(stringRope), unknown)
+		a.BrMem8Imm(masm.NE, y, offStringForm, int32(stringRope), e.exit(m))
+		a.Jmp(unknown)
 	})
+	e.flat(m, unknown, look)
+}
+
+// flat has Go put together those of the strings args[0] and perhaps args[1]
+// that are ropes. They stay where they are.
+func (e *optEmitter) flat(m *mop, out, back masm.Label) {
+	id, ptrs := int32(0), uint32(0)
+	for i, x := range m.v.args {
+		if x.rep == repPtr {
+			id |= (int32(m.args[i]) + 1) << (5 * i)
+			ptrs |= 1 << m.args[i]
+		}
+	}
+	e.help(m, ptrs, exitFlat, id, out, back)
+}
+
+// join makes a rope of two strings (see Runtime.concat), unless that would be
+// short.
+func (e *optEmitter) join(m *mop, out masm.R) {
+	a, x, y := e.a, m.args[0].gp(), m.args[1].gp()
+	slow, back := a.NewLabel(), a.NewLabel()
+	a.Ld32(jT0, x, offStringN)
+	a.Ld32(jT1, y, offStringN)
+	a.Br32Imm(masm.EQ, jT0, 0, slow)
+	a.Br32Imm(masm.EQ, jT1, 0, slow)
+	a.Add(jT1, jT1, jT0)
+	a.Br32Imm(masm.LO, jT1, ropeLong, slow)
+	a.Br32Mem(masm.HI, jT1, jState, offJitLongest, e.exit(m))
+	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
+	a.Ld64(jT0, jState, offRopesN)
+	a.Br64Imm(masm.EQ, jT0, 0, slow)
+	a.AddImm(jT0, jT0, -1)
+	a.St64(jState, offRopesN, jT0)
+	a.Ld64(out, jState, offRopesList)
+	a.AddMul8(out, out, jT0)
+	a.Ld64(jT0, out, 0)
+	a.St64Imm(out, 0, 0)
+	a.Mov(out, jT0)
+	a.St64(out, offStringP, x)
+	a.St64(out, offStringRight, y)
+	a.St32(out, offStringN, jT1)
+	a.MovImm(jT0, uint64(stringRope))
+	a.St8(out, offStringForm, jT0)
+	a.Bind(back)
+	ptrs := uint32(1<<m.args[0] | 1<<m.args[1])
+	e.helpAnd(m, ptrs, exitJoin, int32(m.args[0])|int32(m.args[1])<<5, slow, back, func() { a.Ld64(out, jState, offJitGot) })
+}
+
+// joinHelp does what optEmitter.join left for.
+func (r *Runtime) joinHelp(id int32) *String {
+	a, b := (*String)(r.optim.ptrs[id&31]), (*String)(r.optim.ptrs[id>>5])
+	if k := &r.kinds.rope; k.stock.n == 0 && a.Len()+b.Len() >= ropeLong {
+		k.refill(r)
+	}
+	return r.concat(a, b)
+}
+
+// flatHelp does what optEmitter.flat left for.
+func (r *Runtime) flatHelp(id int32) {
+	for ; id != 0; id >>= 5 {
+		(*String)(r.optim.ptrs[id&31-1]).flatten()
+	}
 }
 
 func (e *optEmitter) stringItem(m *mop, out masm.R) {
 	a := e.a
 	s := m.args[0].gp()
+	wide, done, rope, look := a.NewLabel(), a.NewLabel(), a.NewLabel(), a.NewLabel()
+	a.Bind(look)
 	i := e.whole(m.v.args[1], m.args[1], jT1)
-	wide, done := a.NewLabel(), a.NewLabel()
 	a.BrMem8Imm(masm.NE, s, offStringForm, int32(stringASCII), wide)
 	a.Ld64(jT0, s, offStringP)
 	a.Add(jT0, jT0, i)
@@ -1419,12 +1487,13 @@ func (e *optEmitter) stringItem(m *mop, out masm.R) {
 	a.Bind(done)
 	e.outOfLine(func() {
 		a.Bind(wide)
-		a.BrMem8Imm(masm.EQ, s, offStringForm, int32(stringRope), e.exit(m))
+		a.BrMem8Imm(masm.EQ, s, offStringForm, int32(stringRope), rope)
 		a.Ld64(jT0, s, offStringP)
 		a.AddShl(jT0, jT0, i, 1)
 		a.Ld16(out, jT0, 0)
 		a.Jmp(done)
 	})
+	e.flat(m, rope, look)
 }
 
 // ---------------------------------------------------------------------------
