@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -682,6 +683,53 @@ func TestMediaVideoLayer(t *testing.T) {
 	}
 	if !shown {
 		t.Errorf("the playing video doesn't show its frames")
+	}
+}
+
+// A long feed can exhaust the ordinary document or fixed layer budget.
+// The last player's menu must still paint above its native video surface.
+func TestMediaVideoOverlays(t *testing.T) {
+	ms := newMediaServer(t)
+	for _, position := range []string{"absolute", "fixed"} {
+		t.Run(position, func(t *testing.T) {
+			p, _ := newHostPage(t)
+			var body strings.Builder
+			body.WriteString(`<style>video,button {position:` + position + `;top:0;left:0;width:240px;height:120px}
+				button {background:#32ca45;border:0;height:48px;z-index:2}</style>`)
+			for range maxVideoLayers {
+				fmt.Fprintf(&body, `<video src="%s/av.mp4"></video>`, ms.URL)
+			}
+			body.WriteString(`<button id=menu onclick="this.style.background='red'"></button>`)
+			loadHTML(t, p, body.String())
+			waitFor(t, p, `Array.from(document.querySelectorAll('video')).every(v=>v.readyState===4)`, "true")
+			comp := p.NewCompositor(nil)
+			w := newTestWindow(t)
+			for i, want := range []color.RGBA{{0x32, 0xca, 0x45, 255}, {255, 0, 0, 255}} {
+				if i == 1 {
+					eval(t, p, `document.elementFromPoint(30,20).click();0`)
+				}
+				f, err := comp.Frame(CompositeOptions{Scale: 1, Full: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.apply(f)
+				// Only what the window draws above the last opaque video can show.
+				above := *w
+				count := 0
+				for i, l := range w.layers {
+					if l.Kind == VideoLayer {
+						count++
+						above.layers = w.layers[i+1:]
+					}
+				}
+				if count != maxVideoLayers {
+					t.Fatalf("got %d videos, want %d", count, maxVideoLayers)
+				}
+				if got := above.compose(0, 0).RGBAAt(30, 20); got != want {
+					t.Errorf("menu color above video = %v, want %v", got, want)
+				}
+			}
+		})
 	}
 }
 

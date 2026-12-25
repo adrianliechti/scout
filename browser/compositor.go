@@ -322,9 +322,10 @@ const (
 )
 
 // Layer limits: a page whose fixed and sticky boxes cut the document into
-// more document layers than maxDocLayers has the further ones painted in
-// the last (above fixed layers they should be below of); the same for
-// fixed layers.
+// more document layers than maxDocLayers paints later runs into the last
+// one. The same applies to fixed layers. A native video always starts a
+// new run above it, even at the limit (at most one extra of each kind
+// per video), so menus and controls stay above the movie.
 const (
 	maxDocLayers   = 4
 	maxFixedLayers = 8
@@ -820,7 +821,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	// cut the items into layers, in runs of the same kind
 	list := tree.DisplayList()
 	view := image.Pt(int(math.Round(sx*s)), int(math.Round(sy*s)))
-	var layers, docs, fixed []*compLayer
+	var layers []*compLayer
 	videos := 0
 	canvases := maxCanvasLayers // that may get a layer
 	if !busy || blendsBelow(list) {
@@ -828,13 +829,18 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	}
 	looks := cp.looks
 	cp.looks = nil
-	sticky := map[*layout.Box]*compLayer{}
+	type runs struct {
+		last          *compLayer
+		count, videos int
+	}
+	var docs, fixed runs
+	sticky := map[*layout.Box]*runs{}
 	old := make(map[layerKey]*compLayer, len(cp.layers))
 	for _, l := range cp.layers {
 		old[l.key] = l
 	}
-	add := func(key layerKey, kind LayerKind) *compLayer {
-		l := &compLayer{CompositorLayer: CompositorLayer{Kind: kind}, key: key}
+	add := func(key layerKey) *compLayer {
+		l := &compLayer{CompositorLayer: CompositorLayer{Kind: key.kind}, key: key}
 		if p := old[key]; p != nil {
 			// (most frames have about the items of the one before: they
 			// take the memory of the one before that)
@@ -848,26 +854,39 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			}
 		}
 		layers = append(layers, l)
-		switch kind {
-		case DocumentLayer:
-			docs = append(docs, l)
-		case FixedLayer:
-			fixed = append(fixed, l)
-		}
 		return l
 	}
-	cur := add(layerKey{kind: DocumentLayer}, DocumentLayer) // the canvas and what is below the first fixed or sticky box
+	var cur *compLayer
+	// Return the layer for the next item in paint order. A run can only
+	// be reused if there has been no video since it was created.
+	layerFor := func(b *layout.Box) *compLayer {
+		r, limit := &docs, maxDocLayers
+		key := layerKey{kind: DocumentLayer}
+		root := stuck[b]
+		switch {
+		case b != nil && b.Fixed():
+			r, limit = &fixed, maxFixedLayers
+			key.kind = FixedLayer
+		case root != nil:
+			if sticky[root] == nil {
+				sticky[root] = &runs{}
+			}
+			r, limit = sticky[root], 1
+			key = layerKey{kind: StickyLayer, node: root.Node, pseudo: root.Pseudo}
+		}
+		if r.last == nil || r.videos != videos || (r.last != cur && r.count < limit) {
+			key.n = r.count
+			r.last = add(key)
+			r.count++
+			r.videos = videos
+			if root != nil {
+				r.last.Sticky, _ = root.Sticky()
+			}
+		}
+		return r.last
+	}
+	cur = layerFor(nil) // the canvas and what is below the first fixed or sticky box
 	cur.Opaque = true
-	addSticky := func(root *layout.Box) *compLayer {
-		key := layerKey{kind: StickyLayer, node: root.Node, pseudo: root.Pseudo}
-		if prev := sticky[root]; prev != nil {
-			key.n = prev.key.n + 1 // the next part, above a video
-		}
-		l := add(key, StickyLayer)
-		l.Sticky, _ = root.Sticky()
-		sticky[root] = l
-		return l
-	}
 	var open []int
 	k := 0
 	for i := range list {
@@ -906,46 +925,23 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 				cp.pairCanvas(list, sigs[k-1:])
 			}
 		}
-		if faded && stuck[b] == nil && len(docs) < maxDocLayers && len(fixed) < maxFixedLayers {
+		if faded && stuck[b] == nil && docs.count < maxDocLayers && fixed.count < maxFixedLayers {
 			if r, ok := cp.canvasPlace(c, it, s); ok {
-				cur = add(layerKey{kind: CanvasLayer, node: b.Node}, CanvasLayer)
+				cur = add(layerKey{kind: CanvasLayer, node: b.Node})
 				cur.Fixed, cur.canvas, cur.alpha = b.Fixed(), r, alpha
 				cur.add(list, open, it, sig)
 				canvases--
 				continue
 			}
 		}
-		var l *compLayer
-		switch {
-		case b != nil && b.Fixed():
+		l := layerFor(b)
+		if l.Kind == FixedLayer {
 			sig.area = sig.area.Sub(view)
-			switch {
-			case cur.Kind == FixedLayer:
-				l = cur
-			case len(fixed) < maxFixedLayers:
-				l = add(layerKey{kind: FixedLayer, n: len(fixed)}, FixedLayer)
-			default:
-				l = fixed[len(fixed)-1]
-			}
-		case b != nil && stuck[b] != nil:
-			r := stuck[b]
-			if l = sticky[r]; l == nil {
-				l = addSticky(r)
-			}
-		default:
-			switch {
-			case cur.Kind == DocumentLayer:
-				l = cur
-			case len(docs) < maxDocLayers:
-				l = add(layerKey{kind: DocumentLayer, n: len(docs)}, DocumentLayer)
-			default:
-				l = docs[len(docs)-1]
-			}
 		}
 		l.add(list, open, it, sig)
 		cur = l
 		video := func(node *html.Node, v VideoPlacement) *compLayer {
-			vl := add(layerKey{kind: VideoLayer, node: node}, VideoLayer)
+			vl := add(layerKey{kind: VideoLayer, node: node})
 			if root := stuck[b]; root != nil {
 				// The layout already moved this box. The window needs its
 				// original position so it can apply the offset as it scrolls.
@@ -961,20 +957,6 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			videos++
 			return vl
 		}
-		// the layer above a video layer, for what is painted after it
-		upper := func(b *layout.Box) *compLayer {
-			switch {
-			case stuck[b] != nil:
-				return addSticky(stuck[b])
-			case b.Fixed() && len(fixed) < maxFixedLayers:
-				return add(layerKey{kind: FixedLayer, n: len(fixed)}, FixedLayer)
-			case b.Fixed():
-				return fixed[len(fixed)-1]
-			case len(docs) < maxDocLayers:
-				return add(layerKey{kind: DocumentLayer, n: len(docs)}, DocumentLayer)
-			}
-			return docs[len(docs)-1]
-		}
 		// a video the host plays: its frames go in a layer of their own,
 		// above its poster, what is painted after it above that, its
 		// controls first
@@ -983,12 +965,10 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 				cur = video(b.Node, v)
 				if hasControls(b.Node) {
 					l.setVideoPart(b.Node, videoPoster)
-					up := upper(b)
+					up := layerFor(b)
 					up.add(list, open, it, sig)
 					up.setVideoPart(b.Node, videoControls)
 					cur = up
-				} else if stuck[b] != nil {
-					cur = upper(b) // custom controls in the same sticky box
 				}
 			}
 		}
@@ -1005,7 +985,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 				for k, fv := range fvs {
 					video(fv.node, fv.v)
 					// the rest of the frame, up to its next video, above
-					up := upper(b)
+					up := layerFor(b)
 					up.add(list, open, it, sig)
 					part := framePart{cc: cc, from: fv.node}
 					if k+1 < len(fvs) {
