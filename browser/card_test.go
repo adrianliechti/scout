@@ -197,8 +197,12 @@ func TestCardFrames(t *testing.T) {
 
 func TestCardNotEncrypted(t *testing.T) {
 	f := someCards()
-	w := newLoginWindow(t, f, `<input id=n autocomplete=cc-number>`)
-	_ = w.p.Do(func(c *Context) { c.url, _ = url.Parse("http://shop.example/") })
+	// Start the document on a non-loopback HTTP origin. Mutating the
+	// URL of an already-loaded localhost page cannot change its origin.
+	site := &policySite{pages: map[string]string{"shop.example/": "\n\n<!doctype html><input id=n autocomplete=cc-number>"}}
+	p, _ := policyPage(t, site, Options{Autofill: f}, "http://shop.example/")
+	p.ShowPopups(true)
+	w := &popupWindow{newTestWindow(t), p, p.NewCompositor(nil)}
 	if !w.offered("n") {
 		t.Fatal("says nothing")
 	}
