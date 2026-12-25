@@ -496,6 +496,9 @@ func (c *Context) videoPlacement(b *layout.Box) (VideoPlacement, bool) {
 	}
 	if clip, clipped := ancestorClip(b, v.Rect); clipped {
 		v.Clip = clip
+		// An empty Clip means "no clip" to the window. Hide a movie
+		// scrolled entirely outside its container instead.
+		v.Show = v.Show && !clip.Empty()
 	}
 	return v, true
 }

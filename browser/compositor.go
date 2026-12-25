@@ -381,7 +381,7 @@ type compTile struct {
 // layerKey identifies a layer from frame to frame.
 type layerKey struct {
 	kind   LayerKind
-	n      int        // document and fixed layers: the how-manyth of the kind
+	n      int        // successive layers of a kind, or parts of a sticky box
 	node   *html.Node // sticky layers: the sticky box's; video and canvas layers: the element
 	pseudo string
 }
@@ -783,6 +783,16 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	}
 	cur := add(layerKey{kind: DocumentLayer}, DocumentLayer) // the canvas and what is below the first fixed or sticky box
 	cur.Opaque = true
+	addSticky := func(root *layout.Box) *compLayer {
+		key := layerKey{kind: StickyLayer, node: root.Node, pseudo: root.Pseudo}
+		if prev := sticky[root]; prev != nil {
+			key.n = prev.key.n + 1 // the next part, above a video
+		}
+		l := add(key, StickyLayer)
+		l.Sticky, _ = root.Sticky()
+		sticky[root] = l
+		return l
+	}
 	var open []int
 	k := 0
 	for i := range list {
@@ -845,9 +855,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		case b != nil && stuck[b] != nil:
 			r := stuck[b]
 			if l = sticky[r]; l == nil {
-				l = add(layerKey{kind: StickyLayer, node: r.Node, pseudo: r.Pseudo}, StickyLayer)
-				l.Sticky, _ = r.Sticky()
-				sticky[r] = l
+				l = addSticky(r)
 			}
 		default:
 			switch {
@@ -861,9 +869,28 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		}
 		l.add(list, open, it, sig)
 		cur = l
+		video := func(node *html.Node, v VideoPlacement) *compLayer {
+			vl := add(layerKey{kind: VideoLayer, node: node}, VideoLayer)
+			if root := stuck[b]; root != nil {
+				// The layout already moved this box. The window needs its
+				// original position so it can apply the offset as it scrolls.
+				d := offsets[root]
+				v.Rect = v.Rect.Translate(-d[0], -d[1])
+				if !v.Clip.Empty() {
+					v.Clip = v.Clip.Translate(-d[0], -d[1])
+				}
+				vl.Sticky, _ = root.Sticky()
+				v.Stuck = true
+			}
+			vl.Video = v
+			videos++
+			return vl
+		}
 		// the layer above a video layer, for what is painted after it
 		upper := func(b *layout.Box) *compLayer {
 			switch {
+			case stuck[b] != nil:
+				return addSticky(stuck[b])
 			case b.Fixed() && len(fixed) < maxFixedLayers:
 				return add(layerKey{kind: FixedLayer, n: len(fixed)}, FixedLayer)
 			case b.Fixed():
@@ -878,27 +905,21 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		// controls first
 		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && isHTMLTag(b.Node, "video") && videos < maxVideoLayers {
 			if v, ok := c.videoPlacement(b); ok {
-				vl := add(layerKey{kind: VideoLayer, node: b.Node}, VideoLayer)
-				r := stuck[b]
-				if r != nil {
-					vl.Sticky, _ = r.Sticky()
-					v.Stuck = true
-				}
-				vl.Video = v
-				videos++
-				cur = vl
-				if hasControls(b.Node) && r == nil {
+				cur = video(b.Node, v)
+				if hasControls(b.Node) {
 					l.setVideoPart(b.Node, videoPoster)
 					up := upper(b)
 					up.add(list, open, it, sig)
 					up.setVideoPart(b.Node, videoControls)
 					cur = up
+				} else if stuck[b] != nil {
+					cur = upper(b) // custom controls in the same sticky box
 				}
 			}
 		}
 		// a frame whose videos the host plays: it is painted in parts, the
-		// videos between them (not in sticky boxes)
-		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isFrameElement(b.Node) && stuck[b] == nil && videos < maxVideoLayers {
+		// videos between them
+		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isFrameElement(b.Node) && videos < maxVideoLayers {
 			fvs := c.frameVideos(b)
 			if len(fvs) > maxVideoLayers-videos {
 				fvs = fvs[:maxVideoLayers-videos]
@@ -907,9 +928,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 				cc := c.frameOf(b.Node).ctx
 				l.setFramePart(b.Node, framePart{cc: cc, to: fvs[0].node})
 				for k, fv := range fvs {
-					vl := add(layerKey{kind: VideoLayer, node: fv.node}, VideoLayer)
-					vl.Video = fv.v
-					videos++
+					video(fv.node, fv.v)
 					// the rest of the frame, up to its next video, above
 					up := upper(b)
 					up.add(list, open, it, sig)

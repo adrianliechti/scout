@@ -569,6 +569,80 @@ func TestMediaVideoLayer(t *testing.T) {
 	}
 }
 
+// A layout during a scroll must keep the movie, its clip and its controls
+// together. The window applies the sticky offset to all three.
+func TestMediaStickyVideo(t *testing.T) {
+	ms := newMediaServer(t)
+	for _, embed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("iframe=%t", embed), func(t *testing.T) {
+			p, _ := newHostPage(t)
+			player := `<video id=v controls src='` + ms.URL + `/av.mp4' style='display:block;width:320px;height:200px'></video>`
+			ready := "v.readyState"
+			if embed {
+				player = `<iframe id=f style="display:block;width:320px;height:200px;border:0" srcdoc="<body style='margin:0'>` + player + `"></iframe>`
+				ready = "f.contentDocument.getElementById('v').readyState"
+			}
+			loadHTML(t, p, `<body style="margin:0;height:5000px"><div style="height:100px"></div>
+<div style="position:sticky;top:15px;width:300px;height:180px;overflow:hidden">`+player+`</div></body>`)
+			waitFor(t, p, ready, "4")
+			comp := p.NewCompositor(nil)
+			for _, y := range []int{0, 320, 65} {
+				eval(t, p, fmt.Sprintf("window.scrollTo(0,%d);0", y))
+				g, err := comp.Frame(CompositeOptions{Scale: 1, Full: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var movie, overlay bool
+				for _, l := range g.Layers {
+					switch l.Kind {
+					case VideoLayer:
+						movie = true
+						v := l.Video
+						_, dy := l.Sticky.Offset(0, float64(y))
+						if !v.Show || !v.Stuck || v.Fixed || v.Rect.Y != 100 || v.Clip != (layout.Rect{Y: 100, W: 300, H: 180}) || v.Rect.Y+dy-float64(y) != max(15, 100-float64(y)) {
+							t.Errorf("scroll %d: misplaced player %+v, offset %g", y, v, dy)
+						}
+					case StickyLayer:
+						overlay = movie
+					}
+				}
+				if !movie || !overlay {
+					t.Errorf("scroll %d: video layer %v, controls above it %v", y, movie, overlay)
+				}
+			}
+		})
+	}
+}
+
+func TestMediaScrolledOutOfView(t *testing.T) {
+	ms := newMediaServer(t)
+	p, _ := newHostPage(t)
+	loadHTML(t, p, `<body style="margin:0"><div id=sc style="height:150px;overflow:auto">
+<video id=v src="`+ms.URL+`/av.mp4" style="display:block;width:320px;height:200px"></video>
+<div style="height:900px"></div></div></body>`)
+	waitFor(t, p, "v.readyState", "4")
+	comp := p.NewCompositor(nil)
+	for _, y := range []int{0, 100, 240, 0} {
+		eval(t, p, fmt.Sprintf("sc.scrollTop=%d", y))
+		g, err := comp.Frame(CompositeOptions{Scale: 1, Full: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, l := range g.Layers {
+			if l.Kind == VideoLayer {
+				found = true
+				if v := l.Video; v.Show != (y < 200) || v.Clip.H != float64(max(0, min(150, 200-y))) {
+					t.Errorf("scroll %d: %+v", y, v)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing video layer")
+		}
+	}
+}
+
 // A seek before the samples of the start are given: the element still
 // gets ready, and the seek completes.
 func TestMediaSeekWhilePriming(t *testing.T) {
