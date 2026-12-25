@@ -42,6 +42,9 @@ func (c *Context) topLayerRemoved() {
 		if c.isConnected(n) {
 			continue
 		}
+		if slices.ContainsFunc(c.fullscreen.stack, func(e fullscreenEntry) bool { return e.node == n }) {
+			c.ExitFullscreen()
+		}
 		if st := c.sel.popovers.get(n); st != nil && st.showing {
 			c.popoverSetHidden(n, st)
 		}

@@ -70,6 +70,7 @@ func (p *Page) SetBypassCSP(on bool) { p.bypassCSP.Store(on) }
 type responsePolicy struct {
 	csp          []*cspPolicy
 	frameOptions []string // X-Frame-Options, split at commas
+	fullscreen   []string // Permissions-Policy allowlist
 }
 
 func parseResponsePolicy(u *url.URL, h http.Header) *responsePolicy {
@@ -137,6 +138,7 @@ func (c *Context) setPolicy(res *responsePolicy, from *securityPolicy, embedder 
 	s := &securityPolicy{secure: c.url.Scheme == "https"}
 	if res != nil {
 		s.csp = res.csp
+		c.fullscreen.allow = res.fullscreen
 	}
 	if from != nil {
 		s.csp = append(slices.Clone(from.csp), s.csp...)

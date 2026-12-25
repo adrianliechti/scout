@@ -697,6 +697,9 @@ func (c *Context) cssMFeatureValue(name string) (float64, string) {
 	case "prefers-reduced-motion", "prefers-reduced-transparency", "prefers-reduced-data", "prefers-contrast":
 		return 0, "no-preference"
 	case "display-mode":
+		if c.fullscreenElement() != nil {
+			return 0, "fullscreen"
+		}
 		return 0, "browser"
 	case "scripting":
 		if !c.scripting {

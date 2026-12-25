@@ -283,6 +283,7 @@ type CompositorFrame struct {
 	// UserScrollX and UserScrollY: the user may scroll the viewport on
 	// that axis (not when the document's overflow is hidden there).
 	UserScrollX, UserScrollY bool
+	Fullscreen               bool // the document requests the whole window
 	// Background is the canvas's color, for where no tile is painted yet.
 	Background color.NRGBA
 
@@ -578,6 +579,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	f := CompositorFrame{Scale: scale, TileSize: ts, Width: w, Height: h, ViewportWidth: vw, ViewportHeight: vh,
 		ScrollX: sx, ScrollY: sy, ScrollShift: c.page.scrollShift, Background: canvasBackground(tree)}
 	f.UserScrollX, f.UserScrollY = c.ViewportUserScrolls()
+	f.Fullscreen = c.fullscreenElement() != nil
 	now := time.Now()
 	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {
 		cp.gen++
@@ -963,7 +965,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && isHTMLTag(b.Node, "video") && videos < maxVideoLayers {
 			if v, ok := c.videoPlacement(b); ok {
 				cur = video(b.Node, v)
-				if hasControls(b.Node) {
+				if c.hasControls(b.Node) {
 					l.setVideoPart(b.Node, videoPoster)
 					up := layerFor(b)
 					up.add(list, open, it, sig)

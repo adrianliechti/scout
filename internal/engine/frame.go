@@ -15,7 +15,7 @@ import (
 // mode the layer geometry, followed by the pixels of each patch.
 type FrameHeader struct {
 	ScrollState
-	Native                                 bool
+	Native, Fullscreen                     bool
 	Reset, LayersChanged, ScrollersChanged bool
 	UserScrollX, UserScrollY               bool
 	Width, Height, Scale                   float64
@@ -54,7 +54,7 @@ func EncodeFrame(f browser.CompositorFrame, s ScrollState, native bool) ([]byte,
 		ScrollState: s, Reset: f.Reset, LayersChanged: f.LayersChanged, ScrollersChanged: f.ScrollersChanged,
 		UserScrollX: f.UserScrollX, UserScrollY: f.UserScrollY,
 		Width: f.Width, Height: f.Height, Scale: f.Scale, Background: f.Background,
-		Native: native, Scrollers: f.Scrollers,
+		Native: native, Fullscreen: f.Fullscreen, Scrollers: f.Scrollers,
 	}
 	if native {
 		// The web view needs document and scroll metrics only.

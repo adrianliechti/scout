@@ -283,6 +283,7 @@ type docState struct {
 	cloneDepth         int
 	storages           js.ObjectMap[*storageMap]
 	sel                selectorState // selector.go
+	fullscreen         fullscreenState
 
 	listeners js.ObjectMap[[]*listener]
 	wasm      wasmRealm // WebAssembly (wasm.go)
@@ -517,6 +518,9 @@ func (c *Context) dispose() {
 		return
 	}
 	c.disposing = true
+	if c.fullscreenElement() != nil {
+		c.ExitFullscreen()
+	}
 	// A removed frame or replaced navigation can no longer commit an
 	// intercepted route, even if its precommit promises later fulfill.
 	if c.worker == nil && c.hasRealm() {

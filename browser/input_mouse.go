@@ -998,6 +998,9 @@ func (c *Context) wheelScroll(n *html.Node, dx, dy float64) {
 // from the root or the body is hidden or clip (a dialog's scroll lock).
 // Scripts may scroll it all the same.
 func (c *Context) ViewportUserScrolls() (x, y bool) {
+	if n := c.fullscreenElement(); n != nil && n != documentElement(c.doc) {
+		return false, false
+	}
 	n := c.viewportOverflowElement(c.doc)
 	if n == nil {
 		return true, true

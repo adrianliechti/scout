@@ -174,6 +174,19 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 	c.defineHandlerProps(media.proto, []string{"encrypted", "waitingforkey"})
 
 	c.reflectURL(video, "poster", "poster")
+	for _, name := range []string{"webkitEnterFullscreen", "webkitEnterFullScreen"} {
+		video.method(name, c.webkitRequestFullscreen)
+	}
+	for _, name := range []string{"webkitExitFullscreen", "webkitExitFullScreen"} {
+		video.method(name, c.webkitExitFullscreen)
+	}
+	video.getter("webkitDisplayingFullscreen", func(this js.Value) (js.Value, error) {
+		return js.Bool(c.thisElement(this) == c.fullscreenElement()), nil
+	})
+	video.getter("webkitSupportsFullscreen", func(this js.Value) (js.Value, error) {
+		c.thisElement(this)
+		return js.Bool(c.fullscreenEnabled()), nil
+	})
 	c.reflectULong(video, "width", "width", 0, false)
 	c.reflectULong(video, "height", "height", 0, false)
 	c.reflectBool(video, "playsInline", "playsinline")

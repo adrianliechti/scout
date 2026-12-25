@@ -510,13 +510,28 @@ func (f *mediaFeed) run() {
 // ---------------------------------------------------------------------------
 // Video layers
 
+// A player behind a fullscreen element must not take one of the limited
+// native video surfaces, or keep decoding while it is covered.
+func (c *Context) videoInFullscreen(b *layout.Box) bool {
+	n := c.fullscreenElement()
+	if n == nil || n == documentElement(c.doc) {
+		return true
+	}
+	for ; b != nil; b = b.Parent {
+		if b.Node == n {
+			return true
+		}
+	}
+	return false
+}
+
 // videoPlacement returns where the compositor shows the frames of video
 // box b (its content box, which object-fit fills), when a host plays its
 // video.
 func (c *Context) videoPlacement(b *layout.Box) (VideoPlacement, bool) {
 	n := b.Node
 	m := c.hstate().media.get(n)
-	if m == nil || m.feed == nil || !m.feed.video {
+	if m == nil || m.feed == nil || !m.feed.video || !c.videoInFullscreen(b) {
 		return VideoPlacement{}, false
 	}
 	v := VideoPlacement{Player: m.feed.id, Rect: b.Xform().Rect(b.ContentBox()), Fixed: b.Fixed(),

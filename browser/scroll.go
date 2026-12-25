@@ -242,6 +242,10 @@ type anchorStyle struct {
 // scrollAnchors finds, before a layout, the anchors of what is scrolled
 // down, in the layout before it.
 func (c *Context) scrollAnchors() []scrollAnchor {
+	if c.fullscreen.transition {
+		c.fullscreen.transition = false
+		return nil
+	}
 	ly := c.ly
 	if ly == nil || ly.last == nil || ly.last.tree == nil || ly.last.tree.Root == nil {
 		return nil
@@ -376,7 +380,15 @@ func (c *Context) keepScrolls(tree *layout.Tree, anchors []scrollAnchor) *layout
 			lc.tree, lc.scrolled = tree, ly.scrolled
 		}
 	}
-	if x, y := c.windowScroll(); (x != 0 || y != 0) && tree.Root != nil {
+	// A fullscreen player can shrink the document and clamp the original
+	// offset. Restore it against the new layout on exit.
+	ox, oy := c.windowScroll()
+	x, y := ox, oy
+	if saved := c.fullscreen.restore; saved != nil {
+		c.fullscreen.restore = nil
+		x, y = saved[0], saved[1]
+	}
+	if (x != 0 || y != 0 || x != ox || y != oy) && tree.Root != nil {
 		tree.UpdateScrollSizes()
 		vw, vh := c.viewport()
 		mx, my := math.Max(0, c.snapScroll(tree.Width)-vw), math.Max(0, c.snapScroll(tree.Height)-vh)
@@ -386,7 +398,7 @@ func (c *Context) keepScrolls(tree *layout.Tree, anchors []scrollAnchor) *layout
 		}
 		moved := c.anchorMoved(tree, anchors, nil, y)
 		ty := y + moved
-		if nx, ny := math.Min(math.Max(x, lo), mx), math.Min(math.Max(ty, 0), my); nx != x || ny != y {
+		if nx, ny := math.Min(math.Max(x, lo), mx), math.Min(math.Max(ty, 0), my); nx != ox || ny != oy {
 			s := c.scrollState()
 			s.x, s.y = nx, ny
 			if moved != 0 && c == c.page.ctx {

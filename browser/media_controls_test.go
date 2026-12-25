@@ -202,3 +202,57 @@ func TestMediaControlsLayer(t *testing.T) {
 		t.Errorf("the bar below the video (where it doesn't show): red %d", r)
 	}
 }
+
+func TestMediaFullscreenControl(t *testing.T) {
+	ms := newMediaServer(t)
+	p, _ := newHostPage(t)
+	p.SetViewport(800, 600)
+	controlsPage(t, p, ms.URL)
+	comp := p.NewCompositor(nil)
+	check := func(full bool, w, h float64) int {
+		t.Helper()
+		f, err := comp.Frame(CompositeOptions{Scale: 1, Full: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer comp.ReleaseFrame(f)
+		if f.Fullscreen != full || full && (f.UserScrollX || f.UserScrollY) {
+			t.Errorf("fullscreen %v, scrolling %v,%v", f.Fullscreen, f.UserScrollX, f.UserScrollY)
+		}
+		player := 0
+		above := false
+		for _, l := range f.Layers {
+			if l.Kind == VideoLayer {
+				if l.Video.Rect != (layout.Rect{W: w, H: h}) || l.Video.Fixed != full || !l.Video.Show {
+					t.Errorf("bad movie placement %+v", l.Video)
+				}
+				player = l.Video.Player
+			} else if player != 0 && l.Kind == FixedLayer {
+				above = true
+			}
+		}
+		if player == 0 || full && !above {
+			t.Errorf("player %d, controls above %v", player, above)
+		}
+		return player
+	}
+	before := check(false, 320, 180)
+	clickPart(t, p, paint.MediaControlsLayout(320, 180, false, false).Fullscreen, 0, 0)
+	if check(true, 800, 600) != before {
+		t.Error("fullscreen replaced the player")
+	}
+	p.SetViewport(600, 800)
+	check(true, 600, 800)
+	clickPart(t, p, paint.MediaControlsLayout(600, 800, false, false).Fullscreen, 0, 0)
+	if check(false, 320, 180) != before {
+		t.Error("exit replaced the player")
+	}
+	if got := eval(t, p, `v.paused`); got != "true" {
+		t.Errorf("fullscreen changed playback: paused = %s", got)
+	}
+	eval(t, p, `v.setAttribute("controlslist","nofullscreen");0`)
+	clickPart(t, p, paint.MediaControlsLayout(320, 180, false, false).Fullscreen, 0, 0)
+	if got := eval(t, p, `document.fullscreen`); got != "false" {
+		t.Error("ignored controlsList")
+	}
+}

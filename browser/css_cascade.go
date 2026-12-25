@@ -339,6 +339,14 @@ select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) hr { white-
 select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) option:disabled { color: light-dark(rgb(128, 128, 128), rgb(170, 170, 170)); }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; background-color: Canvas; color: CanvasText; width: fit-content; height: fit-content; }
+/* Fullscreen elements occupy the viewport independently of their ancestors. */
+:not(:root):fullscreen {
+	position: fixed !important; inset: 0 !important; margin: 0 !important; box-sizing: border-box !important;
+	width: 100% !important; height: 100% !important; min-width: 0 !important; min-height: 0 !important;
+	max-width: none !important; max-height: none !important; transform: none !important; object-fit: contain;
+}
+iframe:fullscreen { border: none !important; padding: 0 !important; }
+:not(:root):fullscreen::backdrop { position: fixed; inset: 0; background: black; }
 dialog:modal { position: fixed; overflow: auto; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
 dialog:modal::backdrop { position: fixed; inset: 0; background-color: rgba(0, 0, 0, 0.1); }
 [popover]:popover-open::backdrop { position: fixed; inset: 0; pointer-events: none !important; background-color: transparent !important; }

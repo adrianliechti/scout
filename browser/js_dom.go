@@ -1695,7 +1695,7 @@ func (c *Context) installElement(elem *class) {
 	c.installElementGeometry(elem) // geometry.go
 	c.installPointerCapture(elem)  // events_ui.go
 	elem.method("getAnimations", func(call *js.Call) (js.Value, error) { return vm.NewArray().Value(), nil })
-	elem.method("requestFullscreen", func(call *js.Call) (js.Value, error) { return c.resolvedPromise(js.Undefined), nil })
+	elem.method("requestFullscreen", c.jsRequestFullscreen)
 	elem.method("requestPointerLock", func(call *js.Call) (js.Value, error) { return c.resolvedPromise(js.Undefined), nil })
 
 	// Shadow DOM: shadow.go
@@ -2294,8 +2294,8 @@ func (c *Context) installDocument(document *class) {
 	document.getter("hidden", func(this js.Value) (js.Value, error) { return js.Bool(c.visibility(docOf(this)) == "hidden"), nil })
 	// [LegacyLenientSetter]: assigning them does nothing
 	lenient := func(this js.Value, v js.Value) error { return nil }
-	document.accessor("fullscreenElement", func(this js.Value) (js.Value, error) { return js.Null, nil }, lenient)
-	document.accessor("fullscreenEnabled", func(this js.Value) (js.Value, error) { return js.Bool(true), nil }, lenient)
+	document.accessor("fullscreenElement", c.jsFullscreenElement, lenient)
+	document.accessor("fullscreenEnabled", c.jsFullscreenEnabled, lenient)
 	document.getter("pointerLockElement", func(this js.Value) (js.Value, error) { return js.Null, nil })
 	document.getter("scrollingElement", func(this js.Value) (js.Value, error) { return c.wrap(documentElement(docOf(this))), nil })
 	document.getter("currentScript", func(this js.Value) (js.Value, error) {
@@ -2584,7 +2584,7 @@ func (c *Context) installDocument(document *class) {
 		return js.Undefined, nil
 	})
 	c.installExecCommand(document, docOf)
-	document.method("exitFullscreen", func(call *js.Call) (js.Value, error) { return c.resolvedPromise(js.Undefined), nil })
+	document.method("exitFullscreen", c.jsExitFullscreen)
 	document.method("exitPointerLock", func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
 	document.method("getAnimations", func(call *js.Call) (js.Value, error) { return vm.NewArray().Value(), nil })
 	document.method("startViewTransition", func(call *js.Call) (js.Value, error) {

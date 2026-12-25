@@ -208,6 +208,9 @@ func (p *Page) setHidden(hidden bool) {
 		return
 	}
 	p.hidden.Store(hidden)
+	if hidden && p.ctx != nil && p.ctx.fullscreenElement() != nil {
+		p.ctx.ExitFullscreen()
+	}
 	p.hiddenGen++
 	p.closePopup()
 	var docs []*Context

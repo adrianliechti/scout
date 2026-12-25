@@ -22,7 +22,15 @@ import (
 var controlsLinger = 2500 * time.Millisecond
 
 // hasControls reports whether a media element shows controls.
-func hasControls(n *html.Node) bool { return isMediaElement(n) && hasAttr(n, "controls") }
+func (c *Context) hasControls(n *html.Node) bool {
+	return isMediaElement(n) && (hasAttr(n, "controls") || n == c.fullscreenElement())
+}
+
+func (c *Context) controlsLayout(n *html.Node, m *mediaState) paint.MediaControls {
+	full := n == c.fullscreenElement()
+	return paint.MediaControls{Audio: n.Data == "audio", Duration: m.duration, Fullscreen: full,
+		NoFullscreen: !full && (hasToken(attr(n, "controlslist"), "nofullscreen") || !c.fullscreenEnabled())}
+}
 
 // controlsShown reports whether the controls show now: an audio element's
 // always, a video's while it is paused, scrubbed, or the mouse moved over
@@ -34,7 +42,7 @@ func (m *mediaState) controlsShown() bool {
 // mediaControls is the painter's MediaControls: the state of the controls
 // of n, nil when it shows none now.
 func (c *Context) mediaControls(n *html.Node) *paint.MediaControls {
-	if !hasControls(n) {
+	if !c.hasControls(n) {
 		return nil
 	}
 	m := c.media(n)
@@ -52,8 +60,9 @@ func (c *Context) mediaControls(n *html.Node) *paint.MediaControls {
 			buffered = r[i+1]
 		}
 	}
-	return &paint.MediaControls{Audio: n.Data == "audio", Playing: !m.paused, Time: pos, Duration: m.duration,
-		Buffered: buffered, Muted: m.muted || m.volume == 0}
+	mc := c.controlsLayout(n, m)
+	mc.Playing, mc.Time, mc.Buffered, mc.Muted = !m.paused, pos, buffered, m.muted || m.volume == 0
+	return &mc
 }
 
 // signControls adds what a media element's controls show to its
@@ -66,6 +75,8 @@ func (c *Context) signControls(h *sigHash, n *html.Node) {
 	}
 	h.bool(mc.Playing)
 	h.bool(mc.Muted)
+	h.bool(mc.Fullscreen)
+	h.bool(mc.NoFullscreen)
 	h.f64(math.Round(mc.Time * 4))
 	h.f64(math.Round(mc.Buffered * 4))
 	h.f64(mc.Duration)
@@ -74,7 +85,7 @@ func (c *Context) signControls(h *sigHash, n *html.Node) {
 // mediaControlsChanged repaints an element's controls (its state changed,
 // or time went by).
 func (c *Context) mediaControlsChanged(m *mediaState) {
-	if hasControls(m.n) {
+	if c.hasControls(m.n) {
 		c.mediaBump(m.n)
 	}
 }
@@ -86,8 +97,7 @@ func (c *Context) controlsParts(n *html.Node, m *mediaState) (paint.MediaControl
 	if !ok || content[2] <= 0 || content[3] <= 0 {
 		return paint.MediaControlsParts{}, content, false
 	}
-	long := m.duration >= 3600 && !math.IsInf(m.duration, 1)
-	return paint.MediaControlsLayout(content[2], content[3], n.Data == "audio", long), content, true
+	return c.controlsLayout(n, m).Layout(content[2], content[3]), content, true
 }
 
 func in(r layout.Rect, x, y float64) bool {
@@ -104,6 +114,13 @@ func (c *Context) mediaControlsClick(n *html.Node, x, y float64, at bool) {
 			switch {
 			case in(parts.Play, lx, ly):
 				c.mediaToggle(n)
+				return
+			case in(parts.Fullscreen, lx, ly):
+				if n == c.fullscreenElement() {
+					c.exitFullscreen()
+				} else {
+					c.requestFullscreen(n)
+				}
 				return
 			case in(parts.Mute, lx, ly):
 				m.muted = !m.muted
@@ -149,7 +166,7 @@ func (c *Context) mediaPointer(kind string, mi MouseInit, hit *html.Node) {
 		}
 		return
 	}
-	if !hasControls(hit) {
+	if !c.hasControls(hit) {
 		return
 	}
 	m := c.media(hit)
