@@ -1087,3 +1087,32 @@ func TestModuleNestedStarResolution(t *testing.T) {
 		}
 	}
 }
+
+func TestTextAndBytesModuleIdentity(t *testing.T) {
+	r := New()
+	r.SetModuleLoader(func(spec, ref string) (string, string, error) {
+		if spec == "raw" {
+			return spec, "\x00\xff\x80\n", nil
+		}
+		return spec, "42", nil
+	})
+	ns, err := r.Realm().RunModule("entry", `
+ import num from "same" with {type:"json"};
+ import text from "same" with {type:"text"};
+ import bytes from "same" with {type:"bytes"};
+ import * as again from "same" with {type:"bytes"};
+ import raw from "raw" with {type:"bytes"};
+ let failures=0;
+ for(let i=0;i<100;i++){
+   try { bytes[0]=i } catch(e) { if (e instanceof TypeError) failures++ }
+ }
+ export const result=[num===42,text==="42",bytes===again.default,bytes instanceof Uint8Array,
+ bytes.buffer.immutable,bytes.join("."),raw.join("."),failures].join()
+ `)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ns.Get("result"); got.String() != "true,true,true,true,true,52.50,0.255.128.10,100" {
+		t.Fatal(got)
+	}
+}

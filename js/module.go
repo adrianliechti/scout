@@ -7,7 +7,8 @@ import (
 )
 
 // ModuleLoader resolves an import specifier relative to the referring
-// module and returns the resolved module name and its source text.
+// module and returns the resolved module name and source. For a bytes
+// import the source string holds the original bytes, without decoding.
 type ModuleLoader func(specifier, referrer string) (name, source string, err error)
 
 // SetModuleLoader installs the host hook used to load imported modules.
@@ -15,7 +16,8 @@ func (r *Runtime) SetModuleLoader(l ModuleLoader) { r.moduleLoader = l }
 
 // A module request is the specifier, plus NUL and the type attribute for
 // non-JavaScript modules (import … with { type: "json" }). The host hooks
-// see only the specifier; JSON modules are keyed by name + "\x00json".
+// receive the specifier separately from the type. Each type has its own
+// entry in the module map.
 func moduleRequestKey(specifier, typ string) string {
 	if typ == "" {
 		return specifier
@@ -27,7 +29,7 @@ func moduleRequestKey(specifier, typ string) string {
 // or an error for an unsupported type.
 func (r *Runtime) splitModuleRequest(req string) (spec, typ string, err error) {
 	spec, typ, _ = strings.Cut(req, "\x00")
-	if typ != "" && typ != "json" && !(r.moduleSourceFetcher != nil && (typ == "css" || typ == "text")) {
+	if typ != "" && typ != "json" && typ != "text" && typ != "bytes" && !(typ == "css" && r.moduleSourceFetcher != nil) {
 		return spec, typ, r.newTypeError("cannot load module '%s': unsupported module type '%s'", spec, typ)
 	}
 	return spec, typ, nil
@@ -51,6 +53,13 @@ func (r *Runtime) moduleFromSource(source ModuleSource, typ string) (m *moduleRe
 		}
 	case "text":
 		v = Str(src)
+	case "bytes":
+		// CreateBytesModule constructs the view over an already immutable
+		// buffer, so stores cannot use the writable typed array fast path.
+		r.need(lazyTyped)
+		buf := r.newArrayBuffer([]byte(src))
+		buf.internal().(*arrayBuffer).immutable = true
+		v = objVal(r.newTypedArrayObject(taUint8, r.typedArrayProtos[taUint8], buf, 0, len(src), false))
 	default:
 		if source.Default == nil {
 			return nil, key, r.newTypeError("missing default export for '%s'", name)

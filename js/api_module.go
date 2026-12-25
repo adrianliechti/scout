@@ -26,8 +26,9 @@ func (r *Runtime) SetModuleFetcher(f ModuleFetcher) {
 }
 
 // ModuleSourceFetcher also receives the requested module type ("" for
-// JavaScript, "json", "text" or "css"). It can supply the result of
-// PrepareModule for JavaScript or a ModuleSource.Default for CSS.
+// JavaScript, "json", "text", "bytes" or "css"). It may reject types the
+// host does not allow. Return raw bytes in ModuleSource.Source for bytes,
+// a ModuleSource.Default for CSS or optionally a prepared JavaScript module.
 type ModuleSourceFetcher func(re *Realm, specifier, referrer, typ string, done func(ModuleSource, error))
 
 // SetModuleSourceFetcher installs a type-aware ModuleFetcher. With this
