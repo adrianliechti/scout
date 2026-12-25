@@ -208,8 +208,16 @@ type NumberFormatter struct {
 }
 
 func (l *Locale) numKey(ns, key string) string {
-	if v, ok := l.lookup(catNum, strings.Replace(key, "%s", ns, 1)); ok {
+	k := strings.Replace(key, "%s", ns, 1)
+	if v, ok := l.lookup(catNum, k); ok {
 		return v
+	}
+	// The generator supplies root symbols for both Arabic systems.
+	// A locale without those systems may mask them with a noValue entry.
+	if (ns == "arab" || ns == "arabext") && strings.HasPrefix(k, "symbols-") {
+		if v, ok := byName["und"].lookup(catNum, k); ok {
+			return v
+		}
 	}
 	return l.get(catNum, strings.Replace(key, "%s", "latn", 1))
 }

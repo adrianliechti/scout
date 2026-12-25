@@ -124,9 +124,9 @@ func hourChar(hc string) byte {
 	return 'j'
 }
 
-// preferredHour is the locale's preferred hour character (CLDR
-// timeData for its region).
-func preferredHour(t Tag) byte {
+// hourPreferences returns the preferred hour symbol and the allowed
+// alternatives, in order of preference for the region (CLDR timeData).
+func hourPreferences(t Tag) (byte, string) {
 	region := t.Region
 	if region == "" {
 		if m, ok := maximizeTag(t); ok {
@@ -141,11 +141,11 @@ func preferredHour(t Tag) byte {
 	if !ok {
 		v = td["001"]
 	}
-	_, pref, _ := strings.Cut(v, "|")
+	allowed, pref, _ := strings.Cut(v, "|")
 	if pref == "" {
-		return 'H'
+		return 'H', allowed
 	}
-	return pref[0]
+	return pref[0], allowed
 }
 
 // DefaultHourCycle is the locale's hour cycle.
@@ -153,7 +153,12 @@ func DefaultHourCycle(t Tag) string {
 	if hc, ok := t.Keyword("hc"); ok && hc != "" {
 		return hc
 	}
-	switch preferredHour(t) {
+	pref, _ := hourPreferences(t)
+	return cycleOf(pref)
+}
+
+func cycleOf(c byte) string {
+	switch c {
 	case 'h':
 		return "h12"
 	case 'K':
@@ -190,20 +195,23 @@ func NewDateFormatter(loc *Locale, tag string, o DateOptions) *DateFormatter {
 	f.calendarData = calendarOf(f.cal)
 	hcTag := t
 	hcTag.UKeys = nil
-	pref := preferredHour(hcTag)
+	pref, allowed := hourPreferences(hcTag)
 	f.gen = newGenerator(loc, f.calendarData, pref, f.sym.decimal)
 	// the hour cycle the options ask for
 	hc := o.HourCycle
 	if o.Hour12 != 0 {
-		def := DefaultHourCycle(hcTag)
-		if o.Hour12 == 2 {
-			if def != "h11" && def != "h12" {
-				def = "h12"
+		hc = cycleOf(pref)
+		if o.Hour12 == 2 && pref != 'K' && pref != 'h' {
+			hc = "h12"
+			if i := strings.IndexAny(allowed, "Kh"); i >= 0 {
+				hc = cycleOf(allowed[i])
 			}
-		} else if def != "h23" && def != "h24" {
-			def = "h23"
+		} else if o.Hour12 == 1 && pref != 'H' && pref != 'k' {
+			hc = "h23"
+			if i := strings.IndexAny(allowed, "Hk"); i >= 0 {
+				hc = cycleOf(allowed[i])
+			}
 		}
-		hc = def
 	}
 	if o.DateStyle != "" || o.TimeStyle != "" {
 		// V8 gives style patterns the locale's hour cycle too
@@ -316,7 +324,7 @@ func (f *DateFormatter) stylePattern(hc string) string {
 			b.WriteRune(c)
 		}
 	}
-	return f.gen.BestPattern(b.String())
+	return replaceHourCycle(f.gen.BestPattern(b.String()), hc)
 }
 
 func (f *DateFormatter) styleGlue(style string) string {

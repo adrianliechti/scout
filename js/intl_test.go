@@ -705,3 +705,17 @@ func TestLocaleTagAliases(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestIntlTimePatternPreferences(t *testing.T) {
+	got := runJS(t, `
+	 const cycle = (locale, options) => new Intl.DateTimeFormat(locale,
+	   {...options,timeZone:"UTC"}).resolvedOptions().hourCycle;
+	 const time = new Intl.DateTimeFormat("en-US-u-nu-arab",
+	   {second:"numeric",fractionalSecondDigits:3,timeZone:"UTC"});
+	 [cycle("ja",{hour:"numeric",hour12:true}),cycle("en",{timeStyle:"short",hourCycle:"h11"}),
+	  cycle("en",{timeStyle:"medium",hourCycle:"h24"}),time.format(6789)].join()
+	`)
+	if got != "h11,h11,h24,٦٫٧٨٩" {
+		t.Fatal(got)
+	}
+}
