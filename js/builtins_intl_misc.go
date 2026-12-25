@@ -438,6 +438,9 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 		} else {
 			x = r.toString(v).String()
 		}
+		if key == "fw" && len(x) == 1 && x[0] >= '0' && x[0] <= '7' {
+			x = [...]string{"sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun"}[x[0]-'0']
+		}
 		if values != nil && !contains(values, x) {
 			panic(r.newRangeError("Value %s out of range for Intl.Locale options property %s", x, opt))
 		}
@@ -456,11 +459,6 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 	kw("caseFirst", "kf", []string{"upper", "lower", "false"})
 	kw("numeric", "kn", nil)
 	kw("numberingSystem", "nu", nil)
-	if fw, ok := t.Keyword("fw"); ok {
-		if d := map[string]string{"0": "sun", "7": "sun", "1": "mon", "2": "tue", "3": "wed", "4": "thu", "5": "fri", "6": "sat"}[fw]; d != "" {
-			t.SetKeyword("fw", d, false)
-		}
-	}
 	t = intl.Canonicalize(t)
 	o := r.ordinaryCreateFromConstructor(nt, r.intlR().localeProto, classObject)
 	o.extend().internal = &intlLocale{tag: t}

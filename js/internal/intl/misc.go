@@ -343,11 +343,37 @@ func (d *DisplayNames) compose(name string, rest Tag) string {
 // LocaleInfo answers Intl.Locale's info getters.
 type LocaleInfo struct{ Tag Tag }
 
+// A Unicode region override or subdivision has a two-letter or
+// three-digit region followed by one to four alphanumeric characters.
+func (li LocaleInfo) subdivision(key string) string {
+	code, ok := li.Tag.Keyword(key)
+	if !ok || len(code) < 3 {
+		return ""
+	}
+	n := 2
+	if !isAlpha(code[:2]) {
+		if !isDigit(code[:3]) {
+			return ""
+		}
+		n = 3
+	}
+	if len(code) > n+4 || !isAlnum(code[n:]) {
+		return ""
+	}
+	return Canonicalize(Tag{Lang: "und", Region: strings.ToUpper(code[:n])}).Region
+}
+
 func (li LocaleInfo) region() string {
+	if r := li.subdivision("rg"); r != "" {
+		return r
+	}
 	if li.Tag.Region != "" {
 		return li.Tag.Region
 	}
-	if m, ok := maximizeTag(li.Tag); ok {
+	if r := li.subdivision("sd"); r != "" {
+		return r
+	}
+	if m, ok := maximizeTag(li.Tag); ok && m.Region != "" {
 		return m.Region
 	}
 	return "001"
@@ -392,15 +418,22 @@ func (li LocaleInfo) Collations() []string {
 
 // HourCycles lists the hour cycles.
 func (li LocaleInfo) HourCycles() []string {
-	return []string{DefaultHourCycle(li.Tag)}
+	t := li.Tag
+	t.Region = li.region()
+	return []string{DefaultHourCycle(t)}
 }
 
 // NumberingSystems lists the numbering systems.
 func (li LocaleInfo) NumberingSystems() []string {
-	if v, ok := li.Tag.Keyword("nu"); ok && v != "" {
+	if v, ok := li.Tag.Keyword("nu"); ok {
 		return []string{v}
 	}
-	return []string{DefaultNumberingSystem(LocaleData(li.Tag))}
+	l := LocaleData(li.Tag)
+	def := DefaultNumberingSystem(l)
+	if native := l.get(catNum, "otherNumberingSystems/native"); native != def && IsNumberingSystem(native) {
+		return []string{def, native}
+	}
+	return []string{def}
 }
 
 // TimeZones lists the time zones of the locale's region (nil without one).

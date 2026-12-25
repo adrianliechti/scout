@@ -658,3 +658,22 @@ func TestIntlSupportedValues(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLocaleRegionPreference(t *testing.T) {
+	got := runJS(t, `
+ const info = l => {
+    let loc = new Intl.Locale(l);
+    return JSON.stringify([loc.getCalendars(), loc.getHourCycles(), loc.getWeekInfo()]);
+ };
+ [info("fa-JP-u-sd-inka-rg-thzzzz")===info("fa-TH"),
+  info("fa-JP-u-sd-inka")===info("fa-JP"), info("fa-u-sd-inka")===info("fa-IN"),
+  info("de-CH-u-rg-inzzzz-extra")===info("de-CH"),
+  new Intl.Locale("en",{firstDayOfWeek:0}).getWeekInfo().firstDay,
+  new Intl.Locale("en",{firstDayOfWeek:1n}).firstDayOfWeek,
+  new Intl.Locale("hi").getNumberingSystems().includes("deva"),
+  new Intl.Locale("en-u-nu").getNumberingSystems()[0]===""].join()
+ `)
+	if got != "true,true,true,true,7,mon,true,true" {
+		t.Fatal(got)
+	}
+}
