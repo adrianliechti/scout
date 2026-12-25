@@ -242,6 +242,7 @@ type Runtime struct {
 	inbox          *runtimeInbox
 	callPool       [][]Call
 	nativeFrames   [][]frame
+	asyncFrames    []*frame   // cleared frames of completed async bodies
 	framePool      []*frame   // the frames of ordinary calls, by depth
 	jit            jitState   // (jit.go)
 	optim          optimState // of the optimizer (opt.go)
@@ -914,9 +915,15 @@ func (r *Runtime) receiverTypeName(this Value) string {
 			return n // a static method's class
 		}
 	}
-	if gs, ok := o.internal().(*genState); ok && gs.fr != nil && gs.fr.fnObj != nil {
-		if n := r.functionNameOf(gs.fr.fnObj); n != "" {
-			return n // (V8 takes the function for its constructor)
+	if gs, ok := o.internal().(*genState); ok {
+		f := gs.completedFn
+		if gs.fr != nil {
+			f = gs.fr.fnObj
+		}
+		if f != nil {
+			if n := r.functionNameOf(f); n != "" {
+				return n // (V8 takes the function for its constructor)
+			}
 		}
 	}
 	dataProp := func(key Atom) (Value, bool) { return r.dataPropNoSideEffects(o, key) }
@@ -1539,8 +1546,10 @@ func (r *Runtime) initFrame(fr *frame, f *Object, c *closure, this Value, args, 
 	fr.fnObj, fr.clo, fr.code, fr.inst = f, c, code, c.inst
 	fr.buf, fr.regs, fr.stack = buf, buf[:code.nlocals:code.nlocals], buf[code.nlocals:]
 	fr.this, fr.args = this, args
-	if code.ncells > 0 {
+	if int(code.ncells) > cap(fr.cells) {
 		fr.cells = make([]*Cell, code.ncells)
+	} else {
+		fr.cells = fr.cells[:code.ncells]
 	}
 	copy(fr.regs, args[:min(int(code.nparams), len(args))])
 }
