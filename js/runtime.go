@@ -1693,6 +1693,7 @@ type job struct {
 	arg   Value
 	realm *realm
 	kind  jobKind
+	index uint32 // input number for jobElement
 }
 
 type jobKind uint8
@@ -1701,6 +1702,7 @@ const (
 	jobFunc      jobKind = iota // what is a *func()
 	jobFulfilled                // what is a reaction of a promise fulfilled with arg
 	jobRejected                 // ... rejected with arg
+	jobElement                  // what is a *combinator with a fulfilled input
 	// what is a promise:
 	jobFollow           // it becomes what the promise arg does
 	jobFollowed         // it is resolved with arg
@@ -1895,6 +1897,8 @@ func (r *Runtime) runJob(j job) {
 	switch j.kind {
 	case jobFunc:
 		(*(*func())(j.what))()
+	case jobElement:
+		(*combinator)(j.what).settled(r, int(j.index), j.arg, true)
 	case jobFollow:
 		r.follow((*Object)(j.what), j.arg.obj())
 	case jobFollowed, jobFollowedRejected:

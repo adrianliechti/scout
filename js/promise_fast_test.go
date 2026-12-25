@@ -187,3 +187,27 @@ func TestPromiseCombinatorInputLengthChanges(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPromiseCombinatorThenChanges(t *testing.T) {
+	rt := New()
+	if _, err := rt.RunScript("test", `
+let log=[], orig=Promise.prototype.then;
+const left=Promise.resolve(0), a=[left,1,2];
+Object.defineProperty(a,1,{ get(){
+  Promise.prototype.then=function(f,g){ log.push("then");return orig.call(this,f,g) };
+  return 1
+}});
+const result=Promise.all(a);
+Promise.prototype.then=orig;
+Promise.resolve().then(()=>log.push("tick")).then(()=>log.push("tick2"));
+result.then(xs=>log.push(xs.join("")));
+Promise.any([Promise.reject(1),4]).then(x=>log.push(x));
+Promise.race([Promise.resolve(5),6]).then(x=>log.push(x));
+Promise.allSettled([0,Promise.reject(7)]).then(xs=>log.push(xs[1].reason));
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, rt.Realm(), "log.join()").String(); got != "then,then,tick,012,tick2,4,5,7" {
+		t.Fatal(got)
+	}
+}

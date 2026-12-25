@@ -174,9 +174,12 @@ func (r *Runtime) snapshotPromise() {
 // plainPromise reports whether o is a promise of the current realm that has
 // the constructor, its species and the then method that the engine made.
 func (r *Runtime) plainPromise(o *Object) bool {
+	return o.class == classPromise && o.proto == r.promiseProto && o.shape == r.rootShape && r.promiseMethodsIntact()
+}
+
+func (r *Runtime) promiseMethodsIntact() bool {
 	in, proto, ctor := &r.realm.promiseIntact, r.promiseProto, r.promiseCtor
-	return o.class == classPromise && o.proto == proto && o.shape == r.rootShape &&
-		proto.shape == in.proto && ctor.shape == in.ctor &&
+	return proto.shape == in.proto && ctor.shape == in.ctor &&
 		proto.slots[in.ctorSlot] == objVal(ctor) && proto.slots[in.thenSlot] == objVal(r.promiseThenFn) &&
 		ctor.slots[in.spSlot] == in.species
 }
@@ -937,40 +940,36 @@ func (r *Runtime) promiseKeyed(ctor, input Value, kind combKind) Value {
 // promiseCombinator implements Promise.all/allSettled/any/race (§27.2.4).
 func (r *Runtime) promiseCombinator(ctor Value, iterable Value, kind combKind) Value {
 	cap := r.newPromiseCapability(ctor)
-	var promiseResolve Value
-	var it *iterRecord
-	exc := r.tryCall(func() {
-		promiseResolve = r.getPromiseResolve(ctor)
-		it = r.getIterator(iterable, false)
-	})
-	if exc != nil {
-		cap.doReject(r, exc.val)
-		return cap.promise
-	}
-	c := &combinator{kind: kind, cap: cap, remaining: 1}
-	// A dense input gives us a size hint without reading any JS properties.
-	// Resolution can still change the array while the iterator runs.
-	if kind != combRace && it.arr != nil {
-		if a := it.arr.dense(); a != nil {
-			c.values = make([]Value, 0, min(len(a.arr), 1024))
-		}
-	}
 	// IteratorStepValue errors do not close the iterator. Failures while
 	// resolving a yielded value or invoking then do.
+	var it *iterRecord
 	processing := false
-	exc = r.tryCall(func() {
-		for i := 0; ; i++ {
-			v, ok := r.iterStep(it)
-			if !ok {
-				break
+	exc := r.tryCall(func() {
+		resolve := r.getPromiseResolve(ctor)
+		it = r.getIterator(iterable, false)
+		v, ok := r.iterStep(it)
+		if !ok {
+			// No reaction needs to retain this state.
+			empty := combinator{kind: kind, cap: cap, remaining: 1}
+			empty.done(r)
+			return
+		}
+		c := &combinator{kind: kind, cap: cap, remaining: 1}
+		// Resolution can change the length. Only use it as a hint.
+		if kind != combRace && it.arr != nil {
+			if a := it.arr.dense(); a != nil {
+				c.values = make([]Value, 0, min(len(a.arr), 1024))
 			}
+		}
+		for i := 0; ok; i++ {
 			if kind != combRace {
 				c.values = append(c.values, Undefined)
 				c.remaining++
 			}
 			processing = true
-			r.combineValue(c, i, ctor, promiseResolve, v)
+			r.combineValue(c, i, ctor, resolve, v)
 			processing = false
+			v, ok = r.iterStep(it)
 		}
 		if kind != combRace {
 			c.done(r)
@@ -985,17 +984,34 @@ func (r *Runtime) promiseCombinator(ctor Value, iterable Value, kind combKind) V
 	return cap.promise
 }
 
+// A fulfilled input has no waiting list. Keep the combinator and index
+// in the job itself, still enqueuing one microtask per element.
+func (r *Runtime) enqueueElement(c *combinator, i int, result Value) {
+	r.jobs.push(job{kind: jobElement, what: unsafe.Pointer(c), index: uint32(i), arg: result, realm: r.realm})
+}
+
 // combineValue resolves the i-th input and attaches its reactions.
 func (r *Runtime) combineValue(c *combinator, i int, ctor, resolve, v Value) {
 	var p Value
 	if resolve.obj() == r.promiseResolveFn {
+		// Intrinsic Promise.resolve creates an already fulfilled promise
+		// for a primitive. Nothing observes that promise with the usual then.
+		if !v.IsObject() && c.cap.native != nil && r.promiseMethodsIntact() {
+			r.enqueueElement(c, i, v)
+			return
+		}
 		p = r.promiseResolve(ctor.obj(), v)
 	} else {
 		p = r.call(resolve, ctor, v)
 	}
 	if c.cap.native != nil && p.IsObject() && r.plainPromise(p.obj()) {
-		// nobody gets the functions that then is called with, or the promise
-		// that it returns
+		if pd := promiseOf(p.obj()); pd.state == promiseFulfilled {
+			pd.isHandled = true
+			r.enqueueElement(c, i, pd.result)
+			return
+		}
+		// Pending and rejected promises retain the normal reaction and
+		// rejection tracking paths.
 		r.addReaction(p.obj(), &promiseReaction{kind: reactElement, a: unsafe.Pointer(c), index: uint32(i), realm: r.realm})
 		return
 	}
