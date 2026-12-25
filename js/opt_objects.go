@@ -102,15 +102,132 @@ func (b *builder) newObject(m *madeObject) *value {
 	return o
 }
 
-// both returns those of f that are the same in x.
-func (f freshMap) both(x freshMap) freshMap {
-	r := freshMap{}
-	for o, v := range f {
-		if x[o] == v {
-			r[o] = v
+// joinFresh keeps only objects still local to this code with the same
+// shape along every edge. Merge different values of the same field just
+// like different values of a local variable.
+func joinFresh(edges []edge, one func(**value, func(*edge) *value)) freshMap {
+	for i := range edges {
+		if len(edges[i].facts.fresh) == 0 {
+			return nil
 		}
 	}
-	return r
+	first := edges[0].facts.fresh
+	out := make(freshMap, len(first))
+next:
+	for o, x := range first {
+		same := true
+		for i := 1; i < len(edges); i++ {
+			y := edges[i].facts.fresh[o]
+			if y == nil || y.shape != x.shape || len(y.vals) != len(x.vals) {
+				continue next
+			}
+			same = same && x == y
+		}
+		if same {
+			out[o] = x
+			continue
+		}
+		joined := &freshObject{shape: x.shape, vals: make([]*value, len(x.vals))}
+		for i := range x.vals {
+			one(&joined.vals[i], func(e *edge) *value { return e.facts.fresh[o].vals[i] })
+		}
+		out[o] = joined
+	}
+	return out
+}
+
+// loopField identifies a numeric field by a local or operand holding
+// its object at loop entry. The graph is rebuilt between rounds.
+type loopField struct{ local, slot int }
+
+func (k loopField) object(l *loop) *value {
+	if k.local >= len(l.state.vals) {
+		return nil
+	}
+	if v := l.state.vals[k.local]; v != nil {
+		return v.made()
+	}
+	return nil
+}
+
+// enterObjects runs before the loop header. An object entering a
+// variable phi has another name, so stop tracking it and its contents.
+// Convert loop-carried numbers on the incoming edge.
+func (b *builder) enterObjects(l *loop, entry map[int]*value) []*value {
+	n := l.notes
+	if n.loseFresh {
+		b.facts.fresh = nil
+		return nil
+	}
+	if len(b.facts.fresh) > 0 {
+		for _, v := range entry {
+			b.facts.leak(v)
+		}
+	}
+	var initial []*value
+	for _, k := range n.fields {
+		x := b.facts.fresh[k.object(l)]
+		if x == nil || k.slot >= len(x.vals) || !x.vals[k.slot].isNum() {
+			n.loseFresh = true
+			b.facts.fresh = nil
+			return nil
+		}
+		initial = append(initial, b.float(x.vals[k.slot]))
+	}
+	return initial
+}
+
+// closeObjects checks the assumptions at the head against the merged
+// back edges. An object can stay local when all paths preserve its
+// identity and shape. Carry numeric updates through phis, and fall back
+// to an ordinary object on escapes or changes of representation.
+func (b *builder) closeObjects(l *loop) bool {
+	after := b.facts
+	for i := range l.notes.vars {
+		if i >= len(b.locals)+len(b.stack) {
+			continue
+		}
+		if v := b.at(i); v != nil {
+			after.leak(b.best(v))
+		}
+	}
+	for o, x := range l.facts.fresh {
+		y := after.fresh[o]
+		if y == x {
+			continue
+		}
+		if y == nil || y.shape != x.shape || len(y.vals) != len(x.vals) {
+			return false
+		}
+		for i, v := range x.vals {
+			if v == y.vals[i] {
+				continue
+			}
+			if !v.isNum() || !y.vals[i].isNum() {
+				return false
+			}
+			local := slices.IndexFunc(l.state.vals, func(p *value) bool { return p != nil && p.made() == o })
+			if local < 0 {
+				return false
+			}
+			key := loopField{local, i}
+			if !slices.Contains(l.notes.fields, key) {
+				l.notes.fields = append(l.notes.fields, key)
+				b.again = true
+			}
+		}
+	}
+	if !b.again {
+		for _, k := range l.notes.fields {
+			o := k.object(l)
+			p := l.facts.fresh[o].vals[k.slot]
+			if p.op != oPhi || p.loop != l || len(p.args) != 1 {
+				return false
+			}
+			p.args = append(p.args, b.float(after.fresh[o].vals[k.slot]))
+		}
+	}
+	return true
 }
 
 func (b *builder) setFresh(o *value, f *freshObject) {

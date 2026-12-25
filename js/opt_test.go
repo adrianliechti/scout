@@ -202,6 +202,23 @@ let o; for (let i = 0; i < 1000; i++) o = new B(); log(JSON.stringify(o), JSON.s
 	}
 }
 
+// The last iteration updates a property that another branch added.
+// Its slot does not exist on entry to the first iteration.
+func TestFreshLoopShape(t *testing.T) {
+	optimizeAtOnce(t)
+	jitCalls, jitLoops, optFuel = 10, 20, 200
+	likeInterpreted(t, "field added on another iteration", `
+ function f(x,y) {
+   const o={a:x};
+   for (let i=5; i>0; --i) {
+     if (i === 1) o.b = y;
+     else o.b = x;
+   }
+   return o.a + o.b;
+ }
+ const out=[]; for (let i=0; i<200; i++) out.push(f(i,2)); out.join(',');`)
+}
+
 // TestUnmadeObjects has functions make objects that the optimizer leaves out,
 // and then give up at every place: for a reason, and without one.
 func TestUnmadeObjects(t *testing.T) {
@@ -223,6 +240,127 @@ const c = F(7, 9); log(c.other.y, c.other.redirect, Object.keys(c.other)); delet
 		"empty literal crossing the inline slot limit": `
 function f(x, y) { const a = {}; a.a = x; a.b = y; a.c = 3; a.d = 4; a.e = 5; a.f = 6; a.g = 7; a.h = 8; a.i = 9; a.j = 10; a.k = 11; a.l = 12; a.m = 13; return a; }
 for (let i = 0; i < 400; i++) warm([i, 3]); log(JSON.stringify(F(8, 'str')));`,
+		"branches updating fields": `
+function f(x, y) {
+  const a = { x, y: 1 }, b = {};
+  if (x & 1) { a.y = x + 1; b.p = y; } else { a.y = y; b.p = x + 3; }
+  b.self = b;
+  if (x === 999 || x === 1000) return [a, b];
+  return a.y + b.self.p;
+}
+for (let i = 0; i < 400; i++) warm([i, 4]); log(F(1, 2), F(4, 1.5), F(5, 's'), F(2, undefined));
+for (const x of [999,1000]) { const [a, b] = F(x, 'test'); log(a.x, a.y, b.p, b.self === b, Object.keys(b)); }`,
+		"sharing across branches": `
+let seen;
+function f(x, y) {
+  const a = { n: x }, b = { n: y }, out = { p: null };
+  if (x & 1) out.p = a; else out.p = b;
+  out.p.n = y + 2; seen = out; return [a.n, b.n].join();
+}
+for (let i = 0; i < 400; i++) warm([i, 4]); log(F(1, 2), seen.p.n, F(2, 3), seen.p.n, F(3, 's'), seen.p.n);`,
+		"a nested object lost at a join": `
+function f(x, y) {
+  const a = { n: x }, out = { child: a };
+  if (x & 1) out.flag = true;
+  out.child.n = y;
+  if (x === 999) return out;
+  return a.n;
+}
+for (let i = 0; i < 400; i++) warm([i, 4]); log(F(1, 8), F(2, 'v'), F(999, 1.5).child.n);`,
+		"objects read inside nested loops": `
+function f(x, y) {
+  const a = { n: x }, b = {};
+  b.a = a; b.y = y;
+  let sum = 0;
+  for (let i = 0; i < 6; i++) {
+    if (i === 4 && x === 999) return b;
+    if ((i + x) % 3 === 1) continue;
+    for (let j = 0; j < i; j++) sum += b.a.n + b.y;
+  }
+  return sum;
+}
+for (let i = 0; i < 400; i++) warm([i, 3]); const o = F(999, 'ok'); log(o.a.n, o.y, F(7, 1), F(1, 0.5), F(3, 's'));`,
+		"objects changed through a loop variable": `
+function f(x, y) {
+  const a = { n: x }, b = { n: y }; let p = a, q = b, sum = 0;
+  for (let i = 0; i < 5; i++) {
+    q.n += i; sum += a.n + p.n;
+    const t = p; p = q; q = t;
+  }
+  return sum + ':' + a.n + ':' + b.n;
+}
+for (let i = 0; i < 400; i++) warm([i, 3]); log(F(7, 1), F(1, 0.5), F(3, 's'));`,
+		"objects escaping along the back edge": `
+function f(x, y) {
+  const a = { n: x }, b = { n: y }; let p = b, n = 0;
+  for (let i = 0; i < 8; i++) {
+    p.n += i; n += a.n;
+    if (i === 1 || i === 4) { p = a; continue; }
+    p = b;
+  }
+  return n + ':' + a.n + ':' + p.n;
+}
+for (let i = 0; i < 400; i++) warm([i, 3]); log(F(7, 1), F(1, 0.5), F(3, 's'));`,
+		"local objects across calls": `
+function g(x) { try { if (x < 0) throw x; return x + 1; } catch (e) { return -e; } }
+function f(x, y) {
+  const a = {}, b = { other: a }; a.n = x; a.y = y;
+  const v = g(x);
+  if (x < 0) return b;
+  return v + b.other.n + a.y;
+}
+for (let i = 0; i < 400; i++) warm([i, 2]); const b = F(-1, 'test'); log(b.other.y, b.other.n, F(3, 0.5), F(5, 'v'));`,
+		"objects reachable by the callee": `
+function g(z, v) { try { z.a.n = v * 3; } finally { z.a.touched = true; } }
+function f(x, y) { const a = { n: x }, b = { a }; g(b, y); return a.n + ':' + a.touched; }
+for (let i = 0; i < 400; i++) warm([i, 2]); log(F(1, 3), F(5, '2'));`,
+		"objects live in an exception handler": `
+function g(x) { try { if (x < 0) throw x; } finally {} }
+function f(x, y) { const a = { n: x }; a.y = y; try { g(x); } catch (e) { return a.n + ':' + a.y + ':' + e; } return a.n; }
+for (let i = 0; i < 400; i++) warm([i, 2]); log(F(4, 3), F(-1, 'handled'), F(-3, 0.5));`,
+		"loop carried fields on aliases": `
+function f(x, y) {
+  const a = { n: x, sum: 0 }, b = a;
+  for (let i = 0; i < 7; i++) {
+    a.n += y;
+    if (i & 1) continue;
+    b.sum += i * a.n;
+    if (x === 999 && i === 4) return b;
+  }
+  return [a.n, b.sum].join();
+}
+for (let i = 0; i < 400; i++) warm([i, 3]); const a = F(999, 1.5);
+log(a.n, a.sum, F(7, 1), F(1, 0.5), F(3, 's'), F(-0, -0));`,
+		"nested loops modifying an empty literal": `
+function f(x, y) {
+  const a = {}; a.n = x; a.m = y;
+  for (let i = 0; i < 4; i++) {
+    a.n += i;
+    for (let j = 0; j <= i; j++) {
+      a.n += a.m;
+      if (j & 1) a.m *= 2;
+    }
+  }
+  return a.n - a.m;
+}
+for (let i = 0; i < 400; i++) warm([i, 2]); log(F(2, 3), F(4, 0.5), F('s', 3), F(4, 1e18));`,
+		"loop field changes representation": `
+function f(x, y) {
+  const a = { n: x };
+  for (let i = 0; i < 5; i++) {
+    if (i === 3 && x === -1) a.n = y;
+    else a.n = a.n + 1;
+  }
+  return a.n;
+}
+for (let i = 0; i < 400; i++) warm([i, 2]); log(F(-1, 'a'), F(-1, 2.5), F(3, 4), F(-1, {valueOf(){return 7}}));`,
+		"identity of unmade literals": `
+function f(x, y) {
+  const a = { x }, b = { x }, same = a, c = {};
+  c.p = a; c.q = b;
+  return [a === same, a !== b, c.p == a, c.p == c.q, b != c, a === y, a == y].join();
+}
+for (let i = 0; i < 400; i++) warm([i, {}]); log(F(1, {}), F(2, 3), F(5, '[object Object]'));`,
 		"objects not made": `
 function P(a, b) { this.a = a; this.b = b; } P.prototype.sum = function () { return this.a + this.b; };
 function f(x, y) { const p = new P(x, y), q = new P(p.sum(), p); return q.a + q.b.b * 2; }
