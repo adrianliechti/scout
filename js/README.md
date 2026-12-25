@@ -365,6 +365,7 @@ often, and random programs find less), and on the other architecture:
     SCOUT_JS_LAZY=always go test ./js      # after a change to the parser or scopes; never: the opposite
     SCOUT_JS_IMAGE=always go test ./js     # after a change to instructions: all code comes from an image
     SCOUT_JS_COMPILE=opt GOGC=off go test ./js -run 'Random|Compiled' -programs 200 -first 5000
+    SCOUT_JS_COMPILE=opt SCOUT_JS_LOSE=20 go test ./js -run Compiled -programs 200  # optimized code gives up at every 20th place or so, for no reason
     GOARCH=arm64 CGO_ENABLED=0 go test -c -o js.test ./js && cd js && qemu-aarch64-static ../js.test -test.short
 
 ## Performance

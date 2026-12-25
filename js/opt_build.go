@@ -1347,6 +1347,13 @@ func (b *builder) stateNow() *state {
 	}
 	for i, v := range b.then {
 		s.vals[len(b.locals)+i] = b.best(v)
+		// Compiled code that goes on there may know that the operand is what a
+		// variable has, and take it from that: even if it is the last use.
+		for k, x := range b.locals {
+			if x != nil && s.vals[k] == nil && x.root() == v.root() {
+				s.vals[k] = s.vals[len(b.locals)+i]
+			}
+		}
 	}
 	s.home = make([]bool, len(s.vals))
 	for i, v := range s.vals {
@@ -1355,6 +1362,11 @@ func (b *builder) stateNow() *state {
 	}
 	b.before = s
 	return s
+}
+
+// gone reports whether i is a variable that is not used any more.
+func (s *state) gone(i int) bool {
+	return i < int(s.fr.fc.nlocals) && !s.fr.info.isLive(s.pc, i)
 }
 
 // materialize stores the variables and operands to the frame, for others to
@@ -1377,14 +1389,14 @@ func (b *builder) materialize() {
 		}
 		if t := up.fr.info.tries; t != nil && t[up.pc] != nil {
 			for i, v := range up.vals {
-				if v != nil {
+				if v != nil && !up.gone(i) {
 					b.storeHome(i, v)
 				}
 			}
 		}
 	}
 	for i := first; i < len(s.vals); i++ {
-		if v := s.vals[i]; v != nil {
+		if v := s.vals[i]; v != nil && !s.gone(i) {
 			b.storeHome(b.fr.at+i, v)
 		}
 	}

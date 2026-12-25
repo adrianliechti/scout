@@ -169,10 +169,11 @@ let o; for (let i = 0; i < 1000; i++) o = new B(); log(JSON.stringify(o), JSON.s
 }
 
 // TestUnmadeObjects has functions make objects that the optimizer leaves out,
-// and then give up at every place.
+// and then give up at every place: for a reason, and without one.
 func TestUnmadeObjects(t *testing.T) {
 	optimizeAtOnce(t)
 	jitCalls, jitLoops, optFuel = 10, 50, 200
+	defer func(lose int32) { optLose = lose }(optLose)
 	before := unmadeCount.Load()
 	for name, body := range map[string]string{
 		"objects not made": `
@@ -224,13 +225,20 @@ function f(x) { const a = new A(x); a.r += x; return a.a + a.j + a.q + a.r; } fo
 function P(a) { this.a = a; } function g(v) { if (v > 40) throw v; return v; }
 function f(x) { const p = new P(x), q = { n: 1, p }; try { p.a += 1; q.n = 2; g(x); q.n = 3; } catch (e) { return q.n + ':' + q.p.a + e; } finally { p.a *= 2; } return q.n + ':' + p.a; }
 for (let i = 0; i < 400; i++) warm([i % 40]); log(F(1), F(41), F(0.5), F('50'));`,
+		"operands that are a variable": `
+class Q { constructor(l, n) { this.l = l; this.n = n; } get size() { let s = 0; for (let i = 0; i < this.n; i++) s += this.l; return s; } make(x) { return [x, this.size]; } count(x, y) { return x + y * this.size; } }
+function f(l, n) { const q = new Q(l, n), r = q.make(n); return r[0] + ' ' + r[1] + ' ' + q.count(n, 2); }
+for (let i = 0; i < 400; i++) warm([1, 2]); for (const n of [85, 86, 87, 88, 89, 90, 1000, 5000]) log(F(0.5, n), F('s', n).length, F(null, n), F(undefined, n), F(true, n));`,
 	} {
 		// (the last time around the loop, which has f in it, is another one)
-		likeInterpreted(t, name, `const lines = [], log = (...v) => lines.push(v.map(String).join(' '));
+		src := `const lines = [], log = (...v) => lines.push(v.map(String).join(' '));
 function many(n, a, b) { let r; for (let i = 0; i < n; i++) { let x = a[0], y = a[1]; if (i === n - 1) { x = b[0]; y = b[1]; } r = f(x, y); } return r; }
-let usual; function warm(a) { usual = a; many(20, a, a); } function F(...a) { return many(4, usual, a); }`+body+"\nlines.join('\\n');")
+let usual; function warm(a) { usual = a; many(20, a, a); } function F(...a) { return many(4, usual, a); }` + body + "\nlines.join('\\n');"
+		for _, optLose = range []int32{0, 7, 50, 400} {
+			likeInterpreted(t, fmt.Sprint(name, ", giving up every ", optLose), src)
+		}
 	}
-	if n := unmadeCount.Load() - before; n < 20 {
+	if n := unmadeCount.Load() - before; n < 1000 && !jitOff {
 		t.Errorf("only %d objects were made where the code gave up", n)
 	}
 }
