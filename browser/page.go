@@ -1134,7 +1134,10 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	if links := res.links; links != nil && links.provisional != nil {
 		c, links.provisional = links.provisional, nil
 		p.requests = &links.requests
-		links.nodes, res.links = nil, nil
+		for _, v := range links.violations {
+			c.queueViolation(v)
+		}
+		links.nodes, links.violations, res.links = nil, nil, nil
 		c.source = res.body
 		c.takeNavTiming(p)
 	} else {

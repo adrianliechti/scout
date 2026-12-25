@@ -13,6 +13,7 @@ import (
 type responseLinks struct {
 	nodes       []*html.Node
 	provisional *Context
+	violations  []cspViolation // delivered after the document's realm is ready
 	requests    documentRequests
 	base        *url.URL // first base element in an incoming HTML head
 }

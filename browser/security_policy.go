@@ -433,7 +433,7 @@ func (c *Context) cspAllows(s cspSubject, u *url.URL, report bool) bool {
 		}
 		v := cspViolation{policy: p, by: by, directive: s.directive, blocked: reportURL(about), node: s.node,
 			refused: strings.Replace(refusals[s.directive], "%", about.String(), 1)}
-		c.post(func() { c.reportViolation(v) })
+		c.queueViolation(v)
 	}
 	return ok
 }
@@ -526,6 +526,13 @@ func (c *Context) queueViolation(v cspViolation) { c.post(func() { c.reportViola
 // listeners and the policy's report-uri about v.
 func (c *Context) reportViolation(v cspViolation) {
 	if c.disposed {
+		return
+	}
+	// A redirect or a response Link can be refused before HTML arrives.
+	// The incoming document has no event classes or window yet. Keep
+	// its reports with the response so a canceled load drops them too.
+	if f := c.page.fetching; f != nil && f.links != nil && f.links.provisional == c {
+		f.links.violations = append(f.links.violations, v)
 		return
 	}
 	msg := "Refused to " + v.refused + " because it violates the following Content Security Policy directive: \"" + v.by.text + "\"." + v.note

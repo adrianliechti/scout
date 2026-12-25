@@ -439,3 +439,55 @@ func TestResponseLinkRequestHook(t *testing.T) {
 		t.Errorf("request hook decisions not applied, script=%v redirect=%v", script, redirect)
 	}
 }
+
+func TestBlockedPreloadBeforeDocument(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			t.Errorf("unexpected request %s", r.URL)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Content-Security-Policy", "script-src 'none'")
+		w.Header().Set("Link", "</blocked.js>; rel=preload; as=script")
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+			fmt.Fprint(w, "<!doctype html><body>")
+		case <-ctx.Done():
+		}
+	}))
+	defer srv.Close()
+	defer cancel()
+	b := New(Options{})
+	defer b.Close()
+	p := b.NewPage()
+	p.AddInitScript(`window.refused=[];addEventListener("securitypolicyviolation",e=>refused.push(e.blockedURI))`)
+	result := make(chan error, 1)
+	go func() { result <- p.Navigate(ctx, srv.URL) }()
+	for {
+		held := false
+		if err := p.Do(func(*Context) {
+			f := p.fetching
+			held = f != nil && f.links != nil && len(f.links.violations) > 0
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if held {
+			break
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("navigation finished before body: %v", err)
+		case <-ctx.Done():
+			t.Fatal("blocked hint never reached the provisional document")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	waitEval(t, p, "refused.join()", srv.URL+"/blocked.js")
+}
