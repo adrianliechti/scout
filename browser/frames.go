@@ -219,6 +219,9 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 		in = f.parent.ctx
 	}
 	nc.setPolicy(res.policy, res.from, in) // security_policy.go
+	if res.blob != nil {
+		nc.setDocumentBlob(res.blob)
+	}
 	if res.pdf != nil {
 		nc.showPDF(res.pdf)
 	}
@@ -286,11 +289,19 @@ func (f *frame) loadInitialBlank(creator *Context) {
 // document's Window by the first document loaded in its place: listeners
 // added to the window (e.g. by the opener right after window.open) move over.
 func (c *Context) adoptWindowListeners(old *Context) {
-	if !sameOrigin(c, old) && old.origin() != "null" {
+	if !sameOrigin(c, old) {
 		return
 	}
 	for _, l := range old.listeners.Get(old.windowIfMade) {
 		if l.removed {
+			continue
+		}
+		if l.handler {
+			// An on... listener is only a slot. The callback lives in
+			// the Window's property table, and can have been replaced.
+			if v, ok := old.handlerProps.Get(old.windowIfMade)[l.typ]; ok {
+				c.setEventHandler(c.window(), l.typ, c.importValue(old, v))
+			}
 			continue
 		}
 		nl := *l
@@ -336,6 +347,7 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	if u.Scheme == "blob" && initiator != nil && urlOrigin(u) != initiator.origin() {
 		return // only the blob URL's origin may navigate to it
 	}
+	req.bindBlob(p.b, cur, initiator)
 	// navigation.go: fragment navigations (synchronous) and the navigate event.
 	if req.content == nil && cur != nil && !cur.disposed && !cur.beginNavigation(req, initiator) {
 		return

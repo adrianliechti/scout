@@ -158,3 +158,69 @@ events 1,1 other undefined`; got != want {
 		t.Errorf("the other site itself has %s", s)
 	}
 }
+
+func TestBlobNavigationRevocation(t *testing.T) {
+	for _, start := range []string{"opaque", "http"} {
+		t.Run(start, func(t *testing.T) {
+			_, p := newTestPage(t)
+			if start == "http" {
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = w.Write([]byte("<!doctype html><body>"))
+				}))
+				defer ts.Close()
+				if err := p.Navigate(t.Context(), ts.URL); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				loadHTML(t, p, "<body>")
+			}
+			got := evalAsync(t, p, `
+				const url=URL.createObjectURL(new Blob(["<p>loaded</p>"],{type:"text/html"}));
+				const f=document.createElement("iframe");
+				const ready=()=>new Promise(r=>f.onload=()=>r(f.contentDocument?.body.textContent || "empty"));
+				const first=ready();
+				f.src=url+"#mark";
+				document.body.append(f);
+				URL.revokeObjectURL(url);
+				const result=[await first];
+				if (result[0]==="loaded"){
+					f.contentDocument.body.textContent="changed";
+					const again=ready();
+					f.contentWindow.location.reload();
+					result.push(await again);
+					const next=document.createElement("iframe");
+					const fresh=new Promise(r=>next.onload=()=>r(next.contentDocument?.body.textContent || "empty"));
+					next.src=url;
+					document.body.append(next);
+					result.push(await fresh);
+				}
+				result.push(await fetch(url).then(()=>"found",()=>"revoked"));
+				result.join(",")`)
+			if got != "loaded,loaded,empty,revoked" {
+				t.Errorf("navigate, reload, new navigation, fetch = %q", got)
+			}
+		})
+	}
+}
+
+func TestPopupInitialHandlers(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<body>")
+	got := evalAsync(t, p, `
+		const url=URL.createObjectURL(new Blob(["<body>opened"],{type:"text/html"}));
+		const w=open(url);
+		const events=[];
+		const done=new Promise(r=>{
+			w.addEventListener("load",()=>events.push("first"));
+			w.onload=()=>events.push("replaced");
+			w.addEventListener("load",()=>r(events.join()));
+			w.onload=()=>events.push(w.document.body.textContent);
+		});
+		URL.revokeObjectURL(url);
+		const value=await done;
+		w.close();
+		value`)
+	if got != "first,opened" {
+		t.Errorf("initial popup load listeners = %q", got)
+	}
+}

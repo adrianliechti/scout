@@ -170,6 +170,7 @@ type navRequest struct {
 	origin      string // the submitting document's origin for a POST
 	referrer    navigationReferrer
 	noopener    bool             // a new window it opens has no opener (rel, target=_blank)
+	blob        *blobEntry       // resolved before queuing a blob: navigation
 	content     *fetchedDocument // literal document (about:blank, srcdoc, SetContent, SetPDF)
 	replace     bool
 	histIndex   int // >=0 when navigating through history
@@ -503,6 +504,7 @@ func (p *Page) requestNavigation(req *navRequest) {
 	if req.histIndex == 0 && req.content == nil && req.histEntry == nil {
 		req.histIndex = -1
 	}
+	req.bindBlob(p.b, p.ctx, p.ctx)
 	// javascript: URLs, fragment navigations (which complete synchronously)
 	// and the navigate event (navigation.go).
 	if c := p.ctx; c != nil && !c.disposed && !c.beginNavigation(req, req.initiator) {
@@ -1007,6 +1009,9 @@ func (p *Page) navigate(req *navRequest) {
 		p.completeNavigation(req, p.loaderID, nil)
 		return
 	}
+	if req.browserUI {
+		req.bindBlob(p.b, p.ctx, maker)
+	}
 	// Same-document fragment navigation.
 	if req.content == nil && req.histEntry == nil && req.histIndex < 0 && !req.reload && p.ctx != nil && !p.ctx.disposed &&
 		(req.sandbox == 0 || req.sandbox == p.ctx.openedWith) && // (else it is another document)
@@ -1155,6 +1160,9 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 		c.setNavigationPolicy(req, res.policy, res.from)
 		c.headerReferrer = res.headerReferrer
 		c.swController = res.controller // serviceworker.go
+	}
+	if res.blob != nil {
+		c.setDocumentBlob(res.blob)
 	}
 	c.reloadScroll = reloadScroll
 	if res.pdf != nil {

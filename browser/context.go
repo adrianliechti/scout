@@ -531,6 +531,9 @@ func (c *Context) dispose() {
 	c.discardChildFrames()
 	c.disposeWorlds() // world.go
 	c.disposed = true
+	if c.fr != nil {
+		c.fr.blob = nil
+	}
 	if u := c.page.popup; u != nil && u.owner == c {
 		c.page.closePopup()
 	}

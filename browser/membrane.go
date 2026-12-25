@@ -38,6 +38,7 @@ type frameRealm struct {
 	// identifies the origin (see Context.originKey).
 	origin    string
 	originKey string
+	blob      *blobEntry // the active document's entry, retained for reload
 	base      string
 
 	// frames of this document in tree order, cached by mutation version.

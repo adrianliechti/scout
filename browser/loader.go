@@ -22,6 +22,7 @@ const maxBodySize = 64 << 20
 
 type fetchedDocument struct {
 	documentHeaders
+	blob        *blobEntry
 	url         *url.URL
 	status      int
 	body        []byte
@@ -180,6 +181,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 		timing.typ = "back_forward"
 	}
 	fetch := resourceRequest{
+		blob:     req.blob,
 		download: req.download,
 		url:      req.url, method: method, headers: h, body: req.body,
 		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
@@ -272,7 +274,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	if d == nil {
 		d = readDocumentHeaders(res)
 	}
-	return &fetchedDocument{documentHeaders: *d, url: res.url, status: res.status, body: body, pdf: pdf, contentType: mediaType, timing: timing,
+	return &fetchedDocument{documentHeaders: *d, blob: req.blob, url: res.url, status: res.status, body: body, pdf: pdf, contentType: mediaType, timing: timing,
 		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
 		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh")}, nil
 }
@@ -404,6 +406,9 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	case "blob":
 		if r.blob != nil {
 			return r.blob.response(r.url), nil
+		}
+		if r.typ == "Document" {
+			return nil, errBlobNotFound
 		}
 		return p.fetchBlobURL(r.url)
 	case "about":

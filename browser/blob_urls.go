@@ -19,14 +19,53 @@ type blobEntry struct {
 	originKey string
 }
 
-func (c *Context) localBlob(id string) (blobEntry, bool) {
+func (b *Browser) lookupBlob(id string) *blobEntry {
 	key, _, _ := strings.Cut(id, "#")
-	v, ok := c.page.b.blobs.Load(key)
-	if !ok {
-		return blobEntry{}, false
+	v, _ := b.blobs.Load(key)
+	entry, _ := v.(*blobEntry)
+	return entry
+}
+
+func (c *Context) localBlob(id string) (*blobEntry, bool) {
+	entry := c.page.b.lookupBlob(id)
+	if entry == nil || entry.originKey != c.originKey() {
+		return nil, false
 	}
-	entry := v.(blobEntry)
-	return entry, entry.originKey == c.originKey()
+	return entry, true
+}
+
+// Resolve before returning to script. Revoking the URL prevents new
+// navigations but does not cancel one that has already started. A reload
+// reuses the active document's URL entry, even after revocation.
+func (req *navRequest) bindBlob(b *Browser, cur, src *Context) {
+	if req.url.Scheme != "blob" || req.content != nil || req.blob != nil || req.method != "" && req.method != http.MethodGet {
+		return
+	}
+	if req.reload && cur != nil && cur.fr != nil && sameDocumentURL(cur.url, req.url) {
+		req.blob = cur.fr.blob
+		return
+	}
+	if req.initiator != nil {
+		src = req.initiator
+	} else if req.nav != nil && req.nav.initiator != nil {
+		src = req.nav.initiator
+	}
+	if src != nil {
+		req.blob, _ = src.localBlob(req.url.String())
+	} else if req.browserUI {
+		entry := b.lookupBlob(req.url.String())
+		if entry != nil && (req.askedBy == "" || req.askedBy == entry.originKey) {
+			req.blob = entry
+		}
+	}
+}
+
+func (c *Context) setDocumentBlob(entry *blobEntry) {
+	r := c.fx()
+	r.blob = entry
+	if !c.sandboxed(sandboxOrigin) {
+		r.originKey = entry.originKey
+	}
 }
 
 // Bind the blob on the event loop. Two distinct opaque origins both
@@ -34,9 +73,7 @@ func (c *Context) localBlob(id string) (blobEntry, bool) {
 // request. admit refuses a subresource with no matching entry.
 func (c *Context) bindBlob(req *resourceRequest) {
 	if req.url.Scheme == "blob" && (req.method == "" || req.method == http.MethodGet) {
-		if entry, ok := c.localBlob(req.url.String()); ok {
-			req.blob = &entry
-		}
+		req.blob, _ = c.localBlob(req.url.String())
 	}
 }
 
@@ -46,7 +83,7 @@ func (c *Context) installBlobURLNatives(n *js.Object) {
 	_ = n.Set("maxBlobBytes", js.Int(maxStreamSize))
 	_ = n.Set("blobURLRegister", newFn(c.realm(), "blobURLRegister", func(call *js.Call) (js.Value, error) {
 		data := append([]byte(nil), bytesOf(call.Arg(1))...)
-		c.page.b.blobs.Store(call.String(0), blobEntry{data: data, typ: call.String(2), originKey: c.originKey()})
+		c.page.b.blobs.Store(call.String(0), &blobEntry{data: data, typ: call.String(2), originKey: c.originKey()})
 		return js.Undefined, nil
 	}))
 	_ = n.Set("blobURLLookup", newFn(c.realm(), "blobURLLookup", func(call *js.Call) (js.Value, error) {
@@ -89,18 +126,14 @@ func (c *Context) installBlobURLNatives(n *js.Object) {
 
 // fetchBlobURL serves a blob: URL from the store.
 func (p *Page) fetchBlobURL(u *url.URL) (*resourceResponse, error) {
-	key := u.String()
-	if i := strings.IndexByte(key, '#'); i >= 0 {
-		key = key[:i]
-	}
-	v, ok := p.b.blobs.Load(key)
-	if !ok {
+	entry := p.b.lookupBlob(u.String())
+	if entry == nil {
 		return nil, errBlobNotFound
 	}
-	return v.(blobEntry).response(u), nil
+	return entry.response(u), nil
 }
 
-func (e blobEntry) response(u *url.URL) *resourceResponse {
+func (e *blobEntry) response(u *url.URL) *resourceResponse {
 	// Fetch exposes a Content-Type header even for a Blob with no type.
 	typ := e.typ
 	if mimeEssence(typ) == "" {
