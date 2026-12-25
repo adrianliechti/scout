@@ -117,8 +117,6 @@ walk(document.documentElement); return out.join('\n') })()`
 		t.Run(fmt.Sprint(shard), func(t *testing.T) {
 			t.Parallel()
 			_, p := newTestPage(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Second)
-			defer cancel()
 			for seed := shard + 1; seed <= seeds; seed += shards {
 				r := rand.New(rand.NewPCG(seed, 11))
 				pick := func(vs []string) string { return vs[r.IntN(len(vs))] }
@@ -142,9 +140,7 @@ walk(document.documentElement); return out.join('\n') })()`
 				var body, shadow strings.Builder
 				tree(&body, 0)
 				tree(&shadow, 3)
-				if err := p.SetContent(ctx, `<!DOCTYPE html><style>`+style+`</style><body>`+body.String()+`</body>`); err != nil {
-					t.Fatal(err)
-				}
+				loadHTML(t, p, `<!DOCTYPE html><style>`+style+`</style><body>`+body.String()+`</body>`)
 				setup := fmt.Sprintf(`globalThis.all = () => { const l = [document.documentElement, document.body], w = (r) => { for (const e of r.querySelectorAll('*')) { if (e.localName == 'style') continue; l.push(e); if (e.shadowRoot) w(e.shadowRoot) } }; w(document.body); return l };
 for (const e of document.querySelectorAll('x-s')) e.attachShadow({ mode: 'open' }).innerHTML = %q; 0`, `<style>`+style+` `+shadowRules+`</style><div class=a><slot class=b></slot></div>`+strings.ReplaceAll(shadow.String(), "x-s", "p"))
 				steps := []string{setup}

@@ -608,8 +608,6 @@ func TestCSSInvalidationFormRandom(t *testing.T) {
 func testCSSRandom(t *testing.T, rules []string, seeds int, mutate func(r *rand.Rand, el string) string, open func(r *rand.Rand) string) {
 	t.Helper()
 	_, p := newTestPage(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
 	var props []string
 	for _, rule := range rules {
 		i := strings.Index(rule, "--")
@@ -634,9 +632,7 @@ func testCSSRandom(t *testing.T, rules []string, seeds int, mutate func(r *rand.
 		}
 		tree(0)
 		sb.WriteString(`</body>`)
-		if err := p.SetContent(ctx, sb.String()); err != nil {
-			t.Fatal(err)
-		}
+		loadHTML(t, p, sb.String())
 		dump := `(() => { const ps = ["` + strings.Join(props, `", "`) + `"]; return [...document.body.querySelectorAll('*')].map((e, i) => i + e.tagName + ':' + ps.map(p => getComputedStyle(e).getPropertyValue(p)).join(',')).join('\n') })()`
 		var steps []string
 		for step := range 60 {
