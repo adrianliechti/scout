@@ -642,18 +642,21 @@
     const info = new WeakMap();
     const fields = (o) => info.get(o) || illegalInvocation();
     class MediaDeviceInfo {
-      constructor(k, kind) { if (k !== KEY) illegal(); info.set(this, { kind }); }
+      constructor(k, kind, allowed) {
+        if (k !== KEY) illegal();
+        info.set(this, { kind, deviceId: allowed ? 'default' : '', label: allowed ? (kind === 'videoinput' ? 'Default camera' : 'Default microphone') : '', groupId: '' });
+      }
     }
     attributes(MediaDeviceInfo.prototype, {
-      get deviceId() { fields(this); return ''; },
+      get deviceId() { return fields(this).deviceId; },
       get kind() { return fields(this).kind; },
-      get label() { fields(this); return ''; },
+      get label() { return fields(this).label; },
       get groupId() { fields(this); return ''; },
-      toJSON() { const f = fields(this); return { deviceId: '', kind: f.kind, label: '', groupId: '' }; },
+      toJSON() { const f = fields(this); return { deviceId: f.deviceId, kind: f.kind, label: f.label, groupId: f.groupId }; },
     });
     tag(MediaDeviceInfo, 'MediaDeviceInfo');
     class InputDeviceInfo extends MediaDeviceInfo {
-      constructor(k, kind) { if (k !== KEY) illegal(); super(k, kind); }
+      constructor(k, kind, allowed) { if (k !== KEY) illegal(); super(k, kind, allowed); }
     }
     attributes(InputDeviceInfo.prototype, {
       getCapabilities() { fields(this); return {}; },
@@ -672,6 +675,7 @@
     attributes(MediaDevices.prototype, {
       enumerateDevices() {
         if (!own.has(this)) return Promise.reject(new TypeError('Illegal invocation'));
+        if (N.rtcDevices) return Promise.resolve(N.rtcDevices().map(([kind, allowed]) => new InputDeviceInfo(KEY, kind, allowed)));
         return Promise.resolve([]);
       },
       getSupportedConstraints() {
@@ -685,6 +689,9 @@
         const c = arguments[0];
         if (c === undefined || c === null || typeof c !== 'object' || (!c.audio && !c.video)) {
           return Promise.reject(new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested"));
+        }
+        if (N.rtcCapture && N.rtcMedia) {
+          return N.rtcMedia.capture(c);
         }
         return Promise.reject(new DOMException('Requested device not found', 'NotFoundError'));
       },

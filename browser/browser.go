@@ -120,6 +120,11 @@ type Options struct {
 	// decodes nothing. ChromeVideo and ChromeAudio answer as Chrome does.
 	Video *VideoPlayer
 	Audio *AudioPlayer
+	// WebRTC enables Scout's native ICE and secure media transport.
+	WebRTC bool
+	// MediaCapture supplies camera and microphone input. A nil provider
+	// makes navigator.mediaDevices report no attached capture devices.
+	MediaCapture MediaCapture
 	// WebMCP exposes document.modelContext and its interfaces, with which a
 	// page offers tools to an agent. Chrome keeps WebMCP behind a flag, so
 	// by default pages do not see it.

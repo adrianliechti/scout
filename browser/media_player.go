@@ -86,19 +86,22 @@ type mediaState struct {
 
 	// the clock: the official playback position is pos, plus the time
 	// since since at rate while it runs
-	pos      float64
-	since    time.Time
-	running  bool
-	seeking  bool
-	seekGen  int
-	tick     *time.Timer
-	feed     *mediaFeed // the page's host plays the resource
-	lastTick time.Time
-	ms       *msObj      // the media source attached (media_source.go)
-	fs       *fileSource // a segmented file read into ms (media_file.go)
-	hls      *hlsSource  // playlists feeding the same track buffers
-	hadData  bool        // loadeddata fired
-	limit    float64     // the clock stops here: where a media source's data ends
+	pos         float64
+	since       time.Time
+	running     bool
+	seeking     bool
+	seekGen     int
+	tick        *time.Timer
+	feed        *mediaFeed // the page's host plays the resource
+	rtcAttached bool       // a MediaStream is the element's media provider
+	rtcSources  []*rtcMediaRef
+	rtcPlayback []rtcPlayback
+	lastTick    time.Time
+	ms          *msObj      // the media source attached (media_source.go)
+	fs          *fileSource // a segmented file read into ms (media_file.go)
+	hls         *hlsSource  // playlists feeding the same track buffers
+	hadData     bool        // loadeddata fired
+	limit       float64     // the clock stops here: where a media source's data ends
 
 	// the controls (media_controls.go)
 	hoverUntil time.Time // the mouse moved over the video: its controls show until then
@@ -214,6 +217,7 @@ func (c *Context) mediaReject(ps []playPromise, name, msg string) {
 // mediaAbort abandons the element's resource: its fetch, its host player
 // and its clock.
 func (c *Context) mediaAbort(m *mediaState) {
+	c.stopRTC(m)
 	m.gen++
 	delete(c.hstate().busyMedia, m)
 	if m.cancel != nil {
@@ -289,6 +293,10 @@ type mediaCandidate struct {
 
 // mediaSelect runs the resource selection algorithm.
 func (c *Context) mediaSelect(m *mediaState) {
+	if m.rtcAttached {
+		c.playRTC(m)
+		return
+	}
 	m.networkState = networkNoSource
 	m.showPoster = true
 	c.hstate().busyMedia[m] = true
@@ -689,7 +697,7 @@ func (c *Context) mediaNotifyPlaying(m *mediaState) {
 func (m *mediaState) position() float64 {
 	p := m.pos
 	if m.running {
-		p = math.Min(p+m.rate*time.Since(m.since).Seconds(), math.Max(m.limit, m.pos))
+		p = math.Min(p+m.rateIf(true)*time.Since(m.since).Seconds(), math.Max(m.limit, m.pos))
 	}
 	if !math.IsNaN(m.duration) {
 		p = math.Min(p, m.duration)
@@ -704,13 +712,13 @@ func (m *mediaState) atEnd() bool {
 
 // endedPlayback is the ended attribute.
 func (m *mediaState) endedPlayback() bool {
-	return m.atEnd() && m.rate >= 0 && !hasAttr(m.n, "loop")
+	return m.atEnd() && m.rateIf(true) >= 0 && (m.rtcAttached || !hasAttr(m.n, "loop"))
 }
 
 // mediaClock starts or stops the clock as the element is potentially
 // playing or not, and tells the host.
 func (c *Context) mediaClock(m *mediaState) {
-	run := !m.paused && m.readyState >= haveFutureData && !m.seeking && m.rate > 0 && !m.atEnd()
+	run := !m.paused && m.readyState >= haveFutureData && !m.seeking && m.rateIf(true) > 0 && !m.atEnd()
 	m.pos, m.since = m.position(), time.Now()
 	m.running = run
 	if m.feed != nil {
@@ -722,6 +730,9 @@ func (c *Context) mediaClock(m *mediaState) {
 
 func (m *mediaState) rateIf(run bool) float64 {
 	if run {
+		if m.rtcAttached {
+			return 1
+		}
 		return m.rate
 	}
 	return 0
@@ -751,6 +762,9 @@ func (c *Context) mediaInternalPlay(m *mediaState) {
 		c.mediaSeek(m, 0)
 	}
 	if m.paused {
+		if m.rtcAttached && m.feed != nil {
+			c.updateRTCPlayback(m)
+		}
 		m.paused = false
 		c.mediaHidePoster(m)
 		c.mediaFire(m, "play")
@@ -792,6 +806,9 @@ func (c *Context) mediaInternalPause(m *mediaState) {
 
 // mediaSeek seeks to t seconds.
 func (c *Context) mediaSeek(m *mediaState, t float64) {
+	if m.rtcAttached {
+		return
+	}
 	if m.readyState == haveNothing {
 		m.startAt = t
 		return
@@ -918,7 +935,7 @@ func (c *Context) mediaTick(m *mediaState) {
 // mediaReachedEnd runs when the position reaches the end: a looping
 // element seeks to the start; another ends.
 func (c *Context) mediaReachedEnd(m *mediaState) {
-	if hasAttr(m.n, "loop") {
+	if !m.rtcAttached && hasAttr(m.n, "loop") {
 		c.mediaSeek(m, 0)
 		return
 	}
@@ -960,6 +977,9 @@ func (c *Context) mediaErrorObject(m *mediaState) js.Value {
 
 // mediaRanges returns the buffered and seekable ranges.
 func (c *Context) mediaRanges(m *mediaState, which string) []float64 {
+	if m.rtcAttached && which != "played" {
+		return nil
+	}
 	if m.ms != nil {
 		switch which {
 		case "buffered":
@@ -999,7 +1019,7 @@ func (c *Context) mediaMutation(rec *mutationRecord) {
 		}
 		switch rec.attrName {
 		case "src":
-			if hasAttr(t, "src") {
+			if hasAttr(t, "src") && !c.media(t).rtcAttached {
 				c.mediaLoad(t, false)
 			}
 		case "preload", "autoplay":

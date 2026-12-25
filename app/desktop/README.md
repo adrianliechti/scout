@@ -53,6 +53,16 @@ first link replaces the start page. Opening a local HTML or XHTML file
 allows Scout to load that document for this session. Other local files
 remain subject to the [developer settings](#developer).
 
+## Audio and video
+
+Scout plays supported files and camera or microphone preview streams
+through `<audio>` and `<video>`. Capture uses AVFoundation on macOS and
+Media Foundation on Windows. Websites need permission to use the devices.
+
+WebRTC uses Scout's UDP ICE and DTLS-SRTP transport for H.264 video and
+Opus audio. When a peer offers G.711 PCMU, Windows can transmit microphone
+audio using that codec.
+
 ## Viewing PDFs
 
 PDF links open in the tab. To read a local PDF in a regular window,

@@ -16,11 +16,14 @@ tasks:
         {{if eq .TARGET "darwin"}}GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=metal"{{end}}
         go tool appbundle -name Scout -id com.adrianliechti.scout -browser
         -company "Adrian Liechti" -copyright "© Adrian Liechti"
+        -microphone "Allow websites you approve to use your microphone."
         -version {{.APP_VERSION | default "0.0.0"}}
         -package . -out build -icon build/icon.png -minos 26.0
         -os {{.TARGET}} -arch {{.TARGET_ARCH | default ARCH}}
       - cmd: |
           if [ "{{.TARGET}}" = darwin ]; then
+            /usr/libexec/PlistBuddy -c 'Add :NSCameraUsageDescription string Allow websites you approve to use your camera.' build/Scout.app/Contents/Info.plist
+            /usr/bin/codesign --force --sign - --identifier com.adrianliechti.scout build/Scout.app
             ../../scripts/sign-macos.sh build/Scout.app {{.SIGNING_MODE | default "development"}}
           fi
         platforms: [darwin]

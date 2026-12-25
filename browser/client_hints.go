@@ -98,7 +98,7 @@ func parsePermissionsPolicy(h http.Header, self string) permissionsPolicy {
 			directive, line, _ = strings.Cut(line, ",")
 			name, value, _ := strings.Cut(strings.TrimSpace(directive), "=")
 			name = strings.TrimSpace(name)
-			if name != "fullscreen" && !strings.HasPrefix(name, "ch-") {
+			if name != "fullscreen" && name != "camera" && name != "microphone" && !strings.HasPrefix(name, "ch-") {
 				continue
 			}
 			if i := strings.IndexByte(value, ')'); i >= 0 {

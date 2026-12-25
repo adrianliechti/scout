@@ -93,14 +93,29 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 			}
 			return nil
 		})
-	media.accessor("playbackRate", func(this js.Value) (js.Value, error) { return js.Number(c.media(c.thisElement(this)).rate), nil },
+	media.accessor("playbackRate", func(this js.Value) (js.Value, error) {
+		return js.Number(c.media(c.thisElement(this)).rateIf(true)), nil
+	},
 		func(this js.Value, v js.Value) error {
-			return c.mediaSetRate(c.media(c.thisElement(this)), c.finiteDouble(v))
+			m := c.media(c.thisElement(this))
+			rate := c.finiteDouble(v)
+			if m.rtcAttached {
+				return nil
+			}
+			return c.mediaSetRate(m, rate)
 		})
 	media.accessor("defaultPlaybackRate", func(this js.Value) (js.Value, error) {
-		return js.Number(c.media(c.thisElement(this)).defRate), nil
+		m := c.media(c.thisElement(this))
+		if m.rtcAttached {
+			return js.Number(1), nil
+		}
+		return js.Number(m.defRate), nil
 	}, func(this js.Value, v js.Value) error {
-		c.media(c.thisElement(this)).defRate = c.finiteDouble(v)
+		m := c.media(c.thisElement(this))
+		rate := c.finiteDouble(v)
+		if !m.rtcAttached {
+			m.defRate = rate
+		}
 		return nil
 	})
 	media.accessor("preservesPitch", func(this js.Value) (js.Value, error) {

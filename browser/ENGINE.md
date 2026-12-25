@@ -401,10 +401,14 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
 - The device profile (automation_profile.go) derives from the User-Agent
   the navigator, screen, client hints, media features (hover, pointer,
   resolution, color-gamut), plugins and `window.chrome`.
+- `Options.MediaCapture` supplies encoded camera and microphone samples,
+  and `Page.SetMediaHost` supplies decoding and presentation for HTML media
+  elements, including live tracks assigned through `srcObject`.
+- `Options.WebRTC` enables Scout's IPv4 UDP ICE and DTLS-SRTP transport.
+  With it disabled, descriptions and signaling remain available without
+  an active network transport.
 - What scout cannot do is there as Chrome has it on a machine without
-  the hardware or service, rather than missing: WebRTC that negotiates
-  but gathers no ICE candidate (webrtc.js, with a real DTLS certificate
-  from rtc.go), media streams and recorders that carry no frames
+  the hardware or service, rather than missing: recording without frames
   (rtc.js), WebAuthn with no authenticator (credentials.js), push, sync
   and background fetch with no push service or installed app
   (swservices.js), no gamepad, no report, no paint timing.

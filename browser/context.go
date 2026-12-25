@@ -123,6 +123,7 @@ type docState struct {
 	keepaliveBytes int           // upload budget shared by fetch and sendBeacon
 	headerReferrer string        // Referrer-Policy before any meta element
 	hintDoc        *hintDocument // immutable top document settings for early requests
+	captureAllow   permissionsPolicy
 	importOptions  map[string]scriptOptions
 	worldState     // world.go
 	doc            *html.Node

@@ -90,7 +90,11 @@
     get id() { return ts(this).id; },
     get label() { return ts(this).label; },
     get enabled() { return ts(this).enabled; },
-    set enabled(v) { ts(this).enabled = !!v; },
+    set enabled(v) {
+      const s = ts(this);
+      s.enabled = !!v;
+      if (s.source && N.rtcEnable) N.rtcEnable(s.source, s.enabled);
+    },
     get muted() { return ts(this).muted; },
     get readyState() { return ts(this).readyState; },
     get stats() { ts(this); return null; },
@@ -106,8 +110,9 @@
     },
     clone() {
       const s = ts(this);
+      const source = s.source && N.rtcClone ? N.rtcClone(s.source) : s.source;
       return newTrack(Object.getPrototypeOf(this).constructor === CanvasCaptureMediaStreamTrack ? CanvasCaptureMediaStreamTrack : MediaStreamTrack,
-        Object.assign({}, s, { id: uuid(), streams: new Set(), constraints: Object.assign({}, s.constraints) }));
+        Object.assign({}, s, { source, id: uuid(), streams: new Set(), constraints: Object.assign({}, s.constraints) }));
     },
     getCapabilities() { const s = ts(this); return s.capabilities ? s.capabilities() : {}; },
     getConstraints() { return Object.assign({}, ts(this).constraints); },
@@ -122,7 +127,11 @@
     const s = ts(t);
     if (s.readyState === 'ended') return;
     s.readyState = 'ended';
-    for (const ms of s.streams) updateActive(ms);
+    if (s.source && N.rtcStop) N.rtcStop(s.source);
+    for (const ms of s.streams) {
+      updateActive(ms);
+      for (const update of STREAMS.get(ms).attachments) update();
+    }
   };
 
   class CanvasCaptureMediaStreamTrack extends MediaStreamTrack {
@@ -210,6 +219,7 @@
     if (s.tracks.includes(t)) return false;
     s.tracks.push(t);
     TRACKS.get(t).streams.add(ms);
+    for (const update of s.attachments) update();
     return true;
   };
   class MediaStream extends EventTarget {
@@ -225,7 +235,7 @@
         } else throw new TypeError(ctorMsg('MediaStream', 'Overload resolution failed.'));
       }
       super();
-      STREAMS.set(this, { id: uuid(), tracks: [], active: false });
+      STREAMS.set(this, { id: uuid(), tracks: [], active: false, attachments: new Set() });
       for (const t of tracks) addTo(this, t);
       STREAMS.get(this).active = tracks.some((t) => TRACKS.get(t).readyState === 'live');
     }
@@ -264,6 +274,7 @@
       s.tracks.splice(i, 1);
       TRACKS.get(track).streams.delete(this);
       updateActive(this);
+      for (const update of s.attachments) update();
     },
   });
   handlers(MediaStream.prototype, ['addtrack', 'removetrack', 'active', 'inactive']);
@@ -343,17 +354,37 @@
     define(CP, 'captureStream', captureStream);
   }
 
-  // HTMLMediaElement.srcObject takes a MediaStream (it plays nothing).
+  // HTMLMediaElement.srcObject plays native tracks from an attached stream.
   const MP = typeof HTMLMediaElement === 'function' ? HTMLMediaElement.prototype : null;
   const srcDesc = MP && Object.getOwnPropertyDescriptor(MP, 'srcObject');
   if (srcDesc && srcDesc.get && srcDesc.set) {
     const SRC = new WeakMap();
     const get = srcDesc.get, set = srcDesc.set;
+    const attached = new WeakMap();
+    const attach = (element, stream) => {
+      if (!N.rtcAttach) return;
+      const previous = attached.get(element);
+      if (previous) {
+        STREAMS.get(previous.stream).attachments.delete(previous.change);
+        attached.delete(element);
+      }
+      if (!stream) {
+        if (previous) N.rtcAttach(element, null, true);
+        return;
+      }
+      const state = STREAMS.get(stream);
+      const change = (replace = false) => N.rtcAttach(element, state.tracks.map((t) => TRACKS.get(t))
+        .filter((t) => t.readyState === 'live' && t.source).map((t) => t.source), replace);
+      state.attachments.add(change);
+      attached.set(element, { stream, change });
+      change(true);
+    };
     Object.defineProperty(MP, 'srcObject', Object.assign({}, srcDesc, {
       get: { get srcObject() { const v = apply(get, this, []); return SRC.has(this) ? SRC.get(this) : v; } }.__lookupGetter__('srcObject'),
       set: { set srcObject(v) {
-        if (isStream(v)) { apply(get, this, []); SRC.set(this, v); return; }
+        if (isStream(v)) { apply(get, this, []); if (SRC.get(this) !== v) attach(this, v); SRC.set(this, v); return; }
         apply(set, this, [v]);
+        attach(this, null);
         SRC.delete(this);
       } }.__lookupSetter__('srcObject'),
     }));
@@ -541,6 +572,26 @@
     iface(cls, name);
   }
 
-  // for webrtc.js
-  N.rtcMedia = { newTrack, newStream, MediaStreamTrack, isTrack, isStream, TRACKS, STREAMS, addTo, endTrack, uuid };
+  const captureDevices = (constraints) => promise(async () => {
+    for (const kind of ['audio', 'video']) {
+      const requested = constraints[kind];
+      const exact = requested && requested.deviceId && requested.deviceId.exact;
+      if (exact !== undefined && exact !== null && exact !== false && exact !== 'default' &&
+          (!Array.isArray(exact) || !exact.includes('default'))) {
+        throw new OverconstrainedError('deviceId', 'The requested capture device is unavailable.');
+      }
+    }
+    const tracks = await N.rtcCapture(!!constraints.audio, !!constraints.video);
+    return newStream(tracks.map(([kind, source, width, height, channelCount]) => {
+      const video = kind === 'video';
+      return newTrack(MediaStreamTrack, {
+        kind, source, id: uuid(), label: video ? 'Default camera' : 'Default microphone',
+        constraints: typeof constraints[kind] === 'object' ? Object.assign({}, constraints[kind]) : {},
+        settings: () => video ? { deviceId: 'default', width, height, frameRate: 30 } : { deviceId: 'default', channelCount, sampleRate: 48000 },
+      });
+    }));
+  });
+
+  // for webrtc.js and navapis.js
+  N.rtcMedia = { newTrack, newStream, MediaStreamTrack, isTrack, isStream, TRACKS, STREAMS, addTo, endTrack, uuid, capture: captureDevices };
 })

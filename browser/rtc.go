@@ -41,7 +41,7 @@ var rtcName = func() []byte {
 // rtcCertificate makes a certificate valid until expires: with an RSA
 // key of rsaBits bits, else ECDSA P-256. It returns the DER and the
 // fingerprint ("AB:CD:...").
-func rtcCertificate(rsaBits int, expires time.Time) ([]byte, string, error) {
+func rtcCertificate(rsaBits int, expires time.Time) ([]byte, string, crypto.Signer, error) {
 	var key crypto.Signer
 	var err error
 	if rsaBits > 0 {
@@ -50,11 +50,11 @@ func rtcCertificate(rsaBits int, expires time.Time) ([]byte, string, error) {
 		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	serial := make([]byte, 8)
 	if _, err := rand.Read(serial); err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	now := time.Now()
 	tmpl := &x509.Certificate{
@@ -65,7 +65,7 @@ func rtcCertificate(rsaBits int, expires time.Time) ([]byte, string, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	sum := sha256.Sum256(der)
 	h := strings.ToUpper(hex.EncodeToString(sum[:]))
@@ -76,23 +76,38 @@ func rtcCertificate(rsaBits int, expires time.Time) ([]byte, string, error) {
 		}
 		fp.WriteString(h[i : i+2])
 	}
-	return der, fp.String(), nil
+	return der, fp.String(), key, nil
 }
 
 // installRTCNatives adds rtcCertificate(rsaBits, expiresMs) for rtc.js:
-// [der (Uint8Array), fingerprint], or null when no key could be made.
+// [der (Uint8Array), fingerprint, opaque key handle], or null on failure.
 func (c *Context) installRTCNatives(n *js.Object) {
 	vm := c.realm()
+	keys := new(js.ObjectMap[crypto.Signer])
 	_ = n.Set("rtcCertificate", newFn(vm, "rtcCertificate", func(call *js.Call) (js.Value, error) {
 		bits := int(toInt(call.Arg(0)))
 		if bits < 0 || bits > 8192 {
 			return js.Null, nil
 		}
 		expires := time.UnixMilli(toInt(call.Arg(1)))
-		der, fp, err := rtcCertificate(bits, expires)
+		der, fp, key, err := rtcCertificate(bits, expires)
 		if err != nil {
 			return js.Null, nil
 		}
-		return vm.NewArray(vm.NewUint8Array(der).Value(), js.Str(fp)).Value(), nil
+		handle := vm.NewObject()
+		if c.page.b.opts.WebRTC {
+			keys.Set(handle, key)
+		}
+		return vm.NewArray(vm.NewUint8Array(der).Value(), js.Str(fp), handle.Value()).Value(), nil
 	}))
+	if c.worker == nil && (c.page.b.opts.WebRTC || c.page.b.opts.MediaCapture != nil) {
+		sources := new(js.ObjectMap[*rtcMediaRef])
+		c.installRTCPlayback(n, sources)
+		if c.page.b.opts.WebRTC {
+			c.installRTCNetwork(n, keys, sources)
+		}
+		if c.page.b.opts.MediaCapture != nil {
+			c.installRTCCapture(n, sources)
+		}
+	}
 }
