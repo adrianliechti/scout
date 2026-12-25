@@ -1,98 +1,216 @@
-# scout
+<p align="center">
+  <img src="internal/engine/standing.svg" alt="Scout, a meerkat with a green neckerchief and a satchel" height="260">
+</p>
 
-A headless browser for AI agents, written in Go. The default build and
-the Metal backend run without cgo.
+<h1 align="center">Scout</h1>
 
-scout loads web pages, runs their JavaScript and gives you the result as
-Markdown, plain text, HTML, a compact agent view with numbered interactive
-elements, or a screenshot. It runs as a command-line tool, as a
-[Model Context Protocol](https://modelcontextprotocol.io) server, as a
-Chrome DevTools Protocol server for Puppeteer, Playwright and chromedp, as a
-WebDriver server (classic and BiDi) for Selenium, WebdriverIO and Puppeteer,
-or as a Go library.
+<p align="center"><strong>Small browser. Big adventures.</strong></p>
 
-- **Its own JavaScript engine.** [`scout/js`](js/README.md) compiles source
-  to bytecode, and what runs often to machine code on x86-64 and ARM64
-  (Linux, macOS and Windows). It supports ES2023+, modules and Temporal,
-  and passes over 99% of test262 outside `intl402`. `Intl` formats with
-  CLDR locale data the way Chrome does.
-- **Its own WebAssembly runtime.** [`scout/wasm`](wasm) validates modules
-  and compiles them to machine code on x86-64 and ARM64 (Linux, macOS and
-  Windows), and to bytecode for an interpreter elsewhere. It has
-  WebAssembly 3.0's garbage collection, typed function references,
-  exceptions (the legacy ones too), tail calls and SIMD, threads, and the
-  JavaScript side of it: string builtins and Promise Integration. Structs
-  and arrays have a heap of their own, and compiled JavaScript calls
-  compiled functions without going through Go.
-- **DOM and Web APIs.** HTML parsing, the CSS cascade and selectors, events,
-  forms, shadow DOM and custom elements, mutation, resize and intersection observers,
-  `fetch`, XHR, WebSocket, workers and service workers, WebAssembly,
-  IndexedDB, the origin private file system, Web Crypto, XPath, the
-  Navigation API, cookies and storage.
-- **Layout and painting.** An approximate CSS layout engine (block, inline,
-  flex, grid, tables, positioning, anchor positioning, containment and
-  content-visibility, ruby and emphasis marks, vertical writing modes and
-  logical properties, transforms) gives elements real geometry
-  for hit testing and renders screenshots, with filters, backdrop-filters,
-  blend modes and clip-path shapes painted as Chrome paints them. Text is
-  set in the page's web fonts (`@font-face` with TrueType, OpenType, WOFF
-  and WOFF2, variable fonts and `unicode-range` subsets, as Google Fonts
-  serves them) and in embedded fonts metric-compatible with Arial, Times
-  New Roman and Courier New; emoji in the system's color emoji font
-  (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji), in the page and
-  in canvas text, as Chrome sets and draws them.
-- **WebGPU and WebGL.** Pages and workers can run WGSL compute shaders,
-  render 3D scenes and read results back. The same software and Metal
-  drivers also draw WebGL 1 and 2.
-- **[PDF viewing](#pdfs).** Scout paints PDF pages, including scans, and
-  exposes their text and links to users and agents.
-- **Built for agents.** The page is a short text view in which every
-  interactive element has an `[id]`. Each action reports what happened:
-  `navigated to …`, `page changed`, or `no change`.
+<p align="center">
+  A web browser built from scratch in Go.<br>
+  Not a Chromium fork. Not a WebKit wrapper. Its own engines, all the way down.
+</p>
 
-## Build
+<p align="center">
+  <a href="#get-scout">Get Scout</a> ·
+  <a href="#the-engines">Engines</a> ·
+  <a href="#how-well-does-it-work">Conformance</a> ·
+  <a href="#memory-safe-by-design">Security</a> ·
+  <a href="#command-line">Command line</a> ·
+  <a href="#mcp-server">AI agents</a> ·
+  <a href="#go-library">Go library</a>
+</p>
 
-scout needs Go 1.27.5 or newer.
+<p align="center">
+  <img src="docs/scout-macos.png" alt="Scout on macOS drawing a WebGL globe of the world's population, with its web inspector docked below" width="900">
+  <br>
+  <sub>Scout on macOS: a <a href="https://globe.gl/example/world-population/">globe.gl</a> scene drawn by its own WebGL, with its own web inspector.</sub>
+</p>
+
+Almost every browser today runs on one of three engines: Blink, WebKit or
+Gecko. Scout runs on its own. It parses the HTML, resolves the CSS, compiles
+the JavaScript to machine code, lays out the page, shapes the text and paints
+the pixels with code from this repository.
+
+The same engine comes in several shapes:
+
+- **A desktop browser** for macOS and Windows, with tabs, private windows,
+  history, a PDF viewer and content blocking. It has
+  [developer tools](#web-inspector) built in and fills in logins, cards and
+  one-time codes from your [password manager](#desktop-app).
+- **An iPhone and iPad app**, coming up.
+- **A single command-line binary** that turns any page into Markdown, text,
+  HTML or a screenshot.
+- **A browser for AI agents** over the
+  [Model Context Protocol](https://modelcontextprotocol.io), and for
+  Puppeteer, Playwright and Selenium over CDP and WebDriver.
+- **A Go library**, without cgo.
+- **A web page**: Scout compiled to WebAssembly, a browser running inside
+  your browser.
+
+## The engines
+
+| Engine | What it does |
+|---|---|
+| **[JavaScript](js/README.md)**<br>[`js`](js) | ES2023+, modules, Temporal, and `Intl` with CLDR locale data. A bytecode interpreter, a compiler and an optimizer for hot functions, with machine code for x86-64 and ARM64. Regular expressions compile to machine code too. |
+| **[WebAssembly](wasm/doc.go)**<br>[`wasm`](wasm) | Garbage collection, typed function references, exceptions, tail calls, SIMD and threads, with string builtins and Promise Integration. Compiles to machine code on x86-64 and ARM64, and interprets elsewhere. |
+| **[DOM and Web APIs](browser/ENGINE.md)**<br>[`browser`](browser) | Shadow DOM and custom elements, forms, observers, `fetch`, WebSocket, workers and service workers, IndexedDB, the origin private file system, Web Crypto, and the Navigation API. |
+| **[CSS](browser/ENGINE.md#styles)**<br>[`browser`](browser) | The cascade and selectors, container queries, `@scope`, animations and transitions. |
+| **Layout**<br>[`layout`](layout) | Block, inline, flex, grid, tables, positioning and anchor positioning, containment, ruby, vertical writing modes and transforms. |
+| **Text**<br>[`layout/font`](layout/font) | TrueType, OpenType, WOFF and WOFF2 web fonts, variable fonts, color emoji, and shaping for Arabic, Indic and Southeast Asian scripts. |
+| **Painting**<br>[`paint`](paint) | Filters, backdrop filters, blend modes, clip paths, masks and SVG. |
+| **[WebGPU and WebGL](browser/ENGINE.md#webgpu-and-webgl)**<br>[`webgpu`](webgpu), [`webgl`](webgl), [`gpu`](gpu) | WebGPU, WebGL 1 and 2, and compilers for WGSL and GLSL. Draws and computes in software anywhere, or with Metal on Apple silicon. |
+| **[PDF](#pdfs)**<br>[`internal/pdf`](internal/pdf) | Views PDFs, including scans, with selectable text and links. Loads pages as you scroll. |
+| **Codecs**<br>[`internal/codec`](internal/codec) | AVIF images, animated GIF, PNG and WebP, Brotli and Zstandard, and readers for MP4, WebM, MP3 and HLS. |
+| **[Web inspector](devtools/README.md)**<br>[`devtools`](devtools) | Elements, console, network and storage, like Chrome's DevTools. |
+
+"From scratch" has a few footnotes. Scout uses Go's standard library, which
+brings HTTP and TLS, and the `golang.org/x` packages. The HTML parser started
+as the one in `golang.org/x/net`, and the JavaScript engine's design follows
+[QuickJS-ng](https://github.com/quickjs-ng/quickjs).
+
+## How well does it work?
+
+Scout is measured against the suites that browser vendors use:
+
+| Suite | Passed | Score |
+|---|---:|---:|
+| [Test262](https://github.com/tc39/test262), the JavaScript language | 53,688 of 54,111 files | **99.22%** |
+| [web-platform-tests](https://web-platform-tests.org), the web platform | 2,074,954 of 2,286,370 subtests | **90.75%** |
+
+- **Test262** includes proposals that are not in the language yet, and
+  counts the 35 skipped files as not passed. Of the 388 failures, only four
+  are outside proposals. The score is the same with the JIT compilers off.
+  [Details](js/README.md#conformance)
+- **web-platform-tests** counts strict passes in the last completed full run
+  of the `testharness.js` tests, in December 2026. A full run with the JIT
+  compilers off passed 2,081,354 subtests (91.03%). The two runs used
+  different commits, so the gap doesn't measure the compilers.
+
+You can [run both suites yourself](#tests). [Limitations](#limitations)
+lists what is missing.
+
+## Memory-safe by design
+
+A browser spends its day reading files from strangers. The major engines do
+much of that in C++, and the Chromium project
+[found](https://www.chromium.org/Home/chromium-security/memory-safety/) that
+around 70% of its serious security bugs were memory safety problems.
+
+Scout is written in Go. The code that reads a page's HTML, CSS, scripts,
+fonts, images and PDFs is bounds-checked and garbage-collected. A mistake that
+could become a buffer overflow or a use-after-free in C++ is usually an error
+in Go instead of corrupted memory. The `scout` command contains no C or C++
+at all.
+
+That removes a class of bugs, not every bug:
+
+- The JavaScript and WebAssembly compilers emit machine code, which Go cannot
+  check, and the engines use Go's `unsafe` package in places. To run without
+  the compilers, set `SCOUT_JS_COMPILE=never` and `SCOUT_WASM_INTERPRET=1`.
+- All pages share one process. Scout enforces the web's own rules, such as the
+  same-origin policy, CORS, Content Security Policy and iframe sandboxing, but
+  has no counterpart to Chrome's site isolation and sandboxed renderer
+  processes.
+- The apps use the operating system to decode video and audio.
+
+## Get Scout
+
+| | Platforms | Install |
+|---|---|---|
+| **[Desktop app](#desktop-app)** | macOS 26+ on Apple silicon | `brew install --cask adrianliechti/tap/scout-app` |
+| | Windows 11 | `scoop install scout-app` |
+| **[Command line](#command-line)** | macOS | `brew install --cask adrianliechti/tap/scout-cli` |
+| | Windows | `scoop install scout` |
+| | Linux | [Download](https://github.com/adrianliechti/scout/releases/latest) |
+| **[iPhone and iPad](#iphone-and-ipad)** | iOS and iPadOS 17+ | Upcoming |
+
+For Scoop, add the bucket first:
 
 ```sh
-go build -o bin/ ./cmd/...
+scoop bucket add adrianliechti https://github.com/adrianliechti/scoop-bucket
 ```
 
-This builds `bin/scout` (the command line and the `mcp`, `cdp` and `driver`
-servers) and `bin/sjs` (a JavaScript shell).
+All downloads are on the
+[releases page](https://github.com/adrianliechti/scout/releases/latest).
+Scout is not notarized by Apple, see [Releases](#releases). You can also
+[build it from source](#build).
 
-WebGPU and WebGL use the built-in [software driver](gpu/soft) by default.
-On Apple silicon Macs, `go build -tags metal -o bin/scout ./cmd/scout`
-selects [Metal](gpu/metal) for rendering and compute, falling back to
-software if Metal cannot open. Both builds work with `CGO_ENABLED=0`.
-See the [Three.js test and benchmark](test/webgpu/README.md) to compare
-the drivers on the same page.
+Then ask it for a page, the way an AI agent sees it:
 
-### Releases
+```console
+$ scout state example.com
+[state] Example Domain | https://example.com
+This domain is for use in documentation examples without needing permission. …
+*[1] link "Learn more"
+[/state]
+```
 
-From the repository root on macOS, use Task, GoReleaser v2.19+ and the Xcode
-command line tools. Run `task release -- --snapshot` to build the CLI and
-[Scout](app/desktop) in `dist/cli` and `dist/app` without publishing.
+Every interactive element has an `[id]`, and each action reports what
+happened: `navigated to …`, `page changed`, or `no change`.
 
-To publish, check out a clean `vX.Y.Z` tag and set `GITHUB_TOKEN` with
-write access to `adrianliechti/scout`, `adrianliechti/homebrew-tap` and
-`adrianliechti/scoop-bucket`. Run `task release` for both packages on the
-same GitHub release, or use `task release:cli` and `task release:app`
-individually. Homebrew gets `scout-cli` and `scout-app`. Scoop gets
-`scout` and `scout-app`.
+## Desktop app
 
-The macOS app and CLI use the **Scout** certificate pinned in
-`scripts/macos-release-identity`. The release Mac needs that certificate and
-its private key in Keychain. Local builds and snapshots can use an identity
-created by `task setup:signing`. This command never changes the pin.
-To test release signing on a clean tag without uploading anything, run
-`task release -- --skip=publish,announce`.
+[Scout](app/desktop) is a full tabbed browser for macOS and Windows 11, and
+the best way to see the engine at work. It can be your
+[default browser](app/desktop/README.md#default-browser), plays video with
+the system's decoders and opens PDFs.
 
-Scout releases are not notarized by Apple. On macOS, the Homebrew casks
-verify the identifier and pinned certificate before clearing quarantine
-on `Scout.app` or the `scout` executable. This skips Gatekeeper's first-launch
-check for those files. Only install from a tap you trust. Direct downloads may still trigger a
-[macOS verification warning](https://support.apple.com/en-us/102445).
+- **Password manager.** Scout fills in logins, one-time codes, credit cards
+  and addresses from [Proton Pass](https://proton.me/pass), through its
+  command-line tool. A page learns nothing until you pick an item, and Scout
+  writes none of them to disk. It is off until you
+  [turn it on](app/desktop/README.md#passwords).
+- **Developer tools.** Press ⌥⌘I, or Ctrl+Shift+I on Windows, to inspect the
+  DOM and edit styles live, use the console, follow network requests and look
+  into storage. The [web inspector](#web-inspector) is Scout's own.
+- **Content blocking.** Ads, trackers, cookie notices and social widgets, each
+  [optional](app/desktop/README.md#privacy) and off by default.
+
+Scout's engine runs every page. The app displays the layers painted by
+`browser.Compositor` through Core Animation or DirectComposition, and docks
+the [web inspector](devtools/README.md) under the page. The system's web view
+only draws the app's own controls, such as the toolbar. The app keeps an HTTP
+cache in `Scout/http` in the user's cache directory; set `SCOUT_CACHE` to
+another directory, or to `off`. Its profile, in `Scout/Default` in the
+user's configuration directory, keeps cookies, site storage and the
+browsing history across runs. Set `SCOUT_PROFILE` to another directory,
+or to `off`. [Settings](app/desktop/README.md#settings) controls the
+homepage, history, downloads, optional content filters, filling in
+forms from Proton Pass and developer overrides across all windows.
+Private windows discard their browsing data when closed. The app is a
+separate Go module that points at the local checkout. Run it from the
+repository root with [Task](https://taskfile.dev):
+
+```sh
+task -d app/desktop run -- go.dev
+```
+
+Run `task build` or `task test` in `app/desktop`.
+
+## iPhone and iPad
+
+[Scout for iPhone and iPad](app/ios) is on its way. The address bar, keyboard
+and gestures are native UIKit, and Scout's own engine draws the pages, with
+inline and fullscreen video. It isn't released yet. You can already try it on
+an Apple silicon Mac, or [install it](app/ios/README.md#install-on-a-personal-device)
+on your own device with an Apple Developer Program membership:
+
+```sh
+task -d app/ios preview
+```
+
+## Web page
+
+[Scout on the web](app/web) is scout compiled to WebAssembly: a page
+with a toolbar over one tab, in which scout runs in a web worker and the
+desktop app's renderer paints its frames. A small server serves it with a
+proxy, so that scout can load any site despite CORS. Like the desktop app,
+it is a separate Go module:
+
+```sh
+task -d app/web run   # then open http://localhost:8080/?url=go.dev
+```
 
 ## Command line
 
@@ -477,40 +595,6 @@ The module path is `github.com/adrianliechti/scout`: the browser is
 a checkout of yours, point a `replace` directive at it, as the apps in
 [`app`](app) do.
 
-## Desktop app
-
-[Scout](app/desktop), for macOS and Windows 11, runs pages in scout,
-displays the layers painted by `browser.Compositor` and docks the
-[web inspector](devtools/README.md) under the page. It keeps an HTTP
-cache in `Scout/http` in the user's cache directory; set `SCOUT_CACHE` to
-another directory, or to `off`. Its profile, in `Scout/Default` in the
-user's configuration directory, keeps cookies, site storage and the
-browsing history across runs. Set `SCOUT_PROFILE` to another directory,
-or to `off`. [Settings](app/desktop/README.md#settings) controls the
-homepage, history, downloads, optional content filters, filling in
-forms from Proton Pass and developer overrides across all windows.
-Private windows discard their browsing data when closed. The app is a
-separate Go module that points at the local checkout. Run it from the
-repository root with [Task](https://taskfile.dev):
-
-```sh
-task -d app/desktop run -- go.dev
-```
-
-Run `task build` or `task test` in `app/desktop`.
-
-## Web page
-
-[Scout on the web](app/web) is scout compiled to WebAssembly: a page
-with a toolbar over one tab, in which scout runs in a web worker and the
-desktop app's renderer paints its frames. A small server serves it with a
-proxy, so that scout can load any site despite CORS. Like the desktop app,
-it is a separate Go module:
-
-```sh
-task -d app/web run   # then open http://localhost:8080/?url=go.dev
-```
-
 ## Web inspector
 
 [`devtools`](devtools/README.md) is a web inspector for scout pages, like
@@ -546,8 +630,53 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 | [`devtools`](devtools) | web inspector: console, network, DOM and styles, storage ([README](devtools/README.md)) |
 | [`webdriver`](webdriver) | WebDriver server, classic and BiDi |
 | [`markdown`](markdown) | page content as Markdown |
+| [`app`](app) | the desktop, iOS and web apps ([README](app/README.md)) |
 | [`cmd`](cmd) | the `scout` and `sjs` commands |
 | [`test`](test) | conformance runners (test262, web-platform-tests) and comparisons with Chrome ([README](test/README.md)) |
+
+## Build
+
+scout needs Go 1.27.5 or newer.
+
+```sh
+go build -o bin/ ./cmd/...
+```
+
+This builds `bin/scout` (the command line and the `mcp`, `cdp` and `driver`
+servers) and `bin/sjs` (a JavaScript shell).
+
+WebGPU and WebGL use the built-in [software driver](gpu/soft) by default.
+On Apple silicon Macs, `go build -tags metal -o bin/scout ./cmd/scout`
+selects [Metal](gpu/metal) for rendering and compute, falling back to
+software if Metal cannot open. Both builds work with `CGO_ENABLED=0`.
+See the [Three.js test and benchmark](test/webgpu/README.md) to compare
+the drivers on the same page.
+
+### Releases
+
+From the repository root on macOS, use Task, GoReleaser v2.19+ and the Xcode
+command line tools. Run `task release -- --snapshot` to build the CLI and
+[Scout](app/desktop) in `dist/cli` and `dist/app` without publishing.
+
+To publish, check out a clean `vX.Y.Z` tag and set `GITHUB_TOKEN` with
+write access to `adrianliechti/scout`, `adrianliechti/homebrew-tap` and
+`adrianliechti/scoop-bucket`. Run `task release` for both packages on the
+same GitHub release, or use `task release:cli` and `task release:app`
+individually. Homebrew gets `scout-cli` and `scout-app`. Scoop gets
+`scout` and `scout-app`.
+
+The macOS app and CLI use the **Scout** certificate pinned in
+`scripts/macos-release-identity`. The release Mac needs that certificate and
+its private key in Keychain. Local builds and snapshots can use an identity
+created by `task setup:signing`. This command never changes the pin.
+To test release signing on a clean tag without uploading anything, run
+`task release -- --skip=publish,announce`.
+
+Scout releases are not notarized by Apple. On macOS, the Homebrew casks
+verify the identifier and pinned certificate before clearing quarantine
+on `Scout.app` or the `scout` executable. This skips Gatekeeper's first-launch
+check for those files. Only install from a tap you trust. Direct downloads may still trigger a
+[macOS verification warning](https://support.apple.com/en-us/102445).
 
 ## Tests
 
@@ -654,8 +783,8 @@ rendering, compute and a compute pass feeding a draw.
   `adapter.limits` before requesting a device. A device budgets 512 MiB
   for buffers and textures. A dispatch can run up to 2²⁶ invocations.
   `queue.copyExternalImageToTexture()` accepts a `VideoFrame`. Direct
-  video sampling with `importExternalTexture()`, compressed textures and
-  `shader-f16` are unavailable.
+  video sampling with `importExternalTexture()` and compressed textures
+  are unavailable.
 - Layout is approximate, so screenshots will not match Chrome's pixel for
   pixel.
 - Temporal and `Intl` approximate Chinese and Dangi dates outside
