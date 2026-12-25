@@ -253,16 +253,27 @@ type compoundSel struct {
 type complexSel struct {
 	comps  []*compoundSel // left to right
 	combs  []byte         // combs[i] joins comps[i] and comps[i+1]: ' ', '>', '+', '~'
-	rel    byte           // leading combinator of a relative selector (:has)
-	spec   uint32
-	pseudo string // pseudo-element the selector targets, e.g. "before" or "before::marker"
+	pseudo string         // pseudo-element the selector targets, e.g. "before" or "before::marker"
 	// :has() search bounds
+	maxDepth int // descendant depth bound when only child combinators are used (-1: none)
+	spec     uint32
 	deep     bool // reaches into descendants
-	maxDepth int  // descendant depth bound when only child combinators are used (-1: none)
+	rel      byte // leading combinator of a relative selector (:has)
+
+	// Keep short chains such as .list > li in the selector itself.
+	links [2]byte
+	first [2]*compoundSel
 }
 
 type selectorList struct {
-	sels []*complexSel
+	sels  []*complexSel
+	first [1]*complexSel
+}
+
+func newSelectorList() *selectorList {
+	l := new(selectorList)
+	l.sels = l.first[:0]
+	return l
 }
 
 // ---------------------------------------------------------------------------
@@ -424,7 +435,7 @@ type selParseCtx struct {
 
 // parseSelectorList parses a (non-forgiving) selector list.
 func parseSelectorList(toks []cssTk, ctx selParseCtx, relative bool) (*selectorList, error) {
-	l := &selectorList{}
+	l := newSelectorList()
 	for part := range selSplitCommas(toks) {
 		cs, err := parseComplex(selTrimWS(part), ctx, relative)
 		if err != nil {
@@ -438,7 +449,7 @@ func parseSelectorList(toks []cssTk, ctx selParseCtx, relative bool) (*selectorL
 // parseForgivingList parses the argument of :is()/:where(), dropping
 // invalid entries.
 func parseForgivingList(toks []cssTk, ctx selParseCtx) *selectorList {
-	l := &selectorList{}
+	l := newSelectorList()
 	if len(selTrimWS(toks)) == 0 {
 		return l
 	}
@@ -458,7 +469,9 @@ func parseComplex(toks []cssTk, ctx selParseCtx, relative bool) (*complexSel, er
 	if len(toks) == 0 {
 		return nil, errBadSelector
 	}
-	cs := &complexSel{maxDepth: -1}
+	cs := new(complexSel)
+	cs.comps = cs.first[:0]
+	cs.combs = cs.links[:0]
 	i := 0
 	if relative {
 		cs.rel = ' '
@@ -510,18 +523,22 @@ func parseComplex(toks []cssTk, ctx selParseCtx, relative bool) (*complexSel, er
 	if last := cs.comps[len(cs.comps)-1]; len(last.pseudo) > 0 {
 		cs.pseudo = strings.Join(last.pseudo, "::")
 	}
-	unbounded, depth := false, 0
-	for _, c := range append([]byte{cs.rel}, cs.combs...) {
-		switch c {
+	// Include the leading relative combinator without allocating a
+	// temporary slice. A descendant combinator removes the depth bound.
+	bound := func(comb byte) {
+		switch comb {
 		case ' ':
-			unbounded, cs.deep = true, true
+			cs.deep, cs.maxDepth = true, -1
 		case '>':
-			depth++
 			cs.deep = true
+			if cs.maxDepth >= 0 {
+				cs.maxDepth++
+			}
 		}
 	}
-	if !unbounded {
-		cs.maxDepth = depth
+	bound(cs.rel)
+	for _, comb := range cs.combs {
+		bound(comb)
 	}
 	cs.spec = cs.computeSpecificity()
 	return cs, nil
@@ -555,7 +572,7 @@ func parseNamespacePrefix(toks []cssTk, i int) (ns int8, wild bool, next int, er
 }
 
 func parseCompound(toks []cssTk, i int, ctx selParseCtx) (*compoundSel, int, error) {
-	comp := &compoundSel{}
+	var pseudo []string
 	// Most compounds have only a type, a class and a pseudo-class.
 	// Copy the finished list once instead of growing it per selector.
 	var local [3]simpleSel
@@ -646,7 +663,7 @@ loop:
 					}
 				}
 				pe = info
-				comp.pseudo = append(comp.pseudo, name)
+				pseudo = append(pseudo, name)
 				i = next
 				continue
 			}
@@ -665,11 +682,20 @@ loop:
 	if i == start {
 		return nil, i, errBadSelector
 	}
-	comp.simples = slices.Clone(simples)
-	if len(comp.simples) > 1 {
-		sortSimples(comp.simples)
+	// A single type, class, etc. needs just one object including its data.
+	if len(simples) == 1 {
+		p := new(struct {
+			comp compoundSel
+			one  [1]simpleSel
+		})
+		p.one[0] = simples[0]
+		p.comp = compoundSel{simples: p.one[:], pseudo: pseudo}
+		return &p.comp, i, nil
 	}
-	return comp, i, nil
+	if len(simples) > 1 {
+		sortSimples(simples)
+	}
+	return &compoundSel{simples: slices.Clone(simples), pseudo: pseudo}, i, nil
 }
 
 // sortSimples orders a compound's simple selectors cheapest first.
