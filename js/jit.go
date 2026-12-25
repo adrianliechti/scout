@@ -100,6 +100,10 @@ type jitState struct {
 	// to do it (exitCollection), and got is what that returns.
 	scratch [4]uint64
 	got     unsafe.Pointer
+	// lose counts down to where optimized code gives up without a reason, and
+	// lost is what decides how far away the next is (optLose).
+	lose int32
+	lost uint32
 	// lookups counts down those in the sharedCache, see lookupsMissed.
 	lookups int32
 }
@@ -124,6 +128,7 @@ const (
 	exitPoll              // it used up its fuel, likewise
 	exitRoom              // an array is to have room for another element, likewise
 	exitCollection        // Go is to do something with a map, likewise (collectionHelp)
+	exitNew               // it is to have another object, likewise
 	exitTries             // the frame is to have room for another tryEntry, likewise
 	exitGrow              // it needs more room in the frame, for loop Values, and begins at exit
 	exitReturned          // a function returned ret to a frame that has jitStubs.returned
@@ -630,6 +635,7 @@ const (
 	offJitSaved   = offJit + int32(unsafe.Offsetof(jitState{}.saved))
 	offJitScratch = offJit + int32(unsafe.Offsetof(jitState{}.scratch))
 	offJitGot     = offJit + int32(unsafe.Offsetof(jitState{}.got))
+	offJitLose    = offJit + int32(unsafe.Offsetof(jitState{}.lose))
 	offJitArgs    = offJit + int32(unsafe.Offsetof(jitState{}.args))
 	offJitArgc    = offJit + int32(unsafe.Offsetof(jitState{}.argc))
 

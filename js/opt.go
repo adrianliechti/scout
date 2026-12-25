@@ -129,7 +129,9 @@ type optCode struct {
 	exits  []optExit
 	tables exitTables
 	places []optPlace
-	fails  int
+	// objects are what its oNews make.
+	objects []*madeObject
+	fails   int
 	// missed counts samples of the function in code that is not optimized.
 	missed int
 	// entered counts how often a loop went on in it (see fromStart).
@@ -189,6 +191,14 @@ type optJob struct {
 // optPrint has the optimizer say what it does: "jobs", or "graphs" for all of
 // it, perhaps with ":" and the name of the function.
 var optPrint = os.Getenv("SCOUT_JS_OPT")
+
+// optLose has optimized code give up at about every n-th place where it may,
+// for no reason: what a program does must not depend on it. (SCOUT_JS_LOSE
+// sets it.)
+var optLose = func() int32 {
+	n, _ := strconv.Atoi(os.Getenv("SCOUT_JS_LOSE"))
+	return int32(n)
+}()
 
 func (j *optJob) name() string { return fmt.Sprintf("%s@%d", perfName(j.fc), j.pc) }
 
@@ -287,6 +297,7 @@ type optPlace struct {
 	up   int32 // the place of the call, if that is in such a function too
 	// framePC is where the frame's own function is, if not.
 	framePC int32
+	new     bool // it is one of a new
 }
 
 // pcAt returns where the function that c is for is at the place.
@@ -318,7 +329,10 @@ func (r *Runtime) viewPlace(v, fr *frame, place int32) (up int32) {
 	fn := fr.buf[at-1].obj()
 	v.code, v.inst, v.fnObj, v.clo, v.this = p.code, p.inst, fn, fn.closure(), fr.buf[at-2]
 	v.buf, v.regs, v.stack = fr.buf[at:all:all], fr.buf[at:at+nl:at+nl], fr.buf[at+nl:all:all]
-	v.pc, v.sp = int(p.pc), fr.sp
+	v.pc, v.sp, v.newTarget = int(p.pc), fr.sp, Undefined
+	if p.new {
+		v.newTarget = objVal(fn)
+	}
 	return p.up
 }
 
@@ -423,6 +437,14 @@ func (j *optJob) collect(r *Runtime, ci *codeInst, fc *funcCode, depth int) {
 		if s.clo != nil && !s.other {
 			j.collect(r, s.clo.inst, s.clo.code, depth+1)
 		}
+		switch in := &fc.code[i]; in.op {
+		case OpNew:
+			s.object = r.madeBy(s)
+		case OpObjectLit:
+			if shape := ci.caches[in.c].next; shape != nil {
+				s.object = &madeObject{proto: r.objectProto, root: shape, n: int(in.a)}
+			}
+		}
 		if s.via != nil {
 			t := *s.via
 			t.hold()
@@ -515,7 +537,7 @@ func (j *optJob) compile() {
 	if jitPerf != "" {
 		writePerf(base, len(code), "opt:"+perfName(j.fc), e.marks)
 	}
-	j.code = &optCode{number: j.number, ninstr: int(j.ninstr), fc: j.fc, inst: j.inst, pc: j.pc, entry: base, base: int(e.base), total: int(e.total), exits: e.exits, tables: e.tables, places: e.places, keep: g.keep}
+	j.code = &optCode{number: j.number, ninstr: int(j.ninstr), fc: j.fc, inst: j.inst, pc: j.pc, entry: base, base: int(e.base), total: int(e.total), exits: e.exits, tables: e.tables, places: e.places, objects: e.objects, keep: g.keep}
 	type region struct {
 		fc    weak.Pointer[funcCode]
 		entry uintptr
@@ -675,8 +697,11 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 		}
 		return c.tables.consts[n].p
 	}
+	objs := unmade{r: r, c: c, objs: c.tables.objs[e.objs : e.objs+e.nobjs]}
 	value := func(l optLoc) Value {
 		switch l.rep {
+		case repUnmade:
+			return objs.get(l.n)
 		case repPair:
 			n := word(l.n)
 			if n >= numberBias {
@@ -699,6 +724,7 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 		_, n := split(l.n)
 		return c.tables.consts[n]
 	}
+	objs.at = value
 	frames := slices.Clone(c.tables.frames[e.first : e.first+e.n])
 	slices.Reverse(frames)
 	// (all of them first: the slots are gone then)
@@ -743,7 +769,14 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 				given = up.stack[up.sp-argc : up.sp]
 			}
 			up.ret = jitStubs.returned
-			fr = r.newPooledFrame(fn, fn.closure(), fns[i][0], given, nil)
+			var made *Object
+			if f.new { // (see jitCall)
+				made = fn
+			}
+			fr = r.newPooledFrame(fn, fn.closure(), fns[i][0], given, made)
+			if f.new {
+				up.stack[up.sp-len(given)-1] = fns[i][0]
+			}
 			r.pushFrame(fr)
 			if fr.inst.caches == nil {
 				fr.inst.caches = make([]propCache, max(1, fr.code.ncache))
@@ -760,6 +793,13 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 			}
 		}
 		fr.pc, fr.sp = int(f.pc), int(f.sp)
+	}
+
+	if optLose > 0 {
+		j := &r.jit
+		j.lost = j.lost*1664525 + 1013904223
+		j.lose = int32(j.lost>>16) % (2 * optLose)
+		return
 	}
 
 	// what is to be different the next time

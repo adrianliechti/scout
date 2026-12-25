@@ -13,6 +13,7 @@ import "slices"
 
 // improve does what there is to do once the graph is complete.
 func (g *graph) improve() {
+	g.findUnmade()
 	loops := slices.Clone(g.loops)
 	slices.SortStableFunc(loops, func(a, b *loop) int { return b.depth - a.depth })
 	for _, l := range loops {
@@ -81,7 +82,7 @@ func (g *graph) canHoist(v *value, l *loop, always bool) bool {
 // checks numbers for being integers matters only to who gets these.
 func (v *value) needed() bool {
 	switch op := v.op; {
-	case op.isStore(), op.leaves(), op >= oRoom && op != oResult:
+	case op.isStore(), op.leaves(), op >= oRoom && op != oResult && op != oNew:
 		return true
 	case op == oToInt, op == oGuardRange, op == oMul, op == oNeg, op == oSameString, op == oStringItem:
 		return false
@@ -98,25 +99,6 @@ func (v *value) each(do func(*value)) {
 		do(v.dep)
 	}
 	v.state.each(do)
-}
-
-func (s *state) each(do func(*value)) {
-	for ; s != nil; s = s.up {
-		for i, x := range s.vals {
-			if x != nil && (s.home == nil || !s.home[i]) {
-				do(x)
-			}
-		}
-		if s.fr.up != nil {
-			do(s.fr.this)
-			do(s.fr.fn)
-			if s.fr.own {
-				for _, x := range s.fr.args {
-					do(x)
-				}
-			}
-		}
-	}
 }
 
 // dropUnused removes the instructions whose results are not used.

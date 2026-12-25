@@ -35,8 +35,9 @@ const (
 	repPtr       // an address
 	repWord      // the n of a Value
 	// These have no code and no register.
-	repPair  // a Value: args[0], a repWord, is its n, and args[1], a repPtr, its p
-	repConst // the Value con, which has no pointer and is no number or boolean
+	repPair   // a Value: args[0], a repWord, is its n, and args[1], a repPtr, its p
+	repConst  // the Value con, which has no pointer and is no number or boolean
+	repUnmade // in the tables of exits: an object that is to be made, the n-th
 )
 
 type oop uint8
@@ -151,6 +152,7 @@ const (
 	oStringItem // the UTF-16 unit args[1] of the string args[0] (or give up)
 
 	oRoom   // the array args[0] has room for one more element
+	oNew    // an object that object says
 	oList   // the entry that the iterRecord args[0], which has a list, is at, or nil
 	oFind   // the entry of the orderedMap args[0] for the key in jitState.scratch, or mapNone; args[1] is its address, if it has one
 	oDelete // whether args[0] had that key, which it has no more
@@ -174,7 +176,7 @@ var oopNames = [...]string{"none", "int", "float", "bool", "word", "ptr", "const
 	"unbox", "number", "box", "intfloat", "toint", "trunc", "low", "boolint",
 	"add", "sub", "mul", "mod", "neg", "and", "or", "xor", "shl", "sar", "shr", "addf", "subf", "mulf", "divf", "negf", "absf", "sqrtf", "roundf",
 	"minf", "maxf", "abs", "min", "max", "less", "lessf", "same", "not", "truthy", "nonan", "samestring", "stringitem",
-	"room", "list", "find", "delete", "put", "try", "poll", "call", "step", "result", "jump", "branch", "return"}
+	"room", "new", "list", "find", "delete", "put", "try", "poll", "call", "step", "result", "jump", "branch", "return"}
 
 // returnsArg says that the result is the first argument.
 func (op oop) returnsArg() bool { return op >= oGuardKind && op <= oGuardBare }
@@ -217,6 +219,8 @@ type value struct {
 	loop   *loop // of a phi: that it belongs to
 	pc     int32
 	fr     *inlineFrame // whose pc it is
+	object *madeObject  // of an oNew
+	unmade bool         // it is none that is needed (findUnmade)
 	note   uint8        // what giving up says of the instruction at pc
 	hint   kindSet      // of a pair: what it has been
 	// of is the value that this is a better version of.
@@ -371,6 +375,8 @@ type state struct {
 	// home says which are in their place in the frame already.
 	home []bool
 	up   *state // of the function that this one is compiled in, at the call
+	// fresh has what is in the new objects that nothing else knows.
+	fresh freshMap
 }
 
 // graph is what the optimizer makes of a function.

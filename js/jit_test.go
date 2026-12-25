@@ -393,6 +393,7 @@ type programmer struct {
 	loops int // nested ones
 	names int
 	vars  []string // variables that can be assigned to
+	objs  []string // variables with objects that have an a and a b
 	funcs []string
 	inFn  bool
 }
@@ -431,6 +432,13 @@ function rename(o, k, v) { return o[k] = v; }
 function change(o, k, v) { return o[k] += v; }
 function same(a, b) { return a === b ? 1 : a == b ? 2 : 3; }
 function mood(m) { return m.half + 1; }
+function Pair(a, b) { this.a = a; this.b = b; }
+Pair.prototype.swap = function () { return new Pair(this.b, this.a); };
+function Later(a, b) { this.a = a; if (a) this.c = typeof new.target; this.b = b; }
+function Maybe(a, b) { this.a = a; this.b = b; if (a > 5) return { a: 'other', b: b }; if (b > 5) return 5; }
+class Hidden { #a; #n = 1; b = 'b'; constructor(a, b) { this.#a = a; if (b !== undefined) this.b = b; } get a() { return this.#a; } set a(v) { this.#a = v; this.#n++; } swap() { return new Hidden(this.b, this.#n); } }
+function mix(p, q) { return new Pair(calm(p.a + q.b), q.a); }
+function wrap(p) { return { in: p, a: p.a, b: 1 }; }
 function detach() { gone.buffer.transfer(); return gone.length + ' ' + gone[0]; }
 `)
 	p.vars = []string{"g0", "g1", "l0"}
@@ -466,13 +474,14 @@ func (p *programmer) function(name string) {
 		p.b.WriteString("'use strict';\n")
 	}
 	p.b.WriteString("if (--budget < 0) return 0;\ncalmAll();\n")
+	p.objs = nil
 	fmt.Fprintf(&p.b, "%s %s = %s, %s = new %s(%s, 3);\n", p.pick("var", "let"), c, p.expr(2), o, p.pick("Point", "Counter", "Loud"), p.expr(1))
 	p.block(3 + p.IntN(4))
 	if star != "" {
 		fmt.Fprintf(&p.b, "yield %s; %s;\n%s = %s + (yield %s);\nyield %s * 2;\n", a, p.assign(), c, c, p.expr(1), c)
 	}
 	fmt.Fprintf(&p.b, "note(%s);\nreturn %s;\n}\n", o, p.expr(3))
-	p.inFn = false
+	p.inFn, p.objs = false, nil
 	p.vars = vars
 	if star == "" {
 		p.funcs = append(p.funcs, name)
@@ -483,6 +492,7 @@ func (p *programmer) function(name string) {
 }
 
 func (p *programmer) block(n int) {
+	defer func(objs []string) { p.objs = objs }(p.objs)
 	for range n {
 		p.statement()
 	}
@@ -516,7 +526,18 @@ func (p *programmer) statement() {
 	}
 	p.depth++
 	defer func() { p.depth-- }()
-	switch p.IntN(15) {
+	switch p.IntN(20) {
+	case 15, 16:
+		o := p.name()
+		fmt.Fprintf(&p.b, "let %s = %s;\n", o, p.object(2))
+		p.objs = append(p.objs[:len(p.objs):len(p.objs)], o)
+	case 17, 18:
+		if len(p.objs) == 0 {
+			break
+		}
+		o := p.pick(p.objs...)
+		p.b.WriteString(p.pick(o+".a = calm("+p.expr(2)+");\n", o+".b = calm("+p.expr(1)+");\n", o+".c = calm("+p.expr(1)+");\n", o+".b = calm("+o+".b + 1);\n",
+			o+" = "+p.object(1)+";\n", "note("+o+");\n", "g3.zz = "+o+".a;\n", "if ("+p.expr(1)+") note("+o+".a);\n"))
 	case 12:
 		if p.loops > 1 {
 			break
@@ -625,6 +646,26 @@ func (p *programmer) statement() {
 	}
 }
 
+// object is an expression that makes an object, most often.
+func (p *programmer) object(n int) string {
+	a, b := p.expr(n-1), p.expr(n-1)
+	if len(p.objs) > 0 {
+		o := p.pick(p.objs...)
+		switch p.IntN(6) {
+		case 0:
+			return "mix(" + o + ", " + p.pick(p.objs...) + ")"
+		case 1:
+			return "(" + o + ".swap ? " + o + ".swap() : " + o + ")"
+		case 2:
+			return "wrap(" + o + ").in"
+		}
+	}
+	if p.IntN(3) == 0 {
+		return "({ a: " + a + ", b: " + b + " })"
+	}
+	return p.pick("new Pair(", "new Pair(", "new Hidden(", "new Hidden(", "new Later(", "new Maybe(") + a + ", " + b + ")"
+}
+
 // typed is a typed array.
 func (p *programmer) typed() string {
 	return p.pick("i8", "u8", "c8", "i16", "u16", "i32", "u32", "f32", "f64", "f16", "t8", "gone")
@@ -677,7 +718,16 @@ func (p *programmer) expr(n int) string {
 		}
 		return p.pick("0", "1", "-1", "2", "7", "0.5", "-0", "1e10", "4294967296", "2147483647", "NaN", "Infinity", "'s'", "'10'", "''", "true", "false", "null", "undefined", "l1", "g3", "g2", "10n")
 	}
-	switch p.IntN(37) {
+	switch p.IntN(41) {
+	case 37, 38, 39:
+		if len(p.objs) == 0 {
+			return p.object(n-1) + p.pick(".a", ".b")
+		}
+		o := p.pick(p.objs...)
+		return p.pick(o+".a", o+".b", o+".a", o+".c", "("+o+" === "+p.pick(p.objs...)+")", "mix("+o+", "+p.pick(p.objs...)+").a", "wrap("+o+").in.b", "typeof "+o,
+			"("+o+" ? 1 : "+p.expr(0)+")")
+	case 40:
+		return p.object(n-1) + p.pick(".a", ".b", ".c")
 	case 35:
 		return p.pick("map0.get(", "map0.has(", "set0.has(") + p.expr(n-1) + ")"
 	case 36:

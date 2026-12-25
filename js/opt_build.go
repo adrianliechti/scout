@@ -40,7 +40,8 @@ type inlineFrame struct {
 	// which has Go make them if the code gives up.
 	args []*value
 	own  bool
-	ctor bool
+	// object is what the function makes that is in place of a new.
+	object *madeObject
 	// often is how often it runs each time that the graph's function does.
 	often float64
 }
@@ -102,6 +103,8 @@ type facts struct {
 	better map[*value]*value // other ones that are the same value
 	mem    map[memKey2]*value
 	home   []*value // what is in the frame
+	// fresh has the new objects that nothing else knows.
+	fresh freshMap
 }
 
 type memKey2 struct {
@@ -119,7 +122,7 @@ func (f facts) homeAt(i int) *value {
 }
 
 func (f facts) clone() facts {
-	c := facts{better: make(map[*value]*value, len(f.better)+4), mem: make(map[memKey2]*value, len(f.mem)+4), home: slices.Clone(f.home)}
+	c := facts{better: make(map[*value]*value, len(f.better)+4), mem: make(map[memKey2]*value, len(f.mem)+4), home: slices.Clone(f.home), fresh: f.fresh}
 	for k, v := range f.better {
 		c.better[k] = v
 	}
@@ -208,9 +211,10 @@ type builder struct {
 	region *region
 	loop   *loop
 
-	pc     int32
-	then   []*value // the operands before the instruction
-	before *state
+	pc        int32
+	then      []*value // the operands before the instruction
+	before    *state
+	thenFresh freshMap // then
 
 	pending map[target][]edge
 	returns *[]edge
@@ -679,7 +683,7 @@ func (b *builder) straight(pc int32) {
 // begin makes pc the instruction that is being built.
 func (b *builder) begin(pc int32) {
 	b.pc = pc
-	b.then, b.before = b.stack, nil
+	b.then, b.before, b.thenFresh = b.stack, nil, b.facts.fresh
 }
 
 func (b *builder) site() *feedback { return &b.fr.sites[b.pc] }
@@ -950,6 +954,12 @@ func (b *builder) merge(edges []edge, pc int32) edge {
 				f.home[i] = nil
 			}
 		}
+		f.fresh = f.fresh.both(x.facts.fresh)
+	}
+	for _, m := range meet {
+		for _, v := range m.vs {
+			f.leak(v)
+		}
 	}
 	e.facts = f
 	return e
@@ -1078,6 +1088,7 @@ func (b *builder) openLoop(r *region) {
 	}
 	l.phis = slices.Clone(l.head.ins)
 	f := b.facts.clone()
+	f.fresh = nil // (it may not be true of the next iteration)
 	for k := range f.mem {
 		if notes.kills.has(k.place2) {
 			delete(f.mem, k)
@@ -1251,7 +1262,7 @@ func (x *loopVar) widen(t vtype) vtype {
 // except is what has just been stored.
 func (b *builder) kill(k kills, except func(k memKey2) bool) {
 	for m := range b.facts.mem {
-		if k.has(m.place2) && (except == nil || !except(m)) {
+		if k.has(m.place2) && (except == nil || !except(m)) && b.facts.fresh[m.base.owner()] == nil {
 			delete(b.facts.mem, m)
 		}
 	}
@@ -1327,7 +1338,7 @@ func (b *builder) stateNow() *state {
 	if b.before != nil {
 		return b.before
 	}
-	s := &state{fr: b.fr, pc: b.pc, up: b.fr.call}
+	s := &state{fr: b.fr, pc: b.pc, up: b.fr.call, fresh: b.thenFresh}
 	s.vals = make([]*value, len(b.locals)+len(b.then))
 	for i, v := range b.locals {
 		if v != nil && b.fr.info.isLive(b.pc, i) {
@@ -1387,6 +1398,9 @@ func (b *builder) add(v *value) *value {
 	b.nvals++
 	v.id, v.block, v.fr, v.pc = b.nvals, b.cur, b.fr, b.pc
 	b.cur.ins = append(b.cur.ins, v)
+	if len(b.facts.fresh) > 0 {
+		b.leaks(v)
+	}
 	return v
 }
 
@@ -1724,6 +1738,12 @@ func (b *builder) storeValue(base, index *value, scale uint8, off int64, at plac
 	}
 	b.kill(k, nil)
 	b.remember(key, v)
+	if o := base.owner(); o != nil && at.what == memSlot && b.facts.fresh[o] != nil {
+		f := *b.facts.fresh[o]
+		f.vals = slices.Clone(f.vals)
+		f.vals[at.key] = v
+		b.setFresh(o, &f)
+	}
 }
 
 // object returns the address of v, which is expected to be an object, or nil

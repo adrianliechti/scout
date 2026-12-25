@@ -220,7 +220,11 @@ func (b *builder) instr(in *instr) {
 		b.callOp(in)
 	case OpNew:
 		b.newOp(in)
-	case OpObject, OpObjectLit, OpArray, OpArrayPush, OpClosure, OpInstanceof, OpRegExp, OpToString,
+	case OpObjectLit:
+		if b.unseen() || !b.literal(in) {
+			b.step(in)
+		}
+	case OpObject, OpArray, OpArrayPush, OpClosure, OpInstanceof, OpRegExp, OpToString,
 		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal,
 		OpPow, OpRequireObjectCoercible, OpArrayHole, OpBuiltin:
 		b.step(in)
@@ -280,7 +284,16 @@ func (b *builder) instr(in *instr) {
 		b.then, b.before = b.stack, nil
 		lit := &instr{op: OpArray, a: int32(len(rest))}
 		b.stepAs(lit, lit)
-	case OpNewTargetRaw, OpCalleeRaw, OpGetArg, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
+	case OpCalleeRaw, OpNewTargetRaw:
+		switch {
+		case b.fr.up == nil:
+			b.step(in)
+		case in.op == OpNewTargetRaw && b.fr.object == nil:
+			b.push(b.constant(Undefined))
+		default:
+			b.push(b.objectValue(b.fr.fn))
+		}
+	case OpGetArg, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
 		OpCheckThisInit, OpGetSuper, OpGetSuper2, OpPutSuper, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
 		OpDefineMethodE, OpSetProto, OpCopyDataProps, OpSetFuncName, OpSetHome, OpSetPrivateMethod, OpClass, OpSetFieldInit, OpApply, OpSuperCall,
 		OpImportMeta, OpImportCall:
@@ -316,6 +329,9 @@ func (b *builder) instr(in *instr) {
 	case OpForInNext, OpIterResult:
 		b.stepJump(in, in.b)
 	case OpFieldInit:
+		if b.fieldInit(in) {
+			return
+		}
 		b.stepJump(in, in.a)
 	case OpThrow, OpThrowError, OpThrowConst:
 		b.giveUp(0)
@@ -714,6 +730,12 @@ func (b *builder) addSlot(o *value, x *access, v *value) {
 	b.add(&value{op: oGuardRoom, args: []*value{o}, imm: int64(offObjSlots + 2*ptrSize), aux: int64(x.idx), rep: repPtr, at: place2{what: memSlots}, state: b.stateNow(), note: noteIndex})
 	b.add(&value{op: oAddSlot, args: append([]*value{o}, b.parts(v)...), imm: addressOf(x.next), aux: int64(x.idx)})
 	b.kill(kills{shapes: map[int64]bool{0: true, addressOf(x.shape): true}}, nil)
+	if p := o.plain(); b.facts.fresh[p] != nil {
+		// (which kill does not touch)
+		delete(b.facts.mem, memKey2{place2{memShape, addressOf(x.shape)}, p, nil, 0})
+		delete(b.facts.mem, memKey2{place2{what: memShape}, p, nil, int64(offObjShape)})
+		b.setFresh(p, &freshObject{shape: x.next, vals: append(slices.Clone(b.facts.fresh[p].vals), v)})
+	}
 	b.remember(memKey2{place2{memShape, addressOf(x.next)}, o.plain(), nil, 0}, o)
 	b.remember(memKey2{place2{memSlot, int64(x.idx)}, b.slots(o).plain(), nil, int64(x.idx) * int64(valSize)}, v)
 }
@@ -1045,7 +1067,7 @@ func (b *builder) callSpread(in *instr) {
 	}
 	n := len(b.stack)
 	base := n - int(in.a) - 3
-	if in.c == spreadCall && !s.other && s.clo != nil && s.elems == elemArray && s.count <= spreadRoom && s.notes&(noteShape|noteIndex) == 0 && b.canInline(s) {
+	if in.c == spreadCall && !s.other && s.clo != nil && s.elems == elemArray && s.count <= spreadRoom && s.notes&(noteShape|noteIndex) == 0 && b.canInline(s, false) {
 		if o := b.object(b.stack[n-1]); o != nil {
 			this, fn, args := b.stack[base], b.best(b.stack[base+1]), slices.Clone(b.stack[base+2:n-1])
 			b.plain(o)
@@ -1821,7 +1843,7 @@ func (b *builder) jumpNullish(in *instr) {
 func (b *builder) ret(v *value) {
 	v = b.best(v)
 	if b.fr.up != nil {
-		if b.fr.ctor {
+		if b.fr.object != nil {
 			if k, ok := v.kind(); !ok {
 				b.refuse("a constructor that returns something")
 			} else if k != KindObject {
@@ -2136,7 +2158,7 @@ func (b *builder) callOp(in *instr) {
 // f, if that can be compiled in place.
 func (b *builder) callThrough(s *feedback, base int) bool {
 	t := s.via
-	if s.other || s.fn == nil || t.other || t.clo == nil || s.notes&(noteShape|noteIndex) != 0 || !b.canInline(t) {
+	if s.other || s.fn == nil || t.other || t.clo == nil || s.notes&(noteShape|noteIndex) != 0 || !b.canInline(t, false) {
 		return false
 	}
 	nf := s.fn.native()
@@ -2178,7 +2200,11 @@ func (b *builder) newOp(in *instr) {
 		b.giveUp(noteReached)
 		return
 	}
-	b.calling(len(b.stack)-int(in.a)-1, int(in.a), 1)
+	base := len(b.stack) - int(in.a) - 1
+	if !b.construct(b.site(), base) {
+		b.stack = b.then
+		b.calling(base, int(in.a), 1)
+	}
 }
 
 // calling calls the function, or if new constructs an object, with the
@@ -2235,14 +2261,14 @@ func (b *builder) often() float64 {
 
 // canInline reports whether the function s.clo is one to compile in place of
 // its call.
-func (b *builder) canInline(s *feedback) bool {
+func (b *builder) canInline(s *feedback, new bool) bool {
 	fc := s.clo.code
 	site := callSite{b.fr.inst, b.pc}
 	if b.job.refused[site] != "" || s.clo.realm != b.job.realm {
 		return false
 	}
 	sites := b.job.sites[s.clo.inst]
-	if sites == nil || fc.isClassCtor || fc.isGen || fc.isAsync || fc.isDerived || fc.ncells > 0 || fc.isProgram || fc.isModule || fc.isEvalCode {
+	if sites == nil || fc.isClassCtor && !new || fc.isGen || fc.isAsync || fc.isDerived || fc.ncells > 0 || fc.isProgram || fc.isModule || fc.isEvalCode {
 		return false
 	}
 	n := len(fc.code)
@@ -2264,16 +2290,19 @@ func (b *builder) canInline(s *feedback) bool {
 // call with this and args. The result takes the place of the operands from the
 // base-th on. If own is set the arguments are not these.
 func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value, own bool) bool {
-	if !b.canInline(s) {
+	if !b.canInline(s, false) {
 		return false
 	}
+	at := b.isFunction(fn, s)
+	return at != nil && b.inPlace(s, base, this, at, args, own, nil)
+}
+
+// inPlace compiles the function fn, which s has called, in place of its call,
+// or if new is not nil of the new that makes this.
+func (b *builder) inPlace(s *feedback, base int, this, fn *value, args []*value, own bool, new *madeObject) bool {
 	fc := s.clo.code
 	sites, info := b.job.sites[s.clo.inst], infoOf(fc)
 	often := b.often()
-	at := b.isFunction(fn, s)
-	if at == nil {
-		return false
-	}
 	this = b.best(this)
 	if fc.bindThis {
 		switch k, ok := this.kind(); {
@@ -2287,7 +2316,7 @@ func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value, 
 			this = b.best(this)
 		}
 	}
-	fr := &inlineFrame{fc: fc, inst: s.clo.inst, sites: sites, info: info, up: b.fr, call: b.stateNow(), this: this, fn: at,
+	fr := &inlineFrame{fc: fc, inst: s.clo.inst, sites: sites, info: info, up: b.fr, call: b.stateNow(), this: this, fn: fn, object: new,
 		at: b.fr.at + int(b.fr.fc.nlocals) + int(b.fr.fc.maxStack) + 2, args: args, own: own && fc.readsArgs, often: often}
 	b.keep = append(b.keep, s.clo.inst)
 	locals, stack, pc, path, up := b.locals, b.stack[:base], b.pc, b.path, b.fr
