@@ -45,6 +45,7 @@ type historyEntry struct {
 	doc        weak.Pointer[Context]
 	docOrigin  string
 	policy     *securityPolicy // the document's, if it comes from no server (makerPolicy)
+	blob       *blobEntry      // the resolved blob URL, independent of the creator lifetime
 	openedWith sandboxFlags    // the document's sandbox from Page.OpenHere
 	initial    bool            // the initial about:blank document
 	askedBy    string          // the origin that navigated here first, "" for the user (samesite.go)
@@ -58,6 +59,10 @@ func (e *historyEntry) setCtx(c *Context) {
 	e.doc = weak.Make(c)
 	if c != nil {
 		e.docOrigin, e.askedBy, e.openedWith = c.origin(), c.askedBy, c.openedWith
+		e.blob = nil
+		if c.fr != nil && c.url != nil && c.url.Scheme == "blob" {
+			e.blob = c.fr.blob
+		}
 		if inheritsPolicy(c.url) {
 			e.policy = c.policy()
 		}

@@ -84,10 +84,14 @@ func (c *Context) localBlob(id string) (*blobEntry, bool) {
 }
 
 // Resolve before returning to script. Revoking the URL prevents new
-// navigations but does not cancel one that has already started. A reload
-// reuses the active document's URL entry, even after revocation.
+// navigations but does not cancel one that has already started. Reload
+// and history traversal reuse the entry of the original URL record.
 func (req *navRequest) bindBlob(b *Browser, cur, src *Context) {
 	if req.url.Scheme != "blob" || req.content != nil || req.blob != nil || req.method != "" && req.method != http.MethodGet {
+		return
+	}
+	if e := req.histEntry; e != nil && e.url != nil && sameDocumentURL(e.url, req.url) {
+		req.blob = e.blob
 		return
 	}
 	if req.reload && cur != nil && cur.fr != nil && sameDocumentURL(cur.url, req.url) {

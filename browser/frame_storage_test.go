@@ -203,6 +203,30 @@ func TestBlobNavigationRevocation(t *testing.T) {
 	}
 }
 
+func TestBlobHistoryAfterRevocation(t *testing.T) {
+	_, p := newTestPage(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<!doctype html><body>server"))
+	}))
+	defer ts.Close()
+	if err := p.Navigate(t.Context(), ts.URL); err != nil {
+		t.Fatal(err)
+	}
+	id := eval(t, p, `const id=URL.createObjectURL(new Blob(["<body>snapshot"],{type:"text/html"}));
+ location.href=id+"#mark"; URL.revokeObjectURL(id); id`)
+	waitURL(t, p, id+"#mark")
+	expect(t, p, "document.body.textContent", "snapshot")
+	if err := p.Navigate(t.Context(), ts.URL+"/next"); err != nil {
+		t.Fatal(err)
+	}
+	p.GoHistory(-1)
+	waitURL(t, p, id+"#mark")
+	expect(t, p, "document.body.textContent", "snapshot")
+	if got := evalAsync(t, p, `await fetch(location.href).then(()=>"readable",e=>e.name)`); got != "TypeError" {
+		t.Errorf("fresh fetch of revoked URL after traversal = %q", got)
+	}
+}
+
 func TestPopupInitialHandlers(t *testing.T) {
 	_, p := newTestPage(t)
 	loadHTML(t, p, "<body>")
