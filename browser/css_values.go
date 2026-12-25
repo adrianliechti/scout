@@ -580,7 +580,7 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		return cssNormalizeImageList(vals)
 	case pkTime:
 		var out []string
-		for _, part := range cssSplitCommas(vals) {
+		for _, part := range cssSplitSeq(vals, tkComma) {
 			part = cssTrimWS(part)
 			if len(part) != 1 {
 				return "", false
@@ -684,7 +684,7 @@ func cssFontSizeKeyword(k string) bool {
 
 func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 	var fams []string
-	for _, part := range cssSplitCommas(vals) {
+	for _, part := range cssSplitSeq(vals, tkComma) {
 		part = cssTrimWS(part)
 		if len(part) == 0 {
 			return "", false
@@ -694,7 +694,7 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 			continue
 		}
 		var names []string
-		for _, w := range cssSplitSpaces(part) {
+		for _, w := range cssSplitSeq(part, tkWhitespace) {
 			if len(w) != 1 || !w[0].isToken(tkIdent) {
 				return "", false
 			}
@@ -780,7 +780,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		return cs, true
 	case "text-indent":
 		var out, hanging, eachLine string
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			switch {
 			case len(p) != 1:
 				return "", false
@@ -1007,7 +1007,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		}
 		if name == "gap" {
 			var out []string
-			for _, p := range cssSplitSpaces(vals) {
+			for _, p := range cssSplitSeq(vals, tkWhitespace) {
 				if len(p) != 1 {
 					return "", false
 				}
@@ -1120,7 +1120,7 @@ func cssWholeShorthandText(name string, vals []cssValue) string {
 // initial value (which an outline keeps).
 func cssLineText(name string, vals []cssValue) (string, bool) {
 	var part [3]string
-	for _, f := range cssSplitSpaces(vals) {
+	for _, f := range cssSplitSeq(vals, tkWhitespace) {
 		if len(f) != 1 {
 			return "", false
 		}
@@ -1259,7 +1259,7 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 		return s, ok, true
 	case "text-box-edge":
 		var kw []string
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			if len(p) != 1 || !p[0].isToken(tkIdent) {
 				return "", false, true
 			}
@@ -1375,7 +1375,7 @@ func cssNormalizeDashArray(vals []cssValue) (string, bool) {
 		return "none", true
 	}
 	var out []string
-	for _, part := range cssSplitCommas(vals) {
+	for _, part := range cssSplitSeq(vals, tkComma) {
 		items := cssSplitSpaces(cssTrimWS(part))
 		if len(items) == 0 {
 			return "", false
@@ -1412,7 +1412,7 @@ type cssDisplay struct {
 // cssParseDisplay validates a display value and returns its short form.
 func cssParseDisplay(vals []cssValue) (string, bool) {
 	var kws []string
-	for _, p := range cssSplitSpaces(vals) {
+	for _, p := range cssSplitSeq(vals, tkWhitespace) {
 		if len(p) != 1 || !p[0].isToken(tkIdent) {
 			return "", false
 		}

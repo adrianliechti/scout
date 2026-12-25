@@ -156,7 +156,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 	case "background-position":
 		// one position per layer, comma separated
 		var xs, ys []string
-		for _, layer := range cssSplitCommas(vals) {
+		for _, layer := range cssSplitSeq(vals, tkComma) {
 			x, y, ok := cssParseBgPosition(cssTrimWS(layer))
 			if !ok {
 				return nil, false
@@ -171,7 +171,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return cssExpandFlex(vals)
 	case "flex-flow":
 		var dir, wrap string
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			if len(p) != 1 || !p[0].isToken(tkIdent) {
 				return nil, false
 			}
@@ -226,7 +226,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return cssExpandListStyle(vals)
 	case "columns":
 		var w, n string
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			if len(p) != 1 {
 				return nil, false
 			}
@@ -277,7 +277,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		}
 		// <'white-space-collapse'> || <'text-wrap-mode'> (CSS Text 4)
 		col, wrap := "", ""
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			if len(p) != 1 || !p[0].isToken(tkIdent) {
 				return nil, false
 			}
@@ -310,7 +310,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		// normal | <'text-box-trim'> || <'text-box-edge'>
 		var trim string
 		var edge []string
-		for i, p := range cssSplitSpaces(vals) {
+		for i, p := range cssSplitSeq(vals, tkWhitespace) {
 			if len(p) != 1 || !p[0].isToken(tkIdent) {
 				return nil, false
 			}
@@ -336,7 +336,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return [][2]string{{"text-box-trim", trim}, {"text-box-edge", e}}, true
 	case "text-wrap":
 		var mode, style string
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			if len(p) != 1 || !p[0].isToken(tkIdent) {
 				return nil, false
 			}
@@ -375,7 +375,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		}
 		out := [][2]string{}
 		set := map[string][]string{}
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			if len(p) != 1 {
 				return nil, false
 			}
@@ -476,7 +476,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		if len(vals) == 1 && vals[0].isIdent("none") {
 			return out, true
 		}
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			at := -1
 			for i, k := range [...]string{"weight", "style", "small-caps"} {
 				if len(p) == 1 && p[0].isIdent(k) && out[i][1] == "none" {
@@ -955,7 +955,7 @@ func cssFontStretchKeyword(k string) string {
 
 func cssExpandBorderLike(name string, vals []cssValue) ([][2]string, bool) {
 	var width, style, color string
-	for _, p := range cssSplitSpaces(vals) {
+	for _, p := range cssSplitSeq(vals, tkWhitespace) {
 		if len(p) != 1 {
 			return nil, false
 		}
@@ -1041,7 +1041,7 @@ func cssExpandFlex(vals []cssValue) ([][2]string, bool) {
 	}
 	var nums []string
 	basis := ""
-	for _, p := range cssSplitSpaces(vals) {
+	for _, p := range cssSplitSeq(vals, tkWhitespace) {
 		if len(p) != 1 {
 			return nil, false
 		}
@@ -1091,7 +1091,7 @@ func cssExpandFlex(vals []cssValue) ([][2]string, bool) {
 func cssExpandListStyle(vals []cssValue) ([][2]string, bool) {
 	var typ, pos, img string
 	nones := 0
-	for _, p := range cssSplitSpaces(vals) {
+	for _, p := range cssSplitSeq(vals, tkWhitespace) {
 		if len(p) != 1 {
 			return nil, false
 		}
@@ -1153,7 +1153,7 @@ func cssDecorationLines(lines []string) string {
 func cssExpandTextDecoration(vals []cssValue) ([][2]string, bool) {
 	var lines []string
 	style, color, thick := "", "", ""
-	for _, p := range cssSplitSpaces(vals) {
+	for _, p := range cssSplitSeq(vals, tkWhitespace) {
 		if len(p) != 1 {
 			return nil, false
 		}
@@ -1215,7 +1215,7 @@ func cssExpandRadius(vals []cssValue) ([][2]string, bool) {
 			src = halves[1]
 		}
 		var vs []string
-		for _, p := range cssSplitSpaces(cssTrimWS(src)) {
+		for _, p := range cssSplitSeq(cssTrimWS(src), tkWhitespace) {
 			if len(p) != 1 {
 				return nil, false
 			}
@@ -1289,7 +1289,7 @@ func cssTakeAnimationRange(parts *[][]cssValue, end bool) (name, value string) {
 
 func cssAnimationRange(vals []cssValue, end bool) (string, bool) {
 	var out []string
-	for _, layer := range cssSplitCommas(vals) {
+	for _, layer := range cssSplitSeq(vals, tkComma) {
 		parts := cssSplitSpaces(cssTrimWS(layer))
 		_, s := cssTakeAnimationRange(&parts, end)
 		if s == "" || len(parts) != 0 {
@@ -1304,7 +1304,7 @@ func cssAnimationRange(vals []cssValue, end bool) (string, bool) {
 // without an end spans the rest of that named range.
 func cssExpandAnimationRange(vals []cssValue) ([]string, bool) {
 	var starts, ends []string
-	for _, layer := range cssSplitCommas(vals) {
+	for _, layer := range cssSplitSeq(vals, tkComma) {
 		parts := cssSplitSpaces(cssTrimWS(layer))
 		name, start := cssTakeAnimationRange(&parts, false)
 		end := "normal"
@@ -1363,7 +1363,7 @@ func cssMaskKeywords(name string, vals []cssValue) bool {
 	default:
 		return true
 	}
-	for _, l := range cssSplitCommas(vals) {
+	for _, l := range cssSplitSeq(vals, tkComma) {
 		p := cssTrimWS(l)
 		if len(p) != 1 || !p[0].isToken(tkIdent) || !ok(strings.ToLower(p[0].tok.value)) {
 			return false
@@ -1445,7 +1445,7 @@ func cssValidLayers(name string, vals []cssValue) bool {
 	default:
 		return true
 	}
-	for _, l := range cssSplitCommas(vals) {
+	for _, l := range cssSplitSeq(vals, tkComma) {
 		p := cssSplitSpaces(l)
 		ks := make([]string, len(p))
 		for i := range p {
@@ -1688,7 +1688,7 @@ func cssExpandBackground(vals []cssValue) ([][2]string, bool) {
 // taken out; the boxes default to border-box.
 func cssExpandMask(vals []cssValue) ([][2]string, bool) {
 	cols := map[string][]string{}
-	for _, layer := range cssSplitCommas(vals) {
+	for _, layer := range cssSplitSeq(vals, tkComma) {
 		var rest []cssValue
 		composite, mode := "", ""
 		var boxes []string
@@ -1775,7 +1775,7 @@ func cssExpandMask(vals []cssValue) ([][2]string, bool) {
 func cssMaskText(get func(string) string) string {
 	split := func(v string) []string {
 		var out []string
-		for _, p := range cssSplitCommas(cssParseComponents(v)) {
+		for _, p := range cssSplitSeq(cssParseComponents(v), tkComma) {
 			out = append(out, cssSerializeValues(cssTrimWS(p)))
 		}
 		return out

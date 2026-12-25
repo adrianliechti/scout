@@ -11,7 +11,7 @@ func cssCommaParts(v string) []string {
 		return []string{v}
 	}
 	var out []string
-	for _, p := range cssSplitCommas(cssParseComponents(v)) {
+	for _, p := range cssSplitSeq(cssParseComponents(v), tkComma) {
 		out = append(out, cssSerializeValues(cssTrimWS(p)))
 	}
 	return out

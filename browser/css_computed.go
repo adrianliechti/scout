@@ -1356,7 +1356,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		// colors compute; a paint server's url() resolves, unless it is
 		// a fragment of this document
 		var parts []string
-		for _, p := range cssSplitSpaces(cssTrimWS(cssParseComponents(spec))) {
+		for _, p := range cssSplitSeq(cssTrimWS(cssParseComponents(spec)), tkWhitespace) {
 			t := cssSerializeValues(p)
 			switch {
 			case len(p) != 1 || p[0].isIdent("none") || p[0].isIdent("context-fill") || p[0].isIdent("context-stroke"):
@@ -2811,7 +2811,7 @@ func (c *Context) cssTransformCompose(es *cssElemStyle, spec string, bw, bh floa
 			return fail()
 		}
 		var args []cssValue
-		for _, a := range cssSplitCommas(f.children) {
+		for _, a := range cssSplitSeq(f.children, tkComma) {
 			a = cssTrimWS(a)
 			if len(a) != 1 {
 				return fail()
