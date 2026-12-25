@@ -8,7 +8,7 @@ import (
 
 // Grid layout (css-grid-2): explicit tracks with repeat() (counts,
 // auto-fill, auto-fit), line names and template areas, line-based and
-// automatic placement (sparse, row or column flow), implicit tracks, the
+// automatic placement (sparse or dense, row or column flow), implicit tracks, the
 // track sizing algorithm for fixed, fr, auto, min-/max-content, fit-content()
 // and minmax() tracks, subgrids, gaps, justify/align-content and
 // justify/align-self.
@@ -73,17 +73,28 @@ type track struct {
 	flex        float64
 }
 
+// Support 10,000 tracks on either side of the explicit grid's origin.
+// This also keeps shifted line numbers representable in absLines.
+const gridLimit = 10000
+
 type lineNames map[string][]int // name → line indices (0-based)
 
 // expandTracks expands a track list for an available size (-1:
 // indefinite), returning the tracks and named lines.
 func expandTracks(list []TrackEntry, avail, gap float64) ([]TrackSize, lineNames, int) {
-	names := lineNames{}
+	var names lineNames
 	var out []TrackSize
 	autoRepeatAt := -1
 	addNames := func(ns []string, line int) {
 		for _, n := range ns {
-			names[n] = append(names[n], line)
+			if names == nil {
+				names = lineNames{}
+			}
+			ls := names[n]
+			if len(ls) > 0 && ls[len(ls)-1] == line {
+				continue
+			}
+			names[n] = append(ls, line)
 		}
 	}
 	for _, e := range list {
@@ -94,7 +105,7 @@ func expandTracks(list []TrackEntry, avail, gap float64) ([]TrackSize, lineNames
 			for _, o := range list {
 				if o.Repeat == RepeatCount {
 					for _, s := range o.Sizes {
-						fixedOther += trackFixed(s, avail) * float64(maxInt(o.Count, 1))
+						fixedOther += trackFixed(s, avail) * float64(max(o.Count, 1))
 					}
 				}
 			}
@@ -106,18 +117,26 @@ func expandTracks(list []TrackEntry, avail, gap float64) ([]TrackSize, lineNames
 			if avail > 0 && per > 0 {
 				n := len(e.Sizes)
 				free := avail - fixedOther
-				count = int(math.Floor((free + gap) / (per + gap*float64(n))))
-				if count < 1 {
-					count = 1
-				}
+				count = int(min(gridLimit, math.Floor((free+gap)/(per+gap*float64(n)))))
 			}
 			autoRepeatAt = len(out)
 		}
-		if count < 1 {
+		n := len(e.Sizes)
+		if n == 0 {
 			count = 1
+		} else {
+			left := gridLimit - len(out)
+			if left == 0 {
+				break
+			}
+			count = min(max(count, 1), 1+(left-1)/n)
+			out = slices.Grow(out, min(left, count*n))
 		}
 		for r := 0; r < count; r++ {
 			for i, s := range e.Sizes {
+				if len(out) == gridLimit {
+					return out, names, autoRepeatAt
+				}
 				if i < len(e.Names) {
 					addNames(e.Names[i], len(out))
 				}
@@ -130,13 +149,6 @@ func expandTracks(list []TrackEntry, avail, gap float64) ([]TrackSize, lineNames
 		}
 	}
 	return out, names, autoRepeatAt
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // trackFixed returns a track's fixed size for auto-repeat counting.
@@ -201,11 +213,19 @@ func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items
 	explC, explR := len(cols), len(rows)
 	// template areas: name-start/name-end lines
 	if len(st.GridAreas) > 0 {
-		nr := len(st.GridAreas)
-		nc := 0
-		for _, r := range st.GridAreas {
-			nc = maxInt(nc, len(r))
+		if cnames == nil {
+			cnames = lineNames{}
 		}
+		if rnames == nil {
+			rnames = lineNames{}
+		}
+		nr := min(len(st.GridAreas), gridLimit)
+		nc := 0
+		for _, r := range st.GridAreas[:nr] {
+			nc = max(nc, min(len(r), gridLimit))
+		}
+		rows = slices.Grow(rows, max(nr-len(rows), 0))
+		cols = slices.Grow(cols, max(nc-len(cols), 0))
 		for len(rows) < nr {
 			rows = append(rows, autoTrack(st.GridAutoRows, len(rows)-explR))
 		}
@@ -213,7 +233,8 @@ func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items
 			cols = append(cols, autoTrack(st.GridAutoColumns, len(cols)-explC))
 		}
 		seen := map[string]bool{}
-		for ri, r := range st.GridAreas {
+		for ri, r := range st.GridAreas[:nr] {
+			r = r[:min(len(r), gridLimit)]
 			for ci, name := range r {
 				if name == "." || name == "" || seen[name] {
 					continue
@@ -283,147 +304,39 @@ func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items
 			it.r0, it.r1 = max(0, it.r0+leadR), max(1, it.r1+leadR)
 		}
 	}
-	// placement (sparse auto-placement, css-grid-1 §8.5)
-	occ := map[[2]int]bool{}
-	ncols, nrows := len(cols), len(rows)
-	mark := func(it *gridItem) {
-		for r := it.r0; r < it.r1; r++ {
-			for c := it.c0; c < it.c1; c++ {
-				occ[[2]int{r, c}] = true
-			}
+	// Perform column flow by exchanging the axes during placement.
+	dense := st.GridAutoFlow == FlowRowDense || st.GridAutoFlow == FlowColumnDense
+	var ncols, nrows int
+	if colFlow {
+		for _, it := range items {
+			it.transpose()
 		}
-		ncols = maxInt(ncols, it.c1)
-		nrows = maxInt(nrows, it.r1)
-	}
-	free := func(r0, r1, c0, c1 int) bool {
-		for r := r0; r < r1; r++ {
-			for c := c0; c < c1; c++ {
-				if occ[[2]int{r, c}] {
-					return false
-				}
-			}
+		nrows, ncols = placeGrid(items, len(rows), len(cols), leadR+gridLimit, leadC+gridLimit, dense)
+		for _, it := range items {
+			it.transpose()
 		}
-		return true
-	}
-	for _, it := range items {
-		if it.fixedCol && it.fixedRow {
-			mark(it)
-		}
-	}
-	if ncols == 0 {
-		ncols = 1
-	}
-	if nrows == 0 && colFlow {
-		nrows = 1
-	}
-	// items locked to a row (row flow) or column (column flow)
-	cursor := map[int]int{}
-	for _, it := range items {
-		if !colFlow && it.fixedRow && !it.fixedCol {
-			span := it.c1 - it.c0
-			c := cursor[it.r0]
-			for !free(it.r0, it.r1, c, c+span) {
-				c++
-			}
-			it.c0, it.c1 = c, c+span
-			cursor[it.r0] = c + span
-			mark(it)
-		}
-		if colFlow && it.fixedCol && !it.fixedRow {
-			span := it.r1 - it.r0
-			r := cursor[it.c0]
-			for !free(r, r+span, it.c0, it.c1) {
-				r++
-			}
-			it.r0, it.r1 = r, r+span
-			cursor[it.c0] = r + span
-			mark(it)
-		}
-	}
-	cr, cc := 0, 0
-	for _, it := range items {
-		if it.fixedCol && it.fixedRow || !colFlow && it.fixedRow && !it.fixedCol || colFlow && it.fixedCol && !it.fixedRow {
-			continue
-		}
-		if !colFlow {
-			cspan, rspan := it.c1-it.c0, it.r1-it.r0
-			if it.fixedCol {
-				// a definite column: the next row where it fits
-				if it.c0 < cc {
-					cr++
-				}
-				for !free(cr, cr+rspan, it.c0, it.c1) {
-					cr++
-				}
-				cc = it.c0
-				it.r0, it.r1 = cr, cr+rspan
-			} else {
-				if cspan > ncols {
-					ncols = cspan
-				}
-				for {
-					if cc+cspan > ncols {
-						cc = 0
-						cr++
-						continue
-					}
-					if free(cr, cr+rspan, cc, cc+cspan) {
-						break
-					}
-					cc++
-				}
-				it.c0, it.c1, it.r0, it.r1 = cc, cc+cspan, cr, cr+rspan
-				cc += cspan
-			}
-		} else {
-			cspan, rspan := it.c1-it.c0, it.r1-it.r0
-			if it.fixedRow {
-				if it.r0 < cr {
-					cc++
-				}
-				for !free(it.r0, it.r1, cc, cc+cspan) {
-					cc++
-				}
-				cr = it.r0
-				it.c0, it.c1 = cc, cc+cspan
-			} else {
-				if rspan > nrows {
-					nrows = rspan
-				}
-				for {
-					if cr+rspan > nrows {
-						cr = 0
-						cc++
-						continue
-					}
-					if free(cr, cr+rspan, cc, cc+cspan) {
-						break
-					}
-					cr++
-				}
-				it.c0, it.c1, it.r0, it.r1 = cc, cc+cspan, cr, cr+rspan
-				cr += rspan
-			}
-		}
-		mark(it)
+	} else {
+		ncols, nrows = placeGrid(items, len(cols), len(rows), leadC+gridLimit, leadR+gridLimit, dense)
 	}
 	// a subgrid has no implicit tracks in the axes it subgrids: its items
 	// are clamped into its grid (css-grid-2 §9)
 	if sg != nil && sg.n[0] > 0 {
 		cols, ncols = cols[:sg.n[0]], sg.n[0]
 		for _, it := range items {
-			it.c1 = minInt(it.c1, ncols)
-			it.c0 = minInt(it.c0, it.c1-1)
+			it.c1 = min(it.c1, ncols)
+			it.c0 = min(it.c0, it.c1-1)
 		}
 	}
 	if sg != nil && sg.n[1] > 0 {
 		rows, nrows = rows[:sg.n[1]], sg.n[1]
 		for _, it := range items {
-			it.r1 = minInt(it.r1, nrows)
-			it.r0 = minInt(it.r0, it.r1-1)
+			it.r1 = min(it.r1, nrows)
+			it.r0 = min(it.r0, it.r1-1)
 		}
 	}
 	// implicit tracks
+	cols = slices.Grow(cols, ncols-len(cols))
+	rows = slices.Grow(rows, nrows-len(rows))
 	for i := len(cols); i < ncols; i++ {
 		cols = append(cols, autoTrack(st.GridAutoColumns, i-leadC-explC))
 	}
@@ -450,6 +363,163 @@ func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items
 		it.b.sub = s
 	}
 	return
+}
+
+// A large span can cover millions of cells. Most occupied rows are
+// a single prefix. Store only the ranges after a gap separately.
+type gridRow struct {
+	prefix int
+	later  []gridRange
+	cursor int // sparse placement of items locked to this row
+}
+
+type gridRange struct{ lo, hi int }
+
+func (r *gridRow) occupy(lo, hi int) {
+	if lo <= r.prefix {
+		r.prefix = max(r.prefix, hi)
+		for len(r.later) > 0 && r.later[0].lo <= r.prefix {
+			r.prefix = max(r.prefix, r.later[0].hi)
+			r.later = r.later[1:]
+		}
+		return
+	}
+	i := 0
+	for i < len(r.later) && r.later[i].hi < lo {
+		i++
+	}
+	j := i
+	for j < len(r.later) && r.later[j].lo <= hi {
+		lo, hi = min(lo, r.later[j].lo), max(hi, r.later[j].hi)
+		j++
+	}
+	r.later = slices.Replace(r.later, i, j, gridRange{lo, hi})
+}
+
+// nextColumn skips directly past a conflict. Return c if the area fits.
+func nextColumn(rows []gridRow, r0, r1, c, span int) int {
+	for r := r0; r < min(len(rows), r1); r++ {
+		row := &rows[r]
+		if c < row.prefix {
+			return row.prefix
+		}
+		for _, a := range row.later {
+			if a.lo >= c+span {
+				break
+			}
+			if c < a.hi {
+				return a.hi
+			}
+		}
+	}
+	return c
+}
+
+func (it *gridItem) transpose() {
+	it.c0, it.r0 = it.r0, it.c0
+	it.c1, it.r1 = it.r1, it.c1
+	it.fixedCol, it.fixedRow = it.fixedRow, it.fixedCol
+}
+
+// placeGrid implements CSS Grid §8.5 in row order. Column flow uses
+// the same algorithm with the axes exchanged.
+func placeGrid(items []*gridItem, ncols, nrows, colLimit, rowLimit int, dense bool) (int, int) {
+	// Determine the implicit width before placing automatic items. A
+	// definite column or a wide span anywhere can extend an earlier row.
+	allFixed, needRows := true, dense
+	for _, it := range items {
+		ncols = max(ncols, it.c1)
+		if it.fixedRow {
+			nrows = max(nrows, it.r1)
+		}
+		allFixed = allFixed && it.fixedCol && it.fixedRow
+		needRows = needRows || it.fixedRow || it.r1 > 1
+	}
+	if allFixed {
+		return ncols, nrows
+	}
+	// Sparse, single-row items without a definite row can use just the
+	// cursor. Nothing later can overlap an item behind it.
+	var small [8]gridRow
+	rows := small[:0]
+	mark := func(it *gridItem) {
+		if !needRows {
+			return
+		}
+		if it.r1 > len(rows) {
+			rows = slices.Grow(rows, it.r1-len(rows))[:it.r1]
+		}
+		for r := it.r0; r < it.r1; r++ {
+			rows[r].occupy(it.c0, it.c1)
+		}
+	}
+	for _, it := range items {
+		if it.fixedCol && it.fixedRow {
+			mark(it)
+		}
+	}
+	// Place items locked to a row. They too may extend the grid.
+	for _, it := range items {
+		if !it.fixedRow || it.fixedCol {
+			continue
+		}
+		span := it.c1 - it.c0
+		c := 0
+		if !dense && it.r0 < len(rows) {
+			c = rows[it.r0].cursor
+		}
+		for {
+			next := nextColumn(rows, it.r0, it.r1, c, span)
+			if next == c {
+				break
+			}
+			c = next
+		}
+		it.c0, it.c1 = min(c, colLimit-1), min(c+span, colLimit)
+		ncols = max(ncols, it.c1)
+		mark(it)
+		rows[it.r0].cursor = it.c1
+	}
+	r, c, firstOpen := 0, 0, 0
+	for _, it := range items {
+		if it.fixedRow {
+			continue
+		}
+		if dense {
+			for firstOpen < len(rows) && rows[firstOpen].prefix == ncols {
+				firstOpen++
+			}
+			r, c = firstOpen, 0
+		}
+		width, height := it.c1-it.c0, it.r1-it.r0
+		if it.fixedCol {
+			if it.c0 < c {
+				r++
+			}
+			c = it.c0
+			for nextColumn(rows, r, r+height, c, width) != c {
+				r++
+			}
+		} else {
+			for {
+				if c+width > ncols {
+					c = 0
+					r++
+				}
+				next := nextColumn(rows, r, r+height, c, width)
+				if next == c {
+					break
+				}
+				c = next
+			}
+			it.c0, it.c1 = c, c+width
+		}
+		it.r0, it.r1 = min(r, rowLimit-1), min(r+height, rowLimit)
+		nrows = max(nrows, it.r1)
+		mark(it)
+		c = it.c1
+	}
+	return ncols, nrows
 }
 
 // subgrid is what a subgrid takes from its parent grid in the axes it
@@ -666,14 +736,14 @@ func (g GridLine) line(end bool, explicit int, names lineNames) (int, bool) {
 		// the Nth line of the name, or the Nth from the end: all lines of
 		// the implicit grid have it
 		switch n := max(g.Line, 1); {
-		case g.Line < 0 && -g.Line <= len(ls):
+		case g.Line < 0 && g.Line >= -len(ls):
 			return ls[len(ls)+g.Line], true
 		case g.Line < 0:
 			return len(ls) + g.Line, true
 		case n <= len(ls):
 			return ls[n-1], true
 		default:
-			return explicit + n - len(ls), true
+			return explicit + min(n-len(ls), math.MaxInt-1-explicit), true
 		}
 	}
 	if g.Line > 0 {
@@ -709,9 +779,9 @@ func absGridLines(st *Style, ncols, nrows int, cnames, rnames lineNames, leadC, 
 				l[1]++
 			}
 		case l[0] > 0 && e.Span > 0:
-			l[1] = l[0] + int16(min(e.Span, 1000))
+			l[1] = int16(min(math.MaxInt16, int(l[0])+min(e.Span, 2*gridLimit+1)))
 		case l[1] > 0 && s.Span > 0:
-			l[0] = max(0, l[1]-int16(min(s.Span, 1000)))
+			l[0] = max(0, l[1]-int16(min(s.Span, 2*gridLimit+1)))
 		}
 	}
 	span(l[:2], st.GridColumnStart, st.GridColumnEnd)
@@ -741,33 +811,37 @@ func absArea(l0, l1 int16, pos, sizes []float64, start, end float64) (float64, f
 func resolveLines(s, e GridLine, explicit int, names lineNames) (int, int, bool) {
 	a, aok := s.line(false, explicit, names)
 	b, bok := e.line(true, explicit, names)
-	span := 1
 	switch {
 	case aok && bok:
-		if b < a {
+		if a > b {
 			a, b = b, a
 		}
-		if a == b {
-			b = a + 1
+		if b == a {
+			b++
 		}
-		return a, b, true
 	case aok:
-		if e.Span > 0 {
+		span := max(1, e.Span)
+		// Bound same-sign additions before computing the far edge.
+		if a > 0 {
+			span = min(span, gridLimit)
+		}
+		b = min(a, gridLimit) + span
+	case bok:
+		span := max(1, s.Span)
+		if b < 0 {
+			span = min(span, gridLimit)
+		}
+		a = max(b, -gridLimit) - span
+	default:
+		span := s.Span
+		if span <= 0 {
 			span = e.Span
 		}
-		return a, a + span, true
-	case bok:
-		if s.Span > 0 {
-			span = s.Span
-		}
-		return b - span, b, true
+		return 0, min(max(span, 1), gridLimit), false
 	}
-	if s.Span > 0 {
-		span = s.Span
-	} else if e.Span > 0 {
-		span = e.Span
-	}
-	return 0, span, false
+	// Clip the area to the supported range. An item entirely outside
+	// it occupies the nearest single track (CSS Grid §5.4).
+	return max(-gridLimit, min(a, gridLimit-1)), max(1-gridLimit, min(b, gridLimit)), true
 }
 
 // contribs are a grid item's outer size contributions on an axis
@@ -887,7 +961,7 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 	var all []sizing
 	for _, it := range items {
 		s0, s1 := span(it)
-		s1 = minInt(s1, n)
+		s1 = min(s1, n)
 		if s0 >= s1 {
 			continue
 		}
@@ -1105,7 +1179,7 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 		// no free space: tracks stay at their base sizes (§12.6, §12.7)
 		return base()
 	}
-	gaps := gap * float64(maxInt(n-1, 0))
+	gaps := gap * float64(max(n-1, 0))
 	sumBase := func() float64 {
 		s := gaps
 		for i := range tr {
@@ -1258,7 +1332,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 	}
 	for _, it := range items {
 		if s := it.b.sub; s != nil && s.n[0] > 0 {
-			s.sizes[0] = cols[it.c0:minInt(it.c1, len(cols))]
+			s.sizes[0] = cols[it.c0:min(it.c1, len(cols))]
 		}
 	}
 	rtl := st.RTL
@@ -1269,7 +1343,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 	}
 	colPos := trackPositions(cols, colGap, cw, jc)
 	areaW := func(it *gridItem) float64 {
-		c1 := minInt(it.c1, len(cols))
+		c1 := min(it.c1, len(cols))
 		w := colGap * float64(c1-it.c0-1)
 		for i := it.c0; i < c1; i++ {
 			w += cols[i]
@@ -1318,7 +1392,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		}
 		rows = sizeRows(ch)
 	}
-	sumRows := rowGap * float64(maxInt(len(rows)-1, 0))
+	sumRows := rowGap * float64(max(len(rows)-1, 0))
 	for _, r := range rows {
 		sumRows += r
 	}
@@ -1352,7 +1426,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 	b.hasBaseline, b.hasFirstBL = false, false
 	aligned := false // the baseline is one its items share
 	for _, it := range items {
-		r1 := minInt(it.r1, len(rows))
+		r1 := min(it.r1, len(rows))
 		ax, ay := colPos[it.c0], rowPos[it.r0]
 		aw := areaW(it)
 		if rtl {
@@ -1509,18 +1583,11 @@ func (lc *lctx) ratioW(b *Box, h, cbW, cbH float64) float64 {
 	return lc.clampContentW(b, math.Max(w, lc.ratioMinW(b, b.pctPadding())), cbW, cbW)
 }
 
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // trackPositions returns the start offsets of tracks with content
 // distribution.
 func trackPositions(sizes []float64, gap, avail float64, a Align) []float64 {
 	pos := make([]float64, len(sizes)+1)
-	total := gap * float64(maxInt(len(sizes)-1, 0))
+	total := gap * float64(max(len(sizes)-1, 0))
 	for _, s := range sizes {
 		total += s
 	}
@@ -1547,7 +1614,7 @@ func (lc *lctx) gridIntrinsic(b *Box) (float64, float64) {
 		return gridContribs(it.b.Style, true, mn+m, mx+m, fixedBP(it.b.Style), m)
 	}
 	sum := func(s []float64) float64 {
-		t := colGap * float64(maxInt(len(s)-1, 0))
+		t := colGap * float64(max(len(s)-1, 0))
 		for _, x := range s {
 			t += x
 		}
