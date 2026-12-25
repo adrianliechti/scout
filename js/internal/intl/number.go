@@ -430,7 +430,7 @@ func (f *NumberFormatter) round(d Decimal) rounded {
 	}
 	fixed := func() (Decimal, int, int) {
 		r := d.RoundIncrement(-o.MaxFrac, max(o.RoundingIncrement, 1), mode)
-		fr := len(r.FracDigits())
+		fr := max(len(r.Digits)-r.Exp, 0)
 		return r, max(fr, o.MinFrac), -o.MaxFrac
 	}
 	prec := func() (Decimal, int, int) {
@@ -443,7 +443,7 @@ func (f *NumberFormatter) round(d Decimal) rounded {
 			return r, max(o.MinSig-1, 0), mag - o.MaxSig + 1
 		}
 		rm := r.Magnitude() - o.MaxSig + 1
-		fr := len(r.FracDigits())
+		fr := max(len(r.Digits)-r.Exp, 0)
 		need := o.MinSig - (r.Magnitude() + 1) // fraction digits for minSig
 		return r, max(fr, need, 0), rm
 	}
@@ -464,7 +464,7 @@ func (f *NumberFormatter) round(d Decimal) rounded {
 	default:
 		r, frac, _ = fixed()
 	}
-	if o.TrailingZeroDisplay == "stripIfInteger" && r.FracDigits() == "" {
+	if o.TrailingZeroDisplay == "stripIfInteger" && len(r.Digits) <= r.Exp {
 		frac = 0
 	}
 	r.Neg = d.Neg
@@ -505,8 +505,7 @@ func (f *NumberFormatter) signType(orig Decimal, r Decimal) int {
 
 // Format formats a number.
 func (f *NumberFormatter) Format(d Decimal) []Part {
-	parts, _ := f.format(d, false)
-	return parts
+	return f.layout(f.prepare(d))
 }
 
 // FormatString formats a number to a string.
@@ -602,8 +601,7 @@ func joinParts(ps []Part) string {
 
 // Plural returns the plural category of d as the formatter shows it.
 func (f *NumberFormatter) Plural(d Decimal) string {
-	_, op := f.format(d, true)
-	return f.plural.Select(op)
+	return f.plural.Select(f.Operands(d))
 }
 
 // prepared is a number ready to be laid out.
@@ -611,25 +609,24 @@ type prepared struct {
 	r     rounded
 	sign  int
 	pat   *pattern
-	plur  Operands
 	cpat  *pattern // compact pattern (its affixes are the "compact" parts)
 	sci   bool
 	unitP string // unit pattern ("{0} km")
 	cur   string // currency text
 }
 
-func (f *NumberFormatter) prepare(d Decimal) prepared {
+// roundForNotation returns the rounded mantissa and, for compact
+// notation, the magnitude used to look up the display pattern.
+func (f *NumberFormatter) roundForNotation(d Decimal) (rounded, int) {
 	o := f.O
-	var p prepared
-	p.pat = f.pat
+	var r rounded
 	if o.Style == "percent" {
 		d = d.Shift(2)
 	}
 	switch {
 	case d.NaN || d.Inf:
-		p.r = rounded{d: d}
+		r = rounded{d: d}
 	case o.Notation == "scientific" || o.Notation == "engineering":
-		p.sci = true
 		e := 0
 		if !d.IsZero() {
 			e = d.Magnitude()
@@ -637,30 +634,42 @@ func (f *NumberFormatter) prepare(d Decimal) prepared {
 				e = floorDiv(e, 3) * 3
 			}
 		}
-		p.r = f.round(d.Shift(-e))
-		if !p.r.d.IsZero() && p.r.d.Magnitude() >= 1 && (o.Notation == "scientific" || p.r.d.Magnitude() >= 3) {
+		r = f.round(d.Shift(-e))
+		if !r.d.IsZero() && r.d.Magnitude() >= 1 && (o.Notation == "scientific" || r.d.Magnitude() >= 3) {
 			step := 1
 			if o.Notation == "engineering" {
 				step = 3
 			}
 			e += step
-			p.r = f.round(d.Shift(-e))
+			r = f.round(d.Shift(-e))
 		}
-		p.r.exp = e
+		r.exp = e
 	case o.Notation == "compact":
-		p.r, p.cpat = f.compact(d)
+		return f.roundCompact(d)
 	default:
-		p.r = f.round(d)
+		r = f.round(d)
 	}
-	p.sign = f.signType(d, p.r.d)
-	p.plur = Operands{Int: p.r.d.IntDigits(), Frac: padFrac(p.r.d.FracDigits(), p.r.frac)}
-	if o.Notation == "compact" {
-		p.plur.Exp = p.r.exp
+	return r, 0
+}
+
+func (f *NumberFormatter) prepare(d Decimal) prepared {
+	o := f.O
+	r, mag := f.roundForNotation(d)
+	p := prepared{r: r, pat: f.pat, sign: f.signType(d, r.d)}
+	p.sci = !d.NaN && !d.Inf && (o.Notation == "scientific" || o.Notation == "engineering")
+	// Decimal and percent output need no plural rule or digit strings.
+	compact := o.Notation == "compact" && r.exp != 0
+	var cat string
+	if compact || o.Style == "unit" && o.Unit != "percent" || o.Style == "currency" && o.CurrencyDisplay == "name" {
+		op := OperandsOf(r.d, r.frac)
+		if compact {
+			op.Exp = r.exp
+		}
+		cat = f.plural.Select(op)
 	}
-	if p.sci {
-		p.plur = Operands{Int: p.r.d.IntDigits(), Frac: padFrac(p.r.d.FracDigits(), p.r.frac)}
+	if compact {
+		p.cpat = f.compactAffix(mag, cat)
 	}
-	cat := f.plural.Select(p.plur)
 	switch o.Style {
 	case "currency":
 		p.cur = f.curSym
@@ -680,8 +689,8 @@ func (f *NumberFormatter) prepare(d Decimal) prepared {
 }
 
 func padFrac(s string, n int) string {
-	for len(s) < n {
-		s += "0"
+	if len(s) < n {
+		s += strings.Repeat("0", n-len(s))
 	}
 	return s
 }
@@ -694,11 +703,10 @@ func floorDiv(a, b int) int {
 	return q
 }
 
-// compact rounds d for compact notation and picks the pattern.
-func (f *NumberFormatter) compact(d Decimal) (rounded, *pattern) {
+// roundCompact accounts for rounding across a magnitude boundary.
+func (f *NumberFormatter) roundCompact(d Decimal) (rounded, int) {
 	if d.IsZero() {
-		r := f.round(d)
-		return r, nil
+		return f.round(d), 0
 	}
 	mag := d.Magnitude()
 	mult := f.compactMultiplier(mag)
@@ -711,21 +719,19 @@ func (f *NumberFormatter) compact(d Decimal) (rounded, *pattern) {
 		mag++
 	}
 	r.exp = -mult
-	if mult == 0 {
-		return r, nil
-	}
-	// the pattern for the magnitude, in the plural form of the result
-	op := Operands{Int: r.d.IntDigits(), Frac: padFrac(r.d.FracDigits(), r.frac), Exp: -mult}
-	cat := f.plural.Select(op)
+	return r, mag
+}
+
+func (f *NumberFormatter) compactAffix(mag int, cat string) *pattern {
 	pow := mag
 	if mx := f.compactMax(); pow > mx {
 		pow = mx
 	}
 	s := f.compactPattern(pow, cat)
 	if s == "" || s == "0" {
-		return r, nil
+		return nil
 	}
-	return r, parsePattern(s)
+	return parsePattern(s)
 }
 
 func (f *NumberFormatter) compactBase() string {
@@ -858,14 +864,6 @@ func unitPatternOf(l *Locale, width, unit, cat string) string {
 		return v
 	}
 	return unitKeyValue(l, width, unit, "unitPattern-count-other")
-}
-
-func (f *NumberFormatter) format(d Decimal, opsOnly bool) ([]Part, Operands) {
-	p := f.prepare(d)
-	if opsOnly {
-		return nil, p.plur
-	}
-	return f.layout(p), p.plur
 }
 
 // numberParts lays out the digits of a rounded number.
@@ -1307,7 +1305,13 @@ func withSource(ps []Part, src string) []Part {
 
 // Operands returns the plural operands of d as the formatter rounds it.
 func (f *NumberFormatter) Operands(d Decimal) Operands {
-	_, op := f.format(d, true)
+	r, _ := f.roundForNotation(d)
+	// UTS #35 plural operands describe the full rounded value. For
+	// example 1.2c3 has integer operand 1200 and compact exponent 3.
+	op := OperandsOf(r.d.Shift(r.exp), max(0, r.frac-r.exp))
+	if f.O.Notation == "compact" {
+		op.Exp = r.exp
+	}
 	return op
 }
 

@@ -756,3 +756,17 @@ func TestIntlNumberFormattingBounds(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestIntlPluralNumericInputs(t *testing.T) {
+	got := runJS(t, `
+	  const fr = new Intl.PluralRules("fr",{notation:"compact",compactDisplay:"long"});
+	  const en = new Intl.PluralRules("en",{maximumFractionDigits:0,roundingMode:"ceil"});
+	  const ru = new Intl.PluralRules("ru");
+	  [fr.resolvedOptions().compactDisplay,fr.select(1500000),fr.select(1n),
+	   en.select("1.0000000000000001"),en.select("-1.0000000000000001"),
+	   ru.select(100000000000000000001n),ru.selectRange(1n,2)===ru.selectRange(1,2)].join()
+	`)
+	if got != "long,many,one,other,one,one,true" {
+		t.Fatal(got)
+	}
+}

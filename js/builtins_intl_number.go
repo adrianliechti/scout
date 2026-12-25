@@ -1,7 +1,6 @@
 package js
 
 import (
-	"math"
 	"slices"
 	"strings"
 
@@ -392,6 +391,7 @@ func (r *Runtime) initPluralRules(ns *Object) {
 		pr := &intlPluralRules{}
 		pr.typ = r.getStringOption(opts, "type", svc, []string{"cardinal", "ordinal"}, "cardinal")
 		pr.o.Notation = r.getStringOption(opts, "notation", svc, []string{"standard", "scientific", "engineering", "compact"}, "standard")
+		pr.o.CompactDisplay = r.getStringOption(opts, "compactDisplay", svc, []string{"short", "long"}, "short")
 		pr.prio = r.digitOptions(&pr.o, opts, 0, 3, pr.o.Notation)
 		res := r.intlResolve(intl.SvcPlural, req, nil, nil, nil)
 		pr.locale = res.Tag.String()
@@ -411,6 +411,9 @@ func (r *Runtime) initPluralRules(ns *Object) {
 		r.setData(res, "locale", StringValue(pr.locale))
 		r.setData(res, "type", StringValue(pr.typ))
 		r.setData(res, "notation", StringValue(pr.o.Notation))
+		if pr.o.Notation == "compact" {
+			r.setData(res, "compactDisplay", StringValue(pr.o.CompactDisplay))
+		}
 		r.setData(res, "minimumIntegerDigits", Int(int64(pr.o.MinInt)))
 		if pr.o.RoundingType != "significantDigits" {
 			r.setData(res, "minimumFractionDigits", Int(int64(pr.o.MinFrac)))
@@ -429,8 +432,7 @@ func (r *Runtime) initPluralRules(ns *Object) {
 	})
 	r.defineFunc(p, "select", 1, func(r *Runtime, this Value, args []Value) Value {
 		pr := thisIntl[intlPluralRules](r, this, "Intl.PluralRules.prototype.select")
-		n := r.toNumber(arg(args, 0))
-		return StringValue(pr.selectNum(intl.FromFloat(n)))
+		return StringValue(pr.selectNum(r.toIntlMathValue(arg(args, 0))))
 	})
 	r.defineFunc(p, "selectRange", 2, func(r *Runtime, this Value, args []Value) Value {
 		pr := thisIntl[intlPluralRules](r, this, "Intl.PluralRules.prototype.selectRange")
@@ -440,14 +442,14 @@ func (r *Runtime) initPluralRules(ns *Object) {
 		if arg(args, 1).IsUndefined() {
 			panic(r.newTypeError("Invalid endRange : undefined"))
 		}
-		a, b := r.toNumber(arg(args, 0)), r.toNumber(arg(args, 1))
-		if math.IsNaN(a) {
+		a, b := r.toIntlMathValue(arg(args, 0)), r.toIntlMathValue(arg(args, 1))
+		if a.NaN {
 			panic(r.newRangeError("Invalid startRange : NaN"))
 		}
-		if math.IsNaN(b) {
+		if b.NaN {
 			panic(r.newRangeError("Invalid endRange : NaN"))
 		}
-		return StringValue(intl.PluralRange(pr.locale, pr.selectNum(intl.FromFloat(a)), pr.selectNum(intl.FromFloat(b))))
+		return StringValue(intl.PluralRange(pr.locale, pr.selectNum(a), pr.selectNum(b)))
 	})
 }
 
@@ -455,7 +457,5 @@ func (pr *intlPluralRules) selectNum(d intl.Decimal) string {
 	if d.NaN || d.Inf {
 		return "other"
 	}
-	d.Neg = false
-	op := pr.f.Operands(d)
-	return pr.rules.Select(op)
+	return pr.rules.Select(pr.f.Operands(d))
 }
