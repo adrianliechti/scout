@@ -294,7 +294,7 @@ func (c *Context) startFetch(u *url.URL, r scriptRequest) *scriptFetch {
 	c.bindBlob(&req)
 	ctx, untrack := c.stoppableLoad() // window.stop() aborts it (navigation.go)
 	origin := c.origin()
-	go func() {
+	fetch := func() {
 		defer func() {
 			close(f.done)
 			c.post(func() {
@@ -354,7 +354,15 @@ func (c *Context) startFetch(u *url.URL, r scriptRequest) *scriptFetch {
 			default:
 			}
 		}
-	}()
+	}
+	// Small data URLs need no I/O. Preparing them in insertion order
+	// avoids a goroutine race between two already-available scripts.
+	// scriptASAP and scriptOrdered still run them from a later task.
+	if u.Scheme == "data" && len(f.reqURL) <= 8<<10 {
+		fetch()
+	} else {
+		go fetch()
+	}
 	return f
 }
 

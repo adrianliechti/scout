@@ -55,3 +55,27 @@ func TestAsyncScriptsAfterParsing(t *testing.T) {
 		t.Errorf("scripts ran as %q, want %q", got, want)
 	}
 }
+
+func TestSmallDataScriptsInOrder(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<!doctype html><body>")
+	got := evalAsync(t, p, `
+		window.order = [];
+		const loaded = [];
+		for (let i = 0; i < 20; ++i) {
+			const s = document.createElement("script");
+			s.src = "data:text/javascript,order.push(" + i + ")";
+			loaded.push(new Promise((resolve, reject) => {
+				s.onload = resolve;
+				s.onerror = reject;
+			}));
+			document.body.append(s);
+			s.remove();
+		}
+		order.push("inline");
+		await Promise.all(loaded);
+		order.join()`)
+	if got != "inline,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19" {
+		t.Errorf("script execution order = %q", got)
+	}
+}
