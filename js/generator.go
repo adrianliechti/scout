@@ -57,7 +57,7 @@ func (r *Runtime) newCoroutine(f *Object, c *closure, this Value, args []Value) 
 	if c.code.lazy != nil {
 		r.compileLazy(c.code)
 	}
-	co, buf := newCoroutineObject(int(c.code.nlocals) + int(c.code.maxStack))
+	co, buf := r.newCoroutineObject(int(c.code.nlocals) + int(c.code.maxStack))
 	gs := &co.gs
 	gs.fr, gs.kind = &co.fr, coSyncGen
 	if c.code.isAsync {
@@ -78,19 +78,19 @@ type coroutine struct {
 
 // newCoroutineObject allocates a coroutine with the n registers of its frame,
 // in one piece for up to 22.
-func newCoroutineObject(n int) (*coroutine, []Value) {
+func (r *Runtime) newCoroutineObject(n int) (*coroutine, []Value) {
 	switch {
 	case n <= 6:
-		c := &coroutineWith[[6]Value]{}
+		c := r.kinds.coroutine6.zero(r)
 		return &c.coroutine, c.buf[:n:n]
 	case n <= 10:
-		c := &coroutineWith[[10]Value]{}
+		c := r.kinds.coroutine10.zero(r)
 		return &c.coroutine, c.buf[:n:n]
 	case n <= 14:
-		c := &coroutineWith[[14]Value]{}
+		c := r.kinds.coroutine14.zero(r)
 		return &c.coroutine, c.buf[:n:n]
 	case n <= 22:
-		c := &coroutineWith[[22]Value]{}
+		c := r.kinds.coroutine22.zero(r)
 		return &c.coroutine, c.buf[:n:n]
 	}
 	return &coroutine{}, make([]Value, n)
@@ -152,7 +152,8 @@ func (r *Runtime) startCoroutine(gs *genState) Value {
 		}
 	}
 	gs.state = genSuspendedStart
-	return objVal(newExtObject(Object{shape: r.rootShape, proto: proto, class: class, flags: objExtensible}, objExt{internal: gs}))
+	o := r.kinds.extended.zero(r)
+	return objVal(o.init(Object{shape: r.rootShape, proto: proto, class: class, flags: objExtensible}, objExt{internal: gs}))
 }
 
 // resumeFrame prepares fr for resumption with a value / mode.
@@ -268,6 +269,10 @@ func (r *Runtime) coroutineDone(gs *genState, v Value, isThrow bool) {
 
 // createIterResult implements §7.4.14 CreateIterResultObject.
 func (r *Runtime) createIterResult(v Value, done bool) *Object {
+	if o := r.madeObject(2, false); o != nil {
+		o.shape, o.slots[0], o.slots[1] = r.iterResultShape, v, Bool(done)
+		return o
+	}
 	p := &object2{buf: [2]Value{v, Bool(done)}}
 	p.Object = Object{shape: r.iterResultShape, proto: r.objectProto, flags: objExtensible, slots: p.buf[:]}
 	return &p.Object

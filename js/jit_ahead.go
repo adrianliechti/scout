@@ -29,7 +29,7 @@ type madeCells struct {
 
 // madeSlots is for up to how many properties or elements objects are made
 // ahead.
-const madeSlots = 8
+const madeSlots = 12
 
 // madeObjects are ordinary objects that have undefined for as many properties
 // as the index in realm.made, or from madeSlots+1 on arrays of so many
@@ -41,17 +41,28 @@ type madeObjects struct {
 
 // objectsAhead makes objects or arrays with n values.
 func (r *Runtime) objectsAhead(n int, arrays bool) {
-	if n > madeSlots {
-		return
+	if n <= madeSlots {
+		if p := r.madeSupply(n, arrays); p.to.n == 0 {
+			p.refill(&r.maker)
+		}
 	}
+}
+
+// madeObject returns an object or array with n values for Go code, which makes
+// it itself if that is nil.
+func (r *Runtime) madeObject(n int, arrays bool) *Object {
+	if n > madeSlots {
+		return nil
+	}
+	return r.madeSupply(n, arrays).get(&r.maker)
+}
+
+func (r *Runtime) madeSupply(n int, arrays bool) *supply[Object] {
 	i := n
 	if arrays {
 		i += madeSlots + 1
 	}
 	s, p := &r.realm.made.stocks[i], r.realm.made.supplies[i]
-	if s.n > 0 {
-		return
-	}
 	if p == nil {
 		like := Object{shape: r.rootShape, proto: r.objectProto, flags: objExtensible}
 		if arrays {
@@ -76,7 +87,7 @@ func (r *Runtime) objectsAhead(n int, arrays bool) {
 		}}
 		r.realm.made.supplies[i] = p
 	}
-	p.refill(&r.maker)
+	return p
 }
 
 // closuresAhead makes functions like the one that compiled code left for,
@@ -184,6 +195,10 @@ var _ = [1]struct{}{}[unsafe.Offsetof(mapEntry{}.value)-iterKindValues*unsafe.Si
 
 // (what entryAt relies on)
 var _ = [1]struct{}{}[mapEntrySize-40]
+
+// (the values of the objects made ahead come right after them)
+var _ = [1]struct{}{}[madeSlots-len(object12{}.buf)]
+var _ = [1]struct{}{}[unsafe.Offsetof(object12{}.buf)-unsafe.Offsetof(object1{}.buf)]
 
 // (newArray finds the list for a number by adding it twice, times 16)
 var _ = [1]struct{}{}[madeObjectsSize-32]

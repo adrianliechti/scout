@@ -211,8 +211,9 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 - **Objects from another core** (`maker.go`): Go's allocator takes some 30 ns
   for an object and can't be made faster from here, but it runs on all cores.
   For each kind of object that a program makes a lot of (instances of a class,
-  literals, arrays, closures, captured variables) a goroutine keeps a shelf
-  full of new ones, which compiled code takes. Neither ever waits for the
+  literals, arrays, closures, captured variables, but also matches, generators
+  and promises) a goroutine keeps a shelf full of new ones, which compiled code
+  and that in Go take (`supply.get`). Neither ever waits for the
   other, and the program doesn't wake the maker, as that takes longer than to
   make a hundred objects: it looks by itself, with naps as long as the shelves
   last. Shelves that aren't used are cleared away after 10 ms.

@@ -242,6 +242,7 @@ type Runtime struct {
 	jit            jitState   // (jit.go)
 	optim          optimState // of the optimizer (opt.go)
 	maker          maker
+	kinds          kinds
 	// recompiled has the builtin scripts the runtime compiled for itself
 	// (scriptInst)
 	recompiled map[*Script]*funcCode

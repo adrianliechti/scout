@@ -21,6 +21,7 @@ var aheadPrograms = map[string]string{
 	"many captured":          `const a = n, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8, i = 9, j = 10; const k = () => a + b * c - d + e * f - g + h * i - j; return k();`,
 	"properties of its own":  `const mk = (x) => { const f = function (y) { return x + y; }; f.at = x; return f; }; const f = mk(1), g = mk(2); g.at++; g.length2 = 1; f.prototype.z = 1; return [f.at, g.at, f(1), g(1), f.length, g.name, typeof f.prototype, f.prototype === g.prototype, g.prototype.z, 'length2' in f].join();`,
 	"constructors":           `const mk = (x) => function A(y) { this.v = x + y; }; const A = mk(1), B = mk(2); return [new A(n).v, new B(n).v, new A(1) instanceof B, new A(1) instanceof A, A.prototype.constructor === A].join();`,
+	"of every size":          `const a = [], o = []; let k = n; a.push([], [k], [k, 1], [k, 1, 2], [k, 1, 2, 3], [k, 1, 2, 3, 4], [k, 1, 2, 3, 4, 5], [k, 1, 2, 3, 4, 5, 6], [k, 1, 2, 3, 4, 5, 6, 7], [k, 1, 2, 3, 4, 5, 6, 7, 8], [k, 1, 2, 3, 4, 5, 6, 7, 8, 9], [k, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [k, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], [k, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); o.push({ a: k, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8 }, { a: k, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8, j: 9, k: 10, l: 11 }, { a: k, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8, j: 9, k: 10, l: 11, m: 12 }); const rest = (...r) => r; for (let i = 7; i < 14; i++) { a.push(new Array(i), rest(...a[i])); a[13].push(i); } for (const x of o) x.z = k; return JSON.stringify([a, o]);`,
 	"names":                  `const o = { a: () => 1, b() { return super.toString; }, ['c' + n]: () => 2 }; const d = () => 3; return Object.keys(o).map((k) => o[k].name).join() + d.name;`,
 	"generators and async":   `const mk = (x) => function* () { yield x; yield x + n; }; const g = mk(1), h = mk(2); const a = async () => n; return [...g(), ...h()].join() + (g.prototype === h.prototype) + (Object.getPrototypeOf(a) === Object.getPrototypeOf(async () => 1));`,
 	"arrows with this":       `class A { constructor() { this.v = n; } f() { return [1, 2].map((x) => x + this.v).join(); } g(...a) { return (() => a.length + arguments.length)(); } } return new A().f() + new A().g(1, 2);`,
@@ -124,6 +125,8 @@ func TestMaker(t *testing.T) {
 		"closures":    {`let s = 0; const kept = []; for (let i = 0; i < N; i++) { let k = i; const f = () => k++; f(); if (i % 5000 === 0) kept.push(f); s += k - i; } s + ':' + kept.map((f) => f()).join() + kept.every((f, i) => i === 0 || f !== kept[i - 1] && f.prototype === undefined && f.length === 0)`, ""},
 		"arrays":      {`let s = 0, last = []; for (let i = 0; i < N; i++) { const a = [i, 1], b = [i, i, i]; b.push(a); s += b.length + a[1]; if (i % 5000 === 0) last = [...last, b]; } s + ':' + last.map((b) => b[0] + b[3][0] + b.length).join()`, ""},
 		"other proto": {`function P() { this.a = 1; } const protos = [P.prototype, { n: 1 }, { n: 2 }]; let s = 0; for (let i = 0; i < N; i++) { if (i % 20000 === 0) P.prototype = protos[i / 20000 % 3]; const p = new P(); if (Object.getPrototypeOf(p) !== P.prototype) throw i; s += p.n || 0; } s`, "180000"},
+		"matches":     {`let s = 0, last = []; for (let i = 0; i < N; i++) { const m = /(\d)(\d)?/.exec('a' + i), n = ('b' + i).match(/\d+/), o = /b(x)?/.exec('ab'); s += m.length + n.length + o.index + (o[1] === undefined ? 1 : 0); if (i % 5000 === 0) last.push(m, n, o); } s + ':' + last.map((m) => m.join('-') + m.index + m.input + m.groups + Object.keys(m)).join()`, ""},
+		"generators":  {`function* g(a, b = a + 1) { const x = yield a; yield* [x, b]; return [a, b]; } let s = 0, last = []; for (let i = 0; i < N / 4; i++) { const it = g(i), r = it.next(); s += r.value + it.next(1).value; for (const v of g(1)) s += v || 0; if (i % 5000 === 0) last.push(it, r); } s + ':' + last.map((x) => x.next ? [...x].join() + x.next().done : x.value + '' + x.done + Object.keys(x)).join()`, ""},
 		"many kinds":  {`const cs = Array.from({ length: 20 }, (_, k) => Function('return class { constructor(x) { this["a" + ' + k + '] = x; this.k = ' + k + '; } }')()); let s = 0; for (let r = 0; r < 3; r++) for (const C of cs) for (let i = 0; i < N / 40; i++) { const o = new C(i); if (o.constructor !== C) throw i; s += o.k; } s`, "2850000"},
 		"other rooms": {`class P { constructor(n) { for (let i = 0; i < n; i++) this['p' + i] = i; } } let s = 0; for (let i = 0; i < N / 4; i++) s += Object.keys(new P(i / 5000 % 12 | 0)).length; s`, "225000"},
 	} {
@@ -159,6 +162,39 @@ func TestMaker(t *testing.T) {
 			}
 			t.Error("the maker does not end")
 		})
+	}
+}
+
+// TestMakerPromises is TestMaker for what jobs do.
+func TestMakerPromises(t *testing.T) {
+	const src = `var out = ''; (async () => {
+  async function* g(n) { for (let i = 0; i < n; i++) yield i; return n; }
+  const f = async (x) => { const y = await x; return y + 1; };
+  let s = 0; const kept = [];
+  for (let i = 0; i < 20000; i++) { const p = f(i); s += await p; if (i % 1000 === 0) kept.push(p); }
+  for (let i = 0; i < 3000; i++) for await (const v of g(5)) s += v;
+  out = s + ':' + (await Promise.all(kept)).join() + kept.every((p) => p instanceof Promise && Object.keys(p).length === 0);
+})(); 0`
+	run := func(on bool) string {
+		defer func(was bool) { useMaker = was }(useMaker)
+		useMaker = on
+		r := New()
+		if _, err := r.Realm().RunScript("promises.js", src); err != nil {
+			t.Fatal(err)
+		}
+		r.RunJobs()
+		v, err := r.Realm().RunScript("out.js", "out")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.String()
+	}
+	want := run(false)
+	if len(want) < 100 {
+		t.Fatalf("got %q", want)
+	}
+	if got := run(true); got != want {
+		t.Errorf("with the maker %s, without %s", got, want)
 	}
 }
 

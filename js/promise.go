@@ -143,7 +143,7 @@ func (r *Runtime) newPromiseObject(proto *Object) *Object {
 	if proto == nil {
 		proto = r.promiseProto
 	}
-	p := &promiseObject{}
+	p := r.kinds.promise.zero(r)
 	p.Object = Object{shape: r.rootShape, proto: proto, class: classPromise, flags: objExtensible}
 	return &p.Object
 }
