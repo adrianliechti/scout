@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/js/internal/calendar"
 )
@@ -657,11 +658,9 @@ func isDateSpace(c rune) bool {
 
 // parseLegacyDate parses strings like "Sat Jan 1 2000 00:00:00 GMT+0100",
 // "Jan 1, 2000", "1/2/2000 10:00 PM", "2024 Apr 7 1:00 AM".
-func parseLegacyDate(loc *time.Location, str string) float64 {
-	rs := []rune(str)
+func parseLegacyDate(loc *time.Location, s string) float64 {
 	i := 0
-	var nums []int
-	var numLens []int
+	nums, numLens := make([]int, 0, 3), make([]int, 0, 3)
 	month := -1
 	h, mi, sec, ms := -1, 0, 0, 0
 	ampm := 0
@@ -669,17 +668,17 @@ func parseLegacyDate(loc *time.Location, str string) float64 {
 	tz := 0
 	negYear := false
 	slashDate := false
-	for i < len(rs) {
-		c := rs[i]
+	for i < len(s) {
+		c, width := utf8.DecodeRuneInString(s[i:])
 		switch {
 		case isDateSpace(c) || c == ',':
-			i++
+			i += width
 		case c == '(':
 			depth := 0
-			for i < len(rs) {
-				if rs[i] == '(' {
+			for i < len(s) {
+				if s[i] == '(' {
 					depth++
-				} else if rs[i] == ')' {
+				} else if s[i] == ')' {
 					depth--
 					if depth == 0 {
 						i++
@@ -691,21 +690,21 @@ func parseLegacyDate(loc *time.Location, str string) float64 {
 		case c >= '0' && c <= '9':
 			start := i
 			v := 0
-			for i < len(rs) && rs[i] >= '0' && rs[i] <= '9' {
+			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
 				if v < 1e9 {
-					v = v*10 + int(rs[i]-'0')
+					v = v*10 + int(s[i]-'0')
 				}
 				i++
 			}
-			if i < len(rs) && rs[i] == ':' && h < 0 {
+			if i < len(s) && s[i] == ':' && h < 0 {
 				// time
 				h = v
 				i++
 				readN := func() (int, bool) {
 					st := i
 					n := 0
-					for i < len(rs) && rs[i] >= '0' && rs[i] <= '9' {
-						n = n*10 + int(rs[i]-'0')
+					for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+						n = n*10 + int(s[i]-'0')
 						i++
 					}
 					return n, i > st
@@ -714,19 +713,19 @@ func parseLegacyDate(loc *time.Location, str string) float64 {
 				if mi, ok = readN(); !ok {
 					return math.NaN()
 				}
-				if i < len(rs) && rs[i] == ':' {
+				if i < len(s) && s[i] == ':' {
 					i++
 					if sec, ok = readN(); !ok {
 						return math.NaN()
 					}
-					if i < len(rs) && rs[i] == '.' {
+					if i < len(s) && s[i] == '.' {
 						i++
 						st := i
 						f := 0
 						nd := 0
-						for i < len(rs) && rs[i] >= '0' && rs[i] <= '9' {
+						for i < len(s) && s[i] >= '0' && s[i] <= '9' {
 							if nd < 3 {
-								f = f*10 + int(rs[i]-'0')
+								f = f*10 + int(s[i]-'0')
 								nd++
 							}
 							i++
@@ -743,12 +742,15 @@ func parseLegacyDate(loc *time.Location, str string) float64 {
 				}
 				continue
 			}
-			if i < len(rs) && (rs[i] == '/' || rs[i] == '-') && month < 0 && len(nums) == 0 {
+			if i < len(s) && (s[i] == '/' || s[i] == '-') && month < 0 && len(nums) == 0 {
 				slashDate = true
+			}
+			if len(nums) == 3 {
+				return math.NaN()
 			}
 			nums = append(nums, v)
 			numLens = append(numLens, i-start)
-			if i < len(rs) && (rs[i] == '/' || rs[i] == '-' || rs[i] == '.') {
+			if i < len(s) && (s[i] == '/' || s[i] == '-' || s[i] == '.') {
 				i++
 			}
 		case c == '+' || c == '-':
@@ -761,20 +763,20 @@ func parseLegacyDate(loc *time.Location, str string) float64 {
 				i++
 				st := i
 				v := 0
-				for i < len(rs) && rs[i] >= '0' && rs[i] <= '9' {
-					v = v*10 + int(rs[i]-'0')
+				for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+					v = v*10 + int(s[i]-'0')
 					i++
 				}
 				n := i - st
 				if n == 0 {
 					return math.NaN()
 				}
-				if i < len(rs) && rs[i] == ':' {
+				if i < len(s) && s[i] == ':' {
 					i++
 					st2 := i
 					m := 0
-					for i < len(rs) && rs[i] >= '0' && rs[i] <= '9' {
-						m = m*10 + int(rs[i]-'0')
+					for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+						m = m*10 + int(s[i]-'0')
 						i++
 					}
 					if i == st2 {
@@ -798,22 +800,23 @@ func parseLegacyDate(loc *time.Location, str string) float64 {
 			i++
 		case c < 128 && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'):
 			st := i
-			for i < len(rs) && rs[i] < 128 && (rs[i] >= 'a' && rs[i] <= 'z' || rs[i] >= 'A' && rs[i] <= 'Z') {
+			for i < len(s) && s[i] < 128 && (s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z') {
 				i++
 			}
-			w := strings.ToLower(string(rs[st:i]))
+			// A T separator belongs to the ISO grammar only. Do not
+			// accept it here after fixed-width date parsing failed.
+			w := s[st:i]
 			switch {
-			case w == "am" || w == "a":
+			case strings.EqualFold(w, "am") || strings.EqualFold(w, "a"):
 				ampm = 1
-			case w == "pm" || w == "p":
+			case strings.EqualFold(w, "pm") || strings.EqualFold(w, "p"):
 				ampm = 2
-			case w == "gmt" || w == "utc" || w == "ut" || w == "z":
+			case strings.EqualFold(w, "gmt") || strings.EqualFold(w, "utc") || strings.EqualFold(w, "ut") || strings.EqualFold(w, "z"):
 				tzSet = true
-			case w == "t" && i < len(rs) && rs[i] >= '0' && rs[i] <= '9':
 			case len(w) >= 3:
 				found := false
 				for k, m := range monthNames {
-					if strings.HasPrefix(w, strings.ToLower(m)) {
+					if strings.EqualFold(w[:3], m) {
 						month = k
 						found = true
 						break
@@ -821,29 +824,29 @@ func parseLegacyDate(loc *time.Location, str string) float64 {
 				}
 				if !found {
 					for _, d := range weekDayNames {
-						if strings.HasPrefix(w, strings.ToLower(d)) {
+						if strings.EqualFold(w[:3], d) {
 							found = true
 							break
 						}
 					}
 				}
 				if !found {
-					switch w {
-					case "est":
+					switch {
+					case strings.EqualFold(w, "est"):
 						tz, tzSet, found = -5*60, true, true
-					case "edt":
+					case strings.EqualFold(w, "edt"):
 						tz, tzSet, found = -4*60, true, true
-					case "cst":
+					case strings.EqualFold(w, "cst"):
 						tz, tzSet, found = -6*60, true, true
-					case "cdt":
+					case strings.EqualFold(w, "cdt"):
 						tz, tzSet, found = -5*60, true, true
-					case "mst":
+					case strings.EqualFold(w, "mst"):
 						tz, tzSet, found = -7*60, true, true
-					case "mdt":
+					case strings.EqualFold(w, "mdt"):
 						tz, tzSet, found = -6*60, true, true
-					case "pst":
+					case strings.EqualFold(w, "pst"):
 						tz, tzSet, found = -8*60, true, true
-					case "pdt":
+					case strings.EqualFold(w, "pdt"):
 						tz, tzSet, found = -7*60, true, true
 					}
 				}
