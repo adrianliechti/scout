@@ -1956,16 +1956,14 @@ func (r *Runtime) createClass(idx int, fr *frame, hasHeritage bool, heritage Val
 }
 
 // superCall implements SuperCall evaluation (§13.3.7.1).
-func (r *Runtime) superCall(fn, newTarget Value, args []Value) Value {
-	f := fn.obj()
-	superCtor := r.getPrototypeOf(f)
-	if superCtor == nil || superCtor.flags&objConstructor == 0 {
+func (r *Runtime) superCall(parent, newTarget Value, args []Value) Value {
+	if !parent.IsObject() || parent.obj().flags&objConstructor == 0 {
 		panic(r.newTypeError("parent class must be a constructor"))
 	}
 	if !newTarget.IsObject() {
 		panic(r.newSyntaxError("'super' keyword unexpected here"))
 	}
-	return r.construct(superCtor, args, newTarget.obj())
+	return r.construct(parent.obj(), args, newTarget.obj())
 }
 
 // ---------------------------------------------------------------------------

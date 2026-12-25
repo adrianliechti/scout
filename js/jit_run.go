@@ -591,20 +591,10 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		}
 	}
 	this, fn, nt := fr.stack[base], fr.stack[base+1], (*Object)(nil)
-	if super {
-		if fr.stack[base].obj().isExotic() || !fr.stack[base+1].IsObject() {
-			return false
-		}
-		nt = fr.stack[base+1].obj()
-		fn = Null
-		if p := fr.stack[base].obj().proto; p != nil {
-			fn = objVal(p)
-		}
-		if !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
-			return false
-		}
+	if super && !fn.IsObject() {
+		return false
 	}
-	if construct {
+	if super || construct {
 		if fn, nt = this, fn.Object(); !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
 			return false
 		}

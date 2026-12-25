@@ -1911,6 +1911,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		if fs.f.Class != nil && fs.f.Class.Constructor == nil {
 			// default derived constructor: super(...args)
 			fs.emitGetVar(sc.get("<func>"))
+			fs.op(OpSuperCtor)
 			fs.emitGetVar(sc.get("new.target"))
 			fs.emit(OpSuperCall, 0, 1)
 			fs.emitSuperBind(sc)

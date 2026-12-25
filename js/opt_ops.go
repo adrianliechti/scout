@@ -72,14 +72,14 @@ func (b *builder) instr(in *instr) {
 	case OpHomeRaw:
 		p := b.ofClosure(offCloHome)
 		b.push(b.objectValue(b.guard(&value{op: oGuardNot, args: []*value{p}}, noteKind)))
-	case OpSuperBase:
+	case OpSuperBase, OpSuperCtor:
 		n := len(b.stack)
 		o := b.object(b.stack[n-1])
 		if o == nil {
 			b.step(in)
 			return
 		}
-		if !b.initialized(b.stack[n-2]) {
+		if in.op == OpSuperBase && !b.initialized(b.stack[n-2]) {
 			return
 		}
 		p := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjProto), place2{what: memProto})

@@ -882,7 +882,10 @@ func (fs *funcState) emitNew(n *parser.NewExpr, sc *scope) {
 }
 
 func (fs *funcState) emitSuperCall(n *parser.CallExpr, sc *scope) {
+	// GetSuperConstructor precedes ArgumentListEvaluation. The check
+	// for a constructible parent belongs to the call, after its arguments.
 	fs.emitPseudo("<func>", sc)
+	fs.op(OpSuperCtor)
 	fs.emitPseudo("new.target", sc)
 	fs.setPos(n)
 	if hasSpread(n.Args) {

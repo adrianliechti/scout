@@ -298,3 +298,29 @@ func TestClassFieldsBeforeParameterEvaluation(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSuperConstructorEvaluationOrder(t *testing.T) {
+	got := runJS(t, `
+	  class A {constructor(...args){this.x="A"+args.length; this.target=new.target}}
+	  class B {constructor(...args){this.x="B"+args.length; this.target=new.target}}
+	  const swap=c=>{Object.setPrototypeOf(c,B);return 1};
+	  class C extends A {constructor(){super(swap(C))}}
+	  class D extends A {constructor(){super(...[swap(D)])}}
+	  class E extends A {constructor(){super(...[swap(E)], ...[2])}}
+	  class F extends A {constructor(){super(...{*[Symbol.iterator](){yield swap(F)}})}}
+	  for(let i=0;i<180;i++) for(const c of [C,D,E,F]){
+	    Object.setPrototypeOf(c,A);
+	    const x=new c(), y=new c(), n=c===E?2:1;
+	    if(x.target!==c || y.target!==c || x.x!=="A"+n || y.x!=="B"+n)throw Error("wrong super target")
+	  }
+	  class G extends A {constructor() {super((()=>{throw 42})())}}
+	  Object.setPrototypeOf(G,null);
+	  let error;
+	  try{new G()}catch(e){error=e}
+	  class H extends A {}
+	  [error,new H(1,2,3).x].join()
+	`)
+	if got != "42,A3" {
+		t.Fatal(got)
+	}
+}

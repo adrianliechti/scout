@@ -81,12 +81,14 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		a.Br64Imm(masm.EQ, jT0, 0, s.label())
 		c.pushObject()
 
-	case OpSuperBase:
+	case OpSuperBase, OpSuperCtor:
 		s := c.slow(pc)
 		p := c.pop()
-		if e := c.stack[len(c.stack)-1]; e.inMem() && !e.num {
-			b, o := c.address(e, jT1)
-			c.kindAt(masm.EQ, b, o, kindUninit, s.label())
+		if in.op == OpSuperBase {
+			if e := c.stack[len(c.stack)-1]; e.inMem() && !e.num {
+				b, o := c.address(e, jT1)
+				c.kindAt(masm.EQ, b, o, kindUninit, s.label())
+			}
 		}
 		c.object(jT1, p, s)
 		a.Ld64(jT0, jT1, offObjProto)
@@ -2284,10 +2286,6 @@ func (c *jitCompiler) jumpToConstruct(pc, base, argc int, super bool) {
 	args := 1
 	if super {
 		args = 2
-		a.Ld16(masm.P(1), jT2, offObjFlags)
-		a.BrBits(masm.NE, masm.P(1), uint32(objExotic), slow)
-		a.Ld64(jT2, jT2, offObjProto)
-		a.Br64Imm(masm.EQ, jT2, 0, slow)
 		c.kindAt(masm.NE, jBase, slot(1), KindObject, slow)
 		a.Ld64(masm.P(1), jBase, slot(1)+offP)
 	} else {
@@ -2367,12 +2365,6 @@ func (c *jitCompiler) callSpread(pc int, in *instr) {
 		a.JmpAbs(jitStubs.call)
 	} else {
 		a.Ld64(jT2, jBase, c.slotOff(base)+offP)
-		if mode == spreadSuper {
-			a.Ld16(jT3, jT2, offObjFlags)
-			a.BrBits(masm.NE, jT3, uint32(objExotic), leave)
-			a.Ld64(jT2, jT2, offObjProto)
-			a.Br64Imm(masm.EQ, jT2, 0, leave)
-		}
 		a.Ld64(masm.P(1), jBase, c.slotOff(base+1)+offP)
 		a.AddImm(jT3, jBase, c.slotOff(base))
 		a.JmpAbs(jitStubs.construct)

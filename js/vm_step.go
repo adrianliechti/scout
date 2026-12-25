@@ -398,6 +398,8 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			panic(r.newTypeError("Cannot convert undefined or null to object"))
 		}
 		stack[sp-1] = Bool(r.deleteRef(obj, r.toPropertyKey(stack[sp]), strict))
+	case OpSuperCtor:
+		stack[sp-1] = ObjectValue(r.getPrototypeOf(stack[sp-1].obj()))
 	case OpSuperBase:
 		stack[sp-1] = objVal(r.superObject(stack[sp-2], stack[sp-1], Atom(in.a)))
 	case OpSuperRef:
