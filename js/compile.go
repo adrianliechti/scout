@@ -236,14 +236,17 @@ type freshObjects struct {
 	// slots is how many properties the instances were seen to have: they
 	// get room for as many.
 	slots int
-	// list has objects with the prototype proto that nobody has yet, for
-	// compiled code: it takes them from the end, n are left. sample is the
-	// first it took of some of the lists there were.
-	list    []*Object
-	n       int
-	lists   uint
-	proto   *Object
-	root    *Shape // childRoot(proto)
+	// stock has objects with the prototype proto for compiled code.
+	stock  stock[Object]
+	proto  *Object
+	supply *freshSupply
+}
+
+// A freshSupply makes objects for a constructor.
+type freshSupply struct {
+	supply[Object]
+	slots int // that the objects have room for
+	// sample is the first object that was taken of some of the lists there were.
 	sample  weak.Pointer[Object]
 	sampled bool // sample was not looked at
 }

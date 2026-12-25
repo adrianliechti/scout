@@ -5,6 +5,7 @@ package js
 import (
 	"runtime"
 	"testing"
+	"time"
 )
 
 // aheadPrograms use closures, their variables and loops over arrays. Each is
@@ -110,4 +111,59 @@ func TestJITAheadStays(t *testing.T) {
 	if m := r.jit.cells[1]; len(m.list) != aheadMax {
 		t.Errorf("variables were not made ahead: %+v", r.jit.cells)
 	}
+}
+
+// TestMaker has another goroutine make the objects of programs that use up
+// many.
+func TestMaker(t *testing.T) {
+	if jitOff || !useMaker {
+		t.Skip("nothing is ordered here")
+	}
+	for name, tc := range map[string]struct{ src, want string }{
+		"instances":   {`class P { constructor(a) { this.a = a; this.b = { a }; } } let last = null, s = 0; for (let i = 0; i < N; i++) { const p = new P(i); if (p.b.a !== i || Object.keys(p).join() !== 'a,b') throw i; if (i % 5000 === 0) last = [p, last]; s += p.a; } while (last) { s -= last[0].a; last = last[1]; } s`, "19996000000"},
+		"closures":    {`let s = 0; const kept = []; for (let i = 0; i < N; i++) { let k = i; const f = () => k++; f(); if (i % 5000 === 0) kept.push(f); s += k - i; } s + ':' + kept.map((f) => f()).join() + kept.every((f, i) => i === 0 || f !== kept[i - 1] && f.prototype === undefined && f.length === 0)`, ""},
+		"arrays":      {`let s = 0, last = []; for (let i = 0; i < N; i++) { const a = [i, 1], b = [i, i, i]; b.push(a); s += b.length + a[1]; if (i % 5000 === 0) last = [...last, b]; } s + ':' + last.map((b) => b[0] + b[3][0] + b.length).join()`, ""},
+		"other proto": {`function P() { this.a = 1; } const protos = [P.prototype, { n: 1 }, { n: 2 }]; let s = 0; for (let i = 0; i < N; i++) { if (i % 20000 === 0) P.prototype = protos[i / 20000 % 3]; const p = new P(); if (Object.getPrototypeOf(p) !== P.prototype) throw i; s += p.n || 0; } s`, "180000"},
+		"many kinds":  {`const cs = Array.from({ length: 20 }, (_, k) => Function('return class { constructor(x) { this["a" + ' + k + '] = x; this.k = ' + k + '; } }')()); let s = 0; for (let r = 0; r < 3; r++) for (const C of cs) for (let i = 0; i < N / 40; i++) { const o = new C(i); if (o.constructor !== C) throw i; s += o.k; } s`, "2850000"},
+		"other rooms": {`class P { constructor(n) { for (let i = 0; i < n; i++) this['p' + i] = i; } } let s = 0; for (let i = 0; i < N / 4; i++) s += Object.keys(new P(i / 5000 % 12 | 0)).length; s`, "225000"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := "const N = 200000; " + tc.src
+			run := func(on bool) (string, *Runtime) {
+				defer func(was bool) { useMaker = was }(useMaker)
+				useMaker = on
+				r := New()
+				r.SetInterpret(false)
+				v, err := r.Realm().RunScript("maker.js", src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v.String(), r
+			}
+			want, _ := run(false)
+			if tc.want != "" && want != tc.want {
+				t.Fatalf("got %s, want %s", want, tc.want)
+			}
+			got, r := run(true)
+			if got != want {
+				t.Errorf("with the maker %s, without %s", got, want)
+			}
+			for range 1000 {
+				if ended(&r.maker) {
+					if n := r.maker.n.Load(); n != 0 {
+						t.Errorf("there are %d shelves", n)
+					}
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+			t.Error("the maker does not end")
+		})
+	}
+}
+
+func ended(m *maker) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.running
 }

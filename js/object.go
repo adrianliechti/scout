@@ -355,7 +355,7 @@ func (r *Runtime) rootOf(o *Object) *Shape {
 
 // newObjectRoom creates an ordinary object with the shape root (without
 // properties) that has room for n of them.
-func (r *Runtime) newObjectRoom(proto *Object, root *Shape, n int) *Object {
+func newObjectRoom(proto *Object, root *Shape, n int) *Object {
 	var o *Object
 	var slots []Value
 	switch {
@@ -396,15 +396,12 @@ func (r *Runtime) newObjectRoom(proto *Object, root *Shape, n int) *Object {
 // made.
 const freshRoom = 16
 
-// freshMax is how many objects are made at once for compiled code.
-const freshMax = 32
-
 // createThis creates the object that a constructor initializes when it is
 // called for newTarget.
 func (r *Runtime) createThis(newTarget *Object) *Object {
 	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
 	if c := newTarget.closure(); c != nil {
-		return r.newObjectRoom(proto, r.childRoot(proto), c.inst.fresh.slots)
+		return newObjectRoom(proto, r.childRoot(proto), c.inst.fresh.slots)
 	}
 	return r.newObjectProto(proto, classObject)
 }
@@ -420,34 +417,45 @@ func (r *Runtime) takeFresh(newTarget *Object) *Object {
 }
 
 func (r *Runtime) takeFreshOf(f *freshObjects, proto *Object) *Object {
-	if f.sampled {
-		if o := f.sample.Value(); o != nil {
+	if f.proto != proto || f.stock.n == 0 {
+		r.freshAhead(f, proto)
+	}
+	f.stock.n--
+	o := f.stock.list[f.stock.n]
+	f.stock.list[f.stock.n] = nil
+	return o
+}
+
+// freshAhead makes objects for a constructor whose instances have the prototype
+// proto.
+func (r *Runtime) freshAhead(f *freshObjects, proto *Object) {
+	p := f.supply
+	if p == nil {
+		p = &freshSupply{}
+		p.to, f.supply = &f.stock, p
+	}
+	if p.sampled {
+		if o := p.sample.Value(); o != nil {
 			f.slots = max(f.slots, len(o.slots))
 		}
-		f.sampled = false
+		p.sampled = false
 	}
-	if f.proto != proto || f.n == 0 {
-		size := min(2*len(f.list), freshMax)
-		if f.proto != proto {
-			size = 1
-			f.proto, f.root = proto, r.childRoot(proto)
-		}
-		if size != len(f.list) {
-			f.list = make([]*Object, size)
-		}
-		for i := range f.list {
-			f.list[i] = r.newObjectRoom(proto, f.root, f.slots)
-		}
-		f.n = size
-		// (weak pointers take time: ever fewer samples)
-		if f.lists++; f.lists < 8 || f.lists&(f.lists-1) == 0 {
-			f.sample, f.sampled = weak.Make(f.list[size-1]), true
+	if f.proto != proto || p.slots != f.slots {
+		p.drop()
+		root, slots := r.childRoot(proto), f.slots
+		f.proto, p.slots = proto, slots
+		p.fill = func(list []*Object) {
+			for i := range list {
+				list[i] = newObjectRoom(proto, root, slots)
+			}
 		}
 	}
-	f.n--
-	o := f.list[f.n]
-	f.list[f.n] = nil
-	return o
+	n := p.count
+	p.refill(&r.maker)
+	// (weak pointers take time: ever fewer samples)
+	if p.count != n && (n < 8 || n&(n-1) == 0) {
+		p.sample, p.sampled = weak.Make(f.stock.list[f.stock.n-1]), true
+	}
 }
 
 // newLiteralObject creates an ordinary object with shape s (whose entries

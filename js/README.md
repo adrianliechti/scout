@@ -208,6 +208,15 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   A regular expression that a function has only for `test`, `exec`, `match`,
   `replace`, `search` or `split` is left out too: the builtin gets one that is
   always the same (`regexp_calls.go`).
+- **Objects from another core** (`maker.go`): Go's allocator takes some 30 ns
+  for an object and can't be made faster from here, but it runs on all cores.
+  For each kind of object that a program makes a lot of (instances of a class,
+  literals, arrays, closures, captured variables) a goroutine keeps a shelf
+  full of new ones, which compiled code takes. Neither ever waits for the
+  other, and the program doesn't wake the maker, as that takes longer than to
+  make a hundred objects: it looks by itself, with naps as long as the shelves
+  last. Shelves that aren't used are cleared away after 10 ms.
+  `SCOUT_JS_MAKER=never` turns it off, to measure what it does.
   Generators and async functions are left to the first compiler.
   `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
   code gives up, `graphs` the graphs too, with `:name` those of a function.

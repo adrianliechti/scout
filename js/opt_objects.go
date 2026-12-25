@@ -534,12 +534,12 @@ func (u *unmade) get(i uint32) Value {
 	var o *Object
 	switch m := x.object; {
 	case m.inst != nil:
-		o = u.r.newObjectRoom(m.proto, m.root, max(m.inst.fresh.slots, int(x.n)))
+		o = newObjectRoom(m.proto, m.root, max(m.inst.fresh.slots, int(x.n)))
 	case m.regexp != nil:
 		o = u.r.newRegExpOf(m.regexp.d)
 		o.slots = o.slots[:0]
 	default:
-		o = u.r.newObjectRoom(m.proto, m.root, int(x.n))
+		o = newObjectRoom(m.proto, m.root, int(x.n))
 	}
 	u.done[i] = o // (it may be in itself)
 	unmadeCount.Add(1)
