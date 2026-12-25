@@ -17,8 +17,7 @@ import (
 	"github.com/adrianliechti/scout/paint"
 )
 
-// controlsLinger is how long a video's controls stay after the mouse
-// moved over it.
+// controlsLinger is how long a video's controls stay after a move or tap.
 var controlsLinger = 2500 * time.Millisecond
 
 // hasControls reports whether a media element shows controls.
@@ -149,6 +148,45 @@ func (c *Context) mediaScrubTo(m *mediaState, tl layout.Rect, x float64) {
 	c.mediaControlsChanged(m)
 }
 
+// On a playing video a tap reveals the built-in bar. Only a control that
+// was already visible can pause, seek, mute or enter fullscreen. Players
+// with their own controls handle taps through their page's listeners.
+func (c *Context) tapMediaControls(n *html.Node, mi MouseInit) bool {
+	if !isTag(n, "video") || !c.hasControls(n) {
+		return false
+	}
+	m := c.media(n)
+	if m.paused {
+		return false
+	}
+	if m.controlsShown() {
+		if parts, box, ok := c.controlsParts(n, m); ok && in(parts.Bar, mi.X-box[0], mi.Y-box[1]) {
+			return false
+		}
+	}
+	c.showVideoControls(m)
+	return true
+}
+
+func (c *Context) showVideoControls(m *mediaState) {
+	shown := m.controlsShown()
+	m.hoverUntil = time.Now().Add(controlsLinger)
+	if !shown {
+		c.mediaControlsChanged(m)
+	}
+	if m.hoverTimer != nil {
+		m.hoverTimer.Stop()
+	}
+	gen := m.gen
+	m.hoverTimer = time.AfterFunc(controlsLinger+50*time.Millisecond, func() {
+		c.mediaPost(m, gen, func() {
+			if !m.controlsShown() {
+				c.mediaControlsChanged(m) // (they hide)
+			}
+		})
+	})
+}
+
 // mediaPointer runs the controls' part of mouse input over the document:
 // the mouse over a video shows its controls, a press on a timeline starts
 // dragging it, and the drag seeks until the button is up.
@@ -172,25 +210,9 @@ func (c *Context) mediaPointer(kind string, mi MouseInit, hit *html.Node) {
 	m := c.media(hit)
 	switch kind {
 	case "mouseMoved":
-		if hit.Data != "video" {
-			return
+		if hit.Data == "video" {
+			c.showVideoControls(m)
 		}
-		shown := m.controlsShown()
-		m.hoverUntil = time.Now().Add(controlsLinger)
-		if !shown {
-			c.mediaControlsChanged(m)
-		}
-		if m.hoverTimer != nil {
-			m.hoverTimer.Stop()
-		}
-		gen := m.gen
-		m.hoverTimer = time.AfterFunc(controlsLinger+50*time.Millisecond, func() {
-			c.mediaPost(m, gen, func() {
-				if !m.controlsShown() {
-					c.mediaControlsChanged(m) // (they hide)
-				}
-			})
-		})
 	case "mousePressed":
 		if mi.Button != 0 || !m.controlsShown() {
 			return

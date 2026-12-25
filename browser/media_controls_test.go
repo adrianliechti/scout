@@ -161,6 +161,36 @@ func TestMediaControlsInput(t *testing.T) {
 	}
 }
 
+func TestTapMediaControls(t *testing.T) {
+	ms := newMediaServer(t)
+	p := newMediaPage(t)
+	controlsPage(t, p, ms.URL)
+	parts := paint.MediaControlsLayout(320, 180, false, false)
+	eval(t, p, `v.loop=true; v.play(); 0`)
+	waitFor(t, p, "v.paused", "false")
+	// Tapping where a hidden control will appear only reveals the bar.
+	for _, pos := range []layout.Rect{parts.Play, parts.Timeline, parts.Mute, parts.Fullscreen} {
+		x, y := center(pos, 0, 0)
+		if err := p.Do(func(c *Context) {
+			m := c.media(c.byID("v"))
+			m.hoverUntil = time.Time{}
+			c.Tap(x, y)
+			if !m.controlsShown() || m.paused || m.muted || m.seeking || c.fullscreenElement() != nil {
+				t.Errorf("tap on hidden control at %.1f,%.1f did not just reveal the controls", x, y)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tapPage(t, p, 160, 70)
+	expectEval(t, p, [][2]string{{"v.paused", "false"}})
+	x, y := center(parts.Play, 0, 0)
+	tapPage(t, p, x, y)
+	expectEval(t, p, [][2]string{{"v.paused", "true"}})
+	tapPage(t, p, 160, 70)
+	expectEval(t, p, [][2]string{{"v.paused", "false"}})
+}
+
 // With a host, a video's controls are painted above its video layer.
 func TestMediaControlsLayer(t *testing.T) {
 	ms := newMediaServer(t)

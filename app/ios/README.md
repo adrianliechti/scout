@@ -15,6 +15,10 @@ startup and stays on it. Encrypted HLS and DRM are unsupported.
 Scout suspends delivery of samples for silent videos far outside the
 viewport. Their clocks keep running and audible videos continue to play.
 
+When a video uses Scout's controls, tap the playing picture to show the
+bar for 2.5 seconds. Tap the visible pause button to stop playback. A
+website with its own player controls how long its buttons stay visible.
+
 Use the site's fullscreen button or the one on Scout's video controls.
 Tap the video to show the close button in the top left. You can also
 press Escape on a hardware keyboard. Fullscreen fills the app window,

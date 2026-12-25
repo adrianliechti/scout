@@ -37,6 +37,7 @@ type MouseInit struct {
 	Force float64
 	// DeltaX and DeltaY are the scroll amounts of mouseWheel, in pixels.
 	DeltaX, DeltaY float64
+	touch          *tapContact // non-nil for a finger and its compatibility events
 }
 
 // ButtonBit returns the MouseEvent.buttons bit of a button.
@@ -142,7 +143,7 @@ func (c *Context) newMouseEvent(e mouseEv, m MouseInit) *js.Object {
 	f["ctrlKey"] = js.Bool(m.Modifiers&2 != 0)
 	f["metaKey"] = js.Bool(m.Modifiers&4 != 0)
 	f["shiftKey"] = js.Bool(m.Modifiers&8 != 0)
-	if e.move && c.mouse.known {
+	if e.move && m.touch == nil && c.mouse.known {
 		f["movementX"] = js.Number(x - c.mouse.x)
 		f["movementY"] = js.Number(y - c.mouse.y)
 	}
@@ -150,8 +151,15 @@ func (c *Context) newMouseEvent(e mouseEv, m MouseInit) *js.Object {
 		f["relatedTarget"] = c.wrap(e.related)
 	}
 	if pointer || clickLike {
-		f["pointerId"] = js.Int(1)
-		f["pointerType"] = js.Str("mouse")
+		if m.touch != nil {
+			f["pointerId"], f["pointerType"] = js.Int(int64(m.touch.id)), js.Str("touch")
+			if m.Buttons != 0 {
+				f["width"], f["height"] = js.Int(2), js.Int(2)
+			}
+		} else {
+			f["pointerId"] = js.Int(1)
+			f["pointerType"] = js.Str("mouse")
+		}
 	}
 	if pointer {
 		f["isPrimary"] = js.Bool(true)
@@ -164,7 +172,7 @@ func (c *Context) newMouseEvent(e mouseEv, m MouseInit) *js.Object {
 			f["pressure"] = js.Number(float64(float32(p)))
 		}
 	} else if typ != "wheel" {
-		f["sourceCapabilities"] = js.Bool(false) // the window's capabilities object
+		f["sourceCapabilities"] = js.Bool(m.touch != nil) // the window's capabilities object
 	}
 	if typ == "wheel" {
 		f["deltaX"], f["deltaY"] = js.Number(m.DeltaX), js.Number(m.DeltaY)
@@ -187,7 +195,14 @@ func (c *Context) fireMouse(e mouseEv, m MouseInit) bool {
 	if e.target == nil || c.disposed {
 		return true
 	}
-	if e.typ == "mousedown" || e.typ == "pointerdown" {
+	if m.touch != nil {
+		if m.touch.compat && isPointerEventType(e.typ) {
+			return true
+		}
+		if e.typ == "pointerup" {
+			c.notifyActivation()
+		}
+	} else if e.typ == "mousedown" || e.typ == "pointerdown" {
 		c.notifyActivation()
 	}
 	if e.typ == "pointerdown" {
@@ -403,7 +418,12 @@ func (c *Context) mouseInput(kind string, m MouseInit, in inputRoute) {
 			return
 		}
 	}
-	hit := c.hitTest(m.X, m.Y)
+	var hit *html.Node
+	if m.touch != nil {
+		hit = m.touch.hit(c)
+	} else {
+		hit = c.hitTest(m.X, m.Y)
+	}
 	if root := documentElement(c.doc); hit == nil && c.mouse.buttons != 0 && c.isRendered(root) {
 		// the mouse is out of the viewport with a button down
 		switch kind {
@@ -1256,7 +1276,7 @@ func (c *Context) simulatedClick(n *html.Node, under *eventState, trusted bool) 
 		if eventIsA(under.class, "PointerEvent") {
 			f["pointerId"], f["pointerType"] = nilToNull(u["pointerId"]), nilToNull(u["pointerType"])
 		}
-		f["sourceCapabilities"] = js.Bool(false)
+		f["sourceCapabilities"] = js.Bool(u["sourceCapabilities"] == js.Bool(true))
 	}
 	c.dispatch(c.wrap(n).Object(), ev)
 }

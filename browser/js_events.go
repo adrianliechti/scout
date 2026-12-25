@@ -1556,6 +1556,8 @@ func v8Message(m string) string {
 // ---------------------------------------------------------------------------
 // Event handler IDL attributes (onclick, onload, ...)
 
+var touchEventHandlers = []string{"touchstart", "touchmove", "touchend", "touchcancel"}
+
 var globalEventHandlers = strings.Fields(`abort auxclick beforeinput beforematch beforetoggle blur cancel canplay
 canplaythrough change click close contextlost contextmenu contextrestored copy cuechange cut dblclick drag dragend
 dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata input invalid keydown

@@ -580,21 +580,13 @@ func (t *Tab) MouseMove(x, y float64, buttons int) {
 	t.signal(t.wake)
 }
 
-// Tap clicks once in viewport CSS pixels. Report the field that actually
+// Tap delivers one touch in viewport CSS pixels. Report the field that actually
 // received focus, including when a label or click handler moved it.
 func (t *Tab) Tap(x, y float64, keyboard func(string)) {
 	t.post(func() {
 		var kind string
 		if t.do(func(c *browser.Context) {
-			m := browser.MouseInit{X: x, Y: y}
-			c.MouseEvent("mouseMoved", m)
-			m.ClickCount = 1
-			if !c.Disposed() {
-				c.MouseEvent("mousePressed", m)
-			}
-			if !c.Disposed() {
-				c.MouseEvent("mouseReleased", m)
-			}
+			c.Tap(x, y)
 			if !c.Disposed() {
 				kind = c.TextInputType()
 			}
