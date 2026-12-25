@@ -894,7 +894,7 @@ func (p *Page) HTML() string {
 	var s string
 	_ = p.Do(func(c *Context) {
 		if c != nil {
-			s = renderDocument(c.doc)
+			s = renderDocument(c.Document())
 		}
 	})
 	return s
@@ -1068,6 +1068,7 @@ func (p *Page) navigate(req *navRequest) {
 				res, err := p.fetchDocument(ctx, req, loaderID)
 				p.post(func() {
 					if p.fetching != f {
+						res.closePDF()
 						return // stopped or superseded
 					}
 					p.fetching = nil

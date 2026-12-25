@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 )
 
@@ -44,7 +45,8 @@ type (
 	ref       struct{ id, gen int }
 	stream    struct {
 		dict
-		raw []byte
+		raw     []byte
+		section *io.SectionReader
 	}
 	operation struct {
 		op   string
@@ -87,10 +89,10 @@ func parseObject(data []byte) (object, int, error) {
 	l.skipSpace()
 	o, ok := l.readObject()
 	if l.err != nil {
-		return nil, 0, l.err
+		return nil, l.pos, l.err
 	}
 	if !ok || l.pos > len(data) {
-		return nil, 0, errors.New("invalid PDF object")
+		return nil, l.pos, errors.New("invalid PDF object")
 	}
 	return o, l.pos, nil
 }

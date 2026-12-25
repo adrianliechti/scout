@@ -54,6 +54,15 @@ func (f *file) readStream(o object, page bool) ([]byte, error) {
 
 func (f *file) decode(s *stream, limit int) ([]byte, error) {
 	data := s.raw
+	if src := s.section; src != nil {
+		if src.Size() > int64(max(maxStream, limit)) {
+			return nil, errStreamLimit
+		}
+		data = make([]byte, src.Size())
+		if _, err := src.ReadAt(data, 0); err != nil && len(data) > 0 {
+			return nil, err
+		}
+	}
 	if len(data) > max(maxStream, limit) {
 		return nil, errStreamLimit
 	}
@@ -280,11 +289,35 @@ func undoPredictor(data []byte, predictor, colors, cols, bits int) ([]byte, erro
 	out := data[:0]
 	var prev []byte
 	for len(data) > 0 {
-		kind := data[0]
-		for i, v := range data[1 : n+1] {
+		line := data[1 : n+1]
+		if !pngRow(line, prev, stride, data[0]) {
+			return nil, errors.New("pdf: invalid PNG predictor")
+		}
+		out = append(out, line...)
+		prev = out[len(out)-n:]
+		data = data[n+1:]
+	}
+	return out, nil
+}
+
+// pngRow undoes one PNG filter in place, also used when a single
+// image is too tall to materialize all its rows at once.
+func pngRow(line, prev []byte, stride int, kind byte) bool {
+	switch kind {
+	case 0:
+	case 1:
+		for i := stride; i < len(line); i++ {
+			line[i] += line[i-stride]
+		}
+	case 2:
+		for i, v := range prev {
+			line[i] += v
+		}
+	case 3, 4:
+		for i := range line {
 			var left, up, corner byte
 			if i >= stride {
-				left = out[len(out)-stride]
+				left = line[i-stride]
 			}
 			if prev != nil {
 				up = prev[i]
@@ -292,25 +325,16 @@ func undoPredictor(data []byte, predictor, colors, cols, bits int) ([]byte, erro
 					corner = prev[i-stride]
 				}
 			}
-			switch kind {
-			case 0:
-			case 1:
-				v += left
-			case 2:
-				v += up
-			case 3:
-				v += byte((int(left) + int(up)) / 2)
-			case 4:
-				v += paeth(left, up, corner)
-			default:
-				return nil, errors.New("pdf: invalid PNG predictor")
+			if kind == 3 {
+				line[i] += byte((int(left) + int(up)) / 2)
+			} else {
+				line[i] += paeth(left, up, corner)
 			}
-			out = append(out, v)
 		}
-		prev = out[len(out)-n:]
-		data = data[n+1:]
+	default:
+		return false
 	}
-	return out, nil
+	return true
 }
 
 func paeth(a, b, c byte) byte {

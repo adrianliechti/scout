@@ -12,6 +12,8 @@ import (
 type graphics struct {
 	ctm                    layout.Xform
 	clip                   *Clip
+	mask                   *SoftMask
+	pattern                object
 	fill                   color.NRGBA
 	stroke                 Stroke
 	fillSpace, strokeSpace name
@@ -30,6 +32,7 @@ type interpreter struct {
 	res             dict
 	faces           map[name]*typeface
 	state           graphics
+	base            layout.Xform // default space of this page, form or pattern
 	stack           []graphics
 	path            []Segment
 	clip            string // W or W* takes effect when the path ends
@@ -113,6 +116,9 @@ func (in *interpreter) execute(op operation) error {
 		}
 	case "gs":
 		d := in.dict(in.dict(in.res["ExtGState"])[key])
+		if mask, ok := d["SMask"]; ok {
+			s.mask = in.softMask(mask)
+		}
 		if n, ok := numeric(in.resolve(d["ca"])); ok {
 			s.fill.A = channel(n)
 		}
@@ -123,10 +129,17 @@ func (in *interpreter) execute(op operation) error {
 			s.stroke.Width = math.Abs(n)
 		}
 	case "cs":
-		s.fillSpace = key
+		s.fillSpace, s.pattern = key, nil
 	case "CS":
 		s.strokeSpace = key
 	case "g", "rg", "k", "sc", "scn":
+		s.pattern = nil
+		if op.op == "scn" && len(a) > 0 {
+			if k, ok := a[len(a)-1].(name); ok {
+				s.pattern = in.dict(in.res["Pattern"])[k]
+				break
+			}
+		}
 		s.fill = in.paintColor(op.op, s.fillSpace, v, len(a), s.fill.A)
 	case "G", "RG", "K", "SC", "SCN":
 		s.stroke.Color = in.paintColor(op.op, s.strokeSpace, v, len(a), s.stroke.Color.A)
@@ -150,6 +163,10 @@ func (in *interpreter) execute(op operation) error {
 		in.clip = op.op
 	case "S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n":
 		in.endPath(op.op)
+	case "sh":
+		if g := in.shading(in.dict(in.res["Shading"])[key], s.ctm); g != nil {
+			in.add(Item{Bounds: in.visible(), Transform: layout.Identity, Rectangle: true, Shading: g, Fill: s.fill})
+		}
 	case "Do":
 		x, _ := in.resolve(in.dict(in.res["XObject"])[key]).(*stream)
 		if x != nil {
@@ -237,6 +254,10 @@ func (in *interpreter) paintColor(op string, space name, v [6]float64, count int
 			count = in.number(in.dict(d[1])["N"])
 		}
 	}
+	return deviceColor(v, count, alpha)
+}
+
+func deviceColor(v [6]float64, count int, alpha uint8) color.NRGBA {
 	switch count {
 	case 4:
 		return color.NRGBA{channel(1 - v[0] - v[3]), channel(1 - v[1] - v[3]), channel(1 - v[2] - v[3]), alpha}
@@ -311,7 +332,13 @@ func (in *interpreter) endPath(op string) {
 			grow := max(1, k*stroke.Width*stroke.Miter/2)
 			item.Bounds = layout.Rect{X: r.X - grow, Y: r.Y - grow, W: r.W + 2*grow, H: r.H + 2*grow}
 		}
-		in.add(item)
+		if s.pattern != nil && item.Fill.A != 0 {
+			in.patternFill(&item)
+		}
+		item.Rectangle = rect && item.Stroke == nil
+		if item.Fill.A != 0 || item.Stroke != nil {
+			in.add(item)
+		}
 	}
 	if in.clip != "" {
 		c := &Clip{Bounds: r.Intersect(in.visible()), Parent: s.clip}
@@ -356,7 +383,37 @@ func (in *interpreter) add(item Item) {
 		return
 	}
 	item.Clip = in.state.clip
+	item.Mask = in.state.mask
 	in.page.Items = append(in.page.Items, item)
+}
+
+func (in *interpreter) softMask(o object) *SoftMask {
+	d := in.dict(o)
+	group, _ := in.resolve(d["G"]).(*stream)
+	if group == nil || in.active[group] {
+		return nil // includes /None
+	}
+	page := &Page{Width: in.page.Width, Height: in.page.Height}
+	mask := interpreter{decoder: in.decoder, page: page, state: initialState(in.state.ctm), res: in.res}
+	if err := mask.form(group); err != nil {
+		in.err = err
+		return nil
+	}
+	m := &SoftMask{Items: page.Items, Luminosity: in.name(d["S"]) == "Luminosity"}
+	if tr := d["TR"]; tr != nil {
+		if f := in.function(tr, 1, 0); f != nil {
+			var table [256]uint8
+			for i := range table {
+				c, ok := f(float64(i) / 255)
+				if !ok {
+					return m
+				}
+				table[i] = channel(c[0])
+			}
+			m.Transfer = &table
+		}
+	}
+	return m
 }
 
 // A form runs in its own graphics state, clipped to its bounding box.
@@ -371,10 +428,23 @@ func (in *interpreter) form(x *stream) error {
 		return in.err
 	}
 	child := interpreter{decoder: in.decoder, page: in.page, state: in.state, res: in.res}
+	// A transparency group starts with normal opacity and no soft mask.
+	// Apply the caller's alpha and mask once, after its objects overlap.
+	layer := false
+	if in.name(in.dict(x.dict["Group"])["S"]) == "Transparency" {
+		child.state.fill.A, child.state.stroke.Color.A = 255, 255
+		child.state.mask = nil
+		layer = in.state.fill.A != 255 || in.state.mask != nil
+		if layer {
+			child.state.clip = nil
+			child.page = &Page{Width: in.page.Width, Height: in.page.Height}
+		}
+	}
 	if res := in.dict(x.dict["Resources"]); res != nil {
 		child.res = res
 	}
 	child.state.ctm = matrix(in.array(x.dict["Matrix"])).Then(in.state.ctm)
+	child.base = child.state.ctm
 	if b := in.rectangle(x.dict["BBox"]); b != nil {
 		r := box(*b)
 		child.rect(r.X, r.Y, r.W, r.H)
@@ -389,5 +459,16 @@ func (in *interpreter) form(x *stream) error {
 	err = in.walk(data, child.execute)
 	delete(in.active, x)
 	child.finishLine()
+	if layer {
+		in.page.Text = append(in.page.Text, child.page.Text...)
+		in.page.Unreadable = in.page.Unreadable || child.page.Unreadable
+		if len(child.page.Items) != 0 && in.state.fill.A != 0 {
+			bounds := child.page.Items[0].Bounds
+			for _, it := range child.page.Items[1:] {
+				bounds = bounds.Union(it.Bounds)
+			}
+			in.add(Item{Group: child.page.Items, Bounds: bounds, Fill: in.state.fill})
+		}
+	}
 	return err
 }

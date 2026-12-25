@@ -108,6 +108,7 @@ type resourceRequest struct {
 type resourceResponse struct {
 	document   *documentHeaders // set for a navigation with Link headers
 	download   *Download        // streamed instead of buffering body
+	pdfFile    *pdfFile         // seekable PDF navigation
 	url        *url.URL
 	status     int
 	statusText string
@@ -217,7 +218,11 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	load := func() (*resourceResponse, error) {
 		res, err := p.loadNavigation(ctx, fetch)
 		if err == nil && res.noDocument() {
-			return nil, errNoDocument
+			err = errNoDocument
+		}
+		if err != nil && res != nil {
+			res.pdfFile.close()
+			return nil, err
 		}
 		return res, err
 	}
@@ -227,6 +232,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 		p.b.acceptHints(res.url, res.headers)
 		if method == http.MethodGet && p.b.missesCriticalHints(res.url, res.headers, sent) && p.profile().Chromium {
 			fetch.url = res.url
+			res.pdfFile.close()
 			res, err = load()
 		}
 	}
@@ -247,10 +253,11 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	var dec docDecoding
 	var pdf *pdfView
 	switch {
-	case pdfType(mediaType) ||
-		(ct == "" || mediaType == "application/octet-stream") && bytes.HasPrefix(bytes.TrimSpace(body), []byte("%PDF-")):
+	case res.pdfFile != nil || pdfType(mediaType) ||
+		(ct == "" || mediaType == "application/octet-stream") && hasPDFHeader(body):
 		pdf = readPDF(ctx, res)
 		if err := ctx.Err(); err != nil {
+			pdf.file.close()
 			return nil, err
 		}
 		mediaType, body = "application/pdf", nil
@@ -349,6 +356,9 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 		}}
 	} else {
 		ev := RequestFinishedEvent{ID: id, Size: len(res.body), Body: res.body, Time: time.Now()}
+		if res.pdfFile != nil {
+			ev.Size = int(res.pdfFile.size)
+		}
 		if r.prefetch != nil && r.prefetch.read != 0 {
 			ev.Size = int(r.prefetch.read)
 		}
@@ -421,11 +431,20 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		if !ok {
 			return nil, errors.New("invalid local file URL")
 		}
+		ct := mime.TypeByExtension(fileExt(r.url.Path))
+		if r.mode == "navigate" && possiblePDF(ct) {
+			f, err := localPDF(path, ct)
+			if err != nil {
+				return nil, err
+			}
+			if f != nil {
+				return &resourceResponse{url: r.url, status: 200, statusText: "OK", headers: http.Header{"Content-Type": {"application/pdf"}}, pdfFile: f}, nil
+			}
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		ct := mime.TypeByExtension(fileExt(r.url.Path))
 		if ct == "" {
 			ct = http.DetectContentType(b)
 		}
@@ -565,9 +584,16 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		}
 		return res, r.stream.read(res, resp.Body)
 	}
-	b, err := readResponseBody(resp, maxBodySize)
-	if err == nil && !decoded {
-		b, err = decodeContent(coding, b)
+	if decoded {
+		coding = ""
+	}
+	if r.mode == "navigate" && !r.noWorker && possiblePDF(mimeOf(res.headers.Get("Content-Type"))) {
+		err = res.readDocumentBody(ctx, resp, coding, pdfNetworkBudget)
+	} else {
+		res.body, err = readResponseBody(resp, maxBodySize)
+		if err == nil && coding != "" {
+			res.body, err = decodeContent(coding, res.body)
+		}
 	}
 	if err != nil {
 		if decoded || coding != "" {
@@ -575,7 +601,6 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		}
 		return nil, err
 	}
-	res.body = b
 	return res, nil
 }
 

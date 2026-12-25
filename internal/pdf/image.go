@@ -24,6 +24,8 @@ type Image struct {
 	key                    []int
 	src                    stream
 	mask                   *Image
+	bands                  *imageBands
+	band                   int
 
 	cache  *imageCache
 	pixels *image.RGBA
@@ -39,6 +41,7 @@ type imageCache struct {
 	mu     sync.Mutex
 	recent []*Image
 	bytes  int
+	scan   *imageScan
 }
 
 func (im *Image) Raster(fill color.NRGBA) *image.RGBA {
@@ -58,18 +61,25 @@ func (im *Image) Raster(fill color.NRGBA) *image.RGBA {
 		}
 		c.remove(im)
 	}
+	if im.bands != nil {
+		return c.readBand(im)
+	}
 	pixels := im.decodeImage(fill)
 	if pixels == nil {
 		im.failed = true
 		return nil
 	}
-	for len(c.recent) > 0 && (len(c.recent) >= 128 || c.bytes+len(pixels.Pix) > 64<<20) {
+	c.store(im, pixels, fill)
+	return pixels
+}
+
+func (c *imageCache) store(im *Image, pixels *image.RGBA, fill color.NRGBA) {
+	for len(c.recent) > 0 && (len(c.recent) >= 128 || c.bytes+len(pixels.Pix) > 4*maxImagePixels) {
 		c.remove(c.recent[0])
 	}
 	c.bytes += len(pixels.Pix)
 	c.recent = append(c.recent, im)
 	im.pixels, im.tint = pixels, fill
-	return pixels
 }
 
 func (c *imageCache) remove(im *Image) {
@@ -96,6 +106,16 @@ func (in *interpreter) drawImage(s *stream) {
 	}
 	if img == nil {
 		in.page.Unreadable = true
+		return
+	}
+	if bands := img.bands; bands != nil {
+		// Only strips intersecting the paint clip will ask for pixels.
+		y := 0
+		for _, part := range bands.parts {
+			t := layout.Xform{A: 1, D: float64(part.h) / float64(img.h), F: float64(y) / float64(img.h)}.Then(m)
+			in.add(Item{Bounds: t.Rect(layout.Rect{W: 1, H: 1}), Transform: t, Image: part, Fill: in.state.fill})
+			y += part.h
+		}
 		return
 	}
 	in.add(Item{Bounds: r, Transform: m, Image: img, Fill: in.state.fill})
@@ -145,7 +165,7 @@ func (in *interpreter) readImage(s *stream, mask bool) *Image {
 		w: in.number(get("Width", "W")), h: in.number(get("Height", "H")), bits: in.number(get("BitsPerComponent", "BPC")),
 		stencil: get("ImageMask", "IM") == true, cache: in.cache,
 	}
-	if img.w <= 0 || img.h <= 0 || img.w > maxSide || img.h > maxSide || img.w > maxImagePixels/img.h {
+	if img.w <= 0 || img.h <= 0 || img.w > maxSide || img.h > maxSide || img.w > maxScanPixels/img.h {
 		return nil
 	}
 	if img.stencil {
@@ -244,7 +264,13 @@ func (in *interpreter) readImage(s *stream, mask bool) *Image {
 		}
 		options = append(options, resolved)
 	}
-	img.src = stream{dict: dict{"Filter": names, "DecodeParms": options}, raw: s.raw}
+	img.src = stream{dict: dict{"Filter": names, "DecodeParms": options}, raw: s.raw, section: s.section}
+	if img.w > maxImagePixels/img.h {
+		if mask || in.resolve(s.dict["SMask"]) != nil || in.resolve(s.dict["Mask"]) != nil || !in.splitImage(img, names, options) {
+			return nil
+		}
+		return img
+	}
 	if !mask {
 		if sm, ok := in.resolve(s.dict["SMask"]).(*stream); ok {
 			img.mask = in.readImage(sm, true)
@@ -330,14 +356,8 @@ func (im *Image) decodeImage(fill color.NRGBA) *image.RGBA {
 			return nil
 		}
 		dst = image.NewRGBA(r)
-		if im.bits == 8 && im.components == 3 && im.decode == nil && im.key == nil {
-			for i, j := 0, 0; i < len(dst.Pix); i, j = i+4, j+3 {
-				dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = data[j], data[j+1], data[j+2], 255
-			}
-		} else {
-			for y := range im.h {
-				im.decodeRow(dst.Pix[y*dst.Stride:], data[y*row:(y+1)*row], fill)
-			}
+		for y := range im.h {
+			im.decodeRow(dst.Pix[y*dst.Stride:][:dst.Stride], data[y*row:(y+1)*row], fill)
 		}
 	}
 	if im.mask != nil {
@@ -364,6 +384,20 @@ func (im *Image) decodeImage(fill color.NRGBA) *image.RGBA {
 }
 
 func (im *Image) decodeRow(dst, data []byte, fill color.NRGBA) {
+	if im.bits == 8 && im.decode == nil && im.key == nil && im.palette == nil {
+		switch im.components {
+		case 3:
+			for i, j := 0, 0; i < 4*im.w; i, j = i+4, j+3 {
+				dst[i], dst[i+1], dst[i+2], dst[i+3] = data[j], data[j+1], data[j+2], 255
+			}
+			return
+		case 1:
+			for i, g := range data[:im.w] {
+				dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = g, g, g, 255
+			}
+			return
+		}
+	}
 	mx := (1 << im.bits) - 1
 	bit := 0
 	for x := 0; x < im.w; x++ {

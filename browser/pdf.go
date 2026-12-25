@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"mime"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,11 +21,17 @@ import (
 	"github.com/adrianliechti/scout/paint"
 )
 
-// Parse during the fetch, off the page loop for network navigations.
+// Index during the fetch, off the page loop for network navigations.
 // Ordinary resource requests (including fetch) still get the original PDF.
 type pdfView struct {
 	doc            *pdf.Document
+	file           *pdfFile
 	title, message string
+	first          int
+	sheets         []*html.Node // nil once a sheet has its drawing and text
+	remaining      int
+	tree           *layout.Tree
+	view           layout.Rect
 }
 
 func pdfType(mimeType string) bool {
@@ -36,12 +44,33 @@ func (p *Page) SetPDF(ctx context.Context, data []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(data) > maxBodySize {
-		return pdf.ErrLimit
+	if len(data) > pdfMemoryLimit {
+		var res resourceResponse
+		if err := res.bufferPDF(ctx, bytes.NewReader(data), int64(len(data))); err != nil {
+			return err
+		}
+		return p.setPDF(ctx, &res)
 	}
-	// Parse off the page loop and retain our own bytes for lazy images.
-	view := readPDF(ctx, &resourceResponse{body: bytes.Clone(data)})
+	return p.setPDF(ctx, &resourceResponse{body: bytes.Clone(data)})
+}
+
+// SetPDFReader is like SetPDF for an input stream. It reads the stream
+// before returning and does not close it.
+func (p *Page) SetPDFReader(ctx context.Context, r io.Reader) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var res resourceResponse
+	if err := res.bufferPDF(ctx, r, -1); err != nil {
+		return err
+	}
+	return p.setPDF(ctx, &res)
+}
+
+func (p *Page) setPDF(ctx context.Context, res *resourceResponse) error {
+	view := readPDF(ctx, res)
+	if err := ctx.Err(); err != nil {
+		view.file.close()
 		return err
 	}
 	return p.setContent(ctx, &fetchedDocument{pdf: view, contentType: "application/pdf"})
@@ -94,7 +123,24 @@ func readPDF(ctx context.Context, res *resourceResponse) *pdfView {
 	if v.title == "" {
 		v.title = "PDF document"
 	}
-	doc, err := pdf.Open(ctx, res.body)
+	var doc *pdf.Document
+	var err error
+	if f := res.pdfFile; f != nil {
+		doc, err = pdf.IndexReader(ctx, f, f.size)
+	} else {
+		doc, err = pdf.Index(ctx, res.body)
+	}
+	if err == nil {
+		if res.url != nil {
+			fragment, _, _ := strings.Cut(res.url.Fragment, "&")
+			if s, ok := strings.CutPrefix(fragment, "page="); ok {
+				if n, _ := strconv.Atoi(s); n > 0 && n <= len(doc.Pages) {
+					v.first = n - 1
+				}
+			}
+		}
+		err = doc.LoadPage(ctx, v.first)
+	}
 	switch {
 	case errors.Is(err, pdf.ErrEncrypted):
 		v.message = "This PDF is encrypted. Open an unprotected copy to view it."
@@ -103,10 +149,13 @@ func readPDF(ctx context.Context, res *resourceResponse) *pdfView {
 	case err != nil:
 		v.message = "Couldn’t open this PDF. The file may be damaged or incomplete."
 	default:
-		v.doc = doc
+		v.doc, v.file = doc, res.pdfFile
 		if doc.Title != "" {
 			v.title = doc.Title
 		}
+	}
+	if err != nil {
+		res.pdfFile.close()
 	}
 	return v
 }
@@ -125,6 +174,9 @@ func (c *Context) pdfElement(parent *html.Node, tag, style string) *html.Node {
 }
 
 func (c *Context) showPDF(v *pdfView) {
+	if v.file != nil {
+		c.onDispose = append(c.onDispose, v.file.close)
+	}
 	c.parsePending, c.source = false, nil
 	c.doc.AppendChild(&html.Node{Type: html.DoctypeNode, Data: "html"})
 	root := c.pdfElement(c.doc, "html", "")
@@ -144,9 +196,9 @@ func (c *Context) showPDF(v *pdfView) {
 		}
 	}
 	main := c.pdfElement(body, "main", "padding:16px 0 1px")
-	sheets := make([]*html.Node, len(v.doc.Pages))
+	v.sheets = make([]*html.Node, len(v.doc.Pages))
 	for i := range v.doc.Pages {
-		sheets[i] = c.pdfSheet(main, &v.doc.Pages[i], i+1, len(v.doc.Pages))
+		v.sheets[i] = c.pdfSheet(main, &v.doc.Pages[i], i+1, len(v.doc.Pages))
 	}
 	// Leave scrolling, focus and history to normal fragment navigation.
 	// Even one long sheet (e.g. a Scout export) can have many targets.
@@ -161,8 +213,17 @@ func (c *Context) showPDF(v *pdfView) {
 				placed[href] = true
 				page := link.Page - 1
 				style := fmt.Sprintf("position:absolute;left:0;top:%.5f%%;width:1px;height:1px;pointer-events:none", 100*link.Top/v.doc.Pages[page].Height)
-				setAttrRaw(c.pdfElement(sheets[page], "span", style), "id", href[1:])
+				setAttrRaw(c.pdfElement(v.sheets[page], "span", style), "id", href[1:])
 			}
+		}
+	}
+	c.pdfContents(v.sheets[v.first], &v.doc.Pages[v.first])
+	v.sheets[v.first] = nil
+	v.remaining = len(v.sheets) - 1
+	if v.remaining > 0 {
+		c.lyState().pdf = v
+		if c.wantsRealm() {
+			c.completePDF() // new-document scripts can inspect the DOM before load
 		}
 	}
 }
@@ -176,7 +237,71 @@ func (c *Context) pdfSheet(main *html.Node, p *pdf.Page, number, total int) *htm
 	setAttrRaw(sheet, "id", "page="+strconv.Itoa(number))
 	setAttrRaw(sheet, "data-page", strconv.Itoa(number))
 	setAttrRaw(sheet, "aria-label", fmt.Sprintf("Page %d of %d", number, total))
+	return sheet
+}
 
+// A page's size and fragment targets don't depend on its contents. Keep
+// the original section when adding the drawing and selection layer, so
+// loading a page cannot change the scroll range or a link's destination.
+func (c *Context) loadPDFSheet(v *pdfView, i int) {
+	sheet := v.sheets[i]
+	v.sheets[i] = nil
+	v.remaining--
+	if v.remaining == 0 {
+		c.ly.pdf = nil
+	}
+	prev := sheet.LastChild
+	if err := v.doc.LoadPage(c.resourceContext(), i); err != nil {
+		c.pdfElement(sheet, "p", "position:relative;text-align:center").AppendChild(newText("Couldn’t display this PDF page."))
+	} else {
+		c.pdfContents(sheet, &v.doc.Pages[i])
+	}
+	var added []*html.Node
+	for n := sheet.LastChild; n != prev; n = n.PrevSibling {
+		added = append(added, n)
+	}
+	slices.Reverse(added)
+	c.queueMutation(mutationRecord{typ: "childList", target: sheet, prev: prev, added: added})
+}
+
+// Use the laid-out sheets so mixed page sizes, zoom, frames and direct
+// jumps all hit the right page. The next layout includes the new nodes.
+func (c *Context) pdfInView(tree *layout.Tree, view layout.Rect) bool {
+	v := c.ly.pdf
+	if tree == nil || v == nil || v.tree == tree && v.view == view {
+		return false
+	}
+	v.tree, v.view = tree, view
+	changed := false
+	for i, sheet := range v.sheets {
+		if sheet != nil {
+			if b := tree.Box(sheet); b != nil && !b.BorderBox().Intersect(view).Empty() {
+				c.loadPDFSheet(v, i)
+				changed = true
+			}
+		}
+	}
+	if changed {
+		v.tree = nil // the mutation will replace the tree on the next layout
+	}
+	return changed
+}
+
+// DOM readers, including text extraction and find, need all the pages
+// even when no viewport has visited them.
+func (c *Context) completePDF() {
+	if c.ly == nil || c.ly.pdf == nil {
+		return
+	}
+	v := c.ly.pdf
+	for i, sheet := range v.sheets {
+		if sheet != nil {
+			c.loadPDFSheet(v, i)
+		}
+	}
+}
+
+func (c *Context) pdfContents(sheet *html.Node, p *pdf.Page) {
 	page := c.pdfElement(sheet, "embed", "display:block;position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none")
 	setAttrRaw(page, "type", "application/pdf")
 	setAttrRaw(page, "aria-hidden", "true")
@@ -233,7 +358,6 @@ func (c *Context) pdfSheet(main *html.Node, p *pdf.Page, number, total int) *htm
 			setAttrRaw(a.appendTo(c, sheet, paper), "aria-label", a.label)
 		}
 	}
-	return sheet
 }
 
 type pdfLink struct {

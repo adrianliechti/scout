@@ -1,8 +1,11 @@
 package browser
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"image/color"
 	"io"
 	"net/http"
@@ -339,5 +342,265 @@ func TestSetPDF(t *testing.T) {
 	}
 	if got := eval(t, p, `document.contentType+' '+document.title`); got != "text/html plain HTML" {
 		t.Fatal(got)
+	}
+}
+
+func manyPagePDF() []byte {
+	var b strings.Builder
+	b.WriteString("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n")
+	b.WriteString("2 0 obj << /Type /Pages /Count 10 /MediaBox [0 0 300 300] /Kids [")
+	for i := range 10 {
+		fmt.Fprintf(&b, "%d 0 R ", 3+i)
+	}
+	b.WriteString("] >> endobj\n")
+	for i := range 10 {
+		fmt.Fprintf(&b, "%d 0 obj << /Type /Page /Parent 2 0 R /Contents %d 0 R", 3+i, 13+i)
+		if i == 0 {
+			b.WriteString(" /Annots [<< /Subtype /Link /Rect [20 250 170 270] /Dest [12 0 R /XYZ null 260 null] >>]")
+		}
+		b.WriteString(" >> endobj\n")
+		fmt.Fprintf(&b, "%d 0 obj << >>\nstream\n0 0 1 rg 0 0 300 300 re f 1 g BT 30 255 Td (Sheet %d) Tj ET\nendstream\nendobj\n", 13+i, i+1)
+	}
+	b.WriteString("trailer << /Root 1 0 R /Size 23 >>\n%%EOF")
+	return []byte(b.String())
+}
+
+func TestPDFLoadsVisiblePages(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(600, 200)
+	data := manyPagePDF()
+	ctx, cancel := context.WithCancel(t.Context())
+	err := p.SetPDF(ctx, data)
+	cancel()
+	clear(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(s string) {
+		t.Helper()
+		if err := p.Do(func(c *Context) {
+			var ready []string
+			for n := docBody(c.doc).FirstChild.FirstChild; n != nil; n = n.NextSibling {
+				if textContent(n) != "" {
+					ready = append(ready, attr(n, "data-page"))
+				}
+			}
+			if strings.Join(ready, " ") != s {
+				t.Errorf("loaded sheets %v, want %s", ready, s)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shot := func(o ScreenshotOptions) {
+		t.Helper()
+		im, err := p.ScreenshotImage(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := im.RGBAAt(im.Rect.Dx()/2, im.Rect.Dy()/2); got != (color.RGBA{B: 255, A: 255}) {
+			t.Errorf("page not painted: %v", got)
+		}
+	}
+	shot(ScreenshotOptions{})
+	check("1")
+	if s := eval(t, p, `[document.title,document.readyState,document.contentType,document.elementFromPoint(300,150).localName].join(" ")`); s != "PDF document complete application/pdf section" {
+		t.Errorf("PDF metadata and hit test: %q", s)
+	}
+	check("1")
+	shot(ScreenshotOptions{Selector: `[data-page="8"]`})
+	check("1 8")
+	shot(ScreenshotOptions{Clip: &Rect{X: 150, Y: 16 + 4*416, Width: 300, Height: 350}})
+	check("1 5 8")
+	if err := p.Do(func(c *Context) { c.ScrollViewportTo(0, 16+2*416+100) }); err != nil {
+		t.Fatal(err)
+	}
+	shot(ScreenshotOptions{})
+	check("1 3 5 8")
+	if got := eval(t, p, `window.find("Sheet 7") && document.querySelectorAll('embed').length === 10`); got != "true" {
+		t.Fatalf("document-wide search: %v", got)
+	}
+	check("1 2 3 4 5 6 7 8 9 10")
+}
+
+func TestPDFStartAtDestination(t *testing.T) {
+	b := New(Options{Transport: siteFunc(func(r *http.Request) *http.Response {
+		return siteResponse(r, 200, "application/pdf", manyPagePDF())
+	})})
+	defer b.Close()
+	p := b.NewPage()
+	p.SetViewport(600, 200)
+	if err := p.Navigate(t.Context(), "https://docs.test/report#page=10&top=40.00"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Do(func(c *Context) {
+		_, y := c.ViewportScroll()
+		if y < 3812 || y > 3815 {
+			t.Errorf("unexpected destination at %f", y)
+		}
+		if v := c.ly.pdf; v == nil || v.sheets[9] != nil || v.sheets[0] == nil || v.remaining < 8 {
+			t.Error("expected only the destination and nearby pages")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s := p.HTML(); !strings.Contains(s, "Sheet 1<") || strings.Count(s, "Sheet ") != 10 {
+		t.Error("HTML did not include all pages")
+	}
+}
+
+// Keep the page data and table beyond the normal response-body limit.
+// Sparse padding takes no space for the local-file case.
+func largePDF(t *testing.T, offset int64) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "large.pdf")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err = io.WriteString(f, "%PDF-1.4\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.Seek(offset, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	body := testPDF[strings.Index(testPDF, "1 0 obj"):strings.Index(testPDF, "trailer")]
+	var tail strings.Builder
+	tail.WriteString(body)
+	tail.WriteString("xref\n0 8\n0000000000 65535 f \n")
+	for i := 1; i <= 7; i++ {
+		at := strings.Index(body, fmt.Sprintf("%d 0 obj", i))
+		fmt.Fprintf(&tail, "%010d 00000 n \n", offset+int64(at))
+	}
+	fmt.Fprintf(&tail, "trailer << /Root 1 0 R /Info 7 0 R /Size 8 >>\nstartxref\n%d\n%%%%EOF\n", offset+int64(len(body)))
+	if _, err = io.WriteString(f, tail.String()); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestPDFLargeNavigation(t *testing.T) {
+	path := largePDF(t, maxBodySize+1)
+	b := New(Options{AllowFileURLs: true, Transport: siteFunc(func(r *http.Request) *http.Response {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Error(err)
+			return siteResponse(r, 500, "text/plain", nil)
+		}
+		res := siteResponse(r, 200, "application/pdf", nil)
+		res.Body, res.ContentLength = f, -1
+		return res
+	})})
+	defer b.Close()
+	p := b.NewPage()
+	p.SetViewport(600, 200)
+	u := &url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/")}
+	for _, src := range []string{u.String(), "https://docs.test/large"} {
+		if err := p.Navigate(t.Context(), src); err != nil {
+			t.Fatal(err)
+		}
+		var f *pdfFile
+		if err := p.Do(func(c *Context) {
+			if v := c.ly.pdf; v != nil {
+				f = v.file
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if f == nil || f.size <= maxBodySize {
+			t.Fatalf("%s: missing seekable PDF", src)
+		}
+		im, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{Selector: `[data-page="2"]`})
+		if err != nil || im.RGBAAt(200, 200) != (color.RGBA{0, 128, 255, 255}) {
+			t.Fatalf("%s: failed to paint second page after fetch: %v", src, err)
+		}
+		if err := p.SetContent(t.Context(), "<title>done</title>"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Errorf("PDF still open: %v", err)
+		}
+	}
+}
+
+func TestPDFStreamOwnership(t *testing.T) {
+	path := largePDF(t, pdfMemoryLimit+1)
+	input, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, p := newTestPage(t)
+	p.SetViewport(600, 200)
+	err = p.SetPDFReader(t.Context(), input)
+	input.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := eval(t, p, `document.querySelector('[data-page="2"]').textContent`); got != "Page two" {
+		t.Fatal(got)
+	}
+}
+
+func TestPDFCompositorJump(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(600, 200)
+	p.SetDeviceScaleFactor(2)
+	if err := p.SetPDF(t.Context(), manyPagePDF()); err != nil {
+		t.Fatal(err)
+	}
+	cp, w := p.NewCompositor(nil), newTestWindow(t)
+	for _, page := range []int{1, 2, 9, 2, 6, 10, 1} {
+		y := float64(16 + 416*(page-1) + 50)
+		f, err := cp.Frame(CompositeOptions{Scale: 2, TileSize: 128, Live: true, Before: func(c *Context) { c.ScrollViewportTo(0, y) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		if f.ScrollY != y {
+			t.Fatalf("page %d: y=%g, want %g", page, f.ScrollY, y)
+		}
+		im := w.compose(f.ScrollX, f.ScrollY)
+		if got := im.RGBAAt(im.Rect.Dx()/2, im.Rect.Dy()/2); got != (color.RGBA{B: 255, A: 255}) {
+			t.Errorf("page %d was blank after jump: %v", page, got)
+		}
+	}
+}
+
+func TestPDFCompressedResponse(t *testing.T) {
+	path := largePDF(t, pdfMemoryLimit+64)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var buf bytes.Buffer
+	z := gzip.NewWriter(&buf)
+	if _, err := io.Copy(z, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, budget := range []int64{pdfMemoryLimit, pdfNetworkBudget} {
+		res := &resourceResponse{headers: http.Header{"Content-Type": {"application/octet-stream"}}}
+		resp := &http.Response{Body: io.NopCloser(bytes.NewReader(buf.Bytes())), ContentLength: int64(buf.Len())}
+		err := res.readDocumentBody(t.Context(), resp, "gzip", budget)
+		if budget == pdfMemoryLimit {
+			if err == nil || res.pdfFile != nil || len(res.body) != 0 {
+				t.Fatal("accepted a truncated response")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.pdfFile.close()
+		if res.pdfFile == nil || res.pdfFile.size <= pdfMemoryLimit || readPDF(t.Context(), res).doc == nil {
+			t.Fatal("missing compressed PDF")
+		}
 	}
 }

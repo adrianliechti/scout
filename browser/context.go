@@ -457,7 +457,10 @@ func (c *Context) Page() *Page { return c.page }
 func (c *Context) VM() *js.Realm { return c.realm() }
 
 // Document returns the root document node.
-func (c *Context) Document() *html.Node { return c.doc }
+func (c *Context) Document() *html.Node {
+	c.completePDF()
+	return c.doc
+}
 
 // URL returns the document URL.
 func (c *Context) URL() *url.URL { return c.url }

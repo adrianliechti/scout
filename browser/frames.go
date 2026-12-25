@@ -449,16 +449,19 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			f.fetching--
 			requests.finished()
 			if superseded() {
+				res.closePDF()
 				return
 			}
 			// A redirect can lead back to an ancestor even when the
 			// original URL was safe. Check the final URL on the page loop.
 			recurs := err == nil && checkAncestors && res.url != u && res.url.Scheme != "about" && f.repeatsURL(res.url, true)
 			if recurs || errors.Is(err, ErrDownload) || errors.Is(err, errNoDocument) {
+				res.closePDF()
 				abort(recurs)
 				return
 			}
 			if err == nil && !f.framingAllowed(res) {
+				res.closePDF()
 				err = errFraming
 			}
 			// A PDF source attribute must never turn an unexpected HTML

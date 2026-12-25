@@ -317,31 +317,47 @@ func screenshot(ctx context.Context, p *browser.Page, o options) (string, error)
 	return fmt.Sprintf("wrote %s (%d bytes)", o.out, len(data)), nil
 }
 
+type stdinReader struct {
+	io.Reader
+	n int64
+}
+
+func (r *stdinReader) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	r.n += int64(n)
+	return n, err
+}
+
 // open loads the page and waits as the flags ask.
 func open(ctx context.Context, s *agent.Session, page string, o options) error {
 	var res agent.Result
 	var err error
 	if page == "-" {
-		src, rerr := io.ReadAll(os.Stdin)
-		if rerr != nil {
-			return rerr
+		src := bufio.NewReader(os.Stdin)
+		prefix, peekErr := src.Peek(1024)
+		if peekErr != nil && peekErr != io.EOF {
+			return peekErr
 		}
 		if res, err = s.Navigate(ctx, "about:blank", false); err != nil {
 			return err
 		}
 		cctx, cancel := context.WithTimeout(ctx, o.timeout)
 		defer cancel()
-		kind := "HTML"
-		if bytes.HasPrefix(bytes.TrimSpace(src), []byte("%PDF-")) {
-			kind = "PDF"
-			err = s.Active().Page.SetPDF(cctx, src)
+		if bytes.HasPrefix(bytes.TrimSpace(prefix), []byte("%PDF-")) {
+			input := &stdinReader{Reader: src}
+			err = s.Active().Page.SetPDFReader(cctx, input)
+			res.Summary = fmt.Sprintf("loaded %d bytes of PDF from stdin", input.n)
 		} else {
-			err = s.Active().Page.SetContent(cctx, string(src))
+			data, errRead := io.ReadAll(src)
+			if errRead != nil {
+				return errRead
+			}
+			err = s.Active().Page.SetContent(cctx, string(data))
+			res.Summary = fmt.Sprintf("loaded %d bytes of HTML from stdin", len(data))
 		}
 		if err != nil {
 			return err
 		}
-		res.Summary = fmt.Sprintf("loaded %d bytes of %s from stdin", len(src), kind)
 	} else {
 		res, err = s.Navigate(ctx, page, false)
 		if err != nil {

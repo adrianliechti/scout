@@ -160,16 +160,23 @@ scout screenshot -selector '[data-page="1"]' -scale 2 -o cover.png report.pdf
 scout text - < report.pdf
 ```
 
-The [reader](internal/pdf) and [painter](paint/pdf.go) run in Go without
-an external viewer. The same viewer handles PDF frames and PDF sources
-in `object` and `embed`. In Go, use `Page.Navigate` for a URL or
-`Page.SetPDF(ctx, data)` for bytes. Attachments keep the usual download
-behavior.
+The [reader](internal/pdf) and [painter](paint/pdf.go) run in Go. Scout
+indexes page sizes and links, then loads the requested page and nearby
+pages as you scroll. Large local PDFs are read directly from disk.
+Large streamed inputs use a private temporary file. Network PDFs finish
+downloading before the viewer opens and have a 1 GiB temporary storage
+budget per response. Local files and stdin have no file-size cap.
+Searching or extracting the whole document loads the remaining pages.
+
+The same viewer handles PDF frames and PDF sources in `object` and
+`embed`. In Go, use `Page.Navigate` for a URL, `Page.SetPDF(ctx, data)`
+for bytes or `Page.SetPDFReader(ctx, r)` for a stream. Attachments keep
+the usual download behavior.
 
 Scout reads the document's existing text layer. Scans without one can
-be viewed, but Scout doesn't perform OCR. The reader limits documents
-to 64 MiB and 4,096 pages, with further limits on image size and drawing
-complexity. It doesn't run PDF JavaScript or open encrypted files.
+be viewed, but Scout doesn't perform OCR. The reader supports up to
+4,096 pages and limits decompression, image size and drawing complexity.
+It doesn't run PDF JavaScript or open encrypted files.
 JPEG 2000 and JBIG2 images are unsupported. Some fonts and advanced
 graphics may render differently or be missing.
 

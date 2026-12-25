@@ -7,10 +7,10 @@
 package pdf
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"image/color"
+	"io"
 	"math"
 	"strings"
 
@@ -21,6 +21,7 @@ import (
 type Document struct {
 	Title, Author, Subject string
 	Pages                  []Page
+	pending                *decoder
 }
 
 type Page struct {
@@ -31,7 +32,7 @@ type Page struct {
 	Unreadable    bool
 }
 
-// An Item paints one of Path, Glyphs or Image, in stream order. The
+// An Item paints a path, glyphs, image or transparency group. The
 // transform takes path coordinates, ems (y down), or the unit image
 // square (y down), respectively, to the page. Bounds includes the stroke.
 type Item struct {
@@ -42,8 +43,20 @@ type Item struct {
 	Stroke    *Stroke
 	Path      []Segment
 	EvenOdd   bool
+	Rectangle bool // axis-aligned, unstroked fill
 	Glyphs    []Glyph
 	Image     *Image
+	Group     []Item // painted as one object with opacity Fill.A
+	Mask      *SoftMask
+	Shading   *Shading
+}
+
+// A soft mask paints into a separate transparent surface. The result's
+// alpha or luminosity, optionally remapped by Transfer, scales the ink.
+type SoftMask struct {
+	Items      []Item
+	Luminosity bool
+	Transfer   *[256]uint8
 }
 
 type Stroke struct {
@@ -70,9 +83,18 @@ type Clip struct {
 }
 
 type Glyph struct {
-	Face *font.Font
-	ID   uint16
-	X, Y float64
+	Face    *font.Font
+	ID      uint16
+	X, Y    float64
+	Outline *Outline // a Type 3 glyph instead of a font program
+}
+
+// Outline is shared by occurrences of a glyph. Its path and bounds
+// are in ems, with y increasing downwards like other font outlines.
+type Outline struct {
+	Path    []Segment
+	Bounds  layout.Rect
+	EvenOdd bool
 }
 
 // Line starts at (X,Y) on the baseline. Angle is clockwise in radians.
@@ -101,6 +123,9 @@ const (
 
 type decoder struct {
 	*file
+	matrices []layout.Xform
+	loaded   []bool
+	left     int
 	fonts    map[ref]*typeface
 	programs map[*stream]*font.Font
 	images   map[*stream]*Image
@@ -111,21 +136,46 @@ type decoder struct {
 
 	items, glyphs, segments, lines, text, ops    int
 	mappings, fontCount, annotationCount, parsed int
+	outlineSegments                              int
 }
 
 // Open reads a PDF and constructs its pages. The document can retain
 // slices of data for image decoding. Callers must not modify it.
 func Open(ctx context.Context, data []byte) (*Document, error) {
+	doc, err := Index(ctx, data)
+	if err != nil {
+		return nil, err
+	}
+	for i := range doc.Pages {
+		if err := doc.LoadPage(ctx, i); err != nil {
+			return nil, err
+		}
+	}
+	return doc, nil
+}
+
+// Index reads the page tree, dimensions and links, without interpreting
+// any page contents. As with Open, data must remain unchanged. LoadPage
+// fills in each page's drawing and text when the viewer needs them.
+func Index(ctx context.Context, data []byte) (*Document, error) {
+	return index(ctx, source{data: data, size: int64(len(data))})
+}
+
+// IndexReader is Index for a seekable document. Only the index and the
+// objects needed by requested pages are read. The caller must keep r
+// available and unchanged through the last paint, including lazy images.
+func IndexReader(ctx context.Context, r io.ReaderAt, size int64) (*Document, error) {
+	if r == nil || size <= 0 {
+		return nil, errors.New("pdf: empty document")
+	}
+	return index(ctx, source{reader: r, size: size})
+}
+
+func index(ctx context.Context, src source) (*Document, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(data) > 64<<20 {
-		return nil, ErrLimit
-	}
-	if !bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-")) {
-		return nil, errors.New("pdf: missing header")
-	}
-	f, err := readFile(ctx, data)
+	f, err := readSource(ctx, src)
 	if err != nil {
 		return nil, err
 	}
@@ -134,10 +184,12 @@ func Open(ctx context.Context, data []byte) (*Document, error) {
 	}
 	d := &decoder{
 		file: f, fonts: make(map[ref]*typeface), programs: make(map[*stream]*font.Font),
+		matrices: make([]layout.Xform, len(f.pages)), loaded: make([]bool, len(f.pages)), left: len(f.pages),
 		images: make(map[*stream]*Image), cache: new(imageCache),
 		active: make(map[*stream]bool), targets: make(map[ref]targetPage),
 	}
 	doc := &Document{
+		pending: d,
 		Title:   f.textString(f.info["Title"]),
 		Author:  f.textString(f.info["Author"]),
 		Subject: f.textString(f.info["Subject"]),
@@ -145,14 +197,13 @@ func Open(ctx context.Context, data []byte) (*Document, error) {
 	}
 	// Link destinations may point forwards to pages with different
 	// crop boxes, rotations or user units.
-	matrices := make([]layout.Xform, len(f.pages))
 	for i, p := range f.pages {
 		page := &doc.Pages[i]
 		m, err := page.geometry(f, p)
 		if err != nil {
 			return nil, err
 		}
-		matrices[i] = m
+		d.matrices[i] = m
 		if p.ref.id > 0 {
 			d.targets[p.ref] = targetPage{i + 1, m, page.Height}
 		}
@@ -161,25 +212,61 @@ func Open(ctx context.Context, data []byte) (*Document, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		page := &doc.Pages[i]
-		in := interpreter{decoder: d, page: page, res: p.resources, state: initialState(matrices[i])}
+		in := interpreter{decoder: d, page: &doc.Pages[i], state: initialState(d.matrices[i])}
 		in.annotations(p.dict["Annots"])
-		data, err := f.pageContent(p)
-		if err != nil {
-			page.Unreadable = true
-		}
-		if len(data) > 0 {
-			if err := d.walk(data, in.execute); err != nil {
-				return nil, err
-			}
-		}
-		in.finishLine()
-		page.readingOrder()
 		if f.err != nil {
 			return nil, f.err
 		}
 	}
+	f.ctx = nil // a network fetch ends before scrolling begins
 	return doc, ctx.Err()
+}
+
+// LoadPage reads a zero-based page once. The caller serializes loads.
+// Fonts, images and the work limits belong to the whole document, in
+// whatever order the pages are visited. Completed pages can be painted
+// concurrently with subsequent loads.
+func (doc *Document) LoadPage(ctx context.Context, i int) error {
+	if i < 0 || i >= len(doc.Pages) {
+		return errors.New("pdf: page index out of range")
+	}
+	page := &doc.Pages[i]
+	d := doc.pending
+	if d == nil || d.loaded[i] {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d.err != nil {
+		return d.err
+	}
+	d.ctx = ctx
+	defer func() { d.ctx = nil }()
+	p := d.pages[i]
+	in := interpreter{decoder: d, page: page, res: p.resources, state: initialState(d.matrices[i]), base: d.matrices[i]}
+	data, err := d.pageContent(p)
+	page.Unreadable = err != nil
+	if len(data) > 0 {
+		if err := d.walk(data, in.execute); err != nil {
+			d.err = err
+		}
+	}
+	in.finishLine()
+	if d.err == nil {
+		d.err = ctx.Err()
+	}
+	if d.err != nil {
+		page.Items, page.Text, page.Unreadable = nil, nil, true
+		return d.err
+	}
+	page.readingOrder()
+	d.loaded[i] = true
+	d.left--
+	if d.left == 0 {
+		doc.pending = nil
+	}
+	return nil
 }
 
 // Decoding is cached, but a page, form or font may refer to the same

@@ -19,6 +19,7 @@ type typeface struct {
 	symbolic            bool
 	base                name
 	differences         map[byte]string
+	type3               *type3Font
 	cmap
 	gids         []byte
 	widths       map[uint16]float64
@@ -53,6 +54,9 @@ func (d *decoder) readFont(f dict) *typeface {
 		return t
 	}
 	t.composite = d.name(f["Subtype"]) == "Type0"
+	if d.name(f["Subtype"]) == "Type3" {
+		t.type3 = d.type3Font(f)
+	}
 	t.base = d.name(f["Encoding"])
 	if t.composite {
 		t.vertical = strings.HasSuffix(string(t.base), "-V")
@@ -69,6 +73,9 @@ func (d *decoder) readFont(f dict) *typeface {
 			if glyph, ok := v.(name); ok {
 				if code >= 0 && code <= 255 {
 					t.differences[byte(code)] = glyphName(string(glyph))
+					if t.type3 != nil {
+						t.type3.names[byte(code)] = glyph
+					}
 				}
 				code++
 			} else {
@@ -99,15 +106,19 @@ func (d *decoder) readFont(f dict) *typeface {
 		d.cidWidths(t, d.array(f["W"]))
 		t.gids, _ = d.streamBytes(f["CIDToGIDMap"])
 	} else {
+		unit := 0.001
+		if t.type3 != nil {
+			unit = t.type3.matrix.A
+		}
 		missing, _ := numeric(d.resolve(desc["MissingWidth"]))
-		t.defaultWidth = missing / 1000
+		t.defaultWidth = missing * unit
 		start := d.number(f["FirstChar"])
 		for i, v := range d.array(f["Widths"]) {
 			if start+i > 255 {
 				break
 			}
 			if w, ok := numeric(d.resolve(v)); ok {
-				t.widths[uint16(start+i)] = w / 1000
+				t.widths[uint16(start+i)] = w * unit
 			}
 		}
 	}

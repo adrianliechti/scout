@@ -39,8 +39,8 @@ type file struct {
 	pages   []pageDict
 	info    dict
 
-	ctx      context.Context
-	data     []byte
+	ctx context.Context
+	source
 	entries  map[int]*entry
 	trailer  dict
 	streams  map[*stream]streamResult
@@ -53,22 +53,34 @@ type file struct {
 // A zero offset is a free entry. A nonzero container stores the object in
 // an object stream at the given index instead of a byte offset.
 type entry struct {
-	offset, generation int
-	container, index   int
-	value              object
-	loaded, indexed    bool
-	freeRevision       uint16
+	offset           int64
+	generation       int
+	container, index int
+	value            object
+	loaded, indexed  bool
+	freeRevision     uint16
 }
 
 func readFile(ctx context.Context, data []byte) (*file, error) {
+	return readSource(ctx, source{data: data, size: int64(len(data))})
+}
+
+func readSource(ctx context.Context, src source) (*file, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	f := &file{
-		ctx: ctx, data: data,
+		ctx: ctx, source: src,
 		entries: make(map[int]*entry), trailer: make(dict),
 	}
-	if err := f.readXRefs(); err != nil {
+	header := f.header()
+	if header < 0 {
+		if f.err != nil {
+			return nil, f.err
+		}
+		return nil, errors.New("pdf: missing header")
+	}
+	if err := f.readXRefs(int64(header)); err != nil {
 		if f.err != nil {
 			return nil, f.err
 		}

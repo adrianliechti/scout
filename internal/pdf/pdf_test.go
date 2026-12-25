@@ -276,6 +276,45 @@ func TestDestinations(t *testing.T) {
 	}
 }
 
+func TestLoadPageOnDemand(t *testing.T) {
+	data, _ := buildPDF("", "",
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 400 600] >>",
+		`<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [
+			<< /Subtype /Link /Rect [0 100 90 120] /Dest [4 0 R /FitH 200] >>] >>`,
+		"<< /Type /Page /Parent 2 0 R /Contents 6 0 R /UserUnit 2 >>",
+		testStream("", "BT 10 100 Td (First) Tj ET"),
+		testStream("", "BT 10 100 Td (Last) Tj ET"))
+	ctx, cancel := context.WithCancel(t.Context())
+	doc, err := Index(ctx, data)
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := &doc.Pages[0], &doc.Pages[1]
+	if a.Width != 400 || b.Height != 1200 || len(a.Links) != 1 || a.Links[0].Top != 800 ||
+		len(a.Text)+len(b.Text) != 0 || doc.pending.parsed != 0 {
+		t.Fatal("index must have geometry and links without reading content streams")
+	}
+	if err := doc.LoadPage(ctx, 0); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := doc.LoadPage(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		if len(a.Items) != 0 || len(b.Text) != 1 || b.Text[0].Text != "Last" || doc.pending.glyphs != 4 {
+			t.Fatalf("expected only the second page once: %v, %v", a.Text, b.Text)
+		}
+	}
+	if err := doc.LoadPage(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Text) != 1 || a.Text[0].Text != "First" || doc.pending != nil {
+		t.Fatal("expected both pages and no retained reader")
+	}
+}
+
 // Keep the container well-formed so mutations reach the graphics and
 // text interpreters, including operands that look like image data.
 func FuzzContent(f *testing.F) {
@@ -380,6 +419,107 @@ func TestStrokedTextMatrix(t *testing.T) {
 		}
 		if it.Bounds.X < 80 || it.Bounds.Y < 60 {
 			t.Errorf("text bounds extend to page origin: %+v", it.Bounds)
+		}
+	}
+}
+
+func TestType3GlyphsAndSelection(t *testing.T) {
+	font := `/Font << /F << /Subtype /Type3 /FontMatrix [.002 0 0 .002 0 0]
+		/FirstChar 65 /LastChar 66 /Widths [300 250]
+		/Encoding << /Differences [65 /A /B] >> /CharProcs << /A 5 0 R /B 6 0 R >> >> >>`
+	p := readPage(t, onePage(font, "", "BT /F 20 Tf 20 60 Td (AAB) Tj ET",
+		testStream("", "300 0 0 0 200 400 d1 0 0 200 400 re 50 50 100 300 re f*"),
+		testStream("", "250 0 d0 /Unknown Do")))
+	if len(p.Text) != 1 || p.Text[0].Text != "AAB" || math.Abs(p.Text[0].Width-34) > 0.01 {
+		t.Fatalf("selection: %+v", p.Text)
+	}
+	if len(p.Items) != 1 || len(p.Items[0].Glyphs) != 3 {
+		t.Fatalf("glyphs: %+v", p.Items)
+	}
+	g := p.Items[0].Glyphs
+	if o := g[0].Outline; o == nil || !o.EvenOdd || o.Bounds != (layout.Rect{Y: -.8, W: .4, H: .8}) || o != g[1].Outline {
+		t.Fatalf("shared glyph outline: %+v", o)
+	}
+	if g[2].Outline != nil || g[2].Face == nil {
+		t.Error("expected fallback for unsupported Type 3 operations")
+	}
+}
+
+func TestPDFShadingFunctions(t *testing.T) {
+	p := readPage(t, onePage(`/Shading << /S << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Extend [true false]
+		/Function << /FunctionType 3 /Domain [0 1] /Bounds [.5] /Encode [0 1 1 0] /Functions [
+		<< /FunctionType 2 /Domain [0 1] /N 2 /C0 [1 0 0] /C1 [0 1 0] >>
+		<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [0 0 1] /C1 [0 1 0] >> ] >> >> >>`,
+		"", "/S sh"))
+	if len(p.Items) != 1 || p.Items[0].Shading == nil {
+		t.Fatal("missing axial shading")
+	}
+	g := p.Items[0].Shading
+	if g.Extend != [2]bool{true, false} || g.Colors[64] != (color.NRGBA{191, 64, 0, 255}) || g.Colors[128] != (color.NRGBA{0, 255, 0, 255}) || g.Colors[256] != (color.NRGBA{0, 0, 255, 255}) {
+		t.Fatalf("ramp: %v %v %v", g.Colors[64], g.Colors[128], g.Colors[256])
+	}
+}
+
+func TestPDFCalculator(t *testing.T) {
+	d := &decoder{file: &file{ctx: t.Context()}}
+	eval := func(body string) (float64, bool) {
+		s := &stream{dict: dict{"FunctionType": int64(4), "Domain": array{int64(0), int64(1)}}, raw: []byte(body)}
+		f := d.function(s, 1, 0)
+		if f == nil {
+			return 0, false
+		}
+		v, ok := f(0.25)
+		return v[0], ok
+	}
+	for _, body := range []string{"{1 exch sub}", "{dup .5 lt {1 exch sub} {pop 0} ifelse}", "{1 2 1 roll sub}"} {
+		if v, ok := eval(body); !ok || v != .75 {
+			t.Errorf("%q: %v %v", body, v, ok)
+		}
+	}
+	for _, body := range []string{"{1 0 div}", "{dup}", "{1 add} trailing", "{exec}", "{pop pop}", "{0 0 roll}", "{" + strings.Repeat("dup ", 64) + "}", "{" + strings.Repeat("abs ", 513) + "}", strings.Repeat("{", 14) + strings.Repeat("} if ", 13) + "}"} {
+		if _, ok := eval(body); ok {
+			t.Errorf("invalid calculator accepted: %q", body)
+		}
+	}
+}
+
+func TestPDFSampledFunction(t *testing.T) {
+	const sh = `/Shading << /S << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Function 5 0 R >> >>`
+	const params = `/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1] /Size [2] /BitsPerSample 4 /Encode [1 0]`
+	p := readPage(t, onePage(sh, "", "/S sh", testStream(params, "\xf0\x00\x0f")))
+	if len(p.Items) != 1 || p.Items[0].Shading == nil {
+		t.Fatal("missing sampled shading")
+	}
+	g := p.Items[0].Shading
+	if g.Colors[0] != (color.NRGBA{0, 0, 255, 255}) || g.Colors[128] != (color.NRGBA{128, 0, 128, 255}) || g.Colors[256] != (color.NRGBA{255, 0, 0, 255}) {
+		t.Fatalf("reversed ramp: %v %v %v", g.Colors[0], g.Colors[128], g.Colors[256])
+	}
+	p = readPage(t, onePage(sh, "", "/S sh", testStream(params, "\xf0")))
+	if len(p.Items) != 0 {
+		t.Fatal("truncated sample table accepted")
+	}
+}
+
+func TestPDFSidebarOrder(t *testing.T) {
+	for _, left := range []bool{false, true} {
+		article, aside := 60., 390.
+		if left {
+			article, aside = 250, 60
+		}
+		page := Page{Width: 600, Text: []Line{{X: 60, Y: 80, Size: 30, Width: 330, Text: "Full width heading"}}}
+		for i := range 5 {
+			page.Text = append(page.Text, Line{X: article, Y: 200 + float64(i)*14, Size: 10, Width: 280, Text: fmt.Sprintf("A line of the article %d", i)})
+			page.Text = append(page.Text, Line{X: aside, Y: 206 + float64(i)*15, Size: 14, Width: 133, Text: fmt.Sprintf("A quote %d", i)})
+		}
+		page.Text = append(page.Text, Line{X: 400, Y: 780, Size: 9, Width: 100, Text: "Page number"})
+		page.readingOrder()
+		if page.Text[0].Text != "Full width heading" || page.Text[11].Text != "Page number" {
+			t.Fatalf("out of order: %+v", page.Text)
+		}
+		for i, l := range page.Text[1:11] {
+			if strings.HasPrefix(l.Text, "A quote") != (left == (i < 5)) {
+				t.Fatalf("interleaved columns: %+v", page.Text)
+			}
 		}
 	}
 }

@@ -334,6 +334,7 @@ func (c *Context) editShortcut(t *html.Node, k KeyInit) {
 // SelectAll selects the focused field, editing host or document body.
 func (c *Context) SelectAll() {
 	c = c.focusedContext()
+	c.completePDF()
 	t := c.keyTarget()
 	if t == nil {
 		return

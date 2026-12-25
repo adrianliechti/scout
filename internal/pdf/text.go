@@ -102,6 +102,16 @@ func (in *interpreter) show(o object) error {
 				x += w + spacing/s.size
 			}
 			bounds := m.Rect(layout.Rect{X: gx - 0.4, Y: gy - 1.2, W: max(0.5, w) + 0.8, H: 1.65})
+			var outline *Outline
+			if t.type3 != nil && s.mode&3 != 3 {
+				outline = in.outline(t.type3, byte(cid))
+				if in.err != nil {
+					return in.err
+				}
+				if outline != nil && !outline.Bounds.Empty() {
+					bounds = bounds.Union(m.Rect(outline.Bounds.Translate(gx, gy)))
+				}
+			}
 			if pad > 0 {
 				bounds = layout.Rect{X: bounds.X - pad, Y: bounds.Y - pad, W: bounds.W + 2*pad, H: bounds.H + 2*pad}
 			}
@@ -114,7 +124,15 @@ func (in *interpreter) show(o object) error {
 				} else {
 					item.Bounds = item.Bounds.Union(bounds)
 				}
-				item.Glyphs = in.appendGlyphs(item.Glyphs, t, cid, text, gx, gy, w)
+				if outline == nil {
+					item.Glyphs = in.appendGlyphs(item.Glyphs, t, cid, text, gx, gy, w)
+				} else if !outline.Bounds.Empty() {
+					in.outlineSegments += len(outline.Path)
+					if in.outlineSegments > 8*maxSegments {
+						return ErrLimit
+					}
+					item.Glyphs = append(item.Glyphs, Glyph{Outline: outline, X: gx, Y: gy})
+				}
 			}
 			if in.replace != 0 {
 				if in.actual == "" {
@@ -285,12 +303,44 @@ func (p *Page) readingOrder() {
 	p.orderColumns()
 }
 
-// Two-column articles often have a full-width title, abstract or footer.
-// Between these, look for a clear central gutter with several long lines
-// of prose on both sides. Keep short rows (e.g. tables) in row order.
+// A large vertical gap can separate a chart, title or footer from the
+// columns below it. Never move one of its labels into the body text.
 func (p *Page) orderColumns() {
-	mid := p.Width / 2
 	lines := p.Text
+	for len(lines) > 0 {
+		end := 1
+		for end < len(lines) {
+			a, b := lines[end-1], lines[end]
+			if b.Y-a.Y > max(36, 3*min(a.Size, b.Size)) {
+				break
+			}
+			end++
+		}
+		if end >= 6 {
+			p.orderBlock(lines[:end])
+		}
+		lines = lines[end:]
+	}
+}
+
+// Prefer a central gutter. In an asymmetric layout the longest line
+// of prose crosses the center. Look for the gutter just outside that
+// column instead, so a sidebar doesn't interleave with the article.
+func (p *Page) orderBlock(lines []Line) {
+	mid := p.Width / 2
+	var longest Line
+	for _, l := range lines {
+		if l.Width > longest.Width && strings.Count(l.Text, " ") >= 4 {
+			longest = l
+		}
+	}
+	if x, end := longest.X, longest.X+longest.Width; longest.Width >= p.Width/3 && x < mid && end > mid {
+		if x > p.Width/4 {
+			mid = x - p.Width/64
+		} else if end < 3*p.Width/4 {
+			mid = end + p.Width/64
+		}
+	}
 	for len(lines) > 0 {
 		n, left, right := 0, 0, 0
 		for _, l := range lines {
@@ -298,7 +348,13 @@ func (p *Page) orderColumns() {
 				break
 			}
 			n++
-			if l.Width >= p.Width/4 && strings.Count(l.Text, " ") >= 4 {
+			// A sidebar can have shorter lines. Short table cells on
+			// both sides should still be read in row order.
+			width, words := p.Width/4, 4
+			if l.X < mid && mid < p.Width/2 || l.X >= mid && mid > p.Width/2 {
+				width, words = p.Width/6, 1
+			}
+			if l.Width >= width && strings.Count(l.Text, " ") >= words {
 				if l.X < mid {
 					left++
 				} else {

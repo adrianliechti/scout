@@ -215,6 +215,12 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 			if n, err = c.QuerySelector(c.doc, o.Selector); err != nil {
 				return nil, err
 			}
+			if n == nil && ly.pdf != nil {
+				n, err = c.QuerySelector(c.Document(), o.Selector)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 		if n == nil {
 			return nil, errNoElement
@@ -242,6 +248,9 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 			opt.Clip.H = o.MaxHeight
 		}
 		opt.ScrollX, opt.ScrollY = 0, 0
+	}
+	if ly.pdf != nil && !opt.Clip.Empty() && c.pdfInView(tree, opt.Clip) {
+		tree = c.layoutTree()
 	}
 	opt.Image = c.paintImages(fetched, opt.Scale, 0)
 	opt.URLImage = ly.paintable

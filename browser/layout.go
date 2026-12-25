@@ -50,6 +50,7 @@ type lyState struct {
 	// viewport (nil), until they scroll again (scroll.go)
 	anchors   map[*html.Node]*html.Node
 	images    map[string]image.Image // decoded images (screenshots)
+	pdf       *pdfView               // sheets still waiting for their contents
 	pdfPages  nodeMap[image.Image]   // page drawings of a PDF document
 	imageSets bool                   // styles picked among image-set()s
 	// kept is the image an img element showed before its source changed,
@@ -157,6 +158,13 @@ func (c *Context) lyAttrOnly(rec *mutationRecord, style bool) bool {
 // (content_visibility.go).
 func (c *Context) layoutTree() *layout.Tree {
 	tree := c.computeLayoutTree()
+	if c.ly != nil && c.ly.pdf != nil && c.readyState == "complete" {
+		x, y := c.windowScroll()
+		w, h := c.viewport()
+		if c.pdfInView(tree, layout.Rect{X: x, Y: y - h/2, W: w, H: h * 2}) {
+			tree = c.computeLayoutTree()
+		}
+	}
 	if c.cssSampleScrollAnimations(tree) {
 		tree = c.computeLayoutTree()
 	}
