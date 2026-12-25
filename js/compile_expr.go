@@ -502,7 +502,7 @@ func (fs *funcState) emitDelete(x parser.Expr, sc *scope) {
 		}
 		fs.emitExpr(t.Obj, sc)
 		if t.Optional {
-			fs.jump(OpJmpNullish, fs.chainL, 0)
+			fs.jumpIfNullish()
 		}
 		fs.setPos(t)
 		if t.Computed {
@@ -674,7 +674,7 @@ func (fs *funcState) emitMember(n *parser.MemberExpr, sc *scope, keep bool) {
 	}
 	fs.emitExpr(n.Obj, sc)
 	if n.Optional {
-		fs.jump(OpJmpNullish, fs.chainL, 0)
+		fs.jumpIfNullish()
 	}
 	if n.Private {
 		fs.emitGetName("#"+n.Name, sc, false)
@@ -776,7 +776,7 @@ func (fs *funcState) emitCall(n *parser.CallExpr, sc *scope) {
 	}
 	fs.emitCalleeRef(n.Callee, sc)
 	if n.Optional {
-		fs.jump(OpJmpNullish, fs.chainL, 1)
+		fs.jumpIfNullish()
 	}
 	var evalIdx int32 = -1
 	if isEval {
@@ -917,12 +917,18 @@ func (fs *funcState) emitSuperBind(sc *scope) {
 	}
 }
 
+// A chain like f?.()() has pending receivers for both calls. Discard
+// everything above the chain's entry depth, preserving any enclosing call.
+func (fs *funcState) jumpIfNullish() {
+	fs.jump(OpJmpNullish, fs.chainL, int32(fs.depth-fs.chainL.depth-1))
+}
+
 // emitOptChain emits an optional chain. mode 0: value; 1: (this, func) for
 // a call; 2: delete (true on short circuit).
 func (fs *funcState) emitOptChain(n *parser.OptionalChain, sc *scope, mode int) {
 	saved := fs.chainL
 	fs.chainL = fs.newLabel()
-	base := fs.depth
+	fs.chainL.depth = fs.depth
 	switch mode {
 	case 1:
 		fs.emitCalleeRef(n.X, sc)
@@ -933,7 +939,7 @@ func (fs *funcState) emitOptChain(n *parser.OptionalChain, sc *scope, mode int) 
 	}
 	end := fs.newLabel()
 	fs.jump(OpJmp, end, 0)
-	fs.bindDepth(fs.chainL, base)
+	fs.bind(fs.chainL)
 	switch mode {
 	case 1:
 		fs.op(OpUndef)

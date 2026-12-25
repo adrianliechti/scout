@@ -345,3 +345,27 @@ func TestClassExpressionStrictness(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestNestedOptionalChainCalls(t *testing.T) {
+	got := runJS(t, `
+ let count=0;
+ let sink={ check(a,b,c,d,e){
+   return this===sink && a===42 && b===expected && c===true && d===expected && e===7;
+ }};
+ function make(){return ()=>({a:{n:3,read(){return this.n}}})}
+ function check(f){
+   return sink.check(42, f?.()().a[(count++,"n")], delete f?.()().a.n,
+     (f?.()()?.a.read)?.(), 7);
+ }
+ let expected, ok=0;
+ for(let i=0;i<200;i++){
+   expected=i%2 ? 3 : undefined;
+   if(check(i%2 ? make : null)) ok++;
+ }
+ expected=undefined;
+ [ok,count, sink.check(42, null?.()().a["b"], true, undefined, 7)].join()
+ `)
+	if got != "200,100,true" {
+		t.Fatal(got)
+	}
+}
