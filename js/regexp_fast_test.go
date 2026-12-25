@@ -183,3 +183,72 @@ func TestLocalRegExpResults(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteralMatchCalls(t *testing.T) {
+	got := runJS(t, `
+	 function scan(s, re) { return s.match(re) }
+	 function pass(re) { return re }
+	 function caller(s) { return scan(s, /^(a)/y) }
+	 function direct(s) { return s.match(/(a)/g) }
+	 for (let i=0; i<500; i++) {
+	   const a = caller("ab"), b = caller("aa");
+	   if (a===b || a[1]!=="a" || a.input!=="ab" || b.index!==0 || caller("ba")!==null)
+	     throw Error("shared match result or lastIndex");
+	   if (direct("aa").length!==2 || RegExp.$1!=="a") throw Error("global match");
+	 }
+	 let getter=0;
+	 const receiver={match(re){return re}};
+	 const a=caller(receiver), b=caller(receiver);
+	 const old=String.prototype.match;
+	 Object.defineProperty(String.prototype,"match",{get(){getter++;return pass},configurable:true});
+	 let c=caller("abc"), d=caller("abc"), e=direct("ab");
+	 Object.defineProperty(String.prototype,"match",{value:old,configurable:true,writable:true});
+	 RegExp.prototype[Symbol.match]=function(){return this};
+	 let f=caller("a"),g=caller("a");
+	 [a!==b,a.sticky,b.lastIndex,c!==d,d.sticky,e.global,getter,f!==g,f.sticky].join()
+	`)
+	if got != "true,true,0,true,true,true,3,true,true" {
+		t.Fatal(got)
+	}
+}
+
+func TestLiteralMatchCallRealm(t *testing.T) {
+	r := New()
+	main, other := r.Realm(), r.NewRealm()
+	fn := mustRun(t, other, `function scan(s,re) { return s.match(re) }; scan("a",/a/); scan`)
+	main.Global().Set("scan", fn)
+	mustRun(t, other, `String.prototype.match = re => re`)
+	v := mustRun(t, main, `function call(){return scan("a",/a/)};call() instanceof RegExp && call()!==call()`)
+	if v != Bool(true) {
+		t.Fatal(v)
+	}
+}
+
+func TestLiteralRegExpMethods(t *testing.T) {
+	got := runJS(t, `
+	 function test(s){return /a/gy.test(s)}
+	 function exec(s){return /(a)/gy.exec(s)}
+	 function match(s){const m = /(a)/gy.exec(s); return m && m[1]}
+	 for(let i=0;i<700;i++){
+	   if(!test("ab") || test("ba") || match("ab")!=="a" || match("ba")!==null)
+	     throw Error("wrong lastIndex or capture");
+	   let a=exec("ab"), b=exec("aa");
+	   if(a===b || a.input!=="ab" || a.index!==0 || b[0]!=="a")throw Error("result identity");
+	 }
+	 let count=0;
+	 const o={toString(){ count++; return "a" }};
+	 const ok=test(o)&&exec(o)[1]==="a";
+	 let before=false;
+	 try { /a/.test(x); let x="a"; } catch(e){before=e instanceof ReferenceError}
+	 let seen=[];
+	 Object.defineProperty(RegExp.prototype,"exec",{get(){
+	   seen.push(this);
+	   return function(){return this}
+	 }});
+	 let a=exec("a"),b=exec("a");
+	 [ok,count,before,a!==b,a===seen[0],b===seen[1],test("z"),seen.length].join()
+	`)
+	if got != "true,2,true,true,true,true,true,3" {
+		t.Fatal(got)
+	}
+}

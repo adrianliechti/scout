@@ -163,7 +163,10 @@ func (r *Runtime) localExec(fr *frame, hint int32, this Value, args []Value) Val
 		return r.regexpExecFn.native().fn(r, this, args)
 	}
 	s := args[0].str()
-	caps := r.fastExec(rx, d, s)
+	return r.localExecResult(fr, hint, d, s, r.fastExec(rx, d, s))
+}
+
+func (r *Runtime) localExecResult(fr *frame, hint int32, d *regexpData, s *String, caps []int) Value {
 	if caps == nil {
 		return Null
 	}
@@ -190,4 +193,111 @@ func (r *Runtime) localExec(fr *frame, hint int32, this Value, args []Value) Val
 		}
 	}
 	return *slot
+}
+
+// literalMethod recognizes /.../.test(s) and /.../.exec(s). Only a
+// constant or simple binding read can supply the argument directly.
+// A string is necessarily initialized. Uninitialized bindings, accessors
+// and object conversions use the ordinary path with the right exception PC.
+func (r *Runtime) literalMethod(fr *frame, b []instr, ext *objExt) (Value, bool) {
+	if len(b) < 3 || b[2].op != OpCall || b[2].a != 1 || b[2].c > 0 {
+		return Undefined, false
+	}
+	var arg Value
+	switch b[1].op {
+	case OpGetLoc, OpGetLocChk:
+		arg = fr.regs[b[1].a]
+	case OpGetCell, OpGetCellChk:
+		arg = fr.cells[b[1].a].v
+	case OpGetClo, OpGetCloChk:
+		arg = fr.clo.cells[b[1].a].v
+	case OpConst:
+		arg = fr.code.consts[b[1].a]
+	default:
+		return Undefined, false
+	}
+	if !arg.IsString() || !r.originalRegExpMethods() {
+		return Undefined, false
+	}
+	d := ext.internal.(*regexpData)
+	s := arg.str()
+	slots := [1]Value{Number(0)}
+	rx := &Object{slots: slots[:]}
+	key := Atom(b[0].a)
+	if key == atomExec {
+		if hint := b[2].c; hint < 0 {
+			return r.localExecResult(fr, hint, d, s, r.fastExec(rx, d, s)), true
+		}
+		return r.fastMatch(rx, d, s), true
+	}
+	if r.atoms.goString(key) == "test" {
+		return Bool(r.fastExec(rx, d, s) != nil), true
+	}
+	return Undefined, false
+}
+
+// originalRegExpMethods is the fastRegExp prototype guard for a literal
+// whose instance properties have not yet been exposed.
+func (r *Runtime) originalRegExpMethods() bool {
+	return r.regexpProto.shape == r.regexpProtoShape && sameSlots(r.regexpProto.slots, r.regexpProtoSlots)
+}
+
+// matchLiteral consumes the last argument and the following call together.
+// The RegExp is never put on a JS stack where a caller could observe it.
+// Both the direct call s.match(/.../) and a pure two-argument forwarder
+// use the normal match engine, including legacy state and fresh results.
+func (r *Runtime) matchLiteral(stack []Value, call instr, ext *objExt) (int, bool) {
+	if (call.a != 1 && call.a != 2) || call.c != 0 {
+		return 0, false
+	}
+	base := len(stack) - int(call.a) - 1
+	fn := stack[base+1]
+	if !fn.IsObject() {
+		return 0, false
+	}
+	match := r.realm.regexpCalls[regexpMatch].fn
+	s := stack[base]
+	if call.a == 2 {
+		s = stack[base+2]
+		if !s.IsString() || !r.forwardsMatch(fn.obj(), match) {
+			return 0, false
+		}
+	} else if !s.IsString() || fn.obj() != match {
+		return 0, false
+	}
+	if !r.originalRegExpMethods() {
+		return 0, false
+	}
+	d := ext.internal.(*regexpData)
+	slots := [1]Value{Number(0)}
+	stack[base] = r.matchFast(&Object{slots: slots[:]}, d, s.str())
+	clear(stack[base+1:])
+	return base + 1, true
+}
+
+// forwardsMatch checks the entire body, not the function's name. Neither
+// reading the method nor invoking it may enter user code. In particular,
+// accessors, other realms and uncompiled functions take the normal path.
+func (r *Runtime) forwardsMatch(fn, match *Object) bool {
+	c := fn.closure()
+	if c == nil || c.realm != r.realm || fn.flags&(objClassCtor|objWebCtor|objIllegalCtor) != 0 {
+		return false
+	}
+	fc := c.code
+	if fc == nil || fc.lazy != nil || fc.isGen || fc.isAsync || fc.nparams != 2 {
+		return false
+	}
+	b := fc.code
+	if len(b) != 6 || b[0].op != OpGetLoc || b[0].a != 0 ||
+		b[1].op != OpGetField2 || b[2].op != OpGetLoc || b[2].a != 1 ||
+		b[3].op != OpCall || b[3].a != 1 || b[4].op != OpReturn || b[5].op != OpReturnUndef {
+		return false
+	}
+	key := Atom(b[1].a)
+	if r.atoms.goString(key) != "match" {
+		return false
+	}
+	p := r.stringProto
+	i := p.shape.find(key)
+	return i >= 0 && p.shape.entries[i].flags&propAccessor == 0 && p.slots[i].IsObject() && p.slots[i].obj() == match
 }

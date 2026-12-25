@@ -1083,7 +1083,23 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		stack[sp] = objVal(r.getTemplateObject((*templateSite)(consts[in.a].p)))
 		sp++
 	case OpRegExp:
-		stack[sp] = objVal(r.newRegExpFromLiteral(consts[in.a].str(), consts[in.b].str()))
+		ext := r.regexpLiteralExt(consts[in.a].str(), consts[in.b].str())
+		// Optimized exits have a fixed continuation. Only advance past
+		// the following call when execution resumes at the returned PC.
+		if fr.opt == 0 && !fr.inPlace && fr.inl == 0 && pc < len(code.code) && Trace == nil && len(r.frames)+2 < r.maxDepth {
+			switch code.code[pc].op {
+			case OpCall:
+				if next, ok := r.matchLiteral(stack[:sp], code.code[pc], ext); ok {
+					return pc + 1, next
+				}
+			case OpGetField2:
+				if v, ok := r.literalMethod(fr, code.code[pc:], ext); ok {
+					stack[sp] = v
+					return pc + 3, sp + 1
+				}
+			}
+		}
+		stack[sp] = objVal(r.newRegExpOf(ext))
 		sp++
 	case OpImportMeta:
 		stack[sp] = r.importMetaFor(fr)

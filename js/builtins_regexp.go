@@ -278,6 +278,10 @@ type regexpLiteral struct {
 }
 
 func (r *Runtime) newRegExpFromLiteral(pattern, flags *String) *Object {
+	return r.newRegExpOf(r.regexpLiteralExt(pattern, flags))
+}
+
+func (r *Runtime) regexpLiteralExt(pattern, flags *String) *objExt {
 	r.need(lazyRegExp)
 	l := &r.realm.regexpLiterals[uintptr(unsafe.Pointer(pattern))>>5%uintptr(len(realm{}.regexpLiterals))]
 	if l.pattern != pattern || l.flags != flags {
@@ -290,7 +294,7 @@ func (r *Runtime) newRegExpFromLiteral(pattern, flags *String) *Object {
 		shared.x.internal = &shared.data
 		*l = regexpLiteral{pattern, flags, &shared.x}
 	}
-	return r.newRegExpOf(l.ext)
+	return l.ext
 }
 
 // Each evaluation has its own identity and lastIndex. The compiled
