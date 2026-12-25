@@ -35,6 +35,7 @@ type imgState struct {
 	pending  bool    // a request is in flight
 	deferred bool    // (or waits for the viewport to come near: loading=lazy)
 	near     bool    // released from lazy loading for this source
+	delaying bool    // this request delays the document while downloading
 	broken   bool    // the last request failed or selected nothing
 	waiting  bool    // the node document is not fully active
 	doc      *html.Node
@@ -696,12 +697,16 @@ func (c *Context) imgFetch(n *html.Node, st *imgState, u *url.URL, attrChanged b
 		})
 		return
 	}
-	delayed := !st.near && c.delayLoad() // (lazy images don't)
+	st.delaying = !st.near && c.delayLoad()
 	l.then = append(l.then, func() {
-		if delayed {
+		if st.gen != gen {
+			return // superseded, including its load delay
+		}
+		if st.delaying {
+			st.delaying = false
 			defer c.undelayLoad()
 		}
-		if !c.disposed && st.gen == gen {
+		if !c.disposed {
 			if l.ok {
 				st.take(l)
 			}
@@ -717,6 +722,12 @@ func (st *imgState) take(l *imageLoad) {
 // imgSupersede abandons the current request: its queued task is ignored
 // and pending decode() promises reject.
 func (c *Context) imgSupersede(st *imgState) {
+	// Only release this element's delay. Other elements can still be
+	// waiting for the same download.
+	if st.delaying {
+		st.delaying = false
+		c.undelayLoad()
+	}
 	st.gen++
 	st.pending, st.deferred = false, false
 	st.load, st.encoded, st.mime, st.tainted = nil, nil, "", false
@@ -1118,6 +1129,19 @@ func (c *Context) updatePictureImages(p, source *html.Node) {
 			c.updateImage(ch, false)
 		}
 	}
+}
+
+// imgAdopted updates images moved by document.adoptNode. These can
+// become active without an insertion, even inside a detached picture.
+func (c *Context) imgAdopted(n *html.Node) {
+	update := func(m *html.Node) bool {
+		if isHTMLTag(m, "img") && (hasAttr(m, "src") || imgUsesSrcset(m) || c.hs != nil && c.hs.img.get(m) != nil) {
+			c.updateImage(m, false)
+		}
+		return true
+	}
+	update(n)
+	walkDescendants(n, update)
 }
 
 // imgInserted handles the imgs of subtrees inserted into parent, when it

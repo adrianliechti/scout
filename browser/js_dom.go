@@ -2524,12 +2524,16 @@ func (c *Context) installDocument(document *class) {
 			return js.Undefined, js.DOMException("HierarchyRequestError", "The node provided is a shadow root, which may not be adopted.")
 		}
 		c.ceScope(func() {
+			changed := c.ownerDocument(n) != d
 			c.removeNode(n)
 			c.adopt(n, d)
 			if d != c.doc {
 				c.nodeDocs.set(n, d)
 			} else {
 				c.nodeDocs.del(n)
+			}
+			if changed {
+				c.imgAdopted(n)
 			}
 		})
 		return call.Arg(0), nil

@@ -268,3 +268,63 @@ func TestImageLoaderTransformedSlide(t *testing.T) {
 		}
 	}
 }
+
+func TestImageReplacementReleasesLoadDelay(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	png := solidPNG(t, color.RGBA{A: 255})
+	site := siteFunc(func(r *http.Request) *http.Response {
+		switch r.URL.Path {
+		case "/":
+			return siteResponse(r, 200, "text/html", []byte(`<!doctype html>
+				<img id=a src="/pending.png"><img id=b src="/pending.png">
+				<script>
+					window.events = [];
+					a.removeAttribute("src");
+					b.onload = () => events.push("image");
+					b.src = "/next.png";
+					window.onload = () => events.push("window");
+				</script>`))
+		case "/pending.png":
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+		return siteResponse(r, 200, "image/png", png)
+	})
+	p := openStream(t, Options{Transport: site, LoadImages: true, NavigationTimeout: 3 * time.Second}, "https://site.test/")
+	if got := eval(t, p, "events.join()"); got != "image,window" {
+		t.Fatal(got)
+	}
+}
+
+func TestImageSharedLoadDelay(t *testing.T) {
+	s := newImageServer(t, `<!doctype html>
+		<img id=a src="/16x8-slow.png"><img id=b src="/16x8-slow.png">
+		<script>
+			window.events = [];
+			a.removeAttribute("src");
+			b.onload = () => events.push("image");
+			window.onload = () => events.push("window");
+		</script>`)
+	p := s.open(t, 1)
+	if got := eval(t, p, "events.join()"); got != "image,window" || s.requests("16x8-slow.png") != 1 {
+		t.Fatalf("events %q, requests %d", got, s.requests("16x8-slow.png"))
+	}
+}
+
+func TestImageAdoptedPicture(t *testing.T) {
+	s := newImageServer(t, "<!doctype html>")
+	p := s.open(t, 1)
+	got := evalAsync(t, p, `
+		const other = new DOMParser().parseFromString(
+			'<picture><source srcset="/16x8.png"><img src="/12x6.png"></picture>', 'text/html');
+		const picture = document.adoptNode(other.querySelector('picture'));
+		const img = picture.querySelector('img');
+		await img.decode();
+		[img.naturalWidth, img.isConnected].join()`)
+	if got != "16,false" || s.requests("16x8.png") != 1 || s.requests("12x6.png") != 0 {
+		t.Fatalf("adopted picture: %s", got)
+	}
+}
