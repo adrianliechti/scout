@@ -141,7 +141,8 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   1300–1600 AH and the civil Islamic calendar elsewhere. To rebuild
   these tables and the Persian leap-year corrections, run
   `go generate ./internal/calendar` with Node 26.15.1.
-- The JavaScript engine lacks tail calls and WebAssembly.
+- Proper tail calls are unsupported. The browser exposes WebAssembly through
+  [the host bindings](../browser/wasm.go) and [the Wasm engine](../wasm/).
 - Unicode data (Go's `unicode` tables plus the generated ones) is version
   17.0.0. The generated tables add about 120 KB to a binary and are covered
   by LICENSE-UNICODE next to them; so is the CLDR data.
@@ -282,12 +283,10 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   allocate, so Go makes up to 32 at a time in advance for a constructor that
   it calls often, and likewise for literals, small arrays, closures and the
   variables that these share.
-- **Object literals** with static keys are created by one instruction with
-  the final shape cached per instruction, in a single allocation (object
-  and slots) of 112 bytes for `{i, s}`. What few objects have, such as an
-  exotic object's behavior, is apart from the 80 bytes of the others. Arrays
-  keep elements densely. Functions made of the same code share the slots
-  of `length`, `name` and `prototype` until one of them changes.
+- **Object literals** with static keys use a single instruction that caches
+  the final shape. On 64-bit targets the header and two slots of `{i, s}`
+  occupy 88 bytes before allocator rounding. Functions made from the same code
+  share their `length`, `name` and `prototype` slots until one changes.
 - **Generators and iteration**: loops over builtin iterators and generators
   take the values without result objects, unless a script changed what they
   go through. A generator that compiled code steps runs on top of the loop's
@@ -305,13 +304,14 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 - **Array patterns** of up to eight elements take them from an array directly
   while nobody has changed how arrays are iterated (`Runtime.plainly`), and
   `[a, b] = [b, a]` makes no array at all.
-- **Promises** are one object each, and jobs are entries of the queue instead
-  of functions. A reaction says what is waiting (a handler, a coroutine, an
-  element of `Promise.all`) rather than being a closure, and is allocated
-  together with the promise that `then` returns. An async function without an
-  `await` runs like any other; one with needs a single allocation for its
-  coroutine, frame and registers. The functions that resolve a promise exist
-  only where a script can get them.
+- **Promises** use one object each. Jobs are entries in a queue. A
+  reaction records the waiting handler, coroutine or combinator element.
+  The runtime allocates it together with the promise returned by `then`.
+  With the built-in resolution and chaining behavior intact, combinators
+  can queue a result directly for a primitive or a fulfilled promise.
+  Each result keeps its own microtask. Async functions with an `await`
+  allocate the coroutine, frame and registers together. Resolving functions
+  are created only where a script can observe them.
 - **JSON**: `JSON.parse` makes an object at once for the shape that its keys
   lead to, and expects the keys of the one before; `JSON.stringify` keeps the
   quoted keys with the shape.
@@ -371,35 +371,37 @@ in separate runtimes with shared memory. The standalone runner can block
 unless a test specifies `CanBlockIsFalse`. Stage-3 proposals listed in
 `features.txt` are skipped unless `-proposals` is given.
 
-The default run includes Temporal. The 2026-12-20 checkout of test262
-has 10,422 standard Temporal runs, all passing. With the additional
-`Intl.Era-monthcode` proposal cases, all 13,562 runs pass.
+The default run includes Temporal. Set `SCOUT_JS_COMPILE=never` to run
+the JavaScript and regular expression interpreters without JIT compilation.
 
-The earlier full-suite results below predate Temporal support. They use
-the same checkout and Unicode 17. The interpreter and compiler agreed.
+### Results
 
-| Area | Pass | Rate |
-|---|---|---|
-| language | 43702/44074 | 99.2% |
-| built-ins | 37495/37626 | 99.7% |
-| annexB | 1341/1351 | 99.3% |
-| staging | 2690/2768 | 97.2% |
-| all, without intl402 | 85228/85819 | 99.3% |
-| intl402 | 2060/2214 | 93.0% |
+The Apple silicon runs used the [20 December 2026 checkout](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7)
+and Unicode 17. The interpreter and the default compiler settings gave
+identical results in each configuration.
 
-The annexB failures are the setters of `RegExp.$1`, `lastMatch` and so on,
-which exist here as in V8, and which the
-legacy RegExp proposal does not want. The intl402 failures (77 of 1107 files) are
-mostly DurationFormat details, time zone IDs (we keep ICU's spelling as
-Chrome does), the legacy constructor fallback symbol, rarer locale tag
-canonicalization, and the option reading order of a few constructors.
-The remaining failures elsewhere are mostly: the order of key conversion
-and right-hand side evaluation in assignments (PutValue converts the key
-last), `with`-scope references that disappear during compound
-assignment, statement completion values seen through `eval`, `eval` in
-parameter defaults together with a `let arguments` in the body, setters
-on `Array.prototype` indices that fast paths bypass, and the stage-3
-proposals.
+A file passes only when every required mode passes. The file percentage
+counts skipped files in the denominator. The last column counts individual
+executions, including both strict and sloppy modes when required, and
+omits skipped files.
+
+| Configuration | Passed files | Failed files | Skipped files | File coverage | Passed executions |
+|---|---:|---:|---:|---:|---:|
+| Default | 51,481 | 4 | 2,626 | 95.140% | 98,919 / 98,927 |
+| With proposals | 53,688 | 388 | 35 | 99.218% | 103,290 / 103,935 |
+
+With proposals enabled the passing file counts by area were 23,680 / 23,987
+in language, 23,896 / 24,008 in built-ins, 1,074 / 1,074 in Annex B,
+1,483 / 1,487 in staging and 3,436 / 3,436 in Intl402. All 10,422 default
+Temporal executions passed, as did all 13,562 with proposals enabled.
+
+The four default failures concern the legacy `Function.prototype.caller`
+and `arguments` accessors and their relationship to `%ThrowTypeError%`.
+Scout supports accessors for sloppy functions in [function.go](function.go).
+Both configurations skip 35 proper tail call files. The additional 384
+failures with proposals enabled concern deferred imports, source phase
+imports, ShadowRealm, the Error stack accessor, decorators and private
+elements on non-extensible objects.
 
 Other tests: `go test ./js/...` also runs API tests, the RegExp golden test
 (captures compared with the previous matcher over ~90 patterns and all

@@ -29,3 +29,17 @@ func TestFileTotals(t *testing.T) {
 		t.Errorf("got %d passes, %d failures, %d skips", pass, fail, skip)
 	}
 }
+
+func TestPassRate(t *testing.T) {
+	for _, tc := range []struct {
+		pass, total int
+		want        string
+	}{
+		{0, 0, "n/a"}, {0, 1, "0%"}, {1, 1, "100%"}, {2, 3, "66.667%"}, {98919, 98927, "99.992%"},
+		{999999, 1000000, ">99.999%"}, {1, 1000000, "<0.001%"},
+	} {
+		if got := passRate(tc.pass, tc.total); got != tc.want {
+			t.Errorf("passRate(%d, %d) = %s, want %s", tc.pass, tc.total, got, tc.want)
+		}
+	}
+}

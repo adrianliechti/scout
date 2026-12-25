@@ -151,8 +151,8 @@ func main() {
 	}
 	if len(results) > 0 {
 		pass, fail, skip := fileTotals(results)
-		fmt.Printf("%d/%d files passed (%.2f%% including skips), %d failed, %d skipped\n",
-			pass, len(results), 100*float64(pass)/float64(len(results)), fail, skip)
+		fmt.Printf("%d/%d files passed (%s including skips), %d failed, %d skipped\n",
+			pass, len(results), passRate(pass, len(results)), fail, skip)
 	}
 	report(all, *clusters, time.Since(start))
 }
@@ -621,6 +621,28 @@ func bucket(p string) string {
 	return p
 }
 
+// Report file and mode percentages with enough precision to see a
+// handful of failures in a full run. Reserve 100% for a clean pass.
+func passRate(passed, total int) string {
+	switch {
+	case total == 0:
+		return "n/a"
+	case passed == total:
+		return "100%"
+	case passed == 0:
+		return "0%"
+	}
+	p := 100 * float64(passed) / float64(total)
+	switch {
+	case p > 99.999:
+		return ">99.999%"
+	case p < 0.001:
+		return "<0.001%"
+	default:
+		return fmt.Sprintf("%.3f%%", p)
+	}
+}
+
 func report(all []Result, nclusters int, elapsed time.Duration) {
 	type count struct{ pass, fail, skip int }
 	byBucket := map[string]*count{}
@@ -661,13 +683,8 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 			clusters[msg] = append(clusters[msg], r)
 		}
 	}
-	pct := func(c *count) float64 {
-		if c.pass+c.fail == 0 {
-			return 0
-		}
-		return 100 * float64(c.pass) / float64(c.pass+c.fail)
-	}
-	fmt.Printf("test262: %d runs in %v: %d pass, %d fail, %d skipped (%.1f%%)\n", len(all), elapsed.Round(time.Second), total.pass, total.fail, total.skip, pct(&total))
+	pct := func(c *count) string { return passRate(c.pass, c.pass+c.fail) }
+	fmt.Printf("test262: %d runs in %v: %d pass, %d fail, %d skipped (%s of executed runs)\n", len(all), elapsed.Round(time.Second), total.pass, total.fail, total.skip, pct(&total))
 	var core count
 	for _, r := range all {
 		if strings.HasPrefix(r.Path, "test/intl402") || r.Status == "skip" {
@@ -680,7 +697,7 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 		}
 	}
 	if core.pass+core.fail > 0 && core.pass+core.fail < total.pass+total.fail {
-		fmt.Printf("excluding intl402: %d/%d (%.1f%%)\n", core.pass, core.pass+core.fail, pct(&core))
+		fmt.Printf("excluding intl402: %d/%d (%s)\n", core.pass, core.pass+core.fail, pct(&core))
 	}
 	fmt.Println()
 	print := func(title string, m map[string]*count) {
@@ -692,7 +709,7 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 		sort.Strings(keys)
 		for _, k := range keys {
 			c := m[k]
-			fmt.Printf("  %-60s %6d/%-6d %5.1f%%  (skip %d)\n", k, c.pass, c.pass+c.fail, pct(c), c.skip)
+			fmt.Printf("  %-60s %6d/%-6d %8s  (skip %d)\n", k, c.pass, c.pass+c.fail, pct(c), c.skip)
 		}
 		fmt.Println()
 	}
