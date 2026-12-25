@@ -83,6 +83,7 @@
       }
       if (seenT.has(t)) throw new DOMException('Duplicate object in the transfer list.', 'DataCloneError');
       if (foreignT.has(t) ? N.foreignNative(t, 'transferState') === 'detached' : t instanceof ArrayBuffer ? t.detached : t[detachedSym]) throw new DOMException('An object in the transfer list is detached and could not be transferred.', 'DataCloneError');
+      if (t instanceof ArrayBuffer && !N.arrayBufferTransferable(t)) throw cloneError('ArrayBuffer');
       seenT.add(t);
     }
     // Transfer placeholders: resolved after the value is serialized.
@@ -207,7 +208,7 @@
   // For another realm transferring one of our objects (N.foreignNative):
   // undefined (not transferable), 'detached' or 'ok'; and the move itself.
   N.transferState = (t) => {
-    if (t instanceof ArrayBuffer) return t.detached ? 'detached' : 'ok';
+    if (t instanceof ArrayBuffer) return N.arrayBufferTransferable(t) ? 'ok' : 'detached';
     if (t && typeof t[transferSym] === 'function') return t[detachedSym] ? 'detached' : 'ok';
     return undefined;
   };

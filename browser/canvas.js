@@ -3,9 +3,9 @@
   // The 2D context: state, paths and argument checks live here; the bitmap
   // and the drawing model (paint, shadows, compositing, clipping, images,
   // pixel access) are in canvas2d.go, reached through the N.cv* natives;
-  // fonts, text metrics and text drawing in canvas_text.go. The WebGL
-  // contexts are made in webgl.go; WebGPU has no adapter (gpu.js has the
-  // interfaces of both), and bitmaprenderer shows ImageBitmaps.
+  // fonts, text metrics and text drawing in canvas_text.go. WebGL and
+  // WebGPU use the same surfaces. Their interfaces are in gpu.js.
+  // The bitmaprenderer context shows ImageBitmaps.
   const G = globalThis;
   if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
@@ -1012,11 +1012,12 @@
     }
     return r;
   };
-  // glSource finds the pixels of what texImage2D gets, for webgl.go:
+  // WebGPU external image copies and WebGL texture uploads use the
+  // same image sources and origin checks. Return
   // undefined for no image; ['data', …] for an ImageData; [reason] for one
   // without pixels to give; else what canvas2d.go reads them from, and
   // whether it is an ImageBitmap.
-  const glSource = (v) => {
+  N.gpuImageSource = (v) => {
     if (ImageData && v instanceof ImageData) return ['data', v.data, v.width, v.height, v.colorSpace, v.pixelFormat === 'rgba-float16'];
     if (!isImageSource(v)) return undefined;
     if ((BITMAPS.has(v) && BITMAPS.get(v).closed) || closedFrame(v)) return ['The source data has been detached.'];
@@ -1031,7 +1032,7 @@
   // newGL makes a context of a canvas, or fires the error and returns null.
   const newGL = (canvas, surface, id, options, where) => {
     const settings = glSettings(options, where);
-    const ctx = N.newGLContext(canvas, surface, id === 'webgl2', settings, glSource, fireGL);
+    const ctx = N.newGLContext(canvas, surface, id === 'webgl2', settings, fireGL);
     if (!ctx) noGPU(canvas);
     return ctx;
   };
@@ -1096,7 +1097,7 @@
           s.context = ctx;
         } else if (id === '2d') s.context = newContext(OffscreenCanvasRenderingContext2D, this, s.surface, ctxSettings(options, "Failed to execute 'getContext' on 'OffscreenCanvas'"));
         else if (id === 'bitmaprenderer') s.context = newBitmapRenderer(this, s.surface);
-        else s.context = N.gpuCanvasContext(this);
+        else s.context = N.gpuCanvasContext(this, s.surface);
         s.kind = id;
       }
       return s.kind === id ? s.context : null;
@@ -1136,6 +1137,28 @@
     for (const t of ['contextlost', 'contextrestored']) N.defineEventHandler(OffscreenCanvas.prototype, t);
   }
   tag(OffscreenCanvas, 'OffscreenCanvas');
+  // An OffscreenCanvas with no rendering context can move, including the
+  // connection to the original HTMLCanvasElement's presentation surface.
+  const movedCanvas = (surface, width, height) => {
+    const canvas = new OffscreenCanvas(width, height);
+    offState(canvas).surface = surface;
+    return canvas;
+  };
+  if (N.transferSym) {
+    define(OffscreenCanvas.prototype, N.transferSym, function () {
+      const s = offState(this);
+      if (s.detached) throw domErr('OffscreenCanvas is detached.', 'DataCloneError');
+      if (s.kind !== null) throw domErr('Cannot transfer an OffscreenCanvas with an existing context.', 'InvalidStateError');
+      const canvas = movedCanvas(s.surface, s.width, s.height);
+      s.detached = true; s.surface = null; s.width = s.height = 0;
+      return canvas;
+    });
+    Object.defineProperty(OffscreenCanvas.prototype, N.detachedSym, {
+      get() { return offState(this).detached; }, configurable: true,
+    });
+    N.offscreenSurface = (v) => OFFSCREEN.get(v)?.surface;
+    N.offscreenFromSurface = movedCanvas;
+  }
 
   // ---------------------------------------------------------------- ImageBitmap
   const bmState = (o) => { const s = BITMAPS.get(o); if (!s) throw new TypeError('Illegal invocation'); return s; };
@@ -1329,7 +1352,8 @@
           s.surface = N.cvNew(this, this.width, this.height);
           s.context = newBitmapRenderer(this, s.surface);
         } else if (id === 'webgpu' && N.gpuCanvasContext) {
-          s.context = N.gpuCanvasContext(this);
+          s.surface = N.cvNew(this, this.width, this.height);
+          s.context = N.gpuCanvasContext(this, s.surface);
         } else return null;
         s.kind = id;
       }
@@ -1358,7 +1382,8 @@
       const s = elState(this);
       if (s.kind !== null || s.offscreen) throw domErr("Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas that has a rendering context or has already transferred.", 'InvalidStateError');
       s.offscreen = true;
-      return new OffscreenCanvas(this.width, this.height);
+      s.surface = N.cvNew(this, this.width, this.height, true);
+      return movedCanvas(s.surface, this.width, this.height);
     });
     // Setting the width or height clears the bitmap and resets the context.
     for (const k of ['width', 'height']) {
@@ -1366,7 +1391,12 @@
       if (d && d.set) {
         const set = d.set;
         Object.defineProperty(CP, k, Object.assign({}, d, {
-          set: Object.getOwnPropertyDescriptor({ set [k](v) { set.call(this, v); const s = ELSTATE.get(this); if (s && s.context) resetCtx(s.context, true); } }, k).set,
+          set: Object.getOwnPropertyDescriptor({ set [k](v) {
+            const s = ELSTATE.get(this);
+            if (s?.offscreen) throw domErr('Canvas size is controlled by an OffscreenCanvas.', 'InvalidStateError');
+            set.call(this, v);
+            if (s?.context) resetCtx(s.context, true);
+          } }, k).set,
         }));
       }
     }

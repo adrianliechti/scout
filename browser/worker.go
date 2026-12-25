@@ -154,6 +154,11 @@ func exportNeutral(v js.Value) any {
 	if !ok {
 		return v
 	}
+	// Only a transferred canvas carries a surface. Worker realms share
+	// the page's event loop and the sender has already been detached.
+	if s, ok := cvHost(v).(*cvSurface); ok {
+		return s
+	}
 	if o.ClassName() == "Array" {
 		n := int(toInt(jsGet(o, "length")))
 		out := make([]any, n)
@@ -188,6 +193,8 @@ func importNeutral(vm *js.Realm, x any) js.Value {
 		return toValue(vm, items).Object().Value()
 	case []byte:
 		return vm.NewArrayBuffer(append([]byte{}, v...)).Value()
+	case *cvSurface:
+		return vm.NewInstance(cvHandleClass, v).Value()
 	case *neutralObj:
 		o := vm.NewObject()
 		for i, k := range v.keys {

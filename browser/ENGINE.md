@@ -310,30 +310,46 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
   outer document's frames (`sizeFrames`), so reading its own layout does not
   lay out the page around it. Painting uses the size of the moment.
 
-## WebGL
+## WebGPU and WebGL
 
-Four packages and three files:
-
-- `webgl/glsl` is the front end of the shading languages (GLSL ES 1.00 and
-  3.00 with WebGL's limits): preprocessor, parser with all checks, constant
-  folding, linker. It gives a checked tree; whoever draws makes code of it.
-  `testdata/rules.txt` has small shaders that Chrome accepts or refuses,
-  `chrome.mjs` records what it says to them (`TestRules`).
-- `webgl` is a context as the page sees it (`Context`): objects, state,
-  WebGL's rules and errors with Chrome's messages, texel conversion. It
-  knows no JavaScript, and draws through a `Driver`, whose calls are
-  complete and checked: a driver keeps no state of the page's.
-- `webgl/soft` is the driver that draws in software. Shaders become code for
-  a register machine that handles 64 pixels or vertices at once; draws are
-  kept until someone looks, then drawn tile by tile on all cores.
-- A driver for a GPU implements `webgl.Driver` and comes in through
-  `Options.WebGL`. It gets `glsl.Program`s to translate for its shading
-  language; what is on the canvas comes back through `Read`.
-- webgl.go connects contexts to canvases, webgl_calls.go and
-  webgl_extensions.go have the functions, gpu.js the interfaces.
-- A canvas shows what was drawn at the end of a frame (`endGLFrame`), and
-  its drawing buffer is erased before the next draw unless the page asked
-  to preserve it. Nothing is read back that nothing paints.
+- `webgpu` owns devices, buffers, texture views, bind groups, pipelines,
+  render bundles and command buffers. A pass records each draw or dispatch
+  with its bindings. Queue submission validates all referenced resources
+  before running the commands. Each dispatch has its own usage scope,
+  while draws and bundles in a render pass share one.
+- `webgpu/wgsl` resolves WGSL types, bindings and entry points, computes
+  buffer layouts and builds checked shader trees. Runtime array lengths
+  and the byte limits for WGSL buffer views come from the bound range.
+  `gpu/shader` defines those trees and the linker. It also compiles
+  WebGL's GLSL ES 1.00 and 3.00. The GLSL checks against Chrome remain
+  in `webgl/glsl`.
+- `gpu.Driver` provides rendering and resource operations.
+  `gpu.ComputeDriver` adds compute. `Options.WebGPU` supplies a driver
+  for each adapter and WebGL context. `Options.WebGL` can override the
+  choice for WebGL. Both APIs submit checked commands directly to the
+  shared drivers. The old `webgl` driver types remain available as aliases.
+- `gpu/soft` lowers shaders to a vector machine that processes 64 vertices,
+  fragments or compute invocations at once. Independent tiles render in
+  parallel. Independent compute waves also run in parallel. Dispatches
+  with shared memory or atomics and tiles with fragment storage writes
+  run in order. A barrier suspends each wave until the others arrive.
+- `gpu/metal` lowers shaders to Metal Shading Language and submits them
+  through the system Metal framework on Apple silicon. The `metal` build
+  tag selects this driver by default, with software fallback.
+- With `timestamp-query` enabled, pass timestamps come from completed
+  Metal command buffers or the software driver's monotonic clock.
+  Query resolution rounds these to 100 microsecond intervals.
+- `gpu.js` installs the Web IDL prototypes. `webgpu*.go` converts
+  descriptors, manages error scopes, promises and mapped ranges, and
+  presents canvas textures. The current texture expires at the end of
+  the frame. An `OffscreenCanvas` transferred to a worker shares the
+  placeholder canvas's surface. WebGPU and WebGL share the image source
+  checks in `canvas.js` for texture uploads from images, canvases and
+  `VideoFrame` objects.
+- `webgl` handles WebGL state, validation and errors. `webgl.go`,
+  `webgl_calls.go` and `webgl_extensions.go` connect it to JavaScript.
+  `endGLFrame` presents the drawing buffer and clears it before the next
+  draw unless the page asked to preserve it.
 
 ## What pages see
 
@@ -389,9 +405,8 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
   the hardware or service, rather than missing: WebRTC that negotiates
   but gathers no ICE candidate (webrtc.js, with a real DTLS certificate
   from rtc.go), media streams and recorders that carry no frames
-  (rtc.js), WebAuthn with no authenticator (credentials.js), WebGPU with
-  no adapter (gpu.js has the interfaces' members from a table generated
-  from Chrome), push, sync and background fetch with no push service or installed app
+  (rtc.js), WebAuthn with no authenticator (credentials.js), push, sync
+  and background fetch with no push service or installed app
   (swservices.js), no gamepad, no report, no paint timing.
 - The time zone (timezone.go) is per page: `Options.TimeZone`,
   `Page.SetTimeZone`, CDP `Emulation.setTimezoneOverride`, BiDi

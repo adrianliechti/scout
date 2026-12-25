@@ -40,6 +40,9 @@ or as a Go library.
   New Roman and Courier New; emoji in the system's color emoji font
   (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji), in the page and
   in canvas text, as Chrome sets and draws them.
+- **WebGPU and WebGL.** Pages and workers can run WGSL compute shaders,
+  render 3D scenes and read results back. The same software and Metal
+  drivers also draw WebGL 1 and 2.
 - **[PDF viewing](#pdfs).** Scout paints PDF pages, including scans, and
   exposes their text and links to users and agents.
 - **Built for agents.** The page is a short text view in which every
@@ -57,10 +60,12 @@ go build -o bin/ ./cmd/...
 This builds `bin/scout` (the command line and the `mcp`, `cdp` and `driver`
 servers) and `bin/sjs` (a JavaScript shell).
 
-WebGL 1 and 2 draw in software by default. On Apple silicon Macs,
-`go build -tags metal -o bin/scout ./cmd/scout` enables GPU rendering
-with a software fallback. The [Metal driver](webgl/metal) uses the
-system framework and works with `CGO_ENABLED=0`.
+WebGPU and WebGL use the built-in [software driver](gpu/soft) by default.
+On Apple silicon Macs, `go build -tags metal -o bin/scout ./cmd/scout`
+selects [Metal](gpu/metal) for rendering and compute, falling back to
+software if Metal cannot open. Both builds work with `CGO_ENABLED=0`.
+See the [Three.js test and benchmark](test/webgpu/README.md) to compare
+the drivers on the same page.
 
 ### Releases
 
@@ -382,10 +387,14 @@ A painted page fetches its images nearest the viewport first and shows
 each as it arrives. An image whose source changes keeps showing until the
 new one has loaded, as in Chrome.
 
-To require a Metal device in a Go application, import
-`github.com/adrianliechti/scout/webgl/metal` and use
-`browser.Options{WebGL: metal.New}`. This works independently of the
-build tag. If the driver cannot open, the page gets no WebGL context.
+To select a driver in Go, set `browser.Options.WebGPU`. WebGL uses the
+same factory unless you set `Options.WebGL` separately. For example,
+import `github.com/adrianliechti/scout/gpu/metal` and pass
+`browser.Options{WebGPU: metal.New}` to request Metal without a build tag.
+If the factory returns an error, `requestAdapter()` resolves to `null` and
+WebGL context creation fails. A page can request the software driver with
+`requestAdapter({forceFallbackAdapter: true})`. Check
+`adapter.info.isFallbackAdapter` to see which driver it received.
 
 To enable [content blocking](#content-blocking) in Go, supply the text of
 one or more lists. The library leaves downloads and updates to the caller.
@@ -507,6 +516,9 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 | [`wasm`](wasm) | the WebAssembly runtime: decoder, validator, compilers to bytecode and to machine code, interpreter |
 | [`layout`](layout) | approximate CSS layout: box tree, line boxes, hit testing |
 | [`paint`](paint) | renders a laid-out document to an image |
+| [`webgpu`](webgpu) | WebGPU devices, command encoding and the [WGSL compiler](webgpu/wgsl) |
+| [`gpu`](gpu) | shared shader trees, draw and compute commands, software and Metal drivers |
+| [`webgl`](webgl) | WebGL 1 and 2 contexts and validation |
 | [`agent`](agent) | the agent API: page state with `[id]`s, actions with outcomes, tabs |
 | [`mcp`](mcp) | MCP tools on top of `agent` |
 | [`cdp`](cdp) | Chrome DevTools Protocol server |
@@ -611,8 +623,18 @@ go run ./test/pagecompare -snapshot -font Arial https://www.blick.ch/
 CPU and memory that loading and scrolling them take, compared to a run before
 ([README](test/pageperf/README.md)).
 
+[`test/webgpu`](test/webgpu/README.md) runs an external Three.js build in
+Scout. It checks GPU buffer readback and rendered pixels, and times
+rendering, compute and a compute pass feeding a draw.
+
 ## Limitations
 
+- WebGPU and WGSL support is partial. Check `adapter.features` and
+  `adapter.limits` before requesting a device. A device budgets 512 MiB
+  for buffers and textures. A dispatch can run up to 2²⁶ invocations.
+  `queue.copyExternalImageToTexture()` accepts a `VideoFrame`. Direct
+  video sampling with `importExternalTexture()`, compressed textures and
+  `shader-f16` are unavailable.
 - Layout is approximate, so screenshots will not match Chrome's pixel for
   pixel.
 - Temporal and `Intl` approximate Chinese and Dangi dates outside

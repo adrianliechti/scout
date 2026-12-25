@@ -13,9 +13,10 @@ import (
 
 type arrayBuffer struct {
 	data      []byte
+	maxLen    int
+	owner     any // keeps a host-managed mapping alive until detachment
 	detached  bool
 	resizable bool
-	maxLen    int
 	shared    bool
 	immutable bool
 }
@@ -565,6 +566,9 @@ func (r *Runtime) initTypedArrays() {
 				panic(r.newTypeError("ArrayBuffer is detached"))
 			}
 			ab.requireWritable(r)
+			if ab.owner != nil {
+				panic(r.newTypeError("ArrayBuffer cannot be transferred"))
+			}
 			var maxLen int64 = -1
 			if ab.resizable && !fixed {
 				maxLen = int64(ab.maxLen)

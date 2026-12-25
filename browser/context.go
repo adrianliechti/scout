@@ -100,6 +100,7 @@ type Context struct {
 	timerMap  map[int]*jsTimer
 	rendering rendering // rendering.go
 	gl        glState   // webgl.go
+	gpu       gpuState  // webgpu.go
 	timerSeq  int       // the last id of a script's timer
 	taskSeq   int       // and of the browser's own (addTimer, addTask)
 	// fr is the frame/membrane state of the realm (frames.go, membrane.go).

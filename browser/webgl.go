@@ -1,9 +1,8 @@
 package browser
 
-// WebGL contexts: package webgl has their objects, state and rules, and a
-// driver that draws. This file connects them to scripts (webgl_calls.go has
-// the functions) and to the canvases that show them. gpu.js makes the
-// interfaces.
+// Package webgl tracks the context's objects, state and validation.
+// This file connects the shared graphics drivers to canvas surfaces and
+// the JavaScript APIs in webgl_calls.go and gpu.js.
 
 import (
 	"fmt"
@@ -17,17 +16,16 @@ import (
 	"unsafe"
 	"weak"
 
+	"github.com/adrianliechti/scout/gpu"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/webgl"
 	"github.com/adrianliechti/scout/webgl/gl"
-	"github.com/adrianliechti/scout/webgl/soft"
 )
 
 // glState is what a realm has of WebGL.
 type glState struct {
 	protos map[string]*js.Object // of the interfaces, by name (gpu.js)
 	exts   map[string]*js.Object // of the extensions' objects
-	source callable              // the pixels of an image (canvas.js)
 	fire   callable              // fires an event at a canvas (canvas.js)
 	// drawn are the contexts of canvas elements with something new to show
 	// at the end of the frame
@@ -155,15 +153,14 @@ func (c *Context) installWebGL(n *js.Object) {
 		}
 		return js.Undefined
 	})
-	// glNew(canvas, surface, webgl2, attributes, source, fire): a context,
-	// or null. source and fire are functions of canvas.js.
+	// glNew(canvas, surface, webgl2, attributes, fire): a context,
+	// or null. fire dispatches context events in canvas.js.
 	def("glNew", func(call *js.Call) js.Value {
 		s, a := c.cvSurfaceArg(call.Arg(1)), call.Object(3)
 		if s == nil || a == nil {
 			return js.Null
 		}
-		c.gl.source, _ = assertFunction(call.Arg(4))
-		c.gl.fire, _ = assertFunction(call.Arg(5))
+		c.gl.fire, _ = assertFunction(call.Arg(4))
 		is := func(k string) bool { return jsGet(a, k).Truthy() }
 		g := c.newGL(call.Arg(0), s, call.Bool(2), webgl.Attributes{
 			Alpha: is("alpha"), Antialias: is("antialias"), Depth: is("depth"), Stencil: is("stencil"), Desynchronized: is("desynchronized"),
@@ -181,15 +178,9 @@ func (c *Context) installWebGL(n *js.Object) {
 
 // newGL makes a context that draws to a canvas; nil when it can't.
 func (c *Context) newGL(canvas js.Value, s *cvSurface, v2 bool, a webgl.Attributes) *glContext {
-	var d webgl.Driver
-	if f := c.page.b.opts.WebGL; f != nil {
-		var err error
-		if d, err = f(); err != nil {
-			return nil
-		}
-	}
+	d := openGPU(c.page.b.opts.WebGL, false)
 	if d == nil {
-		d = soft.New()
+		return nil
 	}
 	if a.FailIfMajorPerformanceCaveat && d.Info().Software {
 		d.Close()
@@ -220,7 +211,7 @@ func (c *Context) newGL(canvas js.Value, s *cvSurface, v2 bool, a webgl.Attribut
 	s.img, s.f, s.float, s.opaque, s.glow = nil, nil, false, !a.Alpha, a.Alpha && a.PremultipliedAlpha
 	s.changed()
 	c.glAgent().add(g)
-	runtime.AddCleanup(g, webgl.Driver.Close, d)
+	runtime.AddCleanup(g, gpu.Driver.Close, d)
 	if !c.gl.bound {
 		c.gl.bound = true
 		c.onDispose = append(c.onDispose, func() {
@@ -1064,10 +1055,10 @@ func (k *glCall) strings(i int) []string {
 // image, and im nil when it has none.
 func (k *glCall) image(i int) (im *webgl.Image, found bool) {
 	v := k.call.Arg(i)
-	if v.Object() == nil || k.c.gl.source == nil {
+	if v.Object() == nil || k.c.gpu.source == nil {
 		return nil, false
 	}
-	r, err := k.c.gl.source(js.Undefined, v)
+	r, err := k.c.gpu.source(js.Undefined, v)
 	if err != nil {
 		throwErr(err)
 	}

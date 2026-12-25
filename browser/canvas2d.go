@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
@@ -40,10 +41,12 @@ type cvSurface struct {
 	glow   bool        // colors may be greater than their alpha (paint.Glow)
 	stale  bool        // img lags f
 	// tainted: something of another origin was drawn on it (cvPix)
-	tainted bool
-	gl      *glContext // the WebGL context whose drawing buffer it is (webgl.go); img is what it showed last
-	node    *html.Node // a canvas element's
-	owner   *Context
+	tainted     bool
+	gpu         *gpuCanvas
+	gl          *glContext // the WebGL context whose drawing buffer it is (webgl.go); img is what it showed last
+	node        *html.Node // a canvas element's
+	owner       *Context
+	placeholder bool // a canvas element controlled by an OffscreenCanvas
 	// version names what the bitmap shows: it changes whenever the bitmap
 	// does (changed), so that a window repaints a canvas only then
 	version uint64
@@ -59,6 +62,9 @@ func (s *cvSurface) changed() {
 	s.version = cvVersions.Add(1)
 	if s.owner != nil {
 		s.owner.lyState().canvasDrawn = s.version
+		if s.placeholder && !s.owner.disposed {
+			s.owner.queueFrame(time.Time{})
+		}
 	}
 }
 
@@ -208,6 +214,9 @@ func (s *cvSurface) keepOpaque(r image.Rectangle) {
 func (s *cvSurface) allocated() bool { return s.f != nil || (s.img != nil && !s.float) || s.gl != nil }
 
 func (s *cvSurface) resize(w, h int) {
+	if s.gpu != nil {
+		s.gpu.expire()
+	}
 	if s.gl != nil {
 		if w == s.w && h == s.h {
 			return
@@ -1491,7 +1500,7 @@ func (c *Context) installCanvas2D(n *js.Object) {
 	def := func(name string, f func(call *js.Call) js.Value) {
 		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
 	}
-	// cvNew(canvasElement | null, width, height): a surface.
+	// cvNew(canvasElement | null, width, height, placeholder): a surface.
 	def("cvNew", func(call *js.Call) js.Value {
 		w, h := int(toInt(call.Arg(1))), int(toInt(call.Arg(2)))
 		if node := c.nodeArg(call.Arg(0)); node != nil {
@@ -1506,6 +1515,7 @@ func (c *Context) installCanvas2D(n *js.Object) {
 				s.resize(w, h)
 				ly.cvSurfaces.set(node, s)
 			}
+			s.placeholder = call.Bool(3)
 			return c.cvHandle(s)
 		}
 		s := &cvSurface{}

@@ -706,7 +706,7 @@
 
   // ---------------------------------------------------------------- Chrome's other navigator members
   // The devices, sessions and system integrations of a desktop Chrome with
-  // nothing attached and nothing granted: no GPU adapter, no HID, serial or
+  // nothing attached and nothing granted: no HID, serial or
   // USB devices, no XR session, no key systems, no MIDI; [SecureContext]
   // ones only in secure contexts.
   {
@@ -881,11 +881,8 @@
       const devicePosture = one(iface('DevicePosture', EventTarget, { get type() { return 'continuous'; } }, ['change']));
       accessor('devicePosture', function () { return devicePosture(); });
 
-      // WebGPU without an adapter
-      const WGSL = ['packed_4x8_integer_dot_product', 'subgroup_uniformity', 'immediate_address_space', 'linear_indexing', 'subgroup_id',
-        'readonly_and_readwrite_storage_textures', 'swizzle_assignment', 'unrestricted_pointer_parameters', 'buffer_view',
-        'texture_formats_tier1', 'pointer_composite_access', 'texture_and_sampler_let', 'uniform_buffer_standard_layout'];
-      const features = new Set(WGSL);
+      // WebGPU adapters and resources are installed lazily by gpu.js.
+      const features = new Set(N.wgslLanguageFeatures);
       const WGSLLanguageFeatures = iface('WGSLLanguageFeatures', null, {
         get size() { return features.size; },
         entries() { return features.entries(); },
@@ -900,14 +897,15 @@
       const gpu = one(iface('GPU', null, {
         get wgslLanguageFeatures() { return wgsl(); },
         getPreferredCanvasFormat() { return canvasFormat; },
-        // no adapter
         requestAdapter: op(0, (options = undefined) => {
-          if (options === undefined || options === null) return null;
+          if (options === undefined || options === null) options = {};
           if (!isObject(options)) throw typeError(fail('requestAdapter', 'GPU', "The provided value is not of type 'GPURequestAdapterOptions'."));
           if (options.powerPreference !== undefined && !['low-power', 'high-performance'].includes(String(options.powerPreference))) {
             throw typeError(fail('requestAdapter', 'GPU', `Failed to read the 'powerPreference' property from 'GPURequestAdapterOptions': The provided value '${options.powerPreference}' is not a valid enum value of type GPUPowerPreference.`));
           }
-          return null;
+          const level = options.featureLevel === undefined ? 'core' : String(options.featureLevel);
+          if (level !== 'core' && level !== 'compatibility') return null;
+          return N.gpuAdapter(!!options.forceFallbackAdapter);
         }),
       }));
       accessor('gpu', function () { return gpu(); });

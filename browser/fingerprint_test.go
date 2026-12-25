@@ -264,7 +264,7 @@ func TestChromeMembers(t *testing.T) {
 		{`getSelection().baseNode === getSelection().anchorNode && screen instanceof EventTarget && screen.isExtended`, "false"},
 	})
 	for _, c := range [][2]string{
-		{`navigator.gpu.requestAdapter()`, "null"},
+		{`navigator.gpu.requestAdapter().then(a => a instanceof GPUAdapter)`, "true"},
 		{`navigator.xr.isSessionSupported('inline')`, "true"},
 		{`navigator.keyboard.getLayoutMap().then((m) => m.get('KeyQ') + m.size)`, "q49"},
 		{`navigator.mediaCapabilities.decodingInfo({ type: 'file', audio: { contentType: 'audio/mpeg' } }).then((r) => [r.supported, r.smooth, r.powerEfficient].join())`, "true,true,true"},

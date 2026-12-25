@@ -76,7 +76,7 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 		case "canvas":
 			if c.ly != nil && (rec.attrName == "width" || rec.attrName == "height") {
 				// Setting either attribute resets the bitmap.
-				if s := c.ly.cvSurfaces.get(t); s != nil {
+				if s := c.ly.cvSurfaces.get(t); s != nil && !s.placeholder {
 					s.resize(canvasDim(t, "width", 300), canvasDim(t, "height", 150))
 					s.tainted = false
 				}

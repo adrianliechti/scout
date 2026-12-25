@@ -19,6 +19,7 @@ and Chrome.
 | [`chromecompare`](chromecompare) | Selenium, WebdriverIO and Puppeteer suites against `scout driver` and Chromium ([README](chromecompare/README.md)) |
 | [`pagecompare`](pagecompare) | pages rendered in scout and in Chrome, and where they differ ([README](pagecompare/README.md)) |
 | [`pageperf`](pageperf) | recorded pages, and the time, CPU and memory they take ([README](pageperf/README.md)) |
+| [`webgpu`](webgpu) | Three.js WebGPU rendering, compute and readback on software and Metal ([README](webgpu/README.md)) |
 | [`browserbench`](browserbench) | Speedometer 3.1 and JetStream 3, and how two builds compare ([README](browserbench/README.md)) |
 
 ```sh

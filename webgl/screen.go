@@ -69,7 +69,7 @@ func (s *drawingBuffer) init(c *Context, w, h int) {
 }
 
 func (s *drawingBuffer) erase() {
-	k := Clear{Target: &s.target, Scissor: Rect{0, 0, s.w, s.h}, Color: []bool{true}, Write: [4]bool{true, true, true, true}, StencilMask: 0xff}
+	k := Clear{Target: &s.target, Scissor: Rect{W: s.w, H: s.h}, Color: []bool{true}, Write: [4]bool{true, true, true, true}, StencilMask: 0xff}
 	if !s.c.Attrs.Alpha {
 		k.Value[3] = math.Float32bits(1)
 	}
@@ -104,7 +104,7 @@ func (s *drawingBuffer) touch() {
 
 func (s *drawingBuffer) resolve() {
 	if s.samples > 1 && !s.resolved {
-		r := Rect{0, 0, s.w, s.h}
+		r := Rect{W: s.w, H: s.h}
 		s.c.drv.Blit(&Blit{From: &s.target, To: &Target{Colors: []Surface{{Texture: s.single}}, W: s.w, H: s.h}, Src: r, Dst: r, Scissor: r, Color: true})
 	}
 	s.resolved = true
@@ -184,7 +184,7 @@ func (c *Context) PresentLater() func(pix []byte) error {
 	s := &c.screen
 	s.resolve()
 	w, h := s.w, s.h
-	wait := d.ReadLater(Surface{Texture: s.single}, Rect{0, 0, w, h})
+	wait := d.ReadLater(Surface{Texture: s.single}, Rect{W: w, H: h})
 	if wait == nil {
 		return nil
 	}
@@ -207,7 +207,7 @@ func (c *Context) Pixels(pix []byte) {
 
 func (c *Context) read(pix []byte) {
 	s := &c.screen
-	c.drv.Read(Surface{Texture: s.single}, Rect{0, 0, s.w, s.h}, pix)
+	c.drv.Read(Surface{Texture: s.single}, Rect{W: s.w, H: s.h}, pix)
 	n := 4 * s.w
 	row := make([]byte, n)
 	for y := range s.h / 2 {

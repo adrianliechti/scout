@@ -18,8 +18,8 @@ import (
 
 	"github.com/adrianliechti/scout"
 
+	"github.com/adrianliechti/scout/gpu"
 	"github.com/adrianliechti/scout/layout/font"
-	"github.com/adrianliechti/scout/webgl"
 )
 
 // DefaultUserAgent is used when Options.UserAgent is empty.
@@ -90,11 +90,14 @@ type Options struct {
 	// images are not fetched: they fire load with no natural size
 	// (html_image.go).
 	LoadImages bool
-	// WebGL makes the driver for each WebGL context. The default draws in
-	// software, or tries Metal first on Apple silicon with the metal build
-	// tag. An explicit factory returning a nil driver selects software.
-	// With an error there is no context, as in a browser without a GPU.
-	WebGL func() (webgl.Driver, error)
+	// WebGPU opens a driver per adapter. The default is software, or
+	// Metal with software fallback on Apple silicon with the metal tag.
+	// Return a gpu.ComputeDriver, nil for software, or an error to decline
+	// an adapter. The same factory supplies WebGL unless overridden.
+	WebGPU func() (gpu.Driver, error)
+	// WebGL overrides the driver factory for WebGL contexts only.
+	// An error prevents context creation.
+	WebGL func() (gpu.Driver, error)
 	// LoadFonts fetches the web fonts of @font-face rules when layout first
 	// sets text in them, as Chrome does, and the document's load event
 	// waits for them. By default fonts are fetched when the page is
@@ -178,8 +181,11 @@ type Browser struct {
 // New creates a Browser.
 func New(opts Options) *Browser {
 	go preparePolyfill() // while the first page's document is on its way
+	if opts.WebGPU == nil {
+		opts.WebGPU = defaultGPU
+	}
 	if opts.WebGL == nil {
-		opts.WebGL = defaultWebGL
+		opts.WebGL = opts.WebGPU
 	}
 	if opts.SystemFonts {
 		go font.Installed("") // (finds them)

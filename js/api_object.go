@@ -348,6 +348,20 @@ func (o *Object) IsDetached() bool {
 	return false
 }
 
+// PreventTransfer reserves detachment of an ArrayBuffer to its host.
+// Keep its non-nil owner alive as long as the mapping is reachable.
+func (o *Object) PreventTransfer(owner any) {
+	if ab, ok := o.internal().(*arrayBuffer); ok && !ab.detached {
+		ab.owner = owner
+	}
+}
+
+// Transferable reports whether script may transfer an ArrayBuffer.
+func (o *Object) Transferable() bool {
+	ab, ok := o.internal().(*arrayBuffer)
+	return ok && !ab.shared && !ab.immutable && !ab.detached && ab.owner == nil
+}
+
 // Detach detaches an ArrayBuffer (DetachArrayBuffer, §25.1.3.5): its views
 // become out of bounds and its bytes are released. It is used for
 // transfers (postMessage). Shared and immutable buffers reject detachment.
@@ -357,6 +371,7 @@ func (o *Object) Detach() error {
 		return TypeError("not a detachable ArrayBuffer")
 	}
 	ab.data = nil
+	ab.owner = nil
 	ab.detached = true
 	return nil
 }

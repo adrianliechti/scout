@@ -89,10 +89,14 @@ func (c *Context) installNetwork() {
 	c.installFontNatives(n)    // fonts.go
 	c.installImageBitmap(n)    // imagebitmap.go
 	c.installWebGL(n)          // webgl.go
+	c.installWebGPU(n)         // webgpu.go
 	c.installVideoFrame(n)     // videoframe.go
 	c.installWebCodecs(n)      // webcodecs.go
 	c.installBlobURLNatives(n) // blob_urls.go
 	_ = n.Set("documentURL", newFn(vm, "documentURL", func(*js.Call) (js.Value, error) { return js.Str(c.baseURLText()), nil }))
+	_ = n.Set("arrayBufferTransferable", newFn(vm, "arrayBufferTransferable", func(call *js.Call) (js.Value, error) {
+		return js.Bool(call.Object(0) != nil && call.Object(0).Transferable()), nil
+	}))
 	_ = n.Set("utf8Encode", newFn(vm, "utf8Encode", func(call *js.Call) (js.Value, error) {
 		return vm.NewArrayBuffer([]byte(call.String(0))).Value(), nil
 	}))

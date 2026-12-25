@@ -73,6 +73,10 @@
     };
     const record = (v) => {
       if (MessagePort_ && v instanceof MessagePort_) return portRecord(v);
+      if (N.hasRun('canvas.js')) {
+        const surface = N.offscreenSurface(v);
+        if (surface) return ['C', surface, v.width, v.height];
+      }
       if (N.realmCloneSym && typeof v[N.realmCloneSym] === 'function') {
         const h = v[N.realmCloneSym]();
         return ['H', String(h.type), enc(h.data)];
@@ -144,6 +148,9 @@
         case 'M': { const m = (made[i] = new Map()); rec[1].forEach((k, j) => m.set(dec(k), dec(rec[2][j]))); return m; }
         case 'S': { const s = (made[i] = new Set()); rec[1].forEach((x) => s.add(dec(x))); return s; }
         case 'B': return (made[i] = rec[1]);
+        case 'C':
+          N.global('OffscreenCanvas'); // load the local canvas implementation
+          return (made[i] = N.offscreenFromSurface(rec[1], rec[2], rec[3]));
         case 'V': {
           const C = viewCtors[rec[1]];
           if (!C) break;

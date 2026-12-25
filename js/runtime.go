@@ -150,7 +150,7 @@ type globalLexBinding struct {
 // Runtime is a JavaScript agent: it owns the atom table, the job
 // (microtask) queue, the call stack and the interrupt state, and hosts one or
 // more realms (see Realm). A Runtime must not be used concurrently from
-// several goroutines (except Interrupt).
+// several goroutines (except Interrupt and InterruptPending).
 type Runtime struct {
 	// *realm is the current realm (the realm of the running function, or
 	// the realm entered by the embedder). Its fields (intrinsics, global
@@ -1243,6 +1243,10 @@ func (r *Runtime) Interrupt(v any) {
 	r.interruptV.Store(interruptBox{v})
 	r.interrupted.Store(true)
 }
+
+// InterruptPending reports whether an interrupt has been requested. Workers
+// may poll it concurrently, leaving CheckInterrupt to the runtime's goroutine.
+func (r *Runtime) InterruptPending() bool { return r.interrupted.Load() }
 
 // ClearInterrupt resets a pending interrupt.
 func (r *Runtime) ClearInterrupt() {

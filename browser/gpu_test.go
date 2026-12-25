@@ -14,7 +14,7 @@ import (
 // adapter, the interfaces with all their members, and ImageBitmaps shown
 // by an ImageBitmapRenderingContext.
 func TestNoGPU(t *testing.T) {
-	p := fingerprintPage(t, Options{UserAgent: chromeMacUA, WebGL: func() (webgl.Driver, error) { return nil, errors.New("no GPU") }})
+	p := fingerprintPage(t, Options{UserAgent: chromeMacUA, WebGPU: func() (webgl.Driver, error) { return nil, errors.New("no GPU") }})
 	expectEval(t, p, [][2]string{
 		{`(() => { const out = [];
 		   for (const id of ['webgl', 'experimental-webgl', 'webgl2']) for (const c of [document.createElement('canvas'), new OffscreenCanvas(1, 1)]) {
