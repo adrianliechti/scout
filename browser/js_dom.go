@@ -289,9 +289,9 @@ func (c *Context) childrenSame(n *html.Node, version int) bool {
 }
 
 func (l *listObject) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil {
+	if i, ok := domIndex(key); ok {
 		items := l.items()
-		if i >= 0 && i < len(items) {
+		if i < len(items) {
 			return l.c.wrap(items[i])
 		}
 		return js.Undefined
@@ -2014,8 +2014,8 @@ type namedNodeMap struct {
 }
 
 func (m *namedNodeMap) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil {
-		if i >= 0 && i < len(m.n.Attr) {
+	if i, ok := domIndex(key); ok {
+		if i < len(m.n.Attr) {
 			return m.c.attrNode(m.n, qualifiedAttrName(m.n.Attr[i]))
 		}
 		return js.Undefined

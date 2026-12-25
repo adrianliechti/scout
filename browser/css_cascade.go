@@ -44,7 +44,6 @@ type cssState struct {
 	mediaObjs  js.ObjectMap[*cssMediaList]
 	ruleLists  js.ObjectMap[*cssRuleList]
 	sheetLists js.ObjectMap[*cssStyleSheetList]
-	declObjs   js.ObjectMap[*cssStyleDecl]
 	inlineObjs nodeMap[*js.Object]
 
 	// cascade cache

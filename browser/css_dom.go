@@ -115,9 +115,9 @@ type cssRuleList struct {
 }
 
 func (l *cssRuleList) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
+	if i, ok := domIndex(key); ok {
 		rs := l.rules()
-		if i >= 0 && i < len(rs) {
+		if i < len(rs) {
 			return l.c.cssRuleObject(rs[i])
 		}
 		return js.Undefined
@@ -126,8 +126,8 @@ func (l *cssRuleList) Get(key string) js.Value {
 }
 func (l *cssRuleList) Set(key string, val js.Value) bool { return false }
 func (l *cssRuleList) Has(key string) bool {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		return i >= 0 && i < len(l.rules())
+	if i, ok := domIndex(key); ok {
+		return i < len(l.rules())
 	}
 	return false
 }
@@ -167,8 +167,8 @@ type cssKeyframesList struct {
 }
 
 func (k *cssKeyframesList) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		if i >= 0 && i < len(k.r.children) {
+	if i, ok := domIndex(key); ok {
+		if i < len(k.r.children) {
 			return k.c.cssRuleObject(k.r.children[i])
 		}
 	}
@@ -176,8 +176,8 @@ func (k *cssKeyframesList) Get(key string) js.Value {
 }
 func (k *cssKeyframesList) Set(key string, val js.Value) bool { return false }
 func (k *cssKeyframesList) Has(key string) bool {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		return i >= 0 && i < len(k.r.children)
+	if i, ok := domIndex(key); ok {
+		return i < len(k.r.children)
 	}
 	return false
 }
@@ -199,9 +199,9 @@ type cssStyleSheetList struct {
 func (l *cssStyleSheetList) sheets() []*cssSheet { return l.c.cssOwnerSheets(l.root, false) }
 
 func (l *cssStyleSheetList) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
+	if i, ok := domIndex(key); ok {
 		ss := l.sheets()
-		if i >= 0 && i < len(ss) {
+		if i < len(ss) {
 			return l.c.cssSheetObject(ss[i])
 		}
 	}
@@ -209,8 +209,8 @@ func (l *cssStyleSheetList) Get(key string) js.Value {
 }
 func (l *cssStyleSheetList) Set(key string, val js.Value) bool { return false }
 func (l *cssStyleSheetList) Has(key string) bool {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		return i >= 0 && i < len(l.sheets())
+	if i, ok := domIndex(key); ok {
+		return i < len(l.sheets())
 	}
 	return false
 }
@@ -243,8 +243,8 @@ type cssMediaListObj struct {
 }
 
 func (m *cssMediaListObj) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		if i >= 0 && i < len(m.ml.queries) {
+	if i, ok := domIndex(key); ok {
+		if i < len(m.ml.queries) {
 			return js.Str(m.ml.queries[i].text)
 		}
 	}
@@ -252,8 +252,8 @@ func (m *cssMediaListObj) Get(key string) js.Value {
 }
 func (m *cssMediaListObj) Set(key string, val js.Value) bool { return false }
 func (m *cssMediaListObj) Has(key string) bool {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		return i >= 0 && i < len(m.ml.queries)
+	if i, ok := domIndex(key); ok {
+		return i < len(m.ml.queries)
 	}
 	return false
 }

@@ -5,8 +5,6 @@ package browser
 // setters.
 
 import (
-	"strconv"
-
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
@@ -34,7 +32,7 @@ func (d *formControlsDyn) Get(key string) js.Value {
 	if key == "length" {
 		return d.listObject.Get(key)
 	}
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
+	if _, ok := domIndex(key); ok {
 		return d.listObject.Get(key) // an array index ("03" is a name)
 	}
 	return d.named(key)
@@ -87,8 +85,8 @@ func (f *formNamed) Get(key string) js.Value {
 	if key == "" {
 		return js.Undefined
 	}
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		if items := f.items(); i >= 0 && i < len(items) {
+	if i, ok := domIndex(key); ok {
+		if items := f.items(); i < len(items) {
 			return f.c.wrap(items[i])
 		}
 		return js.Undefined
@@ -120,7 +118,7 @@ type selectIndexed struct {
 }
 
 func (s *selectIndexed) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key && i >= 0 {
+	if i, ok := domIndex(key); ok {
 		if o := selectOptionAt(s.sel, i); o != nil {
 			return s.c.wrap(o)
 		}
@@ -159,8 +157,8 @@ func (d *optionsDyn) Set(key string, val js.Value) bool {
 		c.setOptionsLength(d.sel, val)
 		return true
 	}
-	i, err := strconv.Atoi(key)
-	if err != nil || i < 0 || strconv.Itoa(i) != key {
+	i, ok := domIndex(key)
+	if !ok {
 		return false
 	}
 	if val.IsNull() || val.IsUndefined() {
