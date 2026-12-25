@@ -224,3 +224,52 @@ func TestPopupInitialHandlers(t *testing.T) {
 		t.Errorf("initial popup load listeners = %q", got)
 	}
 }
+
+func TestBlobURLDiscard(t *testing.T) {
+	b, p := newTestPage(t)
+	loadHTML(t, p, "<body>")
+	got := evalAsync(t, p, `
+		const f=document.createElement("iframe");
+		document.body.append(f);
+		const make=()=>f.contentWindow.URL.createObjectURL(new f.contentWindow.Blob(["text"]));
+		const url=make();
+		const revoked=make();
+		URL.revokeObjectURL(revoked);
+		const fresh=make();
+		const started=fetch(url);
+		f.remove();
+		const read=async u=>{try{return await (await fetch(u)).text()}catch(e){return e.name}};
+		const result=[await (await started).text(),await read(url),await read(revoked),await read(fresh)];
+		result.join(",")`)
+	if got != "text,TypeError,TypeError,TypeError" {
+		t.Errorf("after dropping creator = %q", got)
+	}
+	id := eval(t, p, `URL.createObjectURL(new Blob(["release"]))`)
+	if b.lookupBlob(id) == nil {
+		t.Fatal("missing live URL")
+	}
+	p.Close()
+	if b.lookupBlob(id) != nil {
+		t.Error("retained Blob after page close")
+	}
+}
+
+func TestBlobWorkerURLSnapshot(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<body>")
+	got := evalAsync(t, p, `
+		const src=URL.createObjectURL(new Blob(["\uFEFFpostMessage('worker')"],{type:"text/javascript"}));
+		const worker=new Worker(src+"#worker");
+		const first=new Promise(r=>{worker.onmessage=e=>r(e.data);worker.onerror=e=>r("error")});
+		const f=document.createElement("iframe");
+		document.body.append(f);
+		f.contentWindow.URL.revokeObjectURL(src);
+		const again=new Worker(src);
+		const second=new Promise(r=>{again.onmessage=e=>r(e.data);again.onerror=e=>{e.preventDefault();r("revoked")}});
+		const vals=await Promise.all([first,second]);
+		worker.terminate();again.terminate();f.remove();
+		vals.join(",")`)
+	if got != "worker,revoked" {
+		t.Errorf("worker before and after cross-window revocation = %q", got)
+	}
+}

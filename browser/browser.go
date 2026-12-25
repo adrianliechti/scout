@@ -169,7 +169,7 @@ type Browser struct {
 	pages    map[string]*Page
 	contexts map[string]bool
 	shared   browserShared      // clipboard and permissions
-	blobs    sync.Map           // blob URL store: URL -> *blobEntry (blob_urls.go)
+	blobs    blobStore          // blob_urls.go
 	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
 	hints    map[string]hintSet // the client hints origins asked for (client_hints.go)
 	hsts     *hstsStore         // the hosts to reach over https only (hsts.go)

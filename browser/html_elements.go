@@ -46,7 +46,8 @@ type htmlState struct {
 	mediaSources   js.ObjectMap[*msObj] // (media_source.go)
 	mediaLists     js.ObjectMap[*msObj] // by its buffers lists
 	sourceBuffers  js.ObjectMap[*sbObj]
-	msURLs         map[string]*msObj // object URLs of media sources
+	blobURLs       map[string]struct{} // revoked together on disposal (blob_urls.go)
+	msURLs         map[string]*msObj   // object URLs of media sources
 	timeRanges     js.ObjectMap[[]float64]
 	submitDefer    nodeMap[*submitDeferral] // forms whose submit button is being clicked
 }

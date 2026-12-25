@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/adrianliechti/scout/js"
 )
@@ -13,17 +14,65 @@ import (
 // a Blob's bytes with the Browser so that navigations and subresource loads
 // of blob: URLs (frames, scripts...) can be served from Go.
 
+type blobStore struct {
+	mu   sync.Mutex
+	urls map[string]*blobEntry
+}
+
 type blobEntry struct {
 	data      []byte
 	typ       string
 	originKey string
+	// The creator's set of outstanding URL strings. Never retain a
+	// Context here. A request can outlive the document that started it.
+	owner map[string]struct{} // under blobStore.mu
 }
 
 func (b *Browser) lookupBlob(id string) *blobEntry {
 	key, _, _ := strings.Cut(id, "#")
-	v, _ := b.blobs.Load(key)
-	entry, _ := v.(*blobEntry)
+	b.blobs.mu.Lock()
+	entry := b.blobs.urls[key]
+	b.blobs.mu.Unlock()
 	return entry
+}
+
+func (c *Context) registerBlob(id string, data []byte, typ string) {
+	if c.disposed {
+		return
+	}
+	store, hs := &c.page.b.blobs, c.hstate()
+	if hs.blobURLs == nil {
+		owned := make(map[string]struct{})
+		hs.blobURLs = owned
+		c.onDispose = append(c.onDispose, func() {
+			store.mu.Lock()
+			for key := range owned {
+				delete(store.urls, key)
+			}
+			clear(owned)
+			store.mu.Unlock()
+		})
+	}
+	entry := &blobEntry{data: data, typ: typ, originKey: c.originKey(), owner: hs.blobURLs}
+	store.mu.Lock()
+	if store.urls == nil {
+		store.urls = make(map[string]*blobEntry)
+	}
+	if store.urls[id] == nil {
+		store.urls[id] = entry
+		hs.blobURLs[id] = struct{}{}
+	}
+	store.mu.Unlock()
+}
+
+func (c *Context) revokeBlob(id string) {
+	store, key := &c.page.b.blobs, c.originKey()
+	store.mu.Lock()
+	if e := store.urls[id]; e != nil && e.originKey == key {
+		delete(store.urls, id)
+		delete(e.owner, id)
+	}
+	store.mu.Unlock()
 }
 
 func (c *Context) localBlob(id string) (*blobEntry, bool) {
@@ -83,25 +132,15 @@ func (c *Context) installBlobURLNatives(n *js.Object) {
 	_ = n.Set("maxBlobBytes", js.Int(maxStreamSize))
 	_ = n.Set("blobURLRegister", newFn(c.realm(), "blobURLRegister", func(call *js.Call) (js.Value, error) {
 		data := append([]byte(nil), bytesOf(call.Arg(1))...)
-		c.page.b.blobs.Store(call.String(0), &blobEntry{data: data, typ: call.String(2), originKey: c.originKey()})
+		c.registerBlob(call.String(0), data, call.String(2))
 		return js.Undefined, nil
-	}))
-	_ = n.Set("blobURLLookup", newFn(c.realm(), "blobURLLookup", func(call *js.Call) (js.Value, error) {
-		e, ok := c.localBlob(call.String(0))
-		if !ok {
-			return js.Null, nil
-		}
-		o := c.realm().NewObject()
-		_ = o.Set("bytes", toValue(c.realm(), c.realm().NewArrayBuffer(append([]byte(nil), e.data...))))
-		_ = o.Set("type", js.Str(e.typ))
-		return o.Value(), nil
 	}))
 	_ = n.Set("blobURLRevoke", newFn(c.realm(), "blobURLRevoke", func(call *js.Call) (js.Value, error) {
 		id := call.String(0)
-		if _, ok := c.localBlob(id); ok {
-			c.page.b.blobs.Delete(id)
+		c.revokeBlob(id)
+		if c.hs != nil {
+			delete(c.hs.msURLs, id)
 		}
-		delete(c.hstate().msURLs, id)
 		return js.Undefined, nil
 	}))
 	// mediaSourceURL registers the object URL of a MediaSource (for a

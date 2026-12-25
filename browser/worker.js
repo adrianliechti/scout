@@ -209,15 +209,6 @@
     N.dispatchTrusted(G, new MessageEvent_('connect', { data: '', ports: [port], source: port }));
   };
 
-  // The browser's origin-scoped blob store also knows URLs created in
-  // other realms. Never fall back to walking the worker's owner chain.
-  // A service worker owns its own host context.
-  N.blobLookup = (u) => {
-    const b = N.blobURLs && N.blobURLs.get(String(u).replace(/#.*$/, ''));
-    if (!b || !(b instanceof Blob_)) return null;
-    return { bytes: blobBuffer(b), type: b.type };
-  };
-
   // ---------------------------------------------------------------- Worker
   const workerIds = new WeakMap();
   const idOf = (w) => {
@@ -245,16 +236,14 @@
     if (u.protocol !== 'data:' && u.protocol !== 'blob:' && u.origin !== ownOrigin()) {
       throw new DOMException_(`Failed to construct '${what}': Script at '${u.href}' cannot be accessed from origin '${ownOrigin()}'.`, 'SecurityError');
     }
-    // A blob URL resolves now: revoking it right after is fine.
-    const blob = u.protocol === 'blob:' ? N.blobLookup(u.href) : undefined;
-    return { href: u.href, type, name, blob };
+    return { href: u.href, type, name };
   };
   class Worker extends EventTarget {
     constructor(scriptURL, options = undefined) {
       if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
       super();
       const a = workerArgs('Worker', scriptURL, options);
-      workerIds.set(this, N.workerNew(this, a.href, a.type, a.name, a.blob));
+      workerIds.set(this, N.workerNew(this, a.href, a.type, a.name));
     }
     postMessage(message, transfer = undefined) {
       const id = idOf(this);
@@ -279,7 +268,7 @@
       const ch = new G.MessageChannel();
       const { transferred } = serialize(ch.port2, [ch.port2]);
       sharedPorts.set(this, ch.port1);
-      N.sharedWorkerConnect(this, a.href, a.type, a.name, a.blob, encodeCloned(transferred[0], transferred));
+      N.sharedWorkerConnect(this, a.href, a.type, a.name, encodeCloned(transferred[0], transferred));
     }
     get port() {
       const p = sharedPorts.get(this);
@@ -423,7 +412,6 @@
   });
 
   // importScripts(...urls): fetch all, then run each in order.
-  const blobOf = (u) => { const b = N.blobLookup(u); return b ? new TextDecoder().decode(b.bytes) : null; };
   Object.defineProperty(WGS, 'importScripts', {
     value: function importScripts(...urls) {
       if (info.type === 'module') throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
@@ -433,14 +421,8 @@
         }
       });
       for (const u of list) {
-        let src = u.startsWith('blob:') ? blobOf(u) : null;
-        if (src === null) {
-          if (u.startsWith('blob:')) throw new DOMException_(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${u}' failed to load.`, 'NetworkError');
-          const fetched = N.importScriptFetch(u);
-          N.workerRunScript(fetched.text, fetched.url, fetched.base || "");
-        } else {
-          N.workerRunScript(src, u, "");
-        }
+        const fetched = N.importScriptFetch(u);
+        N.workerRunScript(fetched.text, fetched.url, fetched.base || "");
       }
     },
     writable: true, configurable: true, enumerable: true,

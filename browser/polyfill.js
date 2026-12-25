@@ -381,19 +381,6 @@
   tag(URLSearchParams, 'URLSearchParams');
   defineGlobal('URLSearchParams', URLSearchParams);
 
-  const blobURLs = new Map();
-  N.blobURLs = blobURLs; // worker.js resolves blob: URLs through this map
-  {
-    // A blob URL another realm of the browser created (same origin): from
-    // the Go blob URL store (blob_urls.go).
-    const localGet = blobURLs.get.bind(blobURLs);
-    blobURLs.get = (k) => {
-      const b = localGet(k);
-      if (b !== undefined || !N.blobURLLookup) return b;
-      const r = N.blobURLLookup(String(k));
-      return r ? new globalThis.Blob([r.bytes], { type: r.type }) : undefined;
-    };
-  }
   const parseWithBase = N.parseURL; // (url, base)
   class URL {
     #r; // the parsed URL
@@ -418,13 +405,13 @@
     static parse(url, base) { argsRequired(1, arguments, 'parse', 'URL'); try { return new URL(url, base); } catch (e) { return null; } }
     static createObjectURL(obj) {
       const id = 'blob:' + N.documentOrigin() + '/' + crypto.randomUUID();
-      blobURLs.set(id, obj);
       if (N.mediaSourceURL(id, obj)) return id; // a MediaSource, for a media element (media_source.go)
-      const bytes = N.blobBytes && N.blobBytes(obj);
-      if (bytes) N.blobURLRegister(id, bytes, obj.type); // for navigations and loads (blob_urls.go)
+      const data = blobDataOf(obj);
+      if (!data) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+      N.blobURLRegister(id, data.bytes, data.type);
       return id;
     }
-    static revokeObjectURL(id) { id = usv(id); blobURLs.delete(id); N.blobURLRevoke(id); }
+    static revokeObjectURL(id) { N.blobURLRevoke(usv(id)); }
     #apply(component, v) { const r = N.urlSet(this.#now().href, component, usv(v)); if (r) this.#r = r; }
     get href() { return this.#now().href; }
     set href(v) {

@@ -207,15 +207,13 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 	vm := c.realm()
 	_ = n.Set("isWorker", js.Bool(c.worker != nil))
 
-	// N.workerNew(obj, url, type, name, blob) -> id. blob is undefined
-	// (fetch url), null (a revoked blob URL: load failure) or the
-	// {bytes, type} of a blob URL resolved at construction.
+	// N.workerNew(obj, url, type, name) -> id.
 	_ = n.Set("workerNew", newFn(vm, "workerNew", func(call *js.Call) (js.Value, error) {
 		ws := c.newWorker(call, false)
-		ws.begin(call.Arg(4))
+		ws.begin()
 		return js.Int(ws.id), nil
 	}))
-	// N.sharedWorkerConnect(obj, url, type, name, blob, port): connects a
+	// N.sharedWorkerConnect(obj, url, type, name, port): connects a
 	// SharedWorker object to the page's worker for (url, name), creating
 	// it if needed; port is the serialized worker side of its port.
 	_ = n.Set("sharedWorkerConnect", newFn(vm, "sharedWorkerConnect", func(call *js.Call) (js.Value, error) {
@@ -232,9 +230,9 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 			ws = c.newWorker(call, true)
 		}
 		ws.owners = append(ws.owners, sharedOwner{c, obj})
-		ws.inbox = append(ws.inbox, exportNeutral(call.Arg(5)))
+		ws.inbox = append(ws.inbox, exportNeutral(call.Arg(4)))
 		if fresh {
-			ws.begin(call.Arg(4))
+			ws.begin()
 		} else if ws.ready {
 			ws.post(ws.deliverOne)
 		}
@@ -365,11 +363,13 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		raw := call.String(0)
 		u, err := url.Parse(raw)
 		if err == nil {
-			res, err2 := c.page.doRequest(context.Background(), resourceRequest{url: u, typ: "Script", loaderID: c.loaderID,
-				referrer: c.referrerTo(u), dest: "script", mode: "no-cors", initiator: c.url, headers: http.Header{"Accept": {"*/*"}}, client: c})
+			req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID,
+				referrer: c.referrerTo(u), dest: "script", mode: "no-cors", initiator: c.url, headers: http.Header{"Accept": {"*/*"}}, client: c}
+			c.bindBlob(&req)
+			res, err2 := c.page.doRequest(context.Background(), req)
 			if err2 == nil && res.status < 400 {
 				result := vm.NewObject()
-				_ = result.Set("text", js.Str(string(res.body)))
+				_ = result.Set("text", js.Str(encUTF8Decode(res.body)))
 				_ = result.Set("url", js.Str(res.url.String()))
 				if responseCrossOrigin(c.origin(), res) {
 					_ = result.Set("base", js.Str("about:blank"))
@@ -407,26 +407,23 @@ func (c *Context) newWorker(call *js.Call, shared bool) *workerState {
 // post queues a task of the worker's.
 func (ws *workerState) post(fn func()) { ws.page.tasks.push(laneAside, fn) }
 
-// begin loads the worker's script: blob is undefined (fetch the URL), null
-// (a revoked blob URL: load failure) or the {bytes, type} of a blob URL
-// resolved at construction.
-func (ws *workerState) begin(blob js.Value) {
-	switch {
-	case blob.IsNull():
-		ws.owner.post(ws.loadFailed)
-	case !blob.IsUndefined() && !ws.allowed(ws.url):
-		ws.owner.post(ws.loadFailed)
-	case !blob.IsUndefined():
-		src := ""
-		if o, ok := asObj(blob); ok {
-			if b, ok := exportNeutral(jsGet(o, "bytes")).([]byte); ok {
-				src = string(b)
-			}
-		}
-		ws.post(func() { ws.start(src, ws.url) })
-	default:
+// Resolve a blob URL before returning to the caller. A later revoke
+// cannot cancel the worker, and no JavaScript ArrayBuffer is needed.
+func (ws *workerState) begin() {
+	if ws.url.Scheme != "blob" {
 		ws.fetch()
+		return
 	}
+	entry, ok := ws.owner.localBlob(ws.url.String())
+	if !ok || !ws.allowed(ws.url) {
+		ws.owner.post(ws.loadFailed)
+		return
+	}
+	ws.post(func() {
+		if !ws.terminated && !ws.owner.disposed {
+			ws.start(encUTF8Decode(entry.data), ws.url)
+		}
+	})
 }
 
 // allowed reports whether the policy of the owner allows a worker of the
