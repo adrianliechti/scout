@@ -4,6 +4,7 @@ package main
 
 import (
 	"runtime"
+	"strconv"
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
@@ -23,16 +24,27 @@ type view struct {
 	surface surface
 }
 
-func (v *view) open(screen display, width, height, scale float64, dark, tablet bool) {
-	v.display = screen
-	device := "iPhone"
-	if tablet {
-		device = "iPad"
+type device struct {
+	tablet bool
+	major  int
+}
+
+// Mobile sites use the iOS version to select their player and UI. Include
+// the major version only, and identify Scout consistently on every site.
+func (d device) userAgent() string {
+	model := "iPhone; CPU iPhone OS "
+	if d.tablet {
+		model = "iPad; CPU OS "
 	}
+	return "Mozilla/5.0 (" + model + strconv.Itoa(d.major) + "_0 like Mac OS X) Mobile Scout/1.0"
+}
+
+func (v *view) open(screen display, width, height, scale float64, dark bool, d device) {
+	v.display = screen
 	v.browser = browser.New(browser.Options{
 		Cache: browser.MemoryCache(), CacheSize: 32 << 20,
 		LoadImages: true, LoadFonts: true,
-		UserAgent: "Mozilla/5.0 (" + device + ") Mobile Scout/1.0",
+		UserAgent: d.userAgent(),
 		Device:    &browser.Device{Cores: runtime.NumCPU(), Architecture: "arm"},
 	})
 	v.tab = engine.NewTab(v.browser, v, geometry(width, height), width, height, scale, dark, "")

@@ -114,10 +114,10 @@ func (w window) keyboard(kind string) {
 }
 
 //export ScoutOpen
-func ScoutOpen(width, height, scale C.double, dark, tablet C.int) C.uintptr_t {
+func ScoutOpen(width, height, scale C.double, dark, tablet, major C.int) C.uintptr_t {
 	v := new(view)
 	h := cgo.NewHandle(v)
-	v.open(window(h), float64(width), float64(height), float64(scale), dark != 0, tablet != 0)
+	v.open(window(h), float64(width), float64(height), float64(scale), dark != 0, device{tablet != 0, int(major)})
 	return C.uintptr_t(h)
 }
 

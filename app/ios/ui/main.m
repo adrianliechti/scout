@@ -217,7 +217,8 @@ static __weak BrowserController *front;
     if (size.width < 1 || size.height < 1 || scale <= 0) return;
     if (!self.page.session) {
         self.page.session = ScoutOpen(size.width, size.height, scale, dark,
-                                     self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad);
+                                     self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad,
+                                     (int)UIDevice.currentDevice.systemVersion.integerValue);
     } else if (!CGSizeEqualToSize(size, self.viewport) || self.scale != scale || self.dark != dark) {
         ScoutResize(self.page.session, size.width, size.height, scale, dark);
     }

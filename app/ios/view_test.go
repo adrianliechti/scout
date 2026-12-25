@@ -104,7 +104,7 @@ func TestBrowse(t *testing.T) {
 	defer server.Close()
 	s := newScreen()
 	v := new(view)
-	v.open(s, 390, 660, 2, false, false)
+	v.open(s, 390, 660, 2, false, device{major: 17})
 	defer v.close()
 	loaded := func(title string) engine.Location {
 		t.Helper()
@@ -157,7 +157,7 @@ func TestScrolling(t *testing.T) {
 	defer server.Close()
 	s := newScreen()
 	v := new(view)
-	v.open(s, 390, 480, 2, false, false)
+	v.open(s, 390, 480, 2, false, device{major: 17})
 	defer v.close()
 	waitFor(t, s.locations, func(l engine.Location) bool { return !l.Loading && l.Title == "Scout" })
 	v.input("navigate", server.URL+"/")
@@ -185,7 +185,7 @@ func TestNativeScrolling(t *testing.T) {
 	defer server.Close()
 	s := newScreen()
 	v := new(view)
-	v.open(s, 390, 480, 2, false, false)
+	v.open(s, 390, 480, 2, false, device{major: 17})
 	defer v.close()
 	loaded := func(title string) {
 		t.Helper()
@@ -205,4 +205,20 @@ func TestNativeScrolling(t *testing.T) {
 	}
 	v.tab.ScrollTo(0, 0, 0, 2)
 	loaded("Offset 0")
+}
+
+func TestMobileIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		device device
+		want   string
+	}{
+		{device{major: 17}, "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile Scout/1.0"},
+		{device{tablet: true, major: 27}, "Mozilla/5.0 (iPad; CPU OS 27_0 like Mac OS X) Mobile Scout/1.0"},
+	} {
+		got := tc.device.userAgent()
+		p := browser.DeriveProfile(got, nil, 390, 780)
+		if got != tc.want || p.Engine != "scout" || !p.Mobile || p.MaxTouchPoints == 0 {
+			t.Errorf("invalid mobile profile: %q (%s, mobile %t, touch points %d)", got, p.Engine, p.Mobile, p.MaxTouchPoints)
+		}
+	}
 }
