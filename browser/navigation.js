@@ -20,6 +20,7 @@
   const AbortSignal_ = G.AbortSignal;
   const FormData_ = G.FormData;
   const Event_ = G.Event;
+  const queueMicrotask_ = G.queueMicrotask;
   const domErr = (msg, name) => new DOMException_(msg, name);
   const fire = (target, ev) => N.dispatchTrusted(target, ev);
   const handlers = (proto, names) => { if (typeof N.defineEventHandler === 'function') for (const n of names) N.defineEventHandler(proto, n); };
@@ -325,8 +326,29 @@
     return new ErrorEvent_('navigateerror', init);
   }
 
+  // A History API call can be observed for the first time *after*
+  // pushState or replaceState returns. Preserve both reaction turns of
+  // Promise.all(...).then(...), without constructing the event graph.
+  let unobserved;
+  function startUnobserved(sameDocument) {
+    const token = unobserved = {};
+    if (sameDocument) queueMicrotask_(() => {
+      if (unobserved !== token) return;
+      queueMicrotask_(() => {
+        if (unobserved !== token) return;
+        unobserved = null;
+        if (N.navObserved && N.navActive()) fire(navigation, new Event_('navigatesuccess'));
+      });
+    });
+  }
+
   // "abort the ongoing navigation"
   function abortOngoing(error) {
+    if (unobserved) {
+      unobserved = null;
+      if (N.navObserved) fire(navigation, errorEvent(domErr('Navigation was aborted', 'AbortError')));
+      return;
+    }
     const ev = nav.ongoingEvent;
     if (!ev) return;
     const s = evState.get(ev);
@@ -385,7 +407,11 @@
   // from navigation.go (fireNavigate). It returns whether the navigation
   // goes on as usual.
   N.navFire = function (p) {
-    if (nav.ongoingEvent) abortOngoing();
+    if (typeof p === 'boolean') {
+      startUnobserved(p);
+      return true;
+    }
+    if (unobserved || nav.ongoingEvent) abortOngoing();
     let destEntry = null;
     if (p.type === 'traverse') destEntry = entryById(p.destId);
     promote(destEntry ? destEntry.key : null);
@@ -654,8 +680,13 @@
   const loadType = N.navLoadType();
   const navigation = new Navigation(KEY);
   let replaced;
+  N.navObserved = false;
   Object.defineProperty(G, 'navigation', {
-    get: function navigation_() { return replaced === undefined ? navigation : replaced.v; },
+    get: function navigation_() {
+      if (replaced !== undefined) return replaced.v;
+      if (!N.navObserved) N.navObserved = true;
+      return navigation;
+    },
     set: function navigation_(v) { replaced = { v }; },
     configurable: true, enumerable: true,
   });

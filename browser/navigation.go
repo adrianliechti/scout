@@ -615,6 +615,15 @@ func (c *Context) fireNavigate(f navFire) bool {
 	if !ok {
 		return true
 	}
+	// Before anyone has read window.navigation there is nothing to
+	// intercept this navigation. Only the timing of a later success or
+	// abort is observable. Leave the event, state and commit closure out.
+	if !jsGet(c.native(), "navObserved").Truthy() {
+		if _, err := fn(js.Undefined, js.Bool(f.sameDocument)); err != nil {
+			c.reportException(err)
+		}
+		return true
+	}
 	vm := c.realm()
 	o := vm.NewObject()
 	_ = o.Set("type", js.Str(f.typ))
@@ -714,6 +723,9 @@ func (c *Context) commitIntercepted(f navFire, call *js.Call) bool {
 func (c *Context) navEntriesChanged(typ string, from *historyEntry, disposed []*historyEntry) {
 	if c.navDisabled() || c.nativeIfMade == nil {
 		return
+	}
+	if !jsGet(c.native(), "navObserved").Truthy() {
+		return // neither Navigation nor an entry can have listeners yet
 	}
 	fn, ok := assertFunction(jsGet(c.native(), "navEntriesChanged"))
 	if !ok {

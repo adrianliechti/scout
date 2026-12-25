@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/adrianliechti/scout/js"
 )
 
 func TestCanRewriteURL(t *testing.T) {
@@ -222,6 +224,34 @@ func TestNavigationPrecommitSuperseded(t *testing.T) {
 	}
 }
 
+func TestHistoryLateNavigationObserver(t *testing.T) {
+	for _, tc := range []struct{ name, action, want string }{
+		{"late", "", "first,success,second"},
+		{"superseded", "history.replaceState(null, '', '?b')", "AbortError,replace,first,success,second"},
+		{"stopped", "window.stop()", "AbortError,first,second"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site := &policySite{pages: map[string]string{"page.test/": "\n\n<!doctype html>"}}
+			p, _ := policyPage(t, site, Options{}, "https://page.test/")
+			got := evalAsync(t, p, `
+				const log = [];
+				history.pushState(null, "", "?a");
+				navigation.onnavigate = e => log.push(e.navigationType);
+				navigation.onnavigateerror = e => log.push(e.error.name);
+				navigation.onnavigatesuccess = () => log.push("success");
+				`+tc.action+`;
+				await Promise.resolve();
+				log.push("first");
+				await Promise.resolve();
+				log.push("second");
+				log.join()`)
+			if got != tc.want {
+				t.Errorf("events = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // Single-page applications often update the current URL as filters or
 // visible items change without ever using the Navigation API.
 func BenchmarkHistoryReplaceState(b *testing.B) {
@@ -235,8 +265,14 @@ func BenchmarkHistoryReplaceState(b *testing.B) {
 	}
 	b.ReportAllocs()
 	if err := p.Do(func(c *Context) {
+		v, err := c.Evaluate(`() => history.replaceState(null, "", "?page=1")`)
+		if err != nil {
+			b.Error(err)
+			return
+		}
+		replace, _ := assertFunction(v)
 		for b.Loop() {
-			if _, err := c.Evaluate(`history.replaceState(null, "", "?page=1")`); err != nil {
+			if _, err := c.Call(replace, js.Undefined); err != nil {
 				b.Error(err)
 				break
 			}
