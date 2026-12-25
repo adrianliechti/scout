@@ -33,177 +33,405 @@ var cssEasingKeywords = map[string]*cssEasing{
 	"step-end":    {kind: 's', steps: 1, pos: "jump-end"},
 }
 
-// cssParseEasing parses an <easing-function>; ok is false when s is not
-// one (callers then use linear, as for an invalid Web Animations easing
-// that was not rejected).
+// The parsed curves are immutable. Cache short, resolved function
+// strings shared by many elements (such as a page-wide transition).
+// Specified values still evaluate in the context of each element.
+var cssEasingMemo cssMemo[string, *cssEasing]
+
+// cssParseEasing parses an <easing-function>. The keyword linear uses
+// a nil curve, distinct from a function that failed to parse.
 func cssParseEasing(s string) (*cssEasing, bool) {
 	s = strings.TrimSpace(s)
-	if e, ok := cssEasingKeywords[strings.ToLower(s)]; ok {
-		return e, true
+	if !strings.Contains(s, "(") {
+		e, ok := cssEasingKeywords[cssLowerASCII(s)]
+		return e, ok
 	}
-	vals := cssTrimWS(cssParseComponents(s))
-	if len(vals) != 1 || !vals[0].fn {
-		return nil, false
+	var curve *cssEasing
+	if len(s) <= cssMemoKeyMax {
+		curve = cssEasingMemo.get(s, cssParseCurve)
+	} else {
+		curve = cssParseCurve(s)
 	}
-	return cssParseEasingFunction(&vals[0])
+	return curve, curve != nil
 }
 
-func cssParseEasingFunction(v *cssValue) (*cssEasing, bool) {
-	args := cssSplitCommas(v.children)
-	num := func(a []cssValue) (float64, bool) {
-		a = cssTrimWS(a)
-		if len(a) != 1 {
-			return 0, false
-		}
-		if a[0].isToken(tkNumber) {
-			return a[0].tok.num, true
-		}
-		if a[0].fn {
-			if cl, ok := cssParseCalc(&a[0]); ok && cl.opaque == "" && cl.isNum {
-				return cl.terms[""], true
-			}
-		}
-		return 0, false
+func cssParseCurve(s string) *cssEasing {
+	vals := cssTrimWS(cssParseComponents(s))
+	if len(vals) != 1 || !vals[0].fn {
+		return nil
 	}
-	switch strings.ToLower(v.tok.value) {
+	e, _ := cssParseEasingFunction(&vals[0], nil)
+	return e
+}
+
+func cssParseEasingFunction(v *cssValue, unit func(float64, string) (float64, bool)) (*cssEasing, bool) {
+	args := cssSplitCommas(v.children)
+	switch cssLowerASCII(v.tok.value) {
 	case "cubic-bezier":
-		if len(args) != 4 {
+		params, ok := cssBezierArgs(args)
+		if !ok {
 			return nil, false
 		}
 		var f [4]float64
-		for i, a := range args {
-			v, ok := num(a)
+		for i, a := range params {
+			n, ok := a.resolve(unit)
 			if !ok {
 				return nil, false
 			}
-			f[i] = v
-		}
-		if f[0] < 0 || f[0] > 1 || f[2] < 0 || f[2] > 1 {
-			return nil, false
+			if i%2 == 0 {
+				n = min(max(n, 0), 1)
+			}
+			f[i] = n
 		}
 		return &cssEasing{kind: 'c', x1: f[0], y1: f[1], x2: f[2], y2: f[3]}, true
 	case "steps":
-		if len(args) < 1 || len(args) > 2 {
+		s, ok := cssParseSteps(args)
+		if !ok || !s.resolve(unit) {
 			return nil, false
 		}
-		n, ok := num(args[0])
-		if !ok || n != math.Trunc(n) {
-			return nil, false
+		pos := s.pos
+		switch pos {
+		case "":
+			pos = "jump-end"
+		case "start":
+			pos = "jump-start"
 		}
-		pos := "jump-end"
-		if len(args) == 2 {
-			a := cssTrimWS(args[1])
-			if len(a) != 1 || !a[0].isToken(tkIdent) {
-				return nil, false
-			}
-			switch p := strings.ToLower(a[0].tok.value); p {
-			case "start":
-				pos = "jump-start"
-			case "end":
-				pos = "jump-end"
-			case "jump-start", "jump-end", "jump-none", "jump-both":
-				pos = p
-			default:
-				return nil, false
-			}
-		}
-		if n < 1 || pos == "jump-none" && n < 2 {
-			return nil, false
-		}
-		return &cssEasing{kind: 's', steps: int(n), pos: pos}, true
+		return &cssEasing{kind: 's', steps: s.n, pos: pos}, true
 	case "linear":
-		return cssParseLinearEasing(args)
+		return cssParseLinearEasing(args, unit)
 	}
 	return nil, false
 }
 
-// cssParseLinearEasing parses the stops of linear() (CSS Easing 2 §2.1).
-func cssParseLinearEasing(args [][]cssValue) (*cssEasing, bool) {
-	type stop struct {
-		out float64
-		in  []float64
+// A literal count must be in range when parsed. A calculation instead
+// rounds and clamps to the range when computed, possibly after layout.
+type cssSteps struct {
+	n    int
+	calc *cssCalc
+	pos  string
+}
+
+func cssParseSteps(args [][]cssValue) (cssSteps, bool) {
+	var s cssSteps
+	if len(args) < 1 || len(args) > 2 {
+		return s, false
 	}
-	var stops []stop
-	for _, a := range args {
-		a = cssTrimWS(a)
-		var s stop
-		hasOut := false
-		for _, v := range a {
-			switch {
-			case v.isWS():
-			case v.isToken(tkNumber) && !hasOut:
-				s.out, hasOut = v.tok.num, true
-			case v.isToken(tkPercentage) && len(s.in) < 2:
-				s.in = append(s.in, v.tok.num/100)
-			default:
-				return nil, false
+	if len(args) == 2 {
+		p := cssTrimWS(args[1])
+		if len(p) != 1 || !p[0].isToken(tkIdent) {
+			return s, false
+		}
+		switch kw := cssLowerASCII(p[0].tok.value); kw {
+		case "start", "jump-start", "jump-both", "jump-none":
+			s.pos = kw
+		case "end", "jump-end":
+		default:
+			return s, false
+		}
+	}
+	a := cssTrimWS(args[0])
+	if len(a) != 1 {
+		return s, false
+	}
+	v := &a[0]
+	if v.isToken(tkNumber) && v.tok.isInt {
+		s.n = int(min(v.tok.num, math.MaxInt32))
+		return s, s.n >= s.minimum()
+	}
+	if v.fn && cssMathFunctions[cssLowerASCII(v.tok.value)] {
+		cl, ok := cssParseCalc(v)
+		if ok && cl.kind() == "number" {
+			if n, ok := cl.eval(nil); ok && math.IsNaN(n) {
+				return s, false
+			}
+			s.calc = cl
+			return s, true
+		}
+	}
+	return s, false
+}
+
+func (s cssSteps) minimum() int {
+	if s.pos == "jump-none" {
+		return 2
+	}
+	return 1
+}
+
+func (s *cssSteps) resolve(unit func(float64, string) (float64, bool)) bool {
+	if s.calc == nil {
+		return true
+	}
+	n, ok := s.calc.eval(unit)
+	if !ok {
+		return false
+	}
+	if math.IsNaN(n) {
+		n = 0
+	}
+	s.n = int(max(float64(s.minimum()), min(math.Floor(n+.5), math.MaxInt32)))
+	s.calc = nil
+	return true
+}
+
+func (s cssSteps) text() string {
+	var n string
+	if s.calc != nil {
+		n = s.calc.String()
+	} else {
+		n = strconv.Itoa(s.n)
+	}
+	if s.pos != "" {
+		return "steps(" + n + ", " + s.pos + ")"
+	}
+	return "steps(" + n + ")"
+}
+
+func (c *Context) cssComputeEasings(es *cssElemStyle, spec string) string {
+	if !strings.Contains(spec, "linear(") && strings.Count(spec, "(") < 2 {
+		return spec
+	}
+	vals := cssParseOwned(spec)
+	unit := c.cssUnitsOf(es)
+	changed := false
+	for i := range vals {
+		v := &vals[i]
+		if !v.fn {
+			continue
+		}
+		var text string
+		switch v.tok.value {
+		case "steps":
+			s, ok := cssParseSteps(cssSplitCommas(v.children))
+			if ok && s.calc != nil && s.resolve(unit) {
+				text = s.text()
+			}
+		case "linear", "cubic-bezier":
+			if curve, ok := cssParseEasingFunction(v, unit); ok {
+				text = curve.curveText()
 			}
 		}
-		if !hasOut {
-			return nil, false
+		if text != "" {
+			*v = cssValue{tok: cssTk{typ: tkDelim, value: text}}
+			changed = true
 		}
-		stops = append(stops, s)
 	}
-	if len(stops) < 2 {
+	if !changed {
+		return spec
+	}
+	return cssSerializeValues(vals)
+}
+
+// An easing argument can be a calculation involving this element's font or
+// container. Keep the calculation for specified values and defer evaluation
+// and numeric range restrictions to computed-value time.
+type cssEasingArg struct {
+	n    float64
+	pct  bool
+	calc *cssCalc
+}
+
+func cssReadEasingArg(v *cssValue) (cssEasingArg, bool) {
+	switch {
+	case v.isToken(tkNumber), v.isToken(tkPercentage):
+		return cssEasingArg{n: v.tok.num, pct: v.isToken(tkPercentage)}, true
+	case v.fn && cssMathFunctions[cssLowerASCII(v.tok.value)]:
+		if cl, ok := cssParseCalc(v); ok {
+			switch cl.kind() {
+			case "number":
+				return cssEasingArg{calc: cl}, true
+			case "percentage":
+				return cssEasingArg{calc: cl, pct: true}, true
+			}
+		}
+	}
+	return cssEasingArg{}, false
+}
+
+func (a cssEasingArg) text() string {
+	if a.calc != nil {
+		return a.calc.String()
+	}
+	if a.pct {
+		return cssNumberString(a.n) + "%"
+	}
+	return cssNumberString(a.n)
+}
+
+func (a cssEasingArg) resolve(unit func(float64, string) (float64, bool)) (float64, bool) {
+	if a.calc == nil {
+		return a.n, true
+	}
+	v, ok := a.calc.eval(func(n float64, u string) (float64, bool) {
+		if u == "%" {
+			return n, true
+		}
+		if unit != nil {
+			return unit(n, u)
+		}
+		return 0, false
+	})
+	if math.IsNaN(v) {
+		v = 0
+	}
+	return v, ok
+}
+
+func cssBezierArgs(args [][]cssValue) ([4]cssEasingArg, bool) {
+	var out [4]cssEasingArg
+	if len(args) != 4 {
+		return out, false
+	}
+	for i, p := range args {
+		p = cssTrimWS(p)
+		if len(p) != 1 {
+			return out, false
+		}
+		v, ok := cssReadEasingArg(&p[0])
+		if !ok || v.pct || i%2 == 0 && v.calc == nil && (v.n < 0 || v.n > 1) {
+			return out, false
+		}
+		out[i] = v
+	}
+	return out, true
+}
+
+// The output number may precede or follow the pair of input percentages,
+// but cannot split the pair.
+type cssLinearStop struct {
+	out   cssEasingArg
+	in    [2]cssEasingArg
+	count int
+}
+
+func cssReadLinearStop(vals []cssValue) (cssLinearStop, bool) {
+	var s cssLinearStop
+	hasOut, closed := false, false
+	for i := range vals {
+		if vals[i].isWS() {
+			continue
+		}
+		v, ok := cssReadEasingArg(&vals[i])
+		if !ok {
+			return s, false
+		}
+		if v.pct {
+			if closed || s.count == 2 {
+				return s, false
+			}
+			s.in[s.count] = v
+			s.count++
+		} else {
+			if hasOut {
+				return s, false
+			}
+			closed = s.count != 0
+			hasOut = true
+			s.out = v
+		}
+	}
+	return s, hasOut
+}
+
+func cssSpecifiedCurve(v *cssValue) string {
+	args := cssSplitCommas(v.children)
+	switch cssLowerASCII(v.tok.value) {
+	case "cubic-bezier":
+		f, ok := cssBezierArgs(args)
+		if !ok {
+			return ""
+		}
+		return "cubic-bezier(" + f[0].text() + ", " + f[1].text() + ", " + f[2].text() + ", " + f[3].text() + ")"
+	case "linear":
+		if len(args) < 2 {
+			return ""
+		}
+		var b strings.Builder
+		b.WriteString("linear(")
+		for i, p := range args {
+			s, ok := cssReadLinearStop(p)
+			if !ok {
+				return ""
+			}
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(s.out.text())
+			for _, x := range s.in[:s.count] {
+				b.WriteByte(' ')
+				b.WriteString(x.text())
+			}
+		}
+		b.WriteByte(')')
+		return b.String()
+	}
+	return ""
+}
+
+// Fill the final interpolation points directly. An explicit input fixes
+// the positions of any intervening stops with an omitted input.
+func cssParseLinearEasing(args [][]cssValue, unit func(float64, string) (float64, bool)) (*cssEasing, bool) {
+	if len(args) < 2 {
 		return nil, false
 	}
-	var pts [][2]float64
-	inputs := []float64{}
-	outputs := []float64{}
-	for _, s := range stops {
-		if len(s.in) == 0 {
-			inputs = append(inputs, math.NaN())
-			outputs = append(outputs, s.out)
+	pts := make([][2]float64, 0, len(args))
+	last := -1
+	for i, p := range args {
+		s, ok := cssReadLinearStop(p)
+		if !ok {
+			return nil, false
+		}
+		y, ok := s.out.resolve(unit)
+		if !ok {
+			return nil, false
+		}
+		if s.count == 0 && i != 0 && i != len(args)-1 {
+			pts = append(pts, [2]float64{0, y})
 			continue
 		}
-		for _, in := range s.in {
-			inputs = append(inputs, in)
-			outputs = append(outputs, s.out)
+		for j := range max(1, s.count) {
+			x := 0.0
+			if s.count != 0 {
+				v, ok := s.in[j].resolve(unit)
+				if !ok {
+					return nil, false
+				}
+				x = v / 100
+			} else if i > 0 {
+				x = 1
+			}
+			n := len(pts)
+			if last >= 0 {
+				prev := pts[last][0]
+				x = max(x, prev)
+				for k := last + 1; k < n; k++ {
+					pts[k][0] = prev + (x-prev)*float64(k-last)/float64(n-last)
+				}
+			}
+			last = n
+			pts = append(pts, [2]float64{x, y})
 		}
-	}
-	if math.IsNaN(inputs[0]) {
-		inputs[0] = 0
-	}
-	if last := len(inputs) - 1; math.IsNaN(inputs[last]) {
-		inputs[last] = math.Max(1, cssMaxSoFar(inputs, last))
-	}
-	// inputs never go back; missing ones are spread evenly
-	maxIn := math.Inf(-1)
-	for i := range inputs {
-		if !math.IsNaN(inputs[i]) {
-			inputs[i] = math.Max(inputs[i], maxIn)
-			maxIn = inputs[i]
-		}
-	}
-	for i := 0; i < len(inputs); {
-		if !math.IsNaN(inputs[i]) {
-			i++
-			continue
-		}
-		j := i
-		for math.IsNaN(inputs[j]) {
-			j++
-		}
-		a, b := inputs[i-1], inputs[j]
-		for k := i; k < j; k++ {
-			inputs[k] = a + (b-a)*float64(k-i+1)/float64(j-i+1)
-		}
-		i = j
-	}
-	for i := range inputs {
-		pts = append(pts, [2]float64{inputs[i], outputs[i]})
 	}
 	return &cssEasing{kind: 'p', pts: pts}, true
 }
 
-func cssMaxSoFar(v []float64, end int) float64 {
-	m := math.Inf(-1)
-	for _, x := range v[:end] {
-		if !math.IsNaN(x) {
-			m = math.Max(m, x)
-		}
+func (e *cssEasing) curveText() string {
+	if e.kind == 'c' {
+		return "cubic-bezier(" + cssNumberString(e.x1) + ", " + cssNumberString(e.y1) + ", " + cssNumberString(e.x2) + ", " + cssNumberString(e.y2) + ")"
 	}
-	return m
+	var b strings.Builder
+	b.WriteString("linear(")
+	for i, p := range e.pts {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(cssNumberString(p[1]))
+		b.WriteByte(' ')
+		b.WriteString(cssNumberString(p[0] * 100))
+		b.WriteByte('%')
+	}
+	b.WriteByte(')')
+	return b.String()
 }
 
 // at applies the easing function to an input progress. before is the

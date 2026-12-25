@@ -718,6 +718,12 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 // cssNormalizeAny serializes a loosely validated value.
 func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	switch name {
+	case "animation-range-start", "animation-range-end":
+		return cssAnimationRange(vals, name == "animation-range-end")
+	case "animation-name", "animation-composition", "animation-iteration-count", "animation-play-state",
+		"animation-fill-mode", "animation-direction", "animation-timing-function", "transition-property",
+		"transition-timing-function", "transition-behavior":
+		return cssAnimationList(name, vals)
 	case "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat":
 		return cssBorderImageValue(strings.TrimPrefix(name, "border-image-"), vals)
 	case "-webkit-mask-box-image-slice", "-webkit-mask-box-image-width", "-webkit-mask-box-image-outset", "-webkit-mask-box-image-repeat":

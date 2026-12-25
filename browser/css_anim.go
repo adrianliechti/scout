@@ -1108,12 +1108,12 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 	directions := cssAnimList(prop("animation-direction"))
 	fills := cssAnimList(prop("animation-fill-mode"))
 	states := cssAnimList(prop("animation-play-state"))
-	easings := cssSplitTopCommas(prop("animation-timing-function"))
+	easings := cssCommaParts(prop("animation-timing-function"))
 	var timelines, starts, ends []string
 	if s := prop("animation-timeline"); strings.Contains(s, "scroll(") {
 		timelines = cssAnimList(s)
-		starts = cssSplitTopCommas(prop("animation-range-start"))
-		ends = cssSplitTopCommas(prop("animation-range-end"))
+		starts = cssCommaParts(prop("animation-range-start"))
+		ends = cssCommaParts(prop("animation-range-end"))
 	}
 	pick := func(list []string, i int) string {
 		if len(list) == 0 {
@@ -1126,7 +1126,7 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 	changed := false
 	for i, name := range names {
 		name = cssAnimName(name)
-		if name == "" || name == "none" {
+		if name == "" {
 			continue
 		}
 		rule := c.cssKeyframesRule(root, name)
@@ -1327,7 +1327,7 @@ func (c *Context) cssKeyframesRule(root *html.Node, name string) *cssRule {
 	for r := root; r != nil; {
 		ks := c.cssScopeFor(r).keyframes
 		for i := len(ks) - 1; i >= 0; i-- {
-			if cssAnimName(ks[i].name) == name {
+			if ks[i].name == name {
 				return ks[i]
 			}
 		}
@@ -1516,7 +1516,7 @@ func (c *Context) cssKeyframeNames(root *html.Node) map[string]bool {
 	out := map[string]bool{}
 	for r := root; r != nil; {
 		for _, k := range c.cssScopeFor(r).keyframes {
-			out[cssAnimName(k.name)] = true
+			out[k.name] = true
 		}
 		h := c.shadowHosts.get(r)
 		if h == nil {
@@ -1528,28 +1528,27 @@ func (c *Context) cssKeyframeNames(root *html.Node) map[string]bool {
 }
 
 func cssAnimList(s string) []string {
-	var out []string
-	for _, p := range strings.Split(s, ",") {
-		out = append(out, strings.TrimSpace(p))
+	if strings.ContainsAny(s, "\\\"(") {
+		return cssCommaParts(s)
 	}
-	return out
+	parts := strings.Split(s, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts
 }
 
-// cssSplitTopCommas splits a list at its top-level commas (easing
-// functions have commas inside).
-func cssSplitTopCommas(s string) []string {
-	var out []string
-	for _, part := range cssSplitCommas(cssParseComponents(s)) {
-		out = append(out, cssSerializeValues(cssTrimWS(part)))
-	}
-	return out
-}
-
-// cssAnimName unquotes a keyframes name.
+// cssAnimName decodes a serialized animation name. The bare keyword
+// none is distinct from the string "none", a valid keyframes name.
 func cssAnimName(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
-		return s[1 : len(s)-1]
+	if s == "none" {
+		return ""
+	}
+	if strings.ContainsAny(s, "\\\"'") {
+		vals := cssParseComponents(s)
+		if len(vals) == 1 && (vals[0].isToken(tkIdent) || vals[0].isToken(tkString)) {
+			return vals[0].tok.value
+		}
 	}
 	return s
 }
@@ -1709,7 +1708,7 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 		props:     cssAnimList(c.cssGet(after, "transition-property")),
 		durations: cssAnimList(c.cssGet(after, "transition-duration")),
 		delays:    cssAnimList(c.cssGet(after, "transition-delay")),
-		easings:   cssSplitTopCommas(c.cssGet(after, "transition-timing-function")),
+		easings:   cssCommaParts(c.cssGet(after, "transition-timing-function")),
 		behaviors: cssAnimList(c.cssGet(after, "transition-behavior")),
 	}
 	pick := func(l []string, i int) string {

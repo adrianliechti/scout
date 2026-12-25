@@ -325,7 +325,7 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		}
 		bc.buildChildren(r, raw, depth, true)
 	case "starting-style":
-		if !raw.hasBody {
+		if !raw.hasBody || len(prelude) != 0 {
 			return nil
 		}
 		r.kind = cssRuleStartingStyle
@@ -357,6 +357,9 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 			}
 			r.name = name
 		case prelude[0].isToken(tkString):
+			if prelude[0].tok.value == "" {
+				return nil
+			}
 			r.name = prelude[0].tok.value
 		default:
 			return nil
@@ -1152,6 +1155,18 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 	name = cssCanonicalProperty(name)
 	if name == "" || b.rule != nil && b.rule.kind == cssRulePositionTry && !cssPositionTryAllowed(name) {
 		return false
+	}
+	if b.rule != nil && b.rule.kind == cssRuleKeyframe {
+		// A keyframe cannot set the properties that define the animation.
+		// Timing, composition and timeline are allowed.
+		if parsing && important {
+			return false
+		}
+		switch name {
+		case "animation", "animation-name", "animation-duration", "animation-delay", "animation-iteration-count",
+			"animation-direction", "animation-fill-mode", "animation-play-state", "animation-range", "animation-range-start", "animation-range-end":
+			return false
+		}
 	}
 	vals = cssSeparate(cssTrimWS(vals))
 	if len(vals) == 0 {

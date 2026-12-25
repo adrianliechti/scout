@@ -1674,6 +1674,12 @@ func cssCalcPct(v *cssValue, unit func(x float64, u string) (float64, bool)) (st
 }
 
 func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.URL) string {
+	switch prop {
+	case "animation-iteration-count":
+		return c.cssIterationCounts(es, spec)
+	case "transition-timing-function", "animation-timing-function":
+		return c.cssComputeEasings(es, spec)
+	}
 	if strings.Contains(spec, "url(") || strings.Contains(spec, "image-set(") {
 		return c.cssResolveURLs(es, spec, base)
 	}
@@ -1696,7 +1702,13 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 		hasLen = cssHasRelLengthMemo.get(spec, func(s string) bool { return cssHasRelLength(s) })
 	}
 	if hasLen {
-		return c.cssComputeLengths(es, spec, false)
+		computed := c.cssComputeLengths(es, spec, false)
+		if prop == "animation-range-start" || prop == "animation-range-end" {
+			if s, ok := cssAnimationRange(cssParseComponents(computed), prop == "animation-range-end"); ok {
+				return s
+			}
+		}
+		return computed
 	}
 	return spec
 }

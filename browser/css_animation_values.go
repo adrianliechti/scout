@@ -187,26 +187,23 @@ func cssTimingKeyword(kw string) string {
 
 func cssTimingFunction(v *cssValue) string {
 	if v.isToken(tkIdent) {
-		if kw := cssLowerASCII(v.tok.value); kw != "" {
-			if _, ok := cssEasingKeywords[kw]; ok {
-				return cssTimingKeyword(kw)
-			}
+		kw := cssLowerASCII(v.tok.value)
+		if _, ok := cssEasingKeywords[kw]; ok {
+			return cssTimingKeyword(kw)
 		}
 		return ""
 	}
 	if !v.fn {
 		return ""
 	}
-	e, ok := cssParseEasingFunction(v)
-	if !ok {
-		return ""
+	if strings.EqualFold(v.tok.value, "steps") {
+		s, ok := cssParseSteps(cssSplitCommas(v.children))
+		if !ok {
+			return ""
+		}
+		return s.text()
 	}
-	if e.kind == 's' && e.pos == "jump-end" {
-		return "steps(" + cssNumberString(float64(e.steps)) + ")"
-	}
-	fn := *v
-	fn.tok.value = strings.ToLower(fn.tok.value)
-	return cssSerializeValues([]cssValue{fn})
+	return cssSpecifiedCurve(v)
 }
 
 // Specified lists must have the same length. A shorthand cannot express
@@ -294,4 +291,87 @@ func cssAnimationRangeText(a, b string) string {
 		start[i] += " " + end[i]
 	}
 	return strings.Join(start, ", ")
+}
+
+// Single-value longhands that may be repeated for each layer.
+func cssAnimationList(name string, vals []cssValue) (string, bool) {
+	var out strings.Builder
+	parts := cssSplitCommas(vals)
+	for i, part := range parts {
+		part = cssTrimWS(part)
+		if len(part) != 1 {
+			return "", false
+		}
+		v := &part[0]
+		var s, kw string
+		if v.isToken(tkIdent) {
+			kw = cssLowerASCII(v.tok.value)
+		}
+		switch name {
+		case "animation-name", "transition-property":
+			s = cssAnimationIdentifier(v, name == "animation-name")
+			if name == "transition-property" && len(parts) > 1 && s == "none" {
+				return "", false
+			}
+		case "animation-direction":
+			if cssAnimationDirection(kw) {
+				s = kw
+			}
+		case "animation-fill-mode":
+			if cssAnimationFill(kw) {
+				s = kw
+			}
+		case "animation-composition":
+			if kw == "replace" || kw == "add" || kw == "accumulate" {
+				s = kw
+			}
+		case "animation-play-state":
+			if kw == "running" || kw == "paused" {
+				s = kw
+			}
+		case "transition-behavior":
+			if kw == "normal" || kw == "allow-discrete" {
+				s = kw
+			}
+		case "animation-iteration-count":
+			if kw == "infinite" {
+				s = kw
+			} else if v.isToken(tkNumber) && v.tok.num >= 0 {
+				s = cssNumberString(v.tok.num)
+			} else if v.fn && cssMathFunctions[cssLowerASCII(v.tok.value)] {
+				if c, ok := cssParseCalc(v); ok && c.kind() == "number" {
+					s = c.String()
+				}
+			}
+		case "animation-timing-function", "transition-timing-function":
+			s = cssTimingFunction(v)
+		}
+		if s == "" || len(parts) == 1 {
+			return s, s != ""
+		}
+		if i > 0 {
+			out.WriteString(", ")
+		}
+		out.WriteString(s)
+	}
+	return out.String(), true
+}
+
+func (c *Context) cssIterationCounts(es *cssElemStyle, spec string) string {
+	if !strings.Contains(spec, "(") {
+		return spec
+	}
+	vals := cssParseOwned(spec)
+	for i := range vals {
+		v := &vals[i]
+		if !v.fn {
+			continue
+		}
+		if cl, ok := cssParseCalc(v); ok && cl.kind() == "number" {
+			if n, ok := cl.eval(c.cssUnitsOf(es)); ok {
+				*v = cssValue{tok: cssTk{typ: tkDelim, value: cssNum(max(n, 0))}}
+			}
+		}
+	}
+	return cssSerializeValues(vals)
 }

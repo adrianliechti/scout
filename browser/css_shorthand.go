@@ -1250,44 +1250,66 @@ func cssExpandRadius(vals []cssValue) ([][2]string, bool) {
 	return out, true
 }
 
+// The same range component is used alone and in animation-range.
+// A named start defaults to 0%, a named end to 100%. The opposite
+// offset (or 0px) is significant and must survive serialization.
+func cssTakeAnimationRange(parts *[][]cssValue, end bool) (name, value string) {
+	p := *parts
+	if len(p) == 0 || len(p[0]) != 1 {
+		return "", ""
+	}
+	if v := &p[0][0]; v.isToken(tkIdent) {
+		name = cssLowerASCII(v.tok.value)
+		p = p[1:]
+		*parts = p
+		switch name {
+		case "normal":
+			return "", name
+		case "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing":
+			if len(p) == 0 || p[0][0].isToken(tkIdent) {
+				return name, name
+			}
+		default:
+			return "", ""
+		}
+	}
+	if len(p[0]) != 1 {
+		return "", ""
+	}
+	length, ok := cssLengthValue(&p[0][0], true, false, false)
+	if !ok {
+		return "", ""
+	}
+	*parts = p[1:]
+	if name != "" && (end && length == "100%" || !end && length == "0%") {
+		return name, name
+	}
+	return name, cssJoin(name, length)
+}
+
+func cssAnimationRange(vals []cssValue, end bool) (string, bool) {
+	var out []string
+	for _, layer := range cssSplitCommas(vals) {
+		parts := cssSplitSpaces(cssTrimWS(layer))
+		_, s := cssTakeAnimationRange(&parts, end)
+		if s == "" || len(parts) != 0 {
+			return "", false
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, ", "), len(out) > 0
+}
+
 // An animation range is a start and an optional end. A named start
 // without an end spans the rest of that named range.
 func cssExpandAnimationRange(vals []cssValue) ([]string, bool) {
 	var starts, ends []string
 	for _, layer := range cssSplitCommas(vals) {
 		parts := cssSplitSpaces(cssTrimWS(layer))
-		take := func() (name, value string) {
-			if len(parts) == 0 || len(parts[0]) != 1 {
-				return "", ""
-			}
-			if v := parts[0][0]; v.isToken(tkIdent) {
-				parts = parts[1:]
-				name = strings.ToLower(v.tok.value)
-				switch name {
-				case "normal":
-					return "", name
-				case "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing":
-					if len(parts) == 0 || parts[0][0].isToken(tkIdent) {
-						return name, name
-					}
-				default:
-					return "", ""
-				}
-			}
-			if len(parts[0]) != 1 {
-				return "", ""
-			}
-			length, ok := cssLengthValue(&parts[0][0], true, false, false)
-			if !ok {
-				return "", ""
-			}
-			parts = parts[1:]
-			return name, cssJoin(name, length)
-		}
-		name, start := take()
+		name, start := cssTakeAnimationRange(&parts, false)
 		end := "normal"
 		if len(parts) > 0 {
-			_, end = take()
+			_, end = cssTakeAnimationRange(&parts, true)
 		} else if name != "" {
 			end = name
 		}
