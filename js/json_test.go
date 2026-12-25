@@ -116,3 +116,39 @@ func TestJSONEdges(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONReviverSource(t *testing.T) {
+	re := New().Realm()
+	got := mustRun(t, re, `
+		const seen = [], contexts = new Set();
+		const input = ' {"1": 2, "0": 0, "text": "雪\\u0041", "1": 9007199254740993, "arr": [1e3, -0, {"a":4}], "x": true} ';
+		const obj = JSON.parse(input, function(k,v,c) {
+			if (contexts.has(c) || Object.getPrototypeOf(c) !== Object.prototype) throw Error("context");
+			contexts.add(c);
+			if (k === "0" && v === 1000) {
+				this[1] = +0;
+				this[2] = {a: 4};
+			}
+			seen.push(k+":"+(Object.hasOwn(c,"source") ? c.source : "-"));
+			return v;
+		});
+		seen.join("|")
+	`)
+	if want := `0:0|1:9007199254740993|text:"雪\u0041"|0:1e3|1:-|a:-|2:-|arr:-|x:true|:-`; got.String() != want {
+		t.Fatalf("reviver saw %s, want %s", got, want)
+	}
+}
+
+func TestJSONReviverCycle(t *testing.T) {
+	got := mustRun(t, New().Realm(), `
+		try {
+			JSON.parse('[1,2]', function (key,v) {
+				if (key === "0") this[1] = this;
+				return v;
+			});
+		} catch (e) { e.name; }
+	`)
+	if got.String() != "RangeError" {
+		t.Fatalf("expected RangeError for cycle, got %v", got)
+	}
+}
