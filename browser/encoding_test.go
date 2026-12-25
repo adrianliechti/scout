@@ -223,3 +223,42 @@ func BenchmarkDecodeCSS(b *testing.B) {
 		}
 	}
 }
+
+func TestLegacyOutputEncoding(t *testing.T) {
+	for _, test := range []struct{ enc, text, encoded string }{
+		{"EUC-JP", "¥‾−ｶ丂", "\\~\xa1\xdd\x8e\xb6&#19970;"},
+		{"Shift_JIS", "¥‾−ｶ\u0080劜甁", "\\~\x81\x7c\xb6\x80\xfa\x85\xfb\x6e"},
+		{"Shift_JIS", "\ue000", "&#57344;"},
+		{"ISO-2022-JP", "¥x‾", "\x1b(J\\x~\x1b(B"},
+		{"ISO-2022-JP", "¥\\‾~", "\x1b(J\\\x1b(B\\\x1b(J~\x1b(B~"},
+		{"ISO-2022-JP", "あい😀う", "\x1b$B$\"$$\x1b(B&#128512;\x1b$B$&\x1b(B"},
+		{"ISO-2022-JP", "ｶﾞ", "\x1b$B%+!+\x1b(B"},
+		{"ISO-2022-JP", "\x0e\x0f\x1b", "&#65533;&#65533;&#65533;"},
+		{"Big5", "港十卅", "\xb4\xe4\xa4\x51\xa4\xca"},
+		{"Big5", "\u9ea6", "&#40614;"},
+		{"EUC-KR", "한글", "\xc7\xd1\xb1\xdb"},
+		{"windows-1252", "①é😀", "&#9312;\xe9&#128512;"},
+		{"windows-1252", strings.Repeat("é", 550) + "😀€", strings.Repeat("\xe9", 550) + "&#128512;\x80"},
+	} {
+		if got := string(encEncodeNCR(test.text, test.enc)); got != test.encoded {
+			t.Errorf("%s %q encoded to %q, want %q", test.enc, test.text, got, test.encoded)
+		}
+	}
+	// A bare & is legal in the query, but never at the start of a
+	// synthesized reference.
+	if got := encPctEncodeQuery("x=港&y=麦", "Big5", inSpecialQuerySet); got != "x=%B4%E4&y=%26%2340614%3B" {
+		t.Errorf("Big5 query = %q", got)
+	}
+}
+
+func BenchmarkLegacyQuery(b *testing.B) {
+	const query = "q=新しいカメラ&city=東京&currency=¥&label=限定版😀"
+	for _, name := range []string{"EUC-JP", "Shift_JIS", "ISO-2022-JP", "Big5", "EUC-KR", "windows-1252"} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				encPctEncodeQuery(query, name, inSpecialQuerySet)
+			}
+		})
+	}
+}
