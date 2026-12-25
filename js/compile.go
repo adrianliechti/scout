@@ -397,6 +397,10 @@ type compiler struct {
 	templates bool // there is a tagged template
 	// bufs are the buffers of the functions finished, for further ones
 	bufs []codeBufs
+	// decls is a buffer of checkRedeclarations
+	decls []bodyDecl
+	// pool is where a dropper's analysis is made in
+	pool *scopePool
 }
 
 // codeBufs is what a function's code is assembled in.
@@ -444,7 +448,13 @@ func (c *compiler) syntaxErrorAt(off int, msg string) {
 }
 
 func (c *compiler) newFuncState(f *parser.Func, parent *funcState) *funcState {
-	fs := &funcState{c: c, parent: parent, f: f, completionReg: -1}
+	var fs *funcState
+	if c.pool != nil {
+		fs = c.pool.states.next()
+	} else {
+		fs = new(funcState)
+	}
+	*fs = funcState{c: c, parent: parent, f: f, completionReg: -1}
 	if f != nil {
 		fs.strict = f.Strict
 		fs.isArrow = f.Kind == parser.FuncArrow
@@ -1070,19 +1080,50 @@ const (
 	progModule
 )
 
-// compileProgram compiles a script, eval code or module body.
+// A bodyDecl is a declaration at the top level of a body.
+type bodyDecl struct {
+	pos  int
+	name string
+	lex  bool
+}
+
+// redeclared reports whether a lexical declaration has the name of another one.
+func redeclared(ds []bodyDecl) bool {
+	for i, d := range ds {
+		for _, e := range ds[:i] {
+			if (d.lex || e.lex) && d.name == e.name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // checkRedeclarations reports a name a script, eval code or function body
 // declares lexically and declares again (§16.1.1, §15.2.1), at the later
 // declaration as V8 does, before declaration instantiation can create any
 // binding.
 func (c *compiler) checkRedeclarations(body []parser.Stmt) {
-	type decl struct {
-		pos  int
-		name string
-		lex  bool
+	// (without lexical declarations there is nothing to find)
+	ds := c.decls[:0]
+	for _, st := range body {
+		switch n := st.(type) {
+		case *parser.VarDecl:
+			if n.Kind != parser.DeclVar {
+				for _, d := range n.List {
+					parser.WalkPatternNames(d.Target, func(id *parser.Identifier) { ds = append(ds, bodyDecl{id.Pos(), id.Name, true}) })
+				}
+			}
+		case *parser.ClassDecl:
+			if n.C.Name != nil {
+				ds = append(ds, bodyDecl{n.C.Name.Pos(), n.C.Name.Name, true})
+			}
+		}
 	}
-	var ds []decl
-	collectVarNames(body, func(id *parser.Identifier) { ds = append(ds, decl{id.Pos(), id.Name, false}) }, nil)
+	if len(ds) == 0 {
+		return
+	}
+	collectVarNames(body, func(id *parser.Identifier) { ds = append(ds, bodyDecl{id.Pos(), id.Name, false}) }, nil)
 	for _, st := range body {
 		for {
 			ls, ok := st.(*parser.LabeledStmt)
@@ -1091,22 +1132,15 @@ func (c *compiler) checkRedeclarations(body []parser.Stmt) {
 			}
 			st = ls.Body
 		}
-		switch n := st.(type) {
-		case *parser.FuncDecl:
-			ds = append(ds, decl{n.Pos(), n.F.Name.Name, false})
-		case *parser.VarDecl:
-			if n.Kind != parser.DeclVar {
-				for _, d := range n.List {
-					parser.WalkPatternNames(d.Target, func(id *parser.Identifier) { ds = append(ds, decl{id.Pos(), id.Name, true}) })
-				}
-			}
-		case *parser.ClassDecl:
-			if n.C.Name != nil {
-				ds = append(ds, decl{n.C.Name.Pos(), n.C.Name.Name, true})
-			}
+		if n, ok := st.(*parser.FuncDecl); ok {
+			ds = append(ds, bodyDecl{n.Pos(), n.F.Name.Name, false})
 		}
 	}
-	slices.SortStableFunc(ds, func(a, b decl) int { return a.pos - b.pos })
+	c.decls = ds
+	if len(ds) <= 16 && !redeclared(ds) {
+		return
+	}
+	slices.SortStableFunc(ds, func(a, b bodyDecl) int { return a.pos - b.pos })
 	lex, vars := map[string]bool{}, map[string]bool{}
 	for _, d := range ds {
 		if lex[d.name] || d.lex && vars[d.name] {
@@ -1120,6 +1154,7 @@ func (c *compiler) checkRedeclarations(body []parser.Stmt) {
 	}
 }
 
+// compileProgram compiles a script, eval code or module body.
 func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {

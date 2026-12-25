@@ -116,27 +116,32 @@ func (p *Parser) fniInferUnlessCall(v Expr) {
 }
 
 // fniBody starts inference afresh for a function body V8 would compile
-// lazily, with the function's name if it looks like a constructor's; the
-// returned func restores the outer state. A concise arrow body (x => e)
+// lazily, with the function's name if it looks like a constructor's, and
+// returns the outer state, for fniBodyEnd. A concise arrow body (x => e)
 // starts with no names but shares the functions waiting for one, as V8
 // parses it in line: a call in it drops the last of them, an assignment
 // names them. The functions it defines itself wait no longer than it.
-func (p *Parser) fniBody(own string, concise bool) func() {
-	saved := p.fni
-	p.fni = fniState{depth: 1}
+func (p *Parser) fniBody(own string, concise bool) (outer fniState) {
+	outer = p.fni
+	// (the lists use the free end of the outer ones)
+	p.fni = fniState{names: outer.names[len(outer.names):], depth: 1}
 	if concise {
-		p.fni.funcs = saved.funcs[:len(saved.funcs):len(saved.funcs)]
-		p.fni.shared = len(saved.funcs)
+		p.fni.funcs, p.fni.shared = outer.funcs, len(outer.funcs)
+	} else {
+		p.fni.funcs = outer.funcs[len(outer.funcs):]
 	}
 	if r, _ := utf8.DecodeRuneInString(own); unicode.IsUpper(r) {
-		p.fni.names = []fniName{{own, fniEnclosing}}
+		p.fni.names = append(p.fni.names, fniName{own, fniEnclosing})
 	}
-	return func() {
-		if concise {
-			saved.funcs = saved.funcs[:p.fni.shared]
-		}
-		p.fni = saved
+	return outer
+}
+
+// fniBodyEnd goes on with the state that fniBody returned.
+func (p *Parser) fniBodyEnd(outer fniState, concise bool) {
+	if concise {
+		outer.funcs = outer.funcs[:p.fni.shared]
 	}
+	p.fni = outer
 }
 
 func isIndexString(s string) bool {
