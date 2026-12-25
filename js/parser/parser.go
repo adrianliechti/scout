@@ -1223,6 +1223,7 @@ func (p *Parser) parseExpressionNoIn() Expr {
 }
 
 func (p *Parser) parseForInOf(start int, left Node, isOf, isAwait bool) Stmt {
+	p.checkEscapedKeyword()
 	p.next() // in / of
 	var right Expr
 	if isOf {
@@ -1249,7 +1250,9 @@ func (p *Parser) parseTry() Stmt {
 	if p.tok.Type == Catch {
 		p.next()
 		if p.eat(LParen) {
-			s.Param = p.parseBindingTarget(true)
+			// The restriction on binding let in a lexical declaration does
+			// not apply to catch parameters. Strict mode still reserves it.
+			s.Param = p.parseBindingTarget(false)
 			p.expect(RParen)
 		}
 		s.Handler = p.parseBlock()

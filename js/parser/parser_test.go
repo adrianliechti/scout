@@ -171,6 +171,14 @@ func TestDeclarationContexts(t *testing.T) {
 		opts Options
 		ok   bool
 	}{
+		{`for (var k \u0069n obj) { }`, Options{}, false},
+		{`for (k i\u006e obj) { }`, Options{}, false},
+		{`for (let k o\u0066 list) { }`, Options{}, false},
+		{`try {} catch (let) {}`, Options{}, true},
+		{`try {} catch ({x: let}) {}`, Options{}, true},
+		{`"use strict"; try {} catch (let) {}`, Options{}, false},
+		{`try {} catch ([let]) {}`, Options{Module: true}, false},
+		{`const {x: let} = obj`, Options{}, false},
 		{`"use strict"; using x = null`, Options{}, false},
 		{`{ using x = null }`, Options{}, true},
 		{`using x = null`, Options{Module: true}, true},
