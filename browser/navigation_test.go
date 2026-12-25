@@ -224,6 +224,83 @@ func TestNavigationPrecommitSuperseded(t *testing.T) {
 	}
 }
 
+func TestNavigationPrunedTraversal(t *testing.T) {
+	site := &policySite{pages: map[string]string{
+		"page.test/":      "\n\n<!doctype html><iframe src='/child'></iframe>",
+		"page.test/child": "\n\n<!doctype html>",
+	}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		const log = [];
+		const dest = await navigation.navigate("#forward").finished;
+		await navigation.back().finished;
+		let start, release, signal;
+		const waiting = new Promise(resolve => start = resolve);
+		const gate = new Promise(resolve => release = resolve);
+		navigation.addEventListener("navigate", e => {
+			signal = e.signal;
+			e.intercept({precommitHandler() { start(); return gate }});
+		}, {once:true});
+		dest.ondispose = () => log.push(dest.index, navigation.entries().includes(dest));
+		const result = navigation.traverseTo(dest.key);
+		const settled = Promise.all([result.committed, result.finished].map(v => v.catch(e => e.name)));
+		await waiting;
+		frames[0].history.pushState(null, "", "#child");
+		log.push(await settled, signal.aborted);
+		release();
+		await Promise.resolve();
+		log.push(location.href, navigation.canGoForward);
+		log.join()`)
+	if got != "-1,false,AbortError,AbortError,true,https://page.test/,false" {
+		t.Errorf("pruned traversal = %s", got)
+	}
+}
+
+func TestNavigationDuringAbort(t *testing.T) {
+	site := &policySite{pages: map[string]string{"page.test/": "\n\n<!doctype html>"}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		let second, nested;
+		navigation.addEventListener("navigate", e => {
+			e.signal.onabort = () => nested = navigation.navigate("#nested");
+			second = navigation.navigate("#second");
+		}, {once:true});
+		const first = navigation.navigate("#first");
+		const outcome = v => v.then(e => new URL(e.url).hash, e => e.name);
+		const out = await Promise.all([first, nested, second].flatMap(r => [outcome(r.committed), outcome(r.finished)]));
+		out.join()`)
+	if got != "AbortError,AbortError,#nested,AbortError,#second,#second" {
+		t.Errorf("navigation results = %s", got)
+	}
+}
+
+func TestNavigationAPIErrors(t *testing.T) {
+	site := &policySite{pages: map[string]string{
+		"page.test/":      "\n\n<!doctype html><iframe src='/child'></iframe>",
+		"page.test/child": "\n\n<!doctype html>",
+	}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		const log = [];
+		async function rejected(result) {
+			for (const promise of [result.committed, result.finished]) {
+				try { await promise } catch (e) { log.push(e.name) }
+			}
+		}
+		await rejected(navigation.navigate("javascript:void 0", {history:"replace"}));
+		const frame = document.querySelector("iframe");
+		const nav = frame.contentWindow.navigation;
+		await nav.navigate("#a").finished;
+		nav.onnavigate = nav.onnavigateerror = () => log.push("unexpected");
+		const pending = nav.back();
+		frame.remove();
+		await rejected(pending);
+		log.join()`)
+	if got != "NotSupportedError,NotSupportedError,AbortError,AbortError" {
+		t.Errorf("navigation promises = %s", got)
+	}
+}
+
 func TestHistoryLateNavigationObserver(t *testing.T) {
 	for _, tc := range []struct{ name, action, want string }{
 		{"late", "", "first,success,second"},

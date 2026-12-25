@@ -354,6 +354,7 @@ type docState struct {
 	baseCacheText     string
 	navTiming         *navTiming // the navigation's fetch timing (perf_nav.go)
 	historyState      js.Value
+	historyDepth      int // nested pushState and replaceState calls
 	// its Web Storage areas (joinStorage), nil for an opaque origin
 	localStorage   *storageArea
 	sessionStorage *storageArea

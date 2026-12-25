@@ -161,7 +161,7 @@
       sharedChecks(this, s, 'scroll');
       if (s.interception === 'none') throw domErr('intercept() must be called before scroll()', 'InvalidStateError');
       if (s.interception === 'intercepted') throw domErr('scroll() may only be called once the navigation has committed', 'InvalidStateError');
-      if (s.interception === 'scrolled') throw domErr('scroll() may only be called once', 'InvalidStateError');
+      if (s.interception === 'scrolled' || s.interception === 'finished') throw domErr('The navigation already finished scrolling.', 'InvalidStateError');
       processScroll(this, s);
     }
   }
@@ -230,6 +230,7 @@
     const s = evState.get(ev);
     if (s.interception === 'intercepted' || s.interception === 'none') return;
     if (s.interception === 'committed' && didFulfill && s.scroll !== 'manual') processScroll(ev, s);
+    s.interception = 'finished';
   }
   tag(NavigateEvent, 'NavigateEvent');
 
@@ -317,13 +318,13 @@
   }
 
   function errorEvent(error) {
-    const init = { error, message: '' };
-    if (isObject(error)) {
-      try { init.message = String(error.message === undefined ? error : error.message); } catch (_) { /* keep '' */ }
-    } else {
-      init.message = String(error);
-    }
-    return new ErrorEvent_('navigateerror', init);
+    let stack = '', message = '';
+    try { message = String(error); } catch (_) {}
+    try {
+      const value = isObject(error) && error.stack;
+      if (typeof value === 'string') stack = value;
+    } catch (_) {}
+    return new ErrorEvent_('navigateerror', { ...N.navErrorInit(stack), error, message });
   }
 
   // A History API call can be observed for the first time *after*
@@ -359,7 +360,7 @@
       N.navCancelEvent(ev);
     }
     const tracker = nav.ongoingTracker, transition = nav.transition;
-    nav.ongoingEvent = null;
+    nav.ongoingEvent = nav.ongoingTracker = null;
     s.interception = 'finished';
     s.beforeCommit = s.afterCommit = null;
     s.controller.abort(error);
@@ -373,18 +374,20 @@
     }
   }
 
-  function promote(destKey) {
+  // Reserve the incoming call before firing any abort handlers. A
+  // listener starting a different navigation must not claim its promises.
+  function takeTracker(destKey) {
     if (destKey !== null) {
       const t = nav.upcomingTraverse.get(destKey);
       if (t) {
         nav.upcomingTraverse.delete(destKey);
-        nav.ongoingTracker = t;
         t.key = null;
       }
-      return;
+      return t || null;
     }
-    nav.ongoingTracker = nav.upcomingNonTraverse;
+    const t = nav.upcomingNonTraverse;
     nav.upcomingNonTraverse = null;
+    return t;
   }
 
   // Invoke all callbacks now, even if an earlier one throws. Only
@@ -411,11 +414,10 @@
       startUnobserved(p);
       return true;
     }
-    if (unobserved || nav.ongoingEvent) abortOngoing();
-    let destEntry = null;
-    if (p.type === 'traverse') destEntry = entryById(p.destId);
-    promote(destEntry ? destEntry.key : null);
-    const tracker = nav.ongoingTracker;
+    const destEntry = p.type === 'traverse' ? entryById(p.destId) : null;
+    const tracker = takeTracker(destEntry ? destEntry.key : null);
+    while (unobserved || nav.ongoingEvent) abortOngoing();
+    nav.ongoingTracker = tracker;
     const destination = new NavigationDestination(KEY, {
       url: p.url, entry: destEntry, sameDocument: !!p.sameDocument, state: p.state, hasState: !!p.hasState,
     });
@@ -517,12 +519,18 @@
   // changed the entry list.
   N.navEntriesChanged = function (type, fromInfo, disposedIds) {
     const event = nav.ongoingEvent;
-    const from = fromInfo ? entryFor(fromInfo) : null;
-    if (nav.ongoingTracker) notifyCommitted(nav.ongoingTracker, currentEntry());
-    if (from) {
-      fire(navigation, new NavigationCurrentEntryChangeEvent('currententrychange', { navigationType: type, from }));
+    if (type === 'dispose') {
+      // A push in another frame can remove a destination while a
+      // traversal is waiting on its precommit handlers.
+      if (event && event.navigationType === 'traverse' && disposedIds.includes(event.destination.id)) abortOngoing();
+    } else {
+      const from = fromInfo ? entryFor(fromInfo) : null;
+      if (nav.ongoingTracker) notifyCommitted(nav.ongoingTracker, currentEntry());
+      if (from) {
+        fire(navigation, new NavigationCurrentEntryChangeEvent('currententrychange', { navigationType: type, from }));
+      }
+      if (event && event === nav.ongoingEvent) evState.get(event).afterCommit?.();
     }
-    if (event && event === nav.ongoingEvent) evState.get(event).afterCommit?.();
     for (const id of disposedIds || []) {
       const e = nav.cache.get(id);
       if (e) {
@@ -532,7 +540,14 @@
     }
   };
 
-  N.navAbortOngoing = function (onlyIntercepted) {
+  N.navAbortOngoing = function (onlyIntercepted, disposing) {
+    if (disposing) {
+      // The traversal task will be discarded along with its document.
+      // Reject both promises without firing an event that never started.
+      for (const tracker of nav.upcomingTraverse.values()) {
+        rejectFinished(tracker, domErr('Navigation was aborted', 'AbortError'));
+      }
+    }
     if (!onlyIntercepted || (nav.ongoingEvent && evState.get(nav.ongoingEvent).interception !== 'none')) abortOngoing();
   };
 
@@ -582,8 +597,11 @@
       } catch (e) {
         return earlyError(domErr(`Failed to execute 'navigate' on 'Navigation': Invalid URL '${url}'.`, 'SyntaxError'));
       }
-      if (history === 'push' && (target.protocol === 'javascript:' || (G.document.URL === 'about:blank' && N.navEntries().length === 0))) {
-        return earlyError(domErr("Failed to execute 'navigate' on 'Navigation': A \"push\" navigation was explicitly requested, but only a \"replace\" navigation is possible when navigating to a javascript: URL or from the initial about:blank document.", 'NotSupportedError'));
+      if (target.protocol === 'javascript:') {
+        return earlyError(domErr("Navigation.navigate() does not support javascript: URLs.", 'NotSupportedError'));
+      }
+      if (history === 'push' && G.document.URL === 'about:blank' && N.navEntries().length === 0) {
+        return earlyError(domErr("The initial about:blank document only allows a replace navigation.", 'NotSupportedError'));
       }
       let state, hasState = false;
       if ('state' in options && options.state !== undefined) {
@@ -669,7 +687,7 @@
         notifyCommitted(tracker, entry);
         resolveFinished(tracker);
       } else {
-        rejectFinished(tracker, domErr('The entry is no longer in the history.', 'InvalidStateError'));
+        rejectFinished(tracker, domErr('The entry is no longer in the history.', 'AbortError'));
       }
     });
     return result(tracker);

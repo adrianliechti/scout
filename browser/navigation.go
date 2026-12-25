@@ -207,16 +207,27 @@ const maxHistoryEntries = 50
 // push adds e after the current entry, dropping the entries forward of it
 // and those over the cap (returned).
 func (h *sessionHistory) push(e *historyEntry) (dropped []*historyEntry) {
-	if h.idx+1 < len(h.entries) {
-		dropped = append(dropped, h.entries[h.idx+1:]...)
+	dropped = h.pruneForward()
+	if len(h.entries) == maxHistoryEntries {
+		dropped = append(dropped, h.entries[0])
+		h.entries = h.entries[:copy(h.entries, h.entries[1:])]
 	}
-	h.entries = append(h.entries[:h.idx+1:h.idx+1], e)
-	if n := len(h.entries) - maxHistoryEntries; n > 0 {
-		dropped = append(dropped, h.entries[:n]...)
-		h.entries = append([]*historyEntry(nil), h.entries[n:]...)
-	}
+	h.entries = append(h.entries, e)
 	h.idx = len(h.entries) - 1
 	return dropped
+}
+
+// pruneForward preserves the backing array for subsequent pushes. Keep
+// the removed entries separate because a dispose handler can itself push.
+func (h *sessionHistory) pruneForward() []*historyEntry {
+	start := h.idx + 1
+	if start >= len(h.entries) {
+		return nil
+	}
+	removed := append([]*historyEntry(nil), h.entries[start:]...)
+	clear(h.entries[start:])
+	h.entries = h.entries[:start]
+	return removed
 }
 
 // replace puts e in place of the current entry, keeping its navigation API
@@ -717,10 +728,54 @@ func (c *Context) commitIntercepted(f navFire, call *js.Call) bool {
 	return true
 }
 
+type historyDisposal struct {
+	doc     *Context
+	entries []*historyEntry
+}
+
+// A push cuts off forward history in the other frames of the same
+// traversable too. Finish updating all of the lists before firing any
+// events. A dispose handler may navigate, or remove a frame in the list.
+func (c *Context) pruneOtherFrames() []historyDisposal {
+	p := c.page
+	f := c.bctx()
+	if f == nil || len(p.frameHist) == 0 {
+		return nil
+	}
+	root := f.top()
+	var changes []historyDisposal
+	prune := func(other *frame, h *sessionHistory) {
+		if other == f || other.discarded || other.ctx == nil || other.top() != root {
+			return
+		}
+		if removed := h.pruneForward(); len(removed) != 0 {
+			changes = append(changes, historyDisposal{other.ctx, removed})
+		}
+	}
+	if !root.popup {
+		prune(root, &p.hist)
+	}
+	for other, h := range p.frameHist {
+		prune(other, h)
+	}
+	return changes
+}
+
 // navEntriesChanged is "update the navigation API entries for a
 // same-document navigation": navigation.js resolves the committed promise
 // and fires currententrychange (and dispose at the dropped entries).
 func (c *Context) navEntriesChanged(typ string, from *historyEntry, disposed []*historyEntry) {
+	if typ == "push" {
+		if changes := c.pruneOtherFrames(); len(changes) != 0 {
+			defer func() {
+				for _, change := range changes {
+					if change.doc.fullyActive() {
+						change.doc.navEntriesChanged("dispose", nil, change.entries)
+					}
+				}
+			}()
+		}
+	}
 	if c.navDisabled() || c.nativeIfMade == nil {
 		return
 	}
@@ -751,7 +806,7 @@ func (c *Context) navAbortOngoing(onlyIntercepted bool) {
 		return
 	}
 	if fn, ok := assertFunction(jsGet(c.native(), "navAbortOngoing")); ok {
-		if _, err := fn(js.Undefined, js.Bool(onlyIntercepted)); err != nil {
+		if _, err := fn(js.Undefined, js.Bool(onlyIntercepted), js.Bool(c.disposing)); err != nil {
 			c.reportException(err)
 		}
 	}
@@ -1187,6 +1242,13 @@ func (c *Context) pushOrReplaceState(call *js.Call, replace bool) {
 	if !c.fullyActive() {
 		c.throwDOM("SecurityError", "Failed to execute '"+method+"' on 'History': May not use a History object associated with a Document that is not fully active")
 	}
+	// A navigate listener can synchronously call replaceState, causing
+	// another navigate event. Bound reentrancy, not sequential URL updates.
+	if c.historyDepth >= 32 {
+		c.throwDOM("SecurityError", "Too many nested history updates.")
+	}
+	c.historyDepth++
+	defer func() { c.historyDepth-- }()
 	state := call.Arg(0)
 	if c.helpers.structuredClone != nil {
 		v, err := c.helpers.structuredClone(js.Undefined, state)
@@ -1360,6 +1422,23 @@ func (c *Context) installNavigationNatives(n *js.Object) {
 			e.navState = newEntryState(call.Arg(1), c)
 		}
 		return js.Undefined, nil
+	}))
+	// Locate an error only on failure. For a rejected Error use its
+	// creation site. For cancellation prefer the script calling stop()
+	// or detaching the frame, falling back to the current document.
+	_ = n.Set("navErrorInit", newFn(vm, "navErrorInit", func(call *js.Call) (js.Value, error) {
+		file, line, col := errorPosition(call.String(0))
+		if line == 0 || file == "" || strings.HasPrefix(file, "scout:") {
+			file, line, col = c.callerPosition()
+		}
+		if file == "" {
+			file = c.href()
+		}
+		o := vm.NewObject()
+		_ = o.Set("filename", js.Str(file))
+		_ = o.Set("lineno", js.Int(int64(line)))
+		_ = o.Set("colno", js.Int(int64(col)))
+		return o.Value(), nil
 	}))
 	_ = n.Set("navActive", newFn(vm, "navActive", func(*js.Call) (js.Value, error) { return js.Bool(c.fullyActive()), nil }))
 	_ = n.Set("navLoadType", newFn(vm, "navLoadType", func(*js.Call) (js.Value, error) {
