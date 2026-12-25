@@ -219,6 +219,9 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 		in = f.parent.ctx
 	}
 	nc.setPolicy(res.policy, res.from, in) // security_policy.go
+	if res.pdf != nil {
+		nc.showPDF(res.pdf)
+	}
 	if nc.sandboxed(sandboxScripts) {
 		nc.scripting = false
 	}
@@ -307,6 +310,9 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	u := req.url
 	cur := f.ctx
 	if u.Scheme == "javascript" {
+		if f.element != nil && (f.element.Data == "object" || f.element.Data == "embed") {
+			return
+		}
 		if cur != nil && !cur.disposed {
 			src := percentDecode(strings.TrimPrefix(u.String(), "javascript:"))
 			// A navigation that starts before the task runs cancels it.
@@ -321,7 +327,7 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 				// started another navigation.
 				if s, ok := stringOf(v); ok && err == nil && f.ctx == cur && !f.discarded && f.navSeq == seq {
 					cu := *cur.url
-					f.navigate(&navRequest{url: &cu, content: &s, replace: true, histIndex: -1}, cur)
+					f.navigate(&navRequest{url: &cu, content: literalHTML(s), replace: true, histIndex: -1}, cur)
 				}
 			})
 		}
@@ -352,10 +358,6 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		in = f.parent.ctx
 	}
 	if req.content != nil || u.Scheme == "about" {
-		body := ""
-		if req.content != nil {
-			body = *req.content
-		}
 		f.fetching++
 		p.post(func() {
 			f.fetching--
@@ -368,9 +370,13 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			if jsURL {
 				p.frameHistory(f).nextReplace = true
 			}
-			f.commit(&fetchedDocument{url: u, status: 200, body: []byte(body), contentType: "text/html", loaderID: loaderID,
-				javascriptURL: jsURL,
-				from:          req.makerPolicy(initiator, in, f.ctx)}, initiator)
+			res := req.content
+			if res == nil {
+				res = literalHTML("")
+			}
+			res.url, res.status, res.loaderID = u, 200, loaderID
+			res.javascriptURL, res.from = jsURL, req.makerPolicy(initiator, in, f.ctx)
+			f.commit(res, initiator)
 		})
 		return
 	}
@@ -442,6 +448,12 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			}
 			if err == nil && !f.framingAllowed(res) {
 				err = errFraming
+			}
+			// A PDF source attribute must never turn an unexpected HTML
+			// response into an executable document.
+			if err == nil && initiator == in && (req.frameDest == "object" || req.frameDest == "embed") && res.pdf == nil {
+				abort(false)
+				return
 			}
 			if err != nil {
 				p.log.Debug("frame navigation failed", "url", u.String(), "err", err)
@@ -743,7 +755,8 @@ func (f *frame) stopDelay() {
 // Frame elements
 
 func isFrameElement(n *html.Node) bool {
-	return n != nil && n.Type == html.ElementNode && n.Namespace == "" && (n.Data == "iframe" || n.Data == "frame")
+	return n != nil && n.Type == html.ElementNode && n.Namespace == "" &&
+		(n.Data == "iframe" || n.Data == "frame" || pdfSource(n) != "")
 }
 
 // childFrames lists the frames of c's document in tree order.
@@ -831,11 +844,15 @@ func (f *frame) processAttributes(initial bool) {
 		return
 	}
 	if sd, ok := getAttr(el, "srcdoc"); ok && el.Data == "iframe" {
-		f.navigate(&navRequest{url: aboutSrcdocURL, content: &sd, histIndex: -1}, c)
+		f.navigate(&navRequest{url: aboutSrcdocURL, content: literalHTML(sd), histIndex: -1}, c)
 		return
 	}
 	var u *url.URL
-	if src := strings.TrimSpace(attr(el, "src")); src != "" {
+	src := attr(el, "src")
+	if el.Data == "object" {
+		src = attr(el, "data")
+	}
+	if src = strings.TrimSpace(src); src != "" {
 		if r, err := c.resolve(src); err == nil && usableURL(r) {
 			u = r
 		}
@@ -862,8 +879,23 @@ func usableURL(u *url.URL) bool {
 	return true
 }
 
-// frameAttrChanged re-navigates a frame whose src or srcdoc changed.
+// frameAttrChanged re-navigates a frame whose source changed. A plug-in
+// can also switch between an ordinary image and a PDF.
 func (c *Context) frameAttrChanged(n *html.Node, name string) {
+	if isHTMLTag(n, "embed") && (name == "src" || name == "type") ||
+		isHTMLTag(n, "object") && (name == "data" || name == "type") {
+		f := c.frameOf(n)
+		if pdfSource(n) == "" {
+			if f != nil {
+				f.discard()
+			}
+		} else if f == nil {
+			c.framesConnected(n)
+		} else {
+			f.processAttributes(false)
+		}
+		return
+	}
 	if c.fr == nil || (name != "src" && name != "srcdoc") || !isFrameElement(n) {
 		return
 	}
@@ -1309,7 +1341,7 @@ func (c *Context) installFrameWindow() {
 		}
 		return c.importValue(f.ctx, f.ctx.wrap(f.ctx.doc)), nil
 	}
-	for _, name := range []string{"HTMLIFrameElement", "HTMLFrameElement"} {
+	for _, name := range []string{"HTMLIFrameElement", "HTMLFrameElement", "HTMLObjectElement"} {
 		if cl := c.classes()[name]; cl != nil {
 			cl.getter("contentWindow", contentWindow)
 			cl.getter("contentDocument", contentDocument)

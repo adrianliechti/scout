@@ -25,6 +25,7 @@ type fetchedDocument struct {
 	url         *url.URL
 	status      int
 	body        []byte
+	pdf         *pdfView
 	contentType string
 	timing      *navTiming // fetch timing for the navigation entry (perf.go)
 	// coop and coep report a Cross-Origin-Opener-Policy of same-origin and
@@ -242,7 +243,15 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 		mediaType, _, _ = mime.ParseMediaType(mediaType)
 	}
 	var dec docDecoding
+	var pdf *pdfView
 	switch {
+	case pdfType(mediaType) ||
+		(ct == "" || mediaType == "application/octet-stream") && bytes.HasPrefix(bytes.TrimSpace(body), []byte("%PDF-")):
+		pdf = readPDF(ctx, res)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		mediaType, body = "application/pdf", nil
 	case isXMLMIME(mediaType): // an XML document (xml_nav.go)
 		dec = decodeXMLDocument(body, ct) // encoding.go
 		body = dec.body
@@ -263,7 +272,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	if d == nil {
 		d = readDocumentHeaders(res)
 	}
-	return &fetchedDocument{documentHeaders: *d, url: res.url, status: res.status, body: body, contentType: mediaType, timing: timing,
+	return &fetchedDocument{documentHeaders: *d, url: res.url, status: res.status, body: body, pdf: pdf, contentType: mediaType, timing: timing,
 		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
 		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh")}, nil
 }

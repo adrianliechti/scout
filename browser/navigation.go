@@ -916,7 +916,7 @@ func (c *Context) queueJavascriptURL(req *navRequest) {
 		}
 		if s, ok := stringOf(v); ok && c.isTopTraversable() && c.page.ctx == c {
 			u := *c.url
-			c.page.pendingNav = &navRequest{url: &u, content: &s, replace: true, histIndex: -1, initiator: c}
+			c.page.pendingNav = &navRequest{url: &u, content: literalHTML(s), replace: true, histIndex: -1, initiator: c}
 		}
 	})
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -330,10 +331,17 @@ func open(ctx context.Context, s *agent.Session, page string, o options) error {
 		}
 		cctx, cancel := context.WithTimeout(ctx, o.timeout)
 		defer cancel()
-		if err := s.Active().Page.SetContent(cctx, string(src)); err != nil {
+		kind := "HTML"
+		if bytes.HasPrefix(bytes.TrimSpace(src), []byte("%PDF-")) {
+			kind = "PDF"
+			err = s.Active().Page.SetPDF(cctx, src)
+		} else {
+			err = s.Active().Page.SetContent(cctx, string(src))
+		}
+		if err != nil {
 			return err
 		}
-		res.Summary = fmt.Sprintf("loaded %d bytes of HTML from stdin", len(src))
+		res.Summary = fmt.Sprintf("loaded %d bytes of %s from stdin", len(src), kind)
 	} else {
 		res, err = s.Navigate(ctx, page, false)
 		if err != nil {
@@ -359,20 +367,31 @@ func open(ctx context.Context, s *agent.Session, page string, o options) error {
 }
 
 // pageURL resolves the page argument and reports whether the user explicitly
-// chose a local file. URLs from the web and HTML on stdin get no file access.
+// chose a local file. URLs from the web and stdin get no file access.
 func pageURL(arg string) (string, bool, error) {
 	if arg == "-" {
 		return arg, false, nil
 	}
-	if u, err := url.Parse(arg); err == nil && u.Scheme != "" && (u.Host != "" || u.Opaque != "" || u.Scheme == "file") {
+	if u, err := url.Parse(arg); err == nil && !filepath.IsAbs(arg) && u.Scheme != "" && (u.Host != "" || u.Opaque != "" || u.Scheme == "file") {
 		return arg, u.Scheme == "file", nil
 	}
-	if st, err := os.Stat(arg); err == nil && !st.IsDir() {
-		abs, err := filepath.Abs(arg)
+	// A literal filename containing '#' wins over a PDF page fragment.
+	path, fragment := arg, ""
+	st, err := os.Stat(path)
+	if err != nil {
+		if file, page, ok := strings.Cut(arg, "#page="); ok && strings.EqualFold(filepath.Ext(file), ".pdf") {
+			path, fragment = file, "page="+page
+			st, err = os.Stat(path)
+		}
+	}
+	if err == nil && !st.IsDir() {
+		abs, err := filepath.Abs(path)
 		if err != nil {
 			return "", false, err
 		}
-		return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String(), true, nil
+		// A Windows drive belongs in the URL path, e.g. file:///C:/a.pdf.
+		path = "/" + strings.TrimPrefix(filepath.ToSlash(abs), "/")
+		return (&url.URL{Scheme: "file", Path: path, Fragment: fragment}).String(), true, nil
 	}
 	if strings.ContainsAny(arg, " \t") || !strings.Contains(arg, ".") && !strings.HasPrefix(arg, "localhost") {
 		return "", false, fmt.Errorf("%q is neither a URL nor a file", arg)

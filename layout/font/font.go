@@ -572,7 +572,7 @@ func tableDir(b []byte) map[string][]byte {
 			break
 		}
 		off, ln := int(u32(b, rec+8)), int(u32(b, rec+12))
-		if off < 0 || ln < 0 || off+ln > len(b) {
+		if off < 0 || ln < 0 || off > len(b)-ln {
 			continue
 		}
 		t[string(b[rec:rec+4])] = b[off : off+ln]

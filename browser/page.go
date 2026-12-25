@@ -169,8 +169,8 @@ type navRequest struct {
 	contentType string
 	origin      string // the submitting document's origin for a POST
 	referrer    navigationReferrer
-	noopener    bool    // a new window it opens has no opener (rel, target=_blank)
-	content     *string // literal document content (about:blank, setContent)
+	noopener    bool             // a new window it opens has no opener (rel, target=_blank)
+	content     *fetchedDocument // literal document (about:blank, srcdoc, SetContent, SetPDF)
 	replace     bool
 	histIndex   int // >=0 when navigating through history
 	onCommit    func(loaderID string, err error)
@@ -240,7 +240,7 @@ func (b *Browser) newPage(browserContextID string, listed bool, content string) 
 	done := make(chan struct{})
 	p.post(func() {
 		defer close(done)
-		p.navigate(&navRequest{url: blank, content: &content, histIndex: -1, initialBlank: true, browserUI: true})
+		p.navigate(&navRequest{url: blank, content: literalHTML(content), histIndex: -1, initialBlank: true, browserUI: true})
 	})
 	select {
 	case <-done:
@@ -692,12 +692,20 @@ func (p *Page) Navigate(ctx context.Context, rawURL string) error {
 
 // SetContent replaces the document with the given HTML and waits for load.
 func (p *Page) SetContent(ctx context.Context, htmlSrc string) error {
+	return p.setContent(ctx, literalHTML(htmlSrc))
+}
+
+func literalHTML(src string) *fetchedDocument {
+	return &fetchedDocument{body: []byte(src), contentType: "text/html"}
+}
+
+func (p *Page) setContent(ctx context.Context, doc *fetchedDocument) error {
 	cur := p.URL()
 	u, _ := url.Parse(cur)
 	if u == nil {
 		u, _ = url.Parse("about:blank")
 	}
-	return p.navigateAndWait(ctx, &navRequest{url: u, content: &htmlSrc, histIndex: -1, replace: true, browserUI: true})
+	return p.navigateAndWait(ctx, &navRequest{url: u, content: doc, histIndex: -1, replace: true, browserUI: true})
 }
 
 func (p *Page) navigateAndWait(ctx context.Context, req *navRequest) error {
@@ -1021,7 +1029,8 @@ func (p *Page) navigate(req *navRequest) {
 	var res *fetchedDocument
 	var err error
 	if req.content != nil {
-		res = &fetchedDocument{url: u, body: []byte(*req.content), contentType: "text/html"}
+		res = req.content
+		res.url = u
 		if maker != nil {
 			res.from = maker.policy()
 		}
@@ -1148,6 +1157,9 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 		c.swController = res.controller // serviceworker.go
 	}
 	c.reloadScroll = reloadScroll
+	if res.pdf != nil {
+		c.showPDF(res.pdf)
+	}
 	c.charset = res.encoding // encoding.go
 	c.referrer = res.referrer
 	c.isolated = res.coop && res.coep && potentiallyTrustworthy(res.url) // window_surface.go

@@ -48,6 +48,15 @@ first link replaces the start page. Opening a local HTML or XHTML file
 allows Scout to load that document for this session. Other local files
 remain subject to the [developer settings](#developer).
 
+## Viewing PDFs
+
+PDF links open in the tab. To read a local PDF in a regular window,
+choose **File → Open PDF…** (⌘O on macOS or Ctrl+O on Windows).
+Only the selected document is granted access for this session.
+Scroll through the pages, select text or follow links. Add `#page=3`
+to a PDF URL to jump to page three. See [PDFs](../../README.md#pdfs)
+for format support and limitations.
+
 ## Settings
 
 Open **Scout › Settings…** on macOS (⌘,) or press **Ctrl+,** on Windows.

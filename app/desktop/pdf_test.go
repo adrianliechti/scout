@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adrianliechti/go-shell"
+	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/engine"
 )
 
@@ -124,6 +126,52 @@ func TestPDFLongPage(t *testing.T) {
 	// 40000 px: 30000 pt, past 14400 pt
 	if !strings.HasPrefix(pdf, "%PDF-1.6") || !strings.Contains(pdf, "/MediaBox [0 0 36 14400]") || !strings.Contains(pdf, "/UserUnit 2.083") {
 		t.Errorf("long page: %s", pdf[:300])
+	}
+}
+
+// Reopen a Scout export through the browser at the original scale. This
+// exercises the image predictor, the point-to-pixel conversion and links
+// that target a position within the same sheet.
+func TestViewPDFExport(t *testing.T) {
+	capture := testCapture()
+	filename := filepath.Join(t.TempDir(), "capture #1.PDF")
+	if err := writeExport(filename, capture, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	a, shutdown := application("", nil)
+	defer shutdown()
+	a.pickPDF(t.Context(), "", func(opts shell.FilePickerOptions) ([]string, error) {
+		if opts.Multiple || strings.Join(opts.Extensions, ",") != "pdf" {
+			t.Fatalf("unexpected picker options %+v", opts)
+		}
+		return []string{filename}, nil
+	})
+	raw := a.firstURL("")
+	if !strings.HasSuffix(raw, "/capture%20%231.PDF") || !a.documents.allowed(raw) {
+		t.Fatalf("selected document = %q", raw)
+	}
+	p := a.browser.NewPage()
+	if err := p.Navigate(t.Context(), raw); err != nil {
+		t.Fatal(err)
+	}
+	img, err := p.ScreenshotImage(t.Context(), browser.ScreenshotOptions{Selector: "section", Scale: capture.Scale})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds() != capture.Image.Bounds() || !bytes.Equal(img.Pix, capture.Image.Pix) {
+		t.Fatalf("rendered sheet %v differs from exported picture %v", img.Bounds(), capture.Image.Bounds())
+	}
+	if err := p.Do(func(c *browser.Context) {
+		v, err := c.Evaluate(`document.title + " " + document.querySelector('a[href^="#"]').hash`)
+		if err != nil || v.String() != capture.Title+" #page=1&top=105.00" {
+			t.Errorf("title and destination = %v, %v", v, err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Reloading or opening a page link in a fresh tab uses the same file.
+	if err := a.browser.NewPage().Navigate(t.Context(), raw+"#page=1&top=105.00"); err != nil {
+		t.Fatalf("opening a location within the selected file: %v", err)
 	}
 }
 

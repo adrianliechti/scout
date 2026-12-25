@@ -45,13 +45,21 @@ func (p lines) stroked(s strokeStyle) lines {
 	if s.width <= 0 {
 		return out
 	}
+	points := 0
 	for _, sub := range p.subs {
 		pts := distinct(sub.pts)
 		if sub.closed && len(pts) > 1 && samePoint(pts[0], pts[len(pts)-1]) {
 			pts = pts[:len(pts)-1]
 		}
 		if len(sub.pts) > 1 {
+			i := len(out.subs)
 			s.outline(&out, pts, sub.closed)
+			for _, side := range out.subs[i:] {
+				points += len(side.pts)
+			}
+			if points > maxPathPoints*2 {
+				return lines{}
+			}
 		}
 	}
 	return out
@@ -74,6 +82,9 @@ func (p lines) dashed(s *strokeStyle) lines {
 			pts = pts[:len(pts)-1]
 		}
 		out.subs = append(out.subs, s.dashed(pts, sub.closed, dashes)...)
+		if len(out.subs) > 1e5 {
+			return p // as for a single excessively dashed subpath
+		}
 	}
 	return out
 }
@@ -98,7 +109,10 @@ func (s *strokeStyle) arc(pts [][2]float64, c, from [2]float64, angle float64) [
 	if r > 0.2 {
 		step = 2 * math.Acos(1-svgTolerance/r)
 	}
-	n := int(math.Ceil(math.Abs(angle) / step))
+	n := min(4096, int(math.Ceil(math.Abs(angle)/step)))
+	if len(pts) > maxPathPoints {
+		return pts
+	}
 	for i := 1; i < n; i++ {
 		sin, cos := math.Sincos(angle * float64(i) / float64(n))
 		pts = append(pts, [2]float64{c[0] + from[0]*cos - from[1]*sin, c[1] + from[0]*sin + from[1]*cos})

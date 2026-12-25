@@ -10,6 +10,10 @@ import (
 // path or in pixels.
 type lines struct{ subs []line }
 
+// One PDF or SVG path can expand into thousands of points per curve.
+// Bound the whole path as well as each individual subdivision.
+const maxPathPoints = 1 << 19
+
 type line struct {
 	pts    [][2]float64
 	closed bool
@@ -164,13 +168,21 @@ func (pa *path) lines(m svgMatrix, tol, turn float64) lines {
 	var out lines
 	var cur *line
 	var x0, y0 float64
-	add := func(x, y float64) { cur.pts = append(cur.pts, [2]float64{x, y}); x0, y0 = x, y }
+	points := 0
+	add := func(x, y float64) {
+		points++
+		cur.pts = append(cur.pts, [2]float64{x, y})
+		x0, y0 = x, y
+	}
 	begin := func(x, y float64) {
 		out.subs = append(out.subs, line{pts: make([][2]float64, 0, 8)})
 		cur = &out.subs[len(out.subs)-1]
 		add(x, y)
 	}
 	for _, op := range pa.ops {
+		if points > maxPathPoints {
+			return lines{}
+		}
 		var q [3][2]float64
 		for i := range [5]int{1, 1, 2, 3, 0}[op.kind] {
 			q[i][0], q[i][1] = m.apply(op.p[i][0], op.p[i][1])

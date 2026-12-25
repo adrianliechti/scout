@@ -88,7 +88,7 @@ func TestPageURLFileAccess(t *testing.T) {
 	if err := os.WriteFile(path, []byte("<p>local</p>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	local := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+	local := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/")}).String()
 	for _, tc := range []struct {
 		arg, want  string
 		allowFiles bool
@@ -103,6 +103,55 @@ func TestPageURLFileAccess(t *testing.T) {
 		got, allowFiles, err := pageURL(tc.arg)
 		if err != nil || got != tc.want || allowFiles != tc.allowFiles {
 			t.Errorf("pageURL(%q) = %q, %t, %v, want %q, %t, nil", tc.arg, got, allowFiles, err, tc.want, tc.allowFiles)
+		}
+	}
+}
+
+// The same document should be usable by the reading commands both as a
+// local file and through a pipe, even with scripts disabled.
+func TestPDFPageCommands(t *testing.T) {
+	const src = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R /MediaBox [0 0 300 300]
+ /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>
+ /Annots [<< /Subtype /Link /Rect [20 130 160 150] /A << /S /URI /URI (https://example.org/) >> >>] >> endobj
+4 0 obj << >>
+stream
+BT /F 14 Tf 20 135 Td (Read the report) Tj 0 60 Td (Quarterly results) Tj ET
+endstream
+endobj
+5 0 obj << /Title (Earnings) >> endobj
+trailer << /Root 1 0 R /Info 5 0 R /Size 6 >>
+%%EOF`
+	file := filepath.Join(t.TempDir(), "quarter.pdf")
+	if err := os.WriteFile(file, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if u, local, err := pageURL(file + "#page=1"); err != nil || !local || !strings.HasSuffix(u, "/quarter.pdf#page=1") {
+		t.Fatalf("PDF fragment: %q, local=%v, %v", u, local, err)
+	}
+	stdin, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	previous := os.Stdin
+	defer func() { os.Stdin = previous }()
+	os.Stdin = stdin
+	for _, tc := range []struct{ cmd, arg, has string }{
+		{"text", "-", "Quarterly results\nRead the report"},
+		{"markdown", file, "[Read the report](https://example.org/)"},
+		{"state", file, "Earnings"},
+	} {
+		var o options
+		pos, err := parseInterleaved(newFlags(tc.cmd, &o), []string{tc.arg, "-no-js"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := run(t.Context(), tc.cmd, pos, o)
+		if err != nil || !strings.Contains(out, tc.has) || !strings.Contains(out, "Read the report") || strings.Contains(out, "endstream") {
+			t.Errorf("%s: %q, %v", tc.cmd, out, err)
 		}
 	}
 }

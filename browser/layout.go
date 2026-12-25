@@ -50,6 +50,7 @@ type lyState struct {
 	// viewport (nil), until they scroll again (scroll.go)
 	anchors   map[*html.Node]*html.Node
 	images    map[string]image.Image // decoded images (screenshots)
+	pdfPages  nodeMap[image.Image]   // page drawings of a PDF document
 	imageSets bool                   // styles picked among image-set()s
 	// kept is the image an img element showed before its source changed,
 	// by element: it is painted until the new one has loaded, as Chrome

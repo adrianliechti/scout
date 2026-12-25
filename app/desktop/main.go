@@ -61,6 +61,7 @@ func desktop(args []string) shell.Options {
 			{Title: "Close Tab", Command: "close", Key: "w", Disabled: true},
 			{Separator: true},
 			{Title: "Open Location…", Command: "address", Key: "l"},
+			{Title: "Open PDF…", Command: "open-pdf", Key: "o"},
 			{Title: "Back", Command: "back", Key: "[", Disabled: true},
 			{Title: "Forward", Command: "forward", Key: "]", Disabled: true},
 			{Title: "Show All History", Command: "history", Key: "y"},

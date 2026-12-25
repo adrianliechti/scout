@@ -615,6 +615,9 @@ func (c *Context) replacedURL(n *html.Node) string {
 			}
 		}
 	case "object", "embed":
+		if pdfSource(n) != "" {
+			return ""
+		}
 		k := "data"
 		if n.Data == "embed" {
 			k = "src"
@@ -630,6 +633,11 @@ func (c *Context) replacedURL(n *html.Node) string {
 
 // paintImage returns the content of a replaced element.
 func (c *Context) paintImage(n *html.Node) image.Image {
+	if isHTMLTag(n, "embed") {
+		if im := c.lyState().pdfPages.get(n); im != nil {
+			return im
+		}
+	}
 	if isHTMLTag(n, "canvas") {
 		if s := c.lyState().cvSurfaces.get(n); s != nil {
 			if bitmap := s.display(); bitmap != nil {

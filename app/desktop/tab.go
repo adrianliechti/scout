@@ -103,6 +103,11 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 				v.send("suggestions", engine.Suggest(in.Seq, in.Text, nil))
 			}
 			continue
+		case "open-pdf":
+			if !private {
+				go a.pickPDF(ctx, window, shell.PickFiles)
+			}
+			continue
 		case "export":
 			v.export(in.Text)
 			continue

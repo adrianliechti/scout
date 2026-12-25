@@ -40,6 +40,8 @@ or as a Go library.
   New Roman and Courier New; emoji in the system's color emoji font
   (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji), in the page and
   in canvas text, as Chrome sets and draws them.
+- **[PDF viewing](#pdfs).** Scout paints PDF pages, including scans, and
+  exposes their text and links to users and agents.
 - **Built for agents.** The page is a short text view in which every
   interactive element has an `[id]`. Each action reports what happened:
   `navigated to …`, `page changed`, or `no change`.
@@ -95,9 +97,10 @@ scout <server> [flags]
 | `eval` | the value of a JavaScript expression evaluated in the page |
 | `screenshot` | a PNG or JPEG of the page |
 
-The page is a URL (`https://` is added when the scheme is missing), a local
-HTML file, or `-` for HTML on stdin. Only a local path or an explicit
-`file:` URL enables file access for that run. Use trusted files only.
+The page is a URL (`https://` is added when the scheme is missing), a
+local HTML or PDF file, or `-` for HTML or PDF on stdin. Only a local path
+or an explicit `file:` URL enables file access for that run. Use trusted
+files only.
 
 Markdown and text follow the layout, not just the tags: what is displayed
 as a block gets a line of its own, pieces of text rendered apart are kept
@@ -141,6 +144,34 @@ scout eval -trace-probes probes.txt https://example.com 'document.title'
 | `mcp` | Model Context Protocol tools for AI agents |
 | `cdp` | Chrome DevTools Protocol, on 127.0.0.1:9222 |
 | `driver` | WebDriver classic and BiDi, on 127.0.0.1:4444 |
+
+### PDFs
+
+Open a PDF link like any page. For a local file in the [desktop
+app](app/desktop#viewing-pdfs), choose **File → Open PDF…**. Scroll,
+select text, follow links, or append `#page=2` to a URL or CLI file path
+to jump to page two. Each sheet is a `section` with a one-based
+`data-page` attribute.
+
+```sh
+scout text report.pdf
+scout md -selector '[data-page="2"]' report.pdf
+scout screenshot -selector '[data-page="1"]' -scale 2 -o cover.png report.pdf
+scout text - < report.pdf
+```
+
+The [reader](internal/pdf) and [painter](paint/pdf.go) run in Go without
+an external viewer. The same viewer handles PDF frames and PDF sources
+in `object` and `embed`. In Go, use `Page.Navigate` for a URL or
+`Page.SetPDF(ctx, data)` for bytes. Attachments keep the usual download
+behavior.
+
+Scout reads the document's existing text layer. Scans without one can
+be viewed, but Scout doesn't perform OCR. The reader limits documents
+to 64 MiB and 4,096 pages, with further limits on image size and drawing
+complexity. It doesn't run PDF JavaScript or open encrypted files.
+JPEG 2000 and JBIG2 images are unsupported. Some fonts and advanced
+graphics may render differently or be missing.
 
 ### Content blocking
 

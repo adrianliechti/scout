@@ -380,6 +380,9 @@ function command(name) {
     case 'private-window': return fetch('/window?private', { method: 'POST' });
     case 'close': return closeTab(active);
     case 'address': return bar.focus();
+    case 'open-pdf':
+      if (!privateWindow) active.send('open-pdf');
+      return;
     case 'inspect': return active.toggleInspector();
     case 'history': return openHistory();
     case 'settings':
@@ -420,7 +423,7 @@ function shortcut(e) {
   } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
     else {
-      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings' }[key];
+      name = { t: 'new', n: 'window', w: 'close', l: 'address', o: 'open-pdf', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings' }[key];
       if (!name) return;
     }
   } else return;
@@ -457,6 +460,7 @@ for (const id of ['back', 'forward']) {
   }, true);
 }
 addEventListener('shell:command', e => command(e.detail));
+dispatchEvent(new CustomEvent('shell:command-state', { detail: { command: 'open-pdf', enabled: !privateWindow } }));
 addEventListener('keydown', shortcut, true);
 document.addEventListener('visibilitychange', () => active.send('hidden', { Hidden: active.hidden() }));
 const resize = new ResizeObserver(() => active.page.resized());

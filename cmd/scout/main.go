@@ -22,8 +22,8 @@
 //	mcp     Model Context Protocol tools for AI agents (stdio, or HTTP with -port)
 //
 // The page can be a URL (https:// is added when the scheme is missing), a
-// local HTML file, or - to read HTML from stdin. Flags may come before or
-// after the URL; "scout help <command>" lists those of a command.
+// local HTML or PDF file, or - to read from stdin. Flags may come before
+// or after the URL. "scout help <command>" lists those of a command.
 package main
 
 import (
@@ -55,9 +55,9 @@ servers:
                  Puppeteer with protocol: 'webDriverBiDi')
   mcp            Model Context Protocol for AI agents (stdio, or HTTP with -port)
 
-The page is a URL (https:// is added if missing), a local HTML file, or -
-for HTML on stdin. Reading commands snapshot the page shortly after
-DOMContentLoaded and then stop its scripts; for pages that render late use
+The page is a URL (https:// is added if missing), a local HTML or PDF file,
+or - for HTML or PDF on stdin. Reading commands snapshot the page shortly
+after DOMContentLoaded and then stop its scripts. For pages that render late use
 -until load, -until idle, -wait 2s or -wait-for SELECTOR.
 
 examples:
