@@ -23,20 +23,9 @@ func (d *driver) NewComputeProgram(p *shader.Program) (gpu.Program, error) {
 		return nil, err
 	}
 	defer pool().drain()
-	lib, err := d.device.library(source)
+	state, err := d.device.computeState(source, "computeMain")
 	if err != nil {
 		return nil, err
-	}
-	defer lib.release()
-	fn := lib.send("newFunctionWithName:", nsString("computeMain"))
-	if fn == 0 {
-		return nil, fmt.Errorf("metal: missing compute entry point")
-	}
-	defer fn.release()
-	var cause object
-	state := d.device.send("newComputePipelineStateWithFunction:error:", fn, object(unsafe.Pointer(&cause)))
-	if state == 0 {
-		return nil, metalError("compute pipeline", cause)
 	}
 	size := p.Compute.WorkgroupSize
 	if size[0]*size[1]*size[2] > int(state.send("maxTotalThreadsPerThreadgroup")) {
@@ -47,6 +36,25 @@ func (d *driver) NewComputeProgram(p *shader.Program) (gpu.Program, error) {
 	c.resource = track(d, c)
 	c.state = c.own(state)
 	return c, nil
+}
+
+func (device object) computeState(source, name string) (object, error) {
+	lib, err := device.library(source)
+	if err != nil {
+		return 0, err
+	}
+	defer lib.release()
+	fn := lib.send("newFunctionWithName:", nsString(name))
+	if fn == 0 {
+		return 0, fmt.Errorf("metal: missing compute entry point %s", name)
+	}
+	defer fn.release()
+	var cause object
+	state := device.send("newComputePipelineStateWithFunction:error:", fn, object(unsafe.Pointer(&cause)))
+	if state == 0 {
+		return 0, metalError("compute pipeline", cause)
+	}
+	return state, nil
 }
 
 func (d *driver) Dispatch(grid *gpu.Dispatch) {

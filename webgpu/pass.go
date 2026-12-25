@@ -60,6 +60,7 @@ type Pass struct {
 	queries                        *QuerySet
 	usedQueries                    map[int]bool
 	endTiming                      func()
+	indexed                        *indexedBatch
 }
 
 func (e *Encoder) begin(compute bool) *Pass {
@@ -138,6 +139,11 @@ func (e *Encoder) BeginRenderPass(desc RenderPassDescriptor) *Pass {
 		return p
 	}
 	t := &gpu.Target{Colors: make([]gpu.Surface, len(desc.Colors))}
+	if drv, ok := e.device.driver.(gpu.IndexedIndirectDriver); ok {
+		b := &indexedBatch{driver: drv}
+		p.indexed = b
+		e.add(b.prepare)
+	}
 	p.state.target = t
 	p.layout.Colors = make([]string, len(t.Colors))
 	p.queries = desc.Occlusion
@@ -243,6 +249,9 @@ func (p *Pass) End() {
 	}
 	for _, f := range p.after {
 		p.e.add(f)
+	}
+	if p.indexed != nil && len(p.indexed.draws) > 0 {
+		p.e.add(p.indexed.free)
 	}
 	// A subsequent pass or copy can consume fragment storage writes,
 	// even when the render attachments stay the same.

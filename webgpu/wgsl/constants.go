@@ -6,6 +6,31 @@ import (
 	"github.com/adrianliechti/scout/gpu/shader"
 )
 
+// An unsuffixed floating literal can also materialize as f16. An
+// explicitly typed f32 requires a conversion even when it is constant.
+func (p *parser) isAbstractFloat(x shader.Expr) bool {
+	l, _ := x.(*shader.Lit)
+	return p.floats[l]
+}
+func (p *parser) abstractFloat(x shader.Expr) shader.Expr {
+	if p.floats == nil {
+		p.floats = make(map[*shader.Lit]bool)
+	}
+	p.floats[x.(*shader.Lit)] = true
+	return x
+}
+func (p *parser) halfLiteral(x shader.Expr) shader.Expr {
+	x = p.materialize(x, shader.Float)
+	t := x.Type()
+	v := cast(x, shader.HalfType(t.Cols, t.Rows)).(*shader.Lit)
+	for _, bits := range v.V {
+		if math.IsInf(float64(math.Float32frombits(bits)), 0) {
+			p.fail("value cannot be represented as f16")
+		}
+	}
+	return v
+}
+
 // An unsuffixed integer has 64 bits until the context fixes its type.
 // Keep those values beside the temporary literals. For example, f32(0xffffffff)
 // converts 4294967295, and a const vector of seeds can later become vec4u.

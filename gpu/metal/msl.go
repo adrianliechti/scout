@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/adrianliechti/scout/gpu"
 	"github.com/adrianliechti/scout/gpu/shader"
 )
 
@@ -14,7 +15,7 @@ var prelude string
 
 // compileSource operates on Scout's checked trees. User names never enter
 // Metal source. The linker supplies uniform offsets and varying locations.
-func compileSource(p *shader.Program) (string, error) {
+func compileSource(p *shader.Program, state *gpu.PipelineState) (string, error) {
 	var out strings.Builder
 	out.WriteString(prelude)
 	lanes := packVaryings(p)
@@ -23,6 +24,7 @@ func compileSource(p *shader.Program) (string, error) {
 		if s.Fragment {
 			e.prefix = "F"
 		}
+		e.state = state
 		e.stage()
 		if e.err != nil {
 			return "", e.err
@@ -42,10 +44,22 @@ type emitter struct {
 	types                map[*shader.Struct]string
 	helpers              map[string]bool
 	lanes                []lane
+	state                *gpu.PipelineState
 	decl, body           strings.Builder
 	err                  error
 	effects, derivatives int
 	cost                 int
+}
+
+func attributeCode(a gpu.Attrib) uint32 {
+	code := uint32(a.Type) | uint32(a.Size)<<8
+	if a.Normalized {
+		code |= 1 << 16
+	}
+	if a.Integer {
+		code |= 1 << 17
+	}
+	return code
 }
 
 func (e *emitter) fail(text string, args ...any) {
@@ -116,6 +130,15 @@ func (e *emitter) typ(t *shader.Type) string {
 			fmt.Fprintf(&e.decl, "struct %s { %s image; sampler state; bool complete; };\n", n, textureType(t))
 		}
 		return n
+	}
+	if t.Half {
+		if t.Matrix() {
+			return fmt.Sprintf("half%dx%d", t.Cols, t.Rows)
+		}
+		if t.Vector() {
+			return "half" + strconv.Itoa(t.Rows)
+		}
+		return "half"
 	}
 	if t.Matrix() {
 		return fmt.Sprintf("float%dx%d", t.Cols, t.Rows)
@@ -375,7 +398,17 @@ func (e *emitter) vertex(params []string, init string, mode vertexMode) {
 				if t.Matrix() {
 					dest += "[" + strconv.Itoa(col) + "]"
 				}
-				e.printf("    %s = as_type<%s4>(attributeValue(a%d, draw.attr[%d], vid, iid)).%s;\n", dest, scalar(t.Basic), at+col, at+col, "xyzw"[:t.Rows])
+				loc := at + col
+				args := fmt.Sprintf("draw.attr[%d], vid, iid", loc)
+				if e.state != nil && loc < len(e.state.Attribs) {
+					a := e.state.Attribs[loc]
+					index := "vid"
+					if a.Divisor != 0 {
+						index = fmt.Sprintf("(iid / %du)", a.Divisor)
+					}
+					args = fmt.Sprintf("draw.attr[%d].offset + %du * %s, %du", loc, a.Stride, index, attributeCode(a))
+				}
+				e.printf("    %s = as_type<%s4>(attributeValue(a%d, %s)).%s;\n", dest, scalar(t.Basic), loc, args, "xyzw"[:t.Rows])
 			}
 		case shader.Output:
 			copy(values[at:], flatten("g."+e.name(v), v.Type))
@@ -507,8 +540,18 @@ func (e *emitter) fragment(params []string, init string) {
 			results = append(results, "saturate(g."+e.name(v)+")")
 		}
 	}
-	e.printf("    uint mask [[sample_mask]];\n};\n")
-	results = append(results, "mask")
+	// Writing sample_mask can disable hidden surface removal on tile
+	// GPUs. Omit it entirely when the pipeline keeps full coverage.
+	mask := e.state == nil || !e.state.FullCoverage || s.Special("gl_SampleMask") != nil
+	if mask {
+		e.printf("    uint mask [[sample_mask]];\n")
+		results = append(results, "mask")
+	}
+	e.printf("};\n")
+	resultType := "Colors"
+	if len(results) == 0 {
+		resultType = "void"
+	}
 	params = append(params, fmt.Sprintf("constant uint4& coverage [[buffer(%d)]]", drawSlot))
 	if s.Special("gl_PrimitiveID") != nil {
 		params = append(params, "uint prim [[primitive_id]]")
@@ -525,7 +568,7 @@ func (e *emitter) fragment(params []string, init string) {
 	if s.Special("gl_PointCoord") != nil {
 		params = append(params, "float2 point [[point_coord]]")
 	}
-	e.printf("fragment Colors fragmentMain(FRaster in [[stage_in]], %s) {\n", strings.Join(params, ", "))
+	e.printf("fragment %s fragmentMain(FRaster in [[stage_in]], %s) {\n", resultType, strings.Join(params, ", "))
 	e.printf("    FStage g{%s};\n", init)
 	e.set("gl_FragCoord", "in.pos")
 	e.set("gl_FrontFacing", "front")
@@ -547,16 +590,22 @@ func (e *emitter) fragment(params []string, init string) {
 			e.printf("    %s = %s;\n", x, val)
 		}
 	}
-	e.printf("    g.run();\n    uint mask=coverage.x;\n")
+	e.printf("    g.run();\n")
+	if mask {
+		e.printf("    uint mask=coverage.x;\n")
+	}
 	if v := s.Special("gl_SampleMask"); v != nil {
 		e.printf("    mask &= g.%s;\n", e.name(v))
 	}
-	if alpha != "" {
+	if mask && alpha != "" {
 		// Use the same deterministic alpha thresholds as the reference
 		// renderer. The hardware mode dithers the mask by pixel position.
 		e.printf("    if (coverage.y != 0) mask &= (1u << uint(saturate(%s) * float(coverage.y))) - 1u;\n", alpha)
 	}
-	e.printf("    return {%s};\n}\n", strings.Join(results, ", "))
+	if len(results) > 0 {
+		e.printf("    return {%s};\n", strings.Join(results, ", "))
+	}
+	e.printf("}\n")
 }
 
 func raw(b shader.Basic, x string) string {

@@ -31,7 +31,9 @@ func checkDevice(t *testing.T, d *Device) {
 	t.Run("ColorEncoding", func(t *testing.T) { checkColorEncoding(t, d) })
 	t.Run("TextureViews", func(t *testing.T) { checkTextureViews(t, d) })
 	t.Run("Compute", func(t *testing.T) { checkDispatch(t, d) })
+	t.Run("Half", func(t *testing.T) { checkHalf(t, d) })
 	t.Run("Copies", func(t *testing.T) { checkCopies(t, d) })
+	t.Run("Transfers", func(t *testing.T) { checkTransfers(t, d) })
 }
 
 func checked[T any](t *testing.T) func(T, error) T {
@@ -224,5 +226,84 @@ func TestInterruptDispatch(t *testing.T) {
 	d.Interrupted = func() bool { polls++; return polls >= 3 }
 	if err := d.Submit([]*CommandBuffer{cmd}); err != gpu.ErrInterrupted || !d.Destroyed() {
 		t.Fatalf("interrupted after %d polls: %v, destroyed: %v", polls, err, d.Destroyed())
+	}
+}
+
+// Exercise both the native transfer encoders and the CPU path. Row padding
+// and gaps between layers belong to the destination, even on the last row.
+func checkTransfers(t *testing.T, d *Device) {
+	size := Extent{3, 2, 2}
+	tex := checked[*Texture](t)(d.CreateTexture(TextureDescriptor{Size: size, Dimension: "2d", Format: "rgba8unorm", MipLevelCount: 1, SampleCount: 1, Usage: TextureCopySrc | TextureCopyDst}))
+	data := make([]byte, 48)
+	for i := range data {
+		data[i] = byte(i + 1)
+	}
+	src := TextureCopy{Texture: tex}
+	if err := d.WriteTexture(src, data, DataLayout{0, 12, 2}, size); err != nil {
+		t.Fatal(err)
+	}
+	const n = 8 + 4*256 + 12
+	tmp := checked[*Buffer](t)(d.CreateBuffer(n, CopySrc|CopyDst, false))
+	out := checked[*Buffer](t)(d.CreateBuffer(n, CopyDst|MapRead, false))
+	want := bytes.Repeat([]byte{0xa5}, n)
+	if err := d.WriteBuffer(tmp, 0, want); err != nil {
+		t.Fatal(err)
+	}
+	e := d.CreateCommandEncoder()
+	e.CopyTextureToBuffer(src, tmp, DataLayout{8, 256, 3}, size)
+	e.ClearBuffer(tmp, 12, 4)
+	e.CopyBufferToBuffer(tmp, 0, out, 0, n)
+	e.ClearBuffer(tmp, 0, n)
+	if err := d.Submit([]*CommandBuffer{checked[*CommandBuffer](t)(e.Finish())}); err != nil {
+		t.Fatal(err)
+	}
+	for i, row := range []int{0, 1, 3, 4} {
+		copy(want[8+256*row:], data[12*i:12*i+12])
+	}
+	clear(want[12:16])
+	if err := out.Map(MapRead, 0, n); err != nil {
+		t.Fatal(err)
+	}
+	defer out.Unmap()
+	for i, b := range out.ReadMapped(0, n) {
+		if want[i] != b {
+			t.Fatalf("byte %d: got %02x, want %02x", i, b, want[i])
+		}
+	}
+}
+
+func TestIndexBounds(t *testing.T) {
+	d := New(soft.New())
+	defer d.Close()
+	b := checked[*Buffer](t)(d.CreateBuffer(512, Index|CopyDst, true))
+	b.WriteMapped(0, []byte{3, 0, 0, 0})
+	b.Unmap()
+	draw := gpu.Draw{Index: b.buf, Count: 128, IndexType: gpu.UnsignedInt}
+	check := func(want uint32) {
+		t.Helper()
+		draw.IndexMax = math.MaxUint32
+		if _, ok := b.indexBounds(&draw, 0); !ok || draw.IndexMax != want {
+			t.Fatalf("index max = %d, ok = %t, want %d", draw.IndexMax, ok, want)
+		}
+	}
+	e := d.CreateCommandEncoder()
+	e.ClearBuffer(b, 0, 4)
+	cmd := checked[*CommandBuffer](t)(e.Finish())
+	check(3)
+	check(3)
+	if err := d.Submit([]*CommandBuffer{cmd}); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	if err := d.WriteBuffer(b, 4, []byte{0xff, 0xff, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	check(math.MaxUint16)
+	draw.IndexType, draw.Restart = gpu.UnsignedShort, true
+	check(0)
+	draw.Restart = false
+	check(math.MaxUint16)
+	if _, ok := b.indexBounds(&draw, -1); ok {
+		t.Fatal("negative base vertex reused cached bounds")
 	}
 }

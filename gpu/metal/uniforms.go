@@ -141,7 +141,7 @@ func (e *emitter) aggregate(t *shader.Type, parts []string) string {
 	if t.Matrix() {
 		cols := make([]string, t.Cols)
 		for i := range cols {
-			cols[i] = vector(shader.Float, t.Rows) + "(" + strings.Join(parts[i*t.Rows:(i+1)*t.Rows], ", ") + ")"
+			cols[i] = e.typ(t.Shape(1, t.Rows)) + "(" + strings.Join(parts[i*t.Rows:(i+1)*t.Rows], ", ") + ")"
 		}
 		parts = cols
 	}

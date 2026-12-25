@@ -34,6 +34,62 @@ type Driver interface {
 	Close()
 }
 
+// BufferTransferDriver can copy and clear buffers in queue order without
+// bringing the results of preceding commands back to the CPU.
+type BufferTransferDriver interface {
+	CopyBuffer(src Buffer, from int, dst Buffer, to, size int)
+	ClearBuffer(dst Buffer, offset, size int)
+}
+
+// TextureBufferDriver copies a surface into a buffer in queue order. It
+// returns false without writing if the layout requires a CPU conversion.
+type TextureBufferDriver interface {
+	CopyTextureToBuffer(from Surface, r Rect, dst Buffer, offset, bytesPerRow int) bool
+}
+
+// PipelineDriver specializes a program for the immutable state of a
+// WebGPU render pipeline. WebGL uses NewProgram for mutable draw state.
+type PipelineDriver interface {
+	NewRenderProgram(*shader.Program, *PipelineState) (Program, error)
+}
+
+type PipelineState struct {
+	// Attribute formats, divisors and strides by location. Buffers and
+	// byte offsets are supplied with each draw.
+	Attribs      []Attrib
+	FullCoverage bool // no fixed sample mask or alpha-to-coverage
+}
+
+// FenceDriver can report completion of all work issued so far without
+// blocking the page. A nil fence means the work is already complete.
+type FenceDriver interface {
+	Fence() *Fence
+}
+
+// The driver closes Done even if it has since been closed itself. Err
+// is safe to read after Done closes.
+type Fence struct {
+	Done chan struct{}
+	Err  error
+}
+
+// IndexedIndirectDriver validates a pass's indexed triangle draws on the
+// device. PrepareIndexed returns private arguments for DrawIndexed, or
+// nil to use the CPU checks. The caller frees them after the pass.
+type IndexedIndirectDriver interface {
+	PrepareIndexed([]IndexedIndirect) Buffer
+	DrawIndexed(*Draw, Buffer, int)
+}
+
+// IndexedIndirect describes one draw whose counts are produced on the
+// queue. Both ranges remain read-only throughout the render pass.
+type IndexedIndirect struct {
+	Args, Indices       BufferRange
+	IndexType           ComponentType
+	Vertices, Instances uint32 // addressable elements, MaxUint32 if unbounded
+	FirstInstance       bool
+}
+
 // A LaterReader is a driver that can read while more is drawn (optional).
 type LaterReader interface {
 	// ReadLater starts what Read does. The function that it returns waits for
@@ -46,9 +102,11 @@ type LaterReader interface {
 // Info describes a driver.
 type Info struct {
 	Name              string // of the renderer
+	Backend           string // hardware API exposed in the adapter description
 	Vendor            string
 	Software          bool
 	Float32Filterable bool // linear filtering of 32-bit float textures
+	ShaderF16         bool // WGSL half-precision arithmetic and buffer access
 	Limits            Limits
 }
 

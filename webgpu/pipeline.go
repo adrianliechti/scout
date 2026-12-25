@@ -301,7 +301,16 @@ func (d *Device) CreateRenderPipeline(desc RenderPipelineDescriptor) (*Pipeline,
 	}
 	desc.Colors = slices.Clone(desc.Colors)
 	desc.Blend = slices.Clone(desc.Blend)
-	p.program, err = d.driver.NewProgram(p.linked)
+	if drv, ok := d.driver.(gpu.PipelineDriver); ok {
+		var layout [MaxAttributes]gpu.Attrib
+		for _, a := range p.attrs {
+			layout[a.location] = a.Attrib
+		}
+		mask := uint32(1<<desc.Samples) - 1
+		p.program, err = drv.NewRenderProgram(p.linked, &gpu.PipelineState{Attribs: layout[:], FullCoverage: desc.SampleMask&mask == mask && !desc.AlphaToCoverage})
+	} else {
+		p.program, err = d.driver.NewProgram(p.linked)
+	}
 	if err != nil {
 		return nil, err
 	}

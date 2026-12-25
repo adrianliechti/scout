@@ -9,14 +9,25 @@ import (
 
 // WGSL lays out buffers in bytes. The checked tree bounds indices and
 // describes the offset of each scalar, including any structure padding.
-func (e *emitter) memoryWord(m *shader.Memory, i int) string {
-	return fmt.Sprintf("b%d[offset + %du]", e.p.BlockIndex(m.Block), m.ScalarOffset(i)/4)
+func (e *emitter) memoryWord(m *shader.Memory, i int, t *shader.Type) string {
+	if t.Half {
+		space := "device"
+		if m.Block.Shared {
+			space = "threadgroup"
+		} else if !m.Block.Writable {
+			space = "const device"
+		}
+		// Store a single half directly. A read-modify-write of the
+		// enclosing uint would race a write to the adjacent element.
+		return fmt.Sprintf("reinterpret_cast<%s half*>(b%d)[offset / 2u + %du]", space, e.p.BlockIndex(m.Block), m.ScalarOffset(i)/2)
+	}
+	return fmt.Sprintf("b%d[offset / 4u + %du]", e.p.BlockIndex(m.Block), m.ScalarOffset(i)/4)
 }
 
 // A typed view may refer to an incomplete last element. Guard reads
 // and writes against the bound range, including suballocated buffers.
-func (e *emitter) inView(m *shader.Memory, i int) string {
-	return fmt.Sprintf("offset + %du < (%s) / 4u", m.ScalarOffset(i)/4, e.expr(m.Block.ViewBytes))
+func (e *emitter) inView(m *shader.Memory, i int, t *shader.Type) string {
+	return fmt.Sprintf("offset + %du <= (%s)", m.ScalarOffset(i)+t.ScalarBytes(), e.expr(m.Block.ViewBytes))
 }
 
 func (e *emitter) loadMemory(m *shader.Memory) string {
@@ -35,14 +46,17 @@ func (e *emitter) loadMemory(m *shader.Memory) string {
 			}
 		default:
 			for range t.Size() {
-				x := e.memoryWord(m, i)
-				if m.Block.Atomic {
+				x := e.memoryWord(m, i, t)
+				if m.Block.Atomic && !t.Half {
 					x = "atomic_load_explicit(&" + x + ", memory_order_relaxed)"
 				}
-				if m.Block.ViewBytes != nil {
-					x = "(" + e.inView(m, i) + " ? " + x + " : 0u)"
+				if !t.Half {
+					x = fromRaw(t.Basic, x)
 				}
-				parts = append(parts, fromRaw(t.Basic, x))
+				if m.Block.ViewBytes != nil {
+					x = "(" + e.inView(m, i, t) + " ? " + x + " : " + e.typ(t.Shape(1, 1)) + "(0))"
+				}
+				parts = append(parts, x)
 				i++
 			}
 		}
@@ -53,19 +67,23 @@ func (e *emitter) loadMemory(m *shader.Memory) string {
 
 func (e *emitter) storeMemory(m *shader.Memory, a *shader.Assign) string {
 	var code strings.Builder
-	fmt.Fprintf(&code, "([&]() { uint offset = uint(%s) / 4u; ", e.expr(m.Offset))
+	fmt.Fprintf(&code, "([&]() { uint offset = uint(%s); ", e.expr(m.Offset))
 	y := e.expr(a.Y)
 	if a.Op != shader.NoOp {
 		y = e.binary(a.Op, e.loadMemory(m), y, m.T, a.Y.Type(), m.T)
 	}
 	fmt.Fprintf(&code, "auto value = %s; ", y)
-	kinds := m.T.Kinds(nil)
+	types := m.T.Components(nil)
 	for i, v := range flatten("value", m.T) {
-		lhs, rhs := e.memoryWord(m, i), raw(kinds[i], v)
-		if m.Block.ViewBytes != nil {
-			fmt.Fprintf(&code, "if (%s) ", e.inView(m, i))
+		t := types[i]
+		lhs, rhs := e.memoryWord(m, i, t), v
+		if !t.Half {
+			rhs = raw(t.Basic, v)
 		}
-		if m.Block.Atomic {
+		if m.Block.ViewBytes != nil {
+			fmt.Fprintf(&code, "if (%s) ", e.inView(m, i, t))
+		}
+		if m.Block.Atomic && !t.Half {
 			fmt.Fprintf(&code, "atomic_store_explicit(&%s,%s,memory_order_relaxed); ", lhs, rhs)
 		} else {
 			fmt.Fprintf(&code, "%s = %s; ", lhs, rhs)

@@ -409,8 +409,11 @@ func (l *lower) element(p place, x *shader.Index) place {
 func (l *lower) load(p place) []val {
 	if m := p.memory; m != nil {
 		out := make([]val, m.T.Size())
-		for i := range out {
+		for i, t := range m.T.Components(nil) {
 			n := node{op: opBlock, class: max(uniform, l.classOf(p.plus)), a: p.plus, b: val(p.block), c: none, imm: uint32(m.ScalarOffset(i))}
+			if t.Half {
+				n.op = opBlockHalf
+			}
 			if m.Block.Writable {
 				// An earlier instruction or a neighbouring invocation can
 				// change writable storage, even at a constant address.
@@ -518,9 +521,13 @@ func (l *lower) loadBlock(t *shader.Type, block, at int, plus val, row bool, ste
 func (l *lower) store(p place, vals []val) {
 	if m := p.memory; m != nil {
 		active := l.active()
-		for i, v := range vals {
+		for i, t := range m.T.Components(nil) {
 			addr := l.do(opIAdd, p.plus, l.imm(uint32(m.ScalarOffset(i))))
-			l.control(opStore, addr, v, active, uint32(p.block))
+			op := opStore
+			if t.Half {
+				op = opStoreHalf
+			}
+			l.control(op, addr, vals[i], active, uint32(p.block))
 		}
 		return
 	}
@@ -569,6 +576,25 @@ func (l *lower) conv(v val, from, to shader.Basic) val {
 
 // expr computes an expression's scalars.
 func (l *lower) expr(e shader.Expr) []val {
+	v := l.evaluate(e)
+	if t := e.Type(); t != nil && t.Half {
+		switch e.(type) {
+		case *shader.Construct, *shader.Binary, *shader.Builtin, *shader.Unary:
+			return l.half(v)
+		}
+	}
+	return v
+}
+
+func (l *lower) half(v []val) []val {
+	out := make([]val, len(v))
+	for i, x := range v {
+		out[i] = l.do(opQuantizeHalf, x)
+	}
+	return out
+}
+
+func (l *lower) evaluate(e shader.Expr) []val {
 	l.spend(1)
 	switch x := e.(type) {
 	case *shader.Lit:
@@ -649,6 +675,9 @@ func (l *lower) expr(e shader.Expr) []val {
 		vals := l.expr(x.Y)
 		if x.Op != shader.NoOp {
 			vals = l.binary(x.Op, l.load(p), vals, x.X.Type(), x.Y.Type())
+			if x.Type().Half {
+				vals = l.half(vals)
+			}
 		}
 		l.store(p, vals)
 		return vals
@@ -1728,6 +1757,19 @@ func (l *lower) builtin(x *shader.Builtin) []val {
 		return out
 	case "ldexp":
 		return each(func(c int) val { return l.do(opLdexp, at(0, c), at(1, c)) })
+	case "bitcast":
+		var out []val
+		if x.T.Half {
+			n := packIndex("unpackHalf2x16")
+			for _, v := range a[0] {
+				out = append(out, l.immOp(opUnpack, v, none, n), l.immOp(opUnpack, v, none, n|16))
+			}
+		} else {
+			for i := 0; i < len(a[0]); i += 2 {
+				out = append(out, l.immOp(opPack, a[0][i], a[0][i+1], packIndex("packHalf2x16")))
+			}
+		}
+		return out
 	case "quantizeToF16":
 		return one(opQuantizeHalf)
 	case "modf":

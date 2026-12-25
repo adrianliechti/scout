@@ -15,19 +15,22 @@ type driver struct {
 	info          gpu.Info
 	close         sync.Once
 
-	group     drawGroup
-	resources *arena
-	states    *resource
-	samplers  cache[gpu.SamplerState]
-	tests     cache[depthStencil]
-	helpers   cache[helperKey]
-	black     map[*shader.Type]*texture
+	group           drawGroup
+	resources       *arena
+	states          *resource
+	samplers        cache[gpu.SamplerState]
+	tests           cache[depthStencil]
+	helpers         cache[helperKey]
+	black           map[*shader.Type]*texture
+	validateIndexed object
 
 	// One ordinary (retaining) command buffer at a time. The encoder may
 	// survive several WebGL calls, always in the order they were made.
 	command, render, blit object
 	target                attachments
 	serial, completed     uint64
+	fenced                uint64
+	fence                 *gpu.Fence
 	work, transient       int
 	queries               []query
 	timing                *gpu.Timing
@@ -61,8 +64,9 @@ func newDriver() (gpu.Driver, error) {
 	}
 	d := &driver{device: device, queue: queue, black: make(map[*shader.Type]*texture)}
 	d.info = gpu.Info{
-		Name: device.send("name").text() + " (Metal)", Vendor: "Apple",
+		Name: device.send("name").text() + " (Metal)", Vendor: "Apple", Backend: "Metal",
 		Float32Filterable: device.send("supports32BitFloatFiltering") != 0,
+		ShaderF16:         true,
 		Limits: gpu.Limits{
 			TextureSize: 8192, CubeSize: 8192, Texture3DSize: 2048, ArrayLayers: 2048,
 			RenderbufferSize: 8192, Viewport: 8192, Samples: samples,
@@ -350,6 +354,32 @@ func (d *driver) EndTiming() {
 func (d *driver) Flush()  { d.drainDraws(); defer pool().drain(); d.flush() }
 func (d *driver) Finish() { d.drainDraws(); defer pool().drain(); d.finish() }
 
+// The last command in the queue covers all preceding submissions. Give
+// its waiter a reference of its own, as for ReadLater. Only the driver
+// goroutine updates completion serials and reclaims staging buffers.
+func (d *driver) Fence() *gpu.Fence {
+	d.Flush()
+	if len(d.pending) == 0 {
+		return nil
+	}
+	if d.fenced == d.serial {
+		return d.fence
+	}
+	cmd := d.pending[len(d.pending)-1].command.retain()
+	f := &gpu.Fence{Done: make(chan struct{})}
+	d.fence, d.fenced = f, d.serial
+	go func() {
+		defer pool().drain()
+		defer cmd.release()
+		cmd.send("waitUntilCompleted")
+		if e := cmd.send("error"); e != 0 {
+			f.Err = metalError("command buffer", e)
+		}
+		close(f.Done)
+	}()
+	return f
+}
+
 // Large uniform streams and canvas readbacks recur at the same sizes each
 // frame. Reuse shared storage only after its last command has completed.
 type staging struct {
@@ -477,8 +507,6 @@ func (b *buffer) Write(at int, data []byte) {
 		defer pool().drain()
 		if at == 0 && len(data) == len(b.data) {
 			b.replace(len(data))
-		} else if b.written > b.d.completed {
-			b.d.finish()
 		} else {
 			// An ordered GPU copy keeps small updates to large busy buffers
 			// cheap without stalling for their previous use.
@@ -492,7 +520,18 @@ func (b *buffer) Write(at int, data []byte) {
 
 func (b *buffer) Bytes() []byte {
 	if b.written > b.d.completed {
-		b.d.Finish()
+		d := b.d
+		defer pool().drain()
+		if b.written == d.serial {
+			d.submit()
+		}
+		// Later draws or submissions may still be in flight. They
+		// cannot affect this buffer's contents.
+		for d.completed < b.written {
+			if err := d.wait(); err != nil {
+				panic(err)
+			}
+		}
 	}
 	b.d.borrowed = b
 	return b.data
@@ -501,6 +540,29 @@ func (b *buffer) Bytes() []byte {
 func (b *buffer) use() object {
 	b.read = b.d.serial
 	return b.id
+}
+
+func (d *driver) CopyBuffer(src gpu.Buffer, from int, dst gpu.Buffer, to, size int) {
+	d.drainDraws()
+	defer pool().drain()
+	defer runtime.KeepAlive(src)
+	defer runtime.KeepAlive(dst)
+	b := dst.(*buffer)
+	blit := d.transfer()
+	blit.send("copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", src.(*buffer).use(), object(from), b.id, object(to), object(size))
+	b.written = d.serial
+	d.batch()
+}
+
+func (d *driver) ClearBuffer(dst gpu.Buffer, offset, size int) {
+	d.drainDraws()
+	defer pool().drain()
+	defer runtime.KeepAlive(dst)
+	b := dst.(*buffer)
+	// NSRange is a pair of NSUInteger arguments.
+	d.transfer().send("fillBuffer:range:value:", b.id, object(offset), object(size), 0)
+	b.written = d.serial
+	d.batch()
 }
 
 func (d *driver) upload(to object, at int, data []byte) {

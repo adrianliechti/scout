@@ -16,9 +16,9 @@ func computeWords(t *testing.T, d *Device, e *Encoder, src string, bindings []Bi
 	return computeWithLayout(t, d, e, nil, src, bindings, n)
 }
 
-func computeWithLayout(t *testing.T, d *Device, e *Encoder, layout *PipelineLayout, src string, bindings []Binding, n int) []uint32 {
+func computeWithLayout(t *testing.T, d *Device, e *Encoder, layout *PipelineLayout, src string, bindings []Binding, n int, features ...string) []uint32 {
 	t.Helper()
-	m := checked[*wgsl.Module](t)(wgsl.Compile(src))
+	m := checked[*wgsl.Module](t)(wgsl.CompileWithFeatures(src, features))
 	p := checked[*Pipeline](t)(d.CreateComputePipeline(layout, checked[*wgsl.Entry](t)(m.Entry(wgsl.Compute, "", nil))))
 	b := checked[*Buffer](t)(d.CreateBuffer(n*4, Storage|CopySrc, false))
 	out := checked[*Buffer](t)(d.CreateBuffer(n*4, CopyDst|MapRead, false))

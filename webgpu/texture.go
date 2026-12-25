@@ -101,6 +101,7 @@ type Texture struct {
 	format gpu.Format
 	tex    gpu.Texture
 	memory *allocation
+	shown  *CanvasImage
 }
 
 func (t *Texture) extent(level int) Extent {
@@ -194,12 +195,18 @@ func (d *Device) CreateTexture(desc TextureDescriptor) (*Texture, error) {
 
 func (t *Texture) Destroy() {
 	if t.tex != nil {
-		if !t.device.closed {
-			t.tex.Free()
+		if t.shown == nil {
+			t.release(t.tex)
 		}
 		t.tex = nil
-		t.memory.release()
 	}
+}
+
+func (t *Texture) release(tex gpu.Texture) {
+	if !t.device.closed {
+		tex.Free()
+	}
+	t.memory.release()
 }
 
 func (t *Texture) check(d *Device, usage int) error {
@@ -313,24 +320,85 @@ func (v *TextureView) surface() gpu.Surface {
 	return s
 }
 
+// CanvasImage keeps the last submitted surface alive after its JS texture
+// expires. Commands and texture views still see the texture as destroyed.
+// Only the canvas may read the image, until Release or device loss.
+type CanvasImage struct {
+	t   *Texture
+	tex gpu.Texture
+}
+
+func (t *Texture) Present() *CanvasImage {
+	if t.tex == nil || t.device.closed {
+		return nil
+	}
+	t.Dirty = false
+	if t.shown == nil {
+		t.shown = &CanvasImage{t, t.tex}
+	}
+	return t.shown
+}
+
+func (im *CanvasImage) Release() {
+	if im == nil || im.t == nil {
+		return
+	}
+	t := im.t
+	if t.tex == nil {
+		t.release(im.tex)
+	}
+	t.shown, im.t, im.tex = nil, nil, nil
+}
+
+func (im *CanvasImage) Read(dst []byte) error {
+	if im.t == nil || im.t.device.closed {
+		return ErrDestroyed
+	}
+	return im.t.readCanvas(im.tex, dst)
+}
+
+// ReadLater schedules the copy while the page draws its next frame.
+// The returned function owns the copy and works even after Release.
+func (im *CanvasImage) ReadLater() func([]byte) error {
+	t := im.t
+	if t == nil || t.device.closed || t.format != gpu.RGBA8 || t.SampleCount != 1 {
+		return nil
+	}
+	d, ok := t.device.driver.(gpu.LaterReader)
+	if !ok {
+		return nil
+	}
+	wait := d.ReadLater(gpu.Surface{Texture: im.tex}, gpu.Rect{W: t.Size.Width, H: t.Size.Height})
+	if wait == nil {
+		return nil
+	}
+	return func(dst []byte) error {
+		return wait(func(pix []byte) { copy(dst, pix) })
+	}
+}
+
 // ReadCanvas reads RGBA pixels in display order. It is reserved for the
 // presentation surface and does not require the page to request COPY_SRC.
 func (d *Device) ReadCanvas(t *Texture, dst []byte) error {
 	if err := t.check(d, 0); err != nil {
 		return err
 	}
+	return t.readCanvas(t.tex, dst)
+}
+
+func (t *Texture) readCanvas(tex gpu.Texture, dst []byte) error {
 	if t.format != gpu.RGBA8 && t.format != gpu.RGBA16F || t.SampleCount != 1 || len(dst) < t.Size.Width*t.Size.Height*4 {
 		return errors.New("invalid canvas texture")
 	}
 	r := gpu.Rect{W: t.Size.Width, H: t.Size.Height}
 	if t.format == gpu.RGBA16F {
 		tmp := make([]byte, r.W*r.H*8)
-		d.driver.Read(gpu.Surface{Texture: t.tex}, r, tmp)
+		t.device.driver.Read(gpu.Surface{Texture: tex}, r, tmp)
 		for i := range r.W * r.H {
 			gpu.RGBA8.Encode(dst[4*i:], gpu.RGBA16F.Decode(tmp[8*i:]))
 		}
 	} else {
-		d.driver.Read(gpu.Surface{Texture: t.tex}, r, dst)
+		t.device.driver.Read(gpu.Surface{Texture: tex}, r, dst)
 	}
 	return nil
 }

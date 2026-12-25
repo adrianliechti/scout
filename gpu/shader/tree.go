@@ -33,7 +33,17 @@ func ArrayType(elem *Type, n int) *Type { return arrayOf(elem, n) }
 func StructType(s *Struct) *Type { return structType(s) }
 
 // Fold evaluates e if its operands are constant.
-func Fold(e Expr) Expr { return fold(e) }
+func Fold(e Expr) Expr {
+	r := fold(e)
+	if l, ok := r.(*Lit); ok && l.T.Half {
+		v := make([]uint32, len(l.V))
+		for i, x := range l.V {
+			v[i] = fbits(FloatFromHalf(HalfFromFloat(funbits(x))))
+		}
+		return &Lit{l.T, v}
+	}
+	return r
+}
 
 // MathBuiltin resolves a call to a built-in math function.
 func MathBuiltin(name string, args []Expr) Expr {
@@ -44,6 +54,30 @@ func MathBuiltin(name string, args []Expr) Expr {
 		return nil
 	}
 	p := parser{version: 300, fragment: true}
+	// Match the shape of a half-precision overload against the floating
+	// point signatures, retaining half types in the resolved operation.
+	if len(args) > 0 && args[0].Type().Half {
+		parameters := make([]Expr, len(args))
+		for i, a := range args {
+			t := a.Type()
+			if t.Basic == Float {
+				if !t.Half {
+					return nil
+				}
+				t = floatType.Shape(t.Cols, t.Rows)
+			}
+			parameters[i] = &Ref{Var: &Var{Type: t}}
+		}
+		call, _ := p.builtin(name, parameters)
+		if call == nil {
+			return nil
+		}
+		t := call.Type()
+		if t.Basic == Float {
+			t = HalfType(t.Cols, t.Rows)
+		}
+		return Fold(&Builtin{Name: name, Args: args, T: t})
+	}
 	e, _ := p.builtin(name, args)
 	return e
 }

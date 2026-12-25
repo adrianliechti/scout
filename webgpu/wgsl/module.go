@@ -135,11 +135,13 @@ func (m *Module) Entry(stage Stage, name string, constants map[string]float64) (
 
 type parser struct {
 	primitiveIndex              bool
+	f16                         bool
 	m                           *Module
 	tokens                      []token
 	pos, depth, loops, switches int
 	constants                   map[string]float64
 	integers                    map[*shader.Lit][]int64
+	floats                      map[*shader.Lit]bool
 	decls                       map[string]*declaration
 	decl                        *declaration
 	scopes                      []map[string]any
@@ -260,10 +262,14 @@ func (p *parser) module() {
 			}
 			for {
 				feature := p.id()
-				if feature != "primitive_index" || !slices.Contains(p.m.features, "primitive-index") {
+				switch {
+				case feature == "primitive_index" && slices.Contains(p.m.features, "primitive-index"):
+					p.primitiveIndex = true
+				case feature == "f16" && slices.Contains(p.m.features, "shader-f16"):
+					p.f16 = true
+				default:
 					p.fail("unsupported WGSL extension %q", feature)
 				}
-				p.primitiveIndex = true
 				if !p.accept(",") || p.at(";") {
 					break
 				}
@@ -408,7 +414,7 @@ func (p *parser) resolve(d *declaration) any {
 				}
 				switch t.Basic {
 				case shader.Float:
-					x = f32(float32(v))
+					x = cast(f32(float32(v)), t)
 				case shader.Bool:
 					x = boolean(v != 0)
 				case shader.Int, shader.Uint:

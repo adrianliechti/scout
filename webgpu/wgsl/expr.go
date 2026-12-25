@@ -25,8 +25,11 @@ func cast(x shader.Expr, t *shader.Type) shader.Expr {
 }
 func (p *parser) number(s string) shader.Expr {
 	hex := strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X")
-	if strings.ContainsAny(s, ".pP") || !hex && strings.ContainsAny(s, "eEf") {
-		s = strings.TrimSuffix(s, "f")
+	suffix := s[len(s)-1]
+	if strings.ContainsAny(s, ".pP") || !hex && strings.ContainsAny(s, "eEfh") {
+		if suffix == 'f' || suffix == 'h' {
+			s = s[:len(s)-1]
+		}
 		if hex && !strings.ContainsAny(s, "pP") {
 			s += "p0"
 		}
@@ -34,9 +37,18 @@ func (p *parser) number(s string) shader.Expr {
 		if err != nil {
 			p.fail("invalid floating point literal %q", s)
 		}
-		return f32(float32(n))
+		x := f32(float32(n))
+		if suffix == 'h' {
+			if !p.f16 {
+				p.fail("half literal requires enable f16")
+			}
+			return p.halfLiteral(x)
+		}
+		if p.f16 && suffix != 'f' {
+			return p.abstractFloat(x)
+		}
+		return x
 	}
-	suffix := s[len(s)-1]
 	if suffix == 'u' || suffix == 'i' {
 		s = s[:len(s)-1]
 	}
@@ -60,6 +72,9 @@ func integer(t *shader.Type) bool { return t.Basic == shader.Uint || t.Basic == 
 func numeric(t *shader.Type) bool { return integer(t) || t.Basic == shader.Float }
 func (p *parser) coerce(x shader.Expr, t *shader.Type) shader.Expr {
 	a := x.Type()
+	if t.Half && a.Rows == t.Rows && a.Cols == t.Cols && (p.abstract(x) != nil || p.isAbstractFloat(x)) {
+		return p.halfLiteral(x)
+	}
 	if p.abstract(x) != nil && numeric(t) && t.Cols == 1 && a.Rows == t.Rows {
 		return p.materialize(x, t.Basic)
 	}
@@ -109,6 +124,12 @@ func (p *parser) binary(minPrec int) shader.Expr {
 
 func (p *parser) match(x, y shader.Expr) (shader.Expr, shader.Expr) {
 	a, b := x.Type(), y.Type()
+	if b.Half && (p.abstract(x) != nil || p.isAbstractFloat(x)) {
+		x = p.halfLiteral(x)
+	}
+	if a.Half && (p.abstract(y) != nil || p.isAbstractFloat(y)) {
+		y = p.halfLiteral(y)
+	}
 	if numeric(a) && numeric(b) {
 		if p.abstract(y) == nil {
 			x = p.materialize(x, b.Basic)
@@ -135,7 +156,7 @@ func (p *parser) op(o shader.Op, x, y shader.Expr) shader.Expr {
 	}
 	a, b := x.Type(), y.Type()
 	bad := func() { p.fail("invalid operands of %s: %s and %s", o, a, b) }
-	if !(numeric(a) || a.Basic == shader.Bool) || a.Basic != b.Basic && !(shift && integer(a) && integer(b)) {
+	if !(numeric(a) || a.Basic == shader.Bool) || a.Half != b.Half || a.Basic != b.Basic && !(shift && integer(a) && integer(b)) {
 		bad()
 	}
 	t := a
@@ -161,13 +182,13 @@ func (p *parser) op(o shader.Op, x, y shader.Expr) shader.Expr {
 		case (o == shader.Mul || o == shader.Div) && b.Scalar():
 		case o == shader.Mul && a.Matrix() && a.Cols == b.Rows:
 			o = shader.MatMul
-			t = shader.VectorType(shader.Float, a.Rows)
+			t = a.Shape(1, a.Rows)
 			if b.Matrix() {
-				t = shader.MatrixType(b.Cols, a.Rows)
+				t = a.Shape(b.Cols, a.Rows)
 			}
 		case o == shader.Mul && b.Matrix() && a.Vector() && a.Rows == b.Rows:
 			o = shader.MatMul
-			t = shader.VectorType(shader.Float, b.Cols)
+			t = b.Shape(1, b.Cols)
 		default:
 			bad()
 		}
@@ -175,7 +196,8 @@ func (p *parser) op(o shader.Op, x, y shader.Expr) shader.Expr {
 		if a.Rows != b.Rows && !a.Scalar() && !b.Scalar() {
 			bad()
 		}
-		if a.Scalar() {
+		// The shift amount is unsigned even for a signed left operand.
+		if a.Scalar() && !shift {
 			t = b
 		}
 		if shift && (!integer(a) || a.Rows != b.Rows) || o >= shader.And && o <= shader.Xor && a.Basic == shader.Float {
@@ -219,7 +241,11 @@ func (p *parser) unary() shader.Expr {
 			}
 			return p.abstractInt(v)
 		}
-		return shader.Fold(&shader.Unary{Op: o, X: x})
+		r := shader.Fold(&shader.Unary{Op: o, X: x})
+		if p.isAbstractFloat(x) {
+			return p.abstractFloat(r)
+		}
+		return r
 	}
 	return p.postfix(false)
 }
@@ -316,10 +342,13 @@ func (p *parser) primary() shader.Expr {
 		t := p.typ()
 		p.expect(">")
 		args := p.args()
-		if len(args) != 1 || !numeric(t) || !numeric(args[0].Type()) || t.Matrix() || args[0].Type().Matrix() || t.Size() != args[0].Type().Size() {
+		if len(args) != 1 || !numeric(t) || !numeric(args[0].Type()) || t.Matrix() || args[0].Type().Matrix() || t.Size()*t.ScalarBytes() != args[0].Type().Size()*args[0].Type().ScalarBytes() {
 			p.fail("invalid bitcast")
 		}
 		a := args[0]
+		if a.Type().Half != t.Half {
+			return &shader.Builtin{Name: "bitcast", Args: args, T: t}
+		}
 		if a.Type().Basic != shader.Float && t.Basic != shader.Float || a.Type() == t {
 			return cast(a, t)
 		}

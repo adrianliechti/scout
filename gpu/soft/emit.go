@@ -96,7 +96,7 @@ func (n *node) uses(f func(v val)) {
 func (b *builder) operands(v val, f func(val)) {
 	n := b.nodes[v]
 	switch n.op {
-	case opBlock:
+	case opBlock, opBlockHalf:
 		n.b = none
 	case opMove:
 		n.a = none
@@ -163,7 +163,7 @@ func emit(b *builder, o output) *code {
 	var jumps []region
 	for i, v := range b.code {
 		switch n := &b.nodes[v]; n.op {
-		case opStore, opImageStore, opAtomic, opBarrier:
+		case opStore, opStoreHalf, opImageStore, opAtomic, opBarrier:
 			need(v)
 		case opLoop, opLoopEnd, opLabel:
 			loops = loops || n.op == opLoop
@@ -303,7 +303,7 @@ func (e *emitter) uniforms(live []bool) {
 			return e.slot[x]
 		}
 		p := preOp{op: n.op, d: e.slot[v], a: at(n.a), c: at(n.c), imm: n.imm}
-		if n.op == opBlock {
+		if n.op == opBlock || n.op == opBlockHalf {
 			p.b = int32(n.b)
 		} else {
 			p.b = at(n.b)
@@ -467,7 +467,7 @@ func (e *emitter) allocate(list []val, outs []val) {
 		case opDFdx, opDFdy, opGather:
 			e.reg[v] = take()
 			give(int32(i))
-		case opJumpNo, opJumpAll, opJumpDead, opLabel, opLoop, opLoopEnd, opStore, opImageStore, opBarrier:
+		case opJumpNo, opJumpAll, opJumpDead, opLabel, opLoop, opLoopEnd, opStore, opStoreHalf, opImageStore, opBarrier:
 			give(int32(i))
 		default:
 			give(int32(i)) // a kernel may write where it reads
@@ -645,8 +645,11 @@ func (e *emitter) instructions(list []val) {
 			e.tex = append(e.tex, t)
 		case opUniDyn:
 			i.op, i.a, i.x = kUniDyn, must(n.a), int32(n.imm)
-		case opStore, opAtomic:
+		case opStore, opStoreHalf, opAtomic:
 			i.op, i.a, i.b, i.c, i.x = kStore, must(n.a), must(n.b), must(n.c), int32(n.imm)
+			if n.op == opStoreHalf {
+				i.op = kStoreHalf
+			}
 			if n.op == opAtomic {
 				i.op = kAtomic
 				if len(n.list) > 0 {
@@ -664,8 +667,11 @@ func (e *emitter) instructions(list []val) {
 			}
 			i.op, i.a, i.x = kImageStore, int32(n.imm), int32(len(e.lists))
 			e.lists = append(e.lists, regs)
-		case opBlock:
+		case opBlock, opBlockHalf:
 			i.op, i.a, i.b, i.x = kBlockDyn, must(n.a), int32(n.b), int32(n.imm)
+			if n.op == opBlockHalf {
+				i.op = kBlockHalf
+			}
 		case opFunc:
 			i.op, i.a, i.x = kFunc, must(n.a), int32(n.imm)
 		default:
@@ -721,7 +727,7 @@ func compile(p *shader.Program, s *shader.Shader) (c *code, fail string) {
 	for _, v := range b.code {
 		n := &b.nodes[v]
 		switch n.op {
-		case opStore, opAtomic:
+		case opStore, opStoreHalf, opAtomic:
 			c.writes = true
 		case opImageStore:
 			c.writes, c.imageWrites = true, true

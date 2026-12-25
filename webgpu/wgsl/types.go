@@ -13,11 +13,12 @@ var (
 	uintType  = shader.VectorType(shader.Uint, 1)
 	intType   = shader.VectorType(shader.Int, 1)
 	floatType = shader.VectorType(shader.Float, 1)
+	halfType  = shader.HalfType(1, 1)
 	// Distinct types until lowering. Drivers store atomic integers in
 	// the same number of bytes as their non-atomic counterparts.
 	atomicInt  = *intType
 	atomicUint = *uintType
-	scalars    = map[string]*shader.Type{"bool": boolType, "i32": intType, "u32": uintType, "f32": floatType}
+	scalars    = map[string]*shader.Type{"bool": boolType, "i32": intType, "u32": uintType, "f32": floatType, "f16": halfType}
 )
 
 // Layout is in bytes, unlike the tightly packed values in registers.
@@ -55,8 +56,8 @@ func (p *parser) layout(t *shader.Type) *layout {
 	case shader.Bool, shader.Float, shader.Int, shader.Uint:
 		l.atomic = t == &atomicInt || t == &atomicUint
 		l.hasBool = t.Basic == shader.Bool
-		l.align = []int{0, 4, 8, 16, 16}[t.Rows]
-		l.size = t.Rows * 4
+		l.align = []int{0, 1, 2, 4, 4}[t.Rows] * t.ScalarBytes()
+		l.size = t.Rows * t.ScalarBytes()
 		if t.Matrix() {
 			l.stride = l.align
 			l.size = t.Cols * l.stride
@@ -97,7 +98,7 @@ func (p *parser) offsets(t *shader.Type) []int {
 		default:
 			for c := range t.Cols {
 				for r := range t.Rows {
-					offsets = append(offsets, base+c*p.layout(t).stride+r*4)
+					offsets = append(offsets, base+c*p.layout(t).stride+r*t.ScalarBytes())
 				}
 			}
 		}
@@ -193,6 +194,9 @@ func (p *parser) typ() *shader.Type {
 // (vec3, array, ...) it returns nil until the arguments have been read.
 func (p *parser) typeName(name string, ctor bool) *shader.Type {
 	if t := scalars[name]; t != nil {
+		if t.Half && !p.f16 {
+			p.fail("f16 requires enable f16")
+		}
 		return t
 	}
 	switch name {
@@ -254,7 +258,7 @@ func (p *parser) typeName(name string, ctor bool) *shader.Type {
 	var base *shader.Type
 	switch {
 	case len(name) == n+1:
-		base = map[byte]*shader.Type{'i': intType, 'u': uintType, 'f': floatType}[name[n]]
+		base = map[byte]*shader.Type{'i': intType, 'u': uintType, 'f': floatType, 'h': halfType}[name[n]]
 	case len(name) == n && p.at("<"):
 		p.take()
 		base = p.typ()
@@ -265,13 +269,13 @@ func (p *parser) typeName(name string, ctor bool) *shader.Type {
 	if base == nil || !base.Scalar() {
 		return nil
 	}
-	if c > 1 {
-		if base != floatType {
-			p.fail("matrix must have floating point elements")
-		}
-		return shader.MatrixType(c, r)
+	if base.Half && !p.f16 {
+		p.fail("f16 requires enable f16")
 	}
-	return shader.VectorType(base.Basic, r)
+	if c > 1 && base.Basic != shader.Float {
+		p.fail("matrix must have floating point elements")
+	}
+	return base.Shape(c, r)
 }
 
 func (p *parser) constInt(e shader.Expr) int {
@@ -301,19 +305,23 @@ func (p *parser) construct(name string, t *shader.Type, args []shader.Expr) shad
 		case name == "array":
 			t = shader.ArrayType(args[0].Type(), len(args))
 		case len(name) == 4 && strings.HasPrefix(name, "vec") && name[3] >= '2' && name[3] <= '4':
-			base := args[0].Type().Basic
+			base := args[0].Type()
 			for _, arg := range args {
 				if p.abstract(arg) == nil {
-					base = arg.Type().Basic
+					base = arg.Type()
 					break
 				}
 			}
-			if base < shader.Bool || base > shader.Float {
+			if base.Basic < shader.Bool || base.Basic > shader.Float {
 				p.fail("invalid vector components")
 			}
-			t = shader.VectorType(base, int(name[3]-'0'))
+			t = base.Shape(1, int(name[3]-'0'))
 		case len(name) == 6 && strings.HasPrefix(name, "mat") && name[4] == 'x':
-			t = p.typeName(name+"f", false)
+			suffix := "f"
+			if args[0].Type().Half {
+				suffix = "h"
+			}
+			t = p.typeName(name+suffix, false)
 		}
 		if t == nil {
 			p.fail("unknown constructor %q", name)
@@ -382,9 +390,9 @@ func (p *parser) index(x, i shader.Expr) shader.Expr {
 	case t.Basic == shader.Array:
 		elem, stride = t.Elem, p.layout(t).stride
 	case t.Matrix():
-		elem, n, stride = shader.VectorType(shader.Float, t.Rows), t.Cols, p.layout(t).stride
+		elem, n, stride = t.Shape(1, t.Rows), t.Cols, p.layout(t).stride
 	case t.Vector():
-		elem, n = shader.VectorType(t.Basic, 1), t.Rows
+		elem, n, stride = t.Shape(1, 1), t.Rows, t.ScalarBytes()
 	default:
 		p.fail("cannot index %s", t)
 	}
@@ -452,7 +460,7 @@ func (p *parser) member(x shader.Expr, name string) shader.Expr {
 		}
 		return p.abstractInt(out)
 	}
-	return shader.Fold(&shader.Swizzle{X: x, Comps: comps, T: shader.VectorType(t.Basic, len(comps))})
+	return shader.Fold(&shader.Swizzle{X: x, Comps: comps, T: t.Shape(1, len(comps))})
 }
 
 func (p *parser) length(x *shader.Memory) shader.Expr {

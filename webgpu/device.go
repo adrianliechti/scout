@@ -56,6 +56,8 @@ func (d *Device) SupportsFloat32Filtering() bool {
 	return d.driver.Info().Float32Filterable
 }
 
+func (d *Device) SupportsShaderF16() bool { return d.driver.Info().ShaderF16 }
+
 func (d *Device) SupportsTimestamps() bool {
 	_, ok := d.driver.(gpu.TimedDriver)
 	return ok
@@ -72,6 +74,14 @@ func (d *Device) Finish() {
 	if !d.closed {
 		d.driver.Finish()
 	}
+}
+
+func (d *Device) Fence() *gpu.Fence {
+	if f, ok := d.driver.(gpu.FenceDriver); ok && !d.closed {
+		return f.Fence()
+	}
+	d.Finish()
+	return nil
 }
 
 func (d *Device) Destroyed() bool { return d.closed }
@@ -115,6 +125,15 @@ type Buffer struct {
 	memory      *allocation
 	Size, Usage int
 	mapped      bool
+	indices     []indexRange
+}
+
+// writable invalidates cached index bounds at execution time, including
+// writes encoded before the draws that populate the cache. Buffers that
+// a shader may write are never cached.
+func (b *Buffer) writable() gpu.Buffer {
+	b.indices = b.indices[:0]
+	return b.buf
 }
 
 // contains checks a range without adding two offsets supplied by scripts.
@@ -178,7 +197,7 @@ func (d *Device) WriteBuffer(b *Buffer, offset int, src []byte) error {
 	if offset%4 != 0 || len(src)%4 != 0 || !contains(b.Size, offset, len(src)) {
 		return errors.New("writeBuffer range is unaligned or out of bounds")
 	}
-	b.buf.Write(offset, src)
+	b.writable().Write(offset, src)
 	return nil
 }
 
@@ -208,7 +227,7 @@ func (b *Buffer) ReadMapped(offset, size int) []byte {
 }
 func (b *Buffer) WriteMapped(offset int, src []byte) {
 	if b.mapped && !b.device.closed && contains(b.Size, offset, len(src)) {
-		b.buf.Write(offset, src)
+		b.writable().Write(offset, src)
 	}
 }
 func (b *Buffer) Unmap() { b.mapped = false }

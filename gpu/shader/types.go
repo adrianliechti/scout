@@ -38,6 +38,9 @@ func (d Dim) Cube() bool { return d == DimCube || d == DimCubeArray }
 // compare others with Same.
 type Type struct {
 	Basic Basic
+	// Half marks a WGSL f16 scalar, vector or matrix. Its literals use
+	// float32 register words, but buffer components occupy two bytes.
+	Half bool
 	// Cols and Rows shape a number: 1 and 1 for a scalar, 1 and n for a
 	// vector, and both 2 to 4 for a matrix.
 	Cols, Rows int
@@ -147,6 +150,20 @@ var (
 		}
 		return m
 	}()
+	halves = func() (m [5][5]*Type) {
+		for c := 1; c <= 4; c++ {
+			for r := 1; r <= 4; r++ {
+				t := number(Float, c, r)
+				t.Half = true
+				t.name += "h"
+				if c == 1 && r == 1 {
+					t.name = "f16"
+				}
+				m[c][r] = t
+			}
+		}
+		return m
+	}()
 	boolType, intType, uintType, floatType = vectors[Bool][1], vectors[Int][1], vectors[Uint][1], vectors[Float][1]
 )
 
@@ -155,6 +172,29 @@ func VectorType(b Basic, n int) *Type { return vectors[b][n] }
 
 // MatrixType returns the type of a matrix.
 func MatrixType(cols, rows int) *Type { return matrices[cols][rows] }
+
+// HalfType returns a half-precision number, with one column for
+// scalars and vectors.
+func HalfType(cols, rows int) *Type { return halves[cols][rows] }
+
+// Shape preserves a number's scalar type when selecting components.
+func (t *Type) Shape(cols, rows int) *Type {
+	if t.Half {
+		return HalfType(cols, rows)
+	}
+	if cols > 1 {
+		return MatrixType(cols, rows)
+	}
+	return VectorType(t.Basic, rows)
+}
+
+// ScalarBytes returns the width of a numeric component in a WGSL buffer.
+func (t *Type) ScalarBytes() int {
+	if t.Half {
+		return 2
+	}
+	return 4
+}
 
 // typeNames are the types with names in either version, es3Types those
 // only GLSL ES 3.00 has.
@@ -283,6 +323,27 @@ func (t *Type) Kinds(out []Basic) []Basic {
 	default:
 		for range t.size {
 			out = append(out, t.Basic)
+		}
+	}
+	return out
+}
+
+// Components appends the scalar types in register order. Unlike Kinds,
+// it distinguishes half and full precision within a single structure.
+func (t *Type) Components(out []*Type) []*Type {
+	switch t.Basic {
+	case Array:
+		for range t.Len {
+			out = t.Elem.Components(out)
+		}
+	case StructOf:
+		for _, f := range t.Struct.Fields {
+			out = f.Type.Components(out)
+		}
+	default:
+		s := t.Shape(1, 1)
+		for range t.size {
+			out = append(out, s)
 		}
 	}
 	return out

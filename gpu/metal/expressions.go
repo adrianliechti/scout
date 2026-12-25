@@ -47,7 +47,11 @@ func (e *emitter) constant(t *shader.Type, bits []uint32) string {
 		}
 	default:
 		for _, v := range bits[:t.Size()] {
-			parts = append(parts, literal(t.Basic, v))
+			value := literal(t.Basic, v)
+			if t.Half {
+				value = "half(" + value + ")"
+			}
+			parts = append(parts, value)
 		}
 	}
 	return e.aggregate(t, parts)
@@ -93,7 +97,7 @@ func (e *emitter) expr(x shader.Expr) string {
 	}
 	switch v := x.(type) {
 	case *shader.Memory:
-		return "([&]() { uint offset = uint(" + e.expr(v.Offset) + ") / 4u; return " + e.loadMemory(v) + "; }())"
+		return "([&]() { uint offset = uint(" + e.expr(v.Offset) + "); return " + e.loadMemory(v) + "; }())"
 	case *shader.Lit:
 		return e.constant(v.T, v.V)
 	case *shader.Ref:
@@ -240,7 +244,7 @@ func (e *emitter) construct(v *shader.Construct) string {
 	}
 	first := v.Args[0].Type()
 	if len(args) == 1 && first.Scalar() {
-		return e.typ(t) + "(" + scalar(t.Basic) + "(" + args[0] + "))"
+		return e.typ(t) + "(" + e.typ(t.Shape(1, 1)) + "(" + args[0] + "))"
 	}
 	if !matrix {
 		n := t.Size()
@@ -250,8 +254,8 @@ func (e *emitter) construct(v *shader.Construct) string {
 			if used < a.Size() {
 				args[i] = "(" + args[i] + ")." + "xyzw"[:used]
 			}
-			if a.Basic != t.Basic {
-				args[i] = vector(t.Basic, used) + "(" + args[i] + ")"
+			if a.Basic != t.Basic || a.Half != t.Half {
+				args[i] = e.typ(t.Shape(1, used)) + "(" + args[i] + ")"
 			}
 			n -= used
 		}
@@ -282,7 +286,7 @@ func (e *emitter) construct(v *shader.Construct) string {
 		}
 	}
 	for i := range t.Size() {
-		parts[i] = scalar(t.Basic) + "(" + parts[i] + ")"
+		parts[i] = e.typ(t.Shape(1, 1)) + "(" + parts[i] + ")"
 	}
 	return "([&]() { " + init.String() + "return " + e.aggregate(t, parts[:t.Size()]) + "; }())"
 }

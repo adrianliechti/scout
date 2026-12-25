@@ -68,7 +68,7 @@ func (e *emitter) builtin(v *shader.Builtin) string {
 		if v.Args[2].Type().Basic == shader.Bool {
 			name = "select"
 		}
-	case "floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat":
+	case "bitcast", "floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat":
 		name = "as_type<" + e.typ(v.T) + ">"
 	case "extractBits", "insertBits":
 		name = map[string]string{"extractBits": "wgslExtract", "insertBits": "wgslInsert"}[name] + "<" + e.typ(a) + "," + vector(shader.Uint, a.Rows) + ">"

@@ -21,7 +21,11 @@ type program struct {
 }
 
 func (d *driver) NewProgram(linked *shader.Program) (gpu.Program, error) {
-	source, err := compileSource(linked)
+	return d.NewRenderProgram(linked, nil)
+}
+
+func (d *driver) NewRenderProgram(linked *shader.Program, state *gpu.PipelineState) (gpu.Program, error) {
+	source, err := compileSource(linked, state)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +97,7 @@ func (d *driver) bindings(c *gpu.Draw, p *program) *bindings {
 		}
 		b.attrs[loc] = a.Buffer.(*buffer)
 		v.offset, v.stride, v.divisor = uint32(a.Offset), uint32(a.Stride), uint32(a.Divisor)
-		v.code = uint32(a.Type) | uint32(a.Size)<<8 | uint32(flag(a.Normalized))<<16 | uint32(flag(a.Integer))<<17
+		v.code = attributeCode(a)
 	}
 	for i, s := range p.linked.Samplers {
 		b.textures[i], b.samplers[i] = d.sample(c.Textures[i], s.Type)
@@ -190,7 +194,7 @@ func (d *driver) capture(c *gpu.Draw, p *program, b *bindings) {
 
 func (p *program) Free() { p.d.drainDraws(); p.resource.Free() }
 
-func (d *driver) encode(c *gpu.Draw, stride uint32) {
+func (d *driver) encode(c *gpu.Draw, stride uint32, args *buffer, offset int) {
 	defer runtime.KeepAlive(c)
 	defer pool().drain()
 	defer d.batch()
@@ -218,12 +222,15 @@ func (d *driver) encode(c *gpu.Draw, stride uint32) {
 		return
 	}
 	lines := t.samples > 1 && c.Mode >= gpu.Lines && c.Mode <= gpu.LineStrip
-	g := d.geometry(c, p.flat && !lines && !c.FirstProvoking, lines)
-	if g.temporary != 0 {
-		defer g.temporary.release()
-	}
-	if g.count == 0 {
-		return
+	var g geometry
+	if args == nil {
+		g = d.geometry(c, p.flat && !lines && !c.FirstProvoking, lines)
+		if g.temporary != 0 {
+			defer g.temporary.release()
+		}
+		if g.count == 0 {
+			return
+		}
 	}
 	key := pipelineKey{formats: t.formats(), lines: lines}
 	vertex := p.vertex
@@ -282,7 +289,10 @@ func (d *driver) encode(c *gpu.Draw, stride uint32) {
 		k.stencil, k.front, k.back = true, c.Front, c.Back
 	}
 	d.test(enc, k)
-	if lines {
+	if args != nil {
+		enc.send("drawIndexedPrimitives:indexType:indexBuffer:indexBufferOffset:indirectBuffer:indirectBufferOffset:",
+			3, flag(c.IndexType == gpu.UnsignedInt), c.Index.(*buffer).use(), object(c.First), args.use(), object(offset))
+	} else if lines {
 		enc.send("setFrontFacingWinding:", 1)
 		enc.send("setVertexBuffer:offset:atIndex:", g.temporary, 0, feedbackSlot)
 		enc.send("drawPrimitives:vertexStart:vertexCount:instanceCount:", 4, 0, 4, object(c.Instances)*g.count/2)

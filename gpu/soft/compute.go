@@ -36,7 +36,7 @@ func (d *Driver) NewComputeProgram(p *shader.Program) (gpu.Program, error) {
 			prog.separate = true
 		case kAtomic:
 			prog.ordered = true
-		case kBlockDyn:
+		case kBlockDyn, kBlockHalf:
 			// A load from a writable block can observe another wave.
 			prog.ordered = prog.ordered || p.Compute.Blocks[i.b].Writable
 		}
@@ -263,6 +263,12 @@ func (w *worker) store(i *ins, n int) {
 	for q := range n {
 		for k := range 4 {
 			at, v, enabled := int(r[i.a][q][k]), r[i.b][q][k], r[i.c][q][k]&w.covered[q][k]
+			if i.op == kStoreHalf {
+				if enabled != 0 && at >= 0 && at+2 <= len(b) {
+					binary.LittleEndian.PutUint16(b[at:], shader.HalfFromFloat(funbits(v)))
+				}
+				continue
+			}
 			if enabled == 0 || at+4 > len(b) {
 				if i.op == kAtomic {
 					r[i.d][q][k] = 0

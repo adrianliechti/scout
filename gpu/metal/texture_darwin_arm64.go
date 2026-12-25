@@ -302,14 +302,39 @@ func unpackDepth(f gpu.Format, n int, src []byte) ([]byte, []byte) {
 
 func (a image) read(r gpu.Rect) staging {
 	a.ensure()
-	d := a.p.t.d
 	row := r.W * a.p.size
-	buf := d.stage(row * r.H)
+	buf := a.p.t.d.stage(row * r.H)
+	a.copyToBuffer(r, buf.object, 0, row)
+	return buf
+}
+
+func (a image) copyToBuffer(r gpu.Rect, buf object, offset, row int) {
 	slice, z := a.slice()
 	origin, size := triple{object(r.X), object(r.Y), z}, triple{object(r.W), object(r.H), 1}
-	d.transfer().send("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:",
-		a.p.id, slice, object(a.level), object(unsafe.Pointer(&origin)), object(unsafe.Pointer(&size)), buf.object, 0, object(row), 0)
-	return buf
+	a.p.t.d.transfer().send("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:",
+		a.p.id, slice, object(a.level), object(unsafe.Pointer(&origin)), object(unsafe.Pointer(&size)), buf, object(offset), object(row), 0)
+}
+
+func (d *driver) CopyTextureToBuffer(from gpu.Surface, r gpu.Rect, dst gpu.Buffer, offset, row int) bool {
+	t := from.Texture.(*texture)
+	info := t.desc.Format.Info()
+	if info.Depth || info.Stencil || t.desc.Samples > 1 {
+		return false
+	}
+	a := surface(from, false)
+	if a.p == nil || a.p.size != info.Bytes || row > 16384*info.Bytes {
+		return false
+	}
+	d.drainDraws()
+	defer runtime.KeepAlive(from)
+	defer runtime.KeepAlive(dst)
+	defer pool().drain()
+	b := dst.(*buffer)
+	a.ensure()
+	a.copyToBuffer(r, b.id, offset, row)
+	b.written = d.serial
+	d.batch()
+	return true
 }
 
 func (d *driver) Read(from gpu.Surface, r gpu.Rect, to []byte) {

@@ -166,9 +166,14 @@ func (e *Encoder) CopyBufferToBuffer(src *Buffer, from int, dst *Buffer, to, siz
 		return
 	}
 	e.add(func() {
+		out := dst.writable()
+		if d, ok := e.device.driver.(gpu.BufferTransferDriver); ok {
+			d.CopyBuffer(src.buf, from, out, to, size)
+			return
+		}
 		// Bytes is borrowed until the next driver call.
 		data := slices.Clone(src.buf.Bytes()[from : from+size])
-		dst.buf.Write(to, data)
+		out.Write(to, data)
 	})
 }
 
@@ -184,9 +189,14 @@ func (e *Encoder) ClearBuffer(b *Buffer, offset, size int) {
 		return
 	}
 	e.add(func() {
+		out := b.writable()
+		if d, ok := e.device.driver.(gpu.BufferTransferDriver); ok {
+			d.ClearBuffer(out, offset, size)
+			return
+		}
 		zeros := make([]byte, min(size, 1<<20))
 		for i := 0; i < size; i += len(zeros) {
-			b.buf.Write(offset+i, zeros[:min(len(zeros), size-i)])
+			out.Write(offset+i, zeros[:min(len(zeros), size-i)])
 		}
 	})
 }
@@ -356,20 +366,29 @@ func (e *Encoder) CopyTextureToBuffer(src TextureCopy, b *Buffer, l DataLayout, 
 	}
 	e.add(func() {
 		row := size.Width * f.Info().Bytes
-		tmp := make([]byte, row*size.Height)
+		out := b.writable()
+		var tmp []byte
 		from := gpu.Rect{X: src.Origin.X, Y: src.Origin.Y, W: size.Width, H: size.Height}
+		copyDriver, _ := e.device.driver.(gpu.TextureBufferDriver)
 		for i := range size.Depth {
-			e.device.driver.Read(gpu.Surface{Texture: t.tex, Level: src.Level, Layer: src.Origin.Z + i, ViewFormat: f}, from, tmp)
+			surface := gpu.Surface{Texture: t.tex, Level: src.Level, Layer: src.Origin.Z + i, ViewFormat: f}
+			at := l.Offset + i*l.BytesPerRow*l.RowsPerImage
+			if copyDriver != nil && !t.bgra() && copyDriver.CopyTextureToBuffer(surface, from, out, at, l.BytesPerRow) {
+				continue
+			}
+			if tmp == nil {
+				tmp = make([]byte, row*size.Height)
+			}
+			e.device.driver.Read(surface, from, tmp)
 			if t.bgra() {
 				swizzleBGRA(tmp)
 			}
-			at := l.Offset + i*l.BytesPerRow*l.RowsPerImage
 			if row == l.BytesPerRow {
-				b.buf.Write(at, tmp)
+				out.Write(at, tmp)
 				continue
 			}
 			for y := range size.Height {
-				b.buf.Write(at+y*l.BytesPerRow, tmp[y*row:(y+1)*row])
+				out.Write(at+y*l.BytesPerRow, tmp[y*row:(y+1)*row])
 			}
 		}
 	})

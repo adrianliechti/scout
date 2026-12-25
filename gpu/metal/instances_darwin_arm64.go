@@ -73,7 +73,7 @@ func (d *driver) Draw(c *gpu.Draw) {
 	// expanded lines already assign their own meaning to instance IDs.
 	if c.Instances != 1 || c.Feedback != nil || c.Samples != nil || c.Mode < gpu.Triangles || len(c.Uniforms) == 0 {
 		d.drainDraws()
-		d.encode(c, 0)
+		d.encode(c, 0, nil, 0)
 		return
 	}
 	g := &d.group
@@ -100,7 +100,7 @@ func (d *driver) drainDraws() {
 	}
 	g.call.Instances, g.call.Uniforms = g.n, g.words
 	g.n = 0
-	d.encode(&g.call, stride)
+	d.encode(&g.call, stride, nil, 0)
 	clear(g.call.Attribs)
 	clear(g.call.Blocks)
 	clear(g.call.Textures)

@@ -14,13 +14,10 @@ struct Draw {
     uint width, height, complete;
 };
 
-inline uint4 attributeValue(const device uchar* bytes, constant Attribute& a,
-                            uint vertexID, uint instanceID) {
-    if (a.code == 0) return a.value;
-    uint index = a.divisor ? instanceID / a.divisor : vertexID;
-    const device uchar* p = bytes + a.offset + a.stride * index;
-    uint type = a.code & 255u, count = (a.code >> 8) & 255u;
-    bool normalized = (a.code & 65536u) != 0, integer = (a.code & 131072u) != 0;
+inline uint4 attributeValue(const device uchar* bytes, uint offset, uint code) {
+    const device uchar* p = bytes + offset;
+    uint type = code & 255u, count = (code >> 8) & 255u;
+    bool normalized = (code & 65536u) != 0, integer = (code & 131072u) != 0;
     uint4 result(0, 0, 0, integer ? 1u : as_type<uint>(1.0f));
     for (uint k = 0; k < 4; ++k) {
         if (k >= count) break;
@@ -54,6 +51,13 @@ inline uint4 attributeValue(const device uchar* bytes, constant Attribute& a,
         }
     }
     return result;
+}
+
+inline uint4 attributeValue(const device uchar* bytes, constant Attribute& a,
+                            uint vertexID, uint instanceID) {
+    if (a.code == 0) return a.value;
+    uint index = a.divisor ? instanceID / a.divisor : vertexID;
+    return attributeValue(bytes, a.offset + a.stride * index, a.code);
 }
 
 template<typename T,typename U> inline T glMod(T a,U b) {

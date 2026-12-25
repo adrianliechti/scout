@@ -166,7 +166,7 @@ func (e *Memory) ScalarOffset(i int) int {
 	if e.Offsets != nil {
 		return e.Offsets[i]
 	}
-	return i * 4
+	return i * e.T.ScalarBytes()
 }
 
 // Storage is where a variable lives.

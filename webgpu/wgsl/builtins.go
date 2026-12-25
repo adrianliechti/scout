@@ -220,7 +220,11 @@ func (p *parser) builtin(name string, args []shader.Expr) shader.Expr {
 		return &shader.Builtin{Name: "mix", Args: []shader.Expr{x, y, args[2]}, T: t}
 	case "saturate":
 		count(1)
-		args = append(args, f32(0), f32(1))
+		t := floatType
+		if args[0].Type().Half {
+			t = halfType
+		}
+		args = append(args, cast(f32(0), t), cast(f32(1), t))
 		name = "clamp"
 	case "fma":
 		count(3)

@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/adrianliechti/scout/gpu"
+	"github.com/adrianliechti/scout/gpu/shader"
 )
 
 // kernel is what runs one instruction in all lanes. Where the next ones
@@ -106,6 +107,8 @@ const (
 	kTex
 	kUniDyn
 	kBlockDyn
+	kBlockHalf
+	kStoreHalf
 	kStore
 	kAtomic
 	kImageStore
@@ -160,6 +163,8 @@ func (c *code) prepare(e *env, u []uint32) []uint32 {
 			if k := int64(p.imm) + int64(int32(u[p.a])); k >= 0 && k < int64(len(e.uniforms)) {
 				v = e.uniforms[k]
 			}
+		case opBlockHalf:
+			v = blockHalf(e.blocks[p.b], int64(p.imm)+int64(int32(get(p.a))))
 		case opBlock:
 			v = blockWord(e.blocks[p.b], int64(p.imm)+int64(int32(get(p.a))))
 		case opGather:
@@ -170,6 +175,13 @@ func (c *code) prepare(e *env, u []uint32) []uint32 {
 		u[p.d] = v
 	}
 	return u
+}
+
+func blockHalf(b []byte, at int64) uint32 {
+	if at < 0 || at+2 > int64(len(b)) {
+		return 0
+	}
+	return fbits(shader.FloatFromHalf(binary.LittleEndian.Uint16(b[at:])))
 }
 
 func blockWord(b []byte, at int64) uint32 {
@@ -435,10 +447,17 @@ func (w *worker) runFrom(c *code, n, pc, loops int) (int, int) {
 			}
 		case kBarrier:
 			return pc + 1, loops
-		case kStore, kAtomic:
+		case kStore, kStoreHalf, kAtomic:
 			w.store(i, n)
 		case kImageStore:
 			w.imageStore(int(i.a), c.lists[i.x], n)
+		case kBlockHalf:
+			D, A, b := r[i.d][:n], r[i.a][:n], w.blocks[i.b]
+			for g := range D {
+				for k := range D[g] {
+					D[g][k] = blockHalf(b, int64(i.x)+int64(int32(A[g][k])))
+				}
+			}
 		case kBlockDyn:
 			D, A, b := r[i.d][:n], r[i.a][:n], w.blocks[i.b]
 			for g := range D {

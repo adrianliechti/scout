@@ -23,13 +23,14 @@ const none val = -1
 type op uint8
 
 const (
-	opConst   op = iota // imm
-	opUniform           // word imm of the uniforms
-	opBlock             // the word at byte imm of block b (an index, not a value), plus the bytes a when it is a value
-	opUniDyn            // word imm+a of the uniforms, a < b (an index)
-	opInput             // input imm
-	opPhi               // a register that moves write
-	opTexOut            // component imm of the texture operation a
+	opConst     op = iota // imm
+	opUniform             // word imm of the uniforms
+	opBlock               // the word at byte imm of block b (an index, not a value), plus the bytes a when it is a value
+	opBlockHalf           // f16 load with the same addressing as opBlock
+	opUniDyn              // word imm+a of the uniforms, a < b (an index)
+	opInput               // input imm
+	opPhi                 // a register that moves write
+	opTexOut              // component imm of the texture operation a
 
 	opFAdd
 	opFSub
@@ -106,6 +107,7 @@ const (
 
 	// Control: these make no value.
 	opStore      // byte address a, value b, live lanes c, block imm
+	opStoreHalf  // f16 store
 	opImageStore // list: x, y, z, rgba, live lanes; texture slot imm
 	opBarrier
 	opMove   // phi a = b, in lanes c (none: all)
@@ -478,7 +480,7 @@ func (b *builder) fn(name string, x val) val {
 func (b *builder) immOp(o op, x, y val, imm uint32) val {
 	cx, okx := b.isConst(x)
 	cy, oky := b.isConst(y)
-	if okx && (oky || y == none) && o != opUniDyn && o != opBlock {
+	if okx && (oky || y == none) && o != opUniDyn && o != opBlock && o != opBlockHalf {
 		return b.imm(scalar(o, cx, cy, 0, imm))
 	}
 	return b.node(node{op: o, class: max(b.classOf(x), b.classOf(y), uniform), a: x, b: y, c: none, imm: imm})

@@ -117,6 +117,6 @@ func (e *Encoder) ResolveQuerySet(q *QuerySet, first, count int, dst *Buffer, of
 			}
 			binary.LittleEndian.PutUint64(data[8*i:], result)
 		}
-		dst.buf.Write(offset, data)
+		dst.writable().Write(offset, data)
 	})
 }

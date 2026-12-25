@@ -87,6 +87,59 @@ type draw struct {
 	vertices  [MaxVertexBuffers]BufferBinding
 	index     BufferBinding
 	indexType gpu.ComponentType
+	batch     *indexedBatch
+	slot      int
+}
+
+// A render pass cannot write to an input buffer. Validate all its
+// indirect arguments after preceding compute work and before opening
+// the native render encoder, without breaking the pass for readbacks.
+type indexedBatch struct {
+	driver gpu.IndexedIndirectDriver
+	draws  []gpu.IndexedIndirect
+	args   gpu.Buffer
+}
+
+func (b *indexedBatch) prepare() {
+	if len(b.draws) > 0 {
+		b.args = b.driver.PrepareIndexed(b.draws)
+	}
+}
+func (b *indexedBatch) free() {
+	if b.args != nil {
+		b.args.Free()
+		b.args = nil
+	}
+}
+
+func (x *draw) prepare(b *indexedBatch) {
+	if b == nil || !x.args.Indexed || x.pipeline.render.Topology != gpu.Triangles || x.index.Offset%4 != 0 || x.index.Size < x.indexType.Size() {
+		return
+	}
+	d := gpu.IndexedIndirect{
+		Args:      gpu.BufferRange{Buffer: x.args.Indirect.buf, At: x.args.Offset, Bytes: 20},
+		Indices:   gpu.BufferRange{Buffer: x.index.Buffer.buf, At: x.index.Offset, Bytes: x.index.Size},
+		IndexType: x.indexType, Vertices: math.MaxUint32, Instances: math.MaxUint32,
+		FirstInstance: x.pipeline.device.IndirectFirstInstance,
+	}
+	for _, v := range x.pipeline.attrs {
+		left := x.vertices[v.slot].Size - v.Offset - v.bytes
+		if left < 0 {
+			d.Vertices = 0
+			break
+		}
+		if v.Stride == 0 {
+			continue
+		}
+		n := uint32(1 + left/v.Stride)
+		if v.Divisor == 0 {
+			d.Vertices = min(d.Vertices, n)
+		} else {
+			d.Instances = min(d.Instances, n)
+		}
+	}
+	x.batch, x.slot = b, len(b.draws)
+	b.draws = append(b.draws, d)
 }
 
 func (p *Pass) Draw(args DrawArgs) {
@@ -127,6 +180,7 @@ func (p *Pass) Draw(args DrawArgs) {
 		if !p.indirect(args.Indirect, args.Offset, n) {
 			return
 		}
+		x.prepare(p.indexed)
 	} else if !x.valid(args) {
 		p.e.fail("invalid draw count or buffer range")
 		return
@@ -166,7 +220,8 @@ func (x *draw) valid(a DrawArgs) bool {
 
 func (x *draw) run(state drawState) {
 	a := x.args
-	if a.Indirect != nil {
+	native := x.batch != nil && x.batch.args != nil
+	if a.Indirect != nil && !native {
 		b := a.Indirect.buf.Bytes()[a.Offset:]
 		word := func(i int) int { return int(binary.LittleEndian.Uint32(b[4*i:])) }
 		a.Count, a.Instances, a.First = word(0), word(1), word(2)
@@ -178,7 +233,7 @@ func (x *draw) run(state drawState) {
 			return
 		}
 	}
-	if a.Count == 0 || a.Instances == 0 || state.scissor.W == 0 || state.scissor.H == 0 || state.viewport.W == 0 || state.viewport.H == 0 {
+	if !native && (a.Count == 0 || a.Instances == 0) || state.scissor.W == 0 || state.scissor.H == 0 || state.viewport.W == 0 || state.viewport.H == 0 {
 		return
 	}
 	p := x.pipeline
@@ -193,43 +248,20 @@ func (x *draw) run(state drawState) {
 		FirstProvoking: true,
 	}
 	c.Front.Ref, c.Back.Ref = state.stencil, state.stencil
-	if a.Indexed {
+	if native {
+		c.Index, c.IndexType, c.First = x.index.Buffer.buf, x.indexType, x.index.Offset
+		// Native instance IDs already include the indirect base instance.
+		a.FirstInstance = 0
+	} else if a.Indexed {
 		c.Index, c.IndexType = x.index.Buffer.buf, x.indexType
 		c.First = x.index.Offset + a.First*x.indexType.Size()
 		c.Restart = desc.StripIndexFormat != ""
-		data := c.Index.Bytes()[c.First:]
-		var adjusted []byte
-		if a.BaseVertex != 0 {
-			adjusted = make([]byte, 4*a.Count)
-		}
-		low, high := uint32(math.MaxUint32), uint32(0)
-		for i := range a.Count {
-			var k, marker uint32
-			if c.IndexType == gpu.UnsignedShort {
-				k, marker = uint32(binary.LittleEndian.Uint16(data[2*i:])), math.MaxUint16
-			} else {
-				k, marker = binary.LittleEndian.Uint32(data[4*i:]), math.MaxUint32
-			}
-			if c.Restart && k == marker {
-				k = math.MaxUint32
-			} else {
-				n := int(k) + a.BaseVertex
-				if n < 0 || n >= math.MaxUint32 {
-					return
-				}
-				k = uint32(n)
-				low, high = min(low, k), max(high, k)
-			}
-			if adjusted != nil {
-				binary.LittleEndian.PutUint32(adjusted[4*i:], k)
-			}
-		}
-		if low > high {
+		adjusted, ok := x.index.Buffer.indexBounds(c, a.BaseVertex)
+		if !ok {
 			return
 		}
-		c.IndexMin, c.IndexMax = low, high
 		for _, v := range p.attrs {
-			if v.Divisor == 0 && !contains(x.vertices[v.slot].Size, v.Offset+int(high)*v.Stride, v.bytes) {
+			if v.Divisor == 0 && !contains(x.vertices[v.slot].Size, v.Offset+int(c.IndexMax)*v.Stride, v.bytes) {
 				return
 			}
 		}
@@ -254,5 +286,67 @@ func (x *draw) run(state drawState) {
 	if u := desc.Vertex.FirstInstance; u != nil {
 		c.Uniforms[p.linked.Slot(u)] = uint32(a.FirstInstance)
 	}
-	d.Draw(c)
+	if native {
+		x.batch.driver.DrawIndexed(c, x.batch.args, x.slot)
+	} else {
+		d.Draw(c)
+	}
+}
+
+// Static meshes often use the same part of an index buffer for every
+// frame. Keep a small set of scanned ranges, never the indices themselves.
+type indexRange struct {
+	first, count int
+	kind         gpu.ComponentType
+	restart      bool
+	low, high    uint32
+}
+
+func (b *Buffer) indexBounds(c *gpu.Draw, base int) (adjusted []byte, ok bool) {
+	cache := base == 0 && c.Count >= 128 && b.Usage&Storage == 0
+	if cache {
+		for _, r := range b.indices {
+			if r.first == c.First && r.count == c.Count && r.kind == c.IndexType && r.restart == c.Restart {
+				c.IndexMin, c.IndexMax = r.low, r.high
+				return nil, true
+			}
+		}
+	}
+	data := c.Index.Bytes()[c.First:]
+	if base != 0 {
+		adjusted = make([]byte, 4*c.Count)
+	}
+	low, high := uint32(math.MaxUint32), uint32(0)
+	for i := range c.Count {
+		var k, marker uint32
+		if c.IndexType == gpu.UnsignedShort {
+			k, marker = uint32(binary.LittleEndian.Uint16(data[2*i:])), math.MaxUint16
+		} else {
+			k, marker = binary.LittleEndian.Uint32(data[4*i:]), math.MaxUint32
+		}
+		if c.Restart && k == marker {
+			k = math.MaxUint32
+		} else {
+			n := int(k) + base
+			if n < 0 || n >= math.MaxUint32 {
+				return nil, false
+			}
+			k = uint32(n)
+			low, high = min(low, k), max(high, k)
+		}
+		if adjusted != nil {
+			binary.LittleEndian.PutUint32(adjusted[4*i:], k)
+		}
+	}
+	if low > high {
+		return nil, false
+	}
+	c.IndexMin, c.IndexMax = low, high
+	if cache {
+		if len(b.indices) == 8 {
+			b.indices = b.indices[:0]
+		}
+		b.indices = append(b.indices, indexRange{c.First, c.Count, c.IndexType, c.Restart, low, high})
+	}
+	return adjusted, true
 }
