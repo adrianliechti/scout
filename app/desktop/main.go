@@ -117,10 +117,6 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 	a.Handler = mux
 	mux.Handle("/", http.FileServerFS(files))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("settings") == "1" {
-			http.ServeFileFS(w, r, files, "settings.html")
-			return
-		}
 		// A further window has its ID and what it opens in its address.
 		page := struct {
 			Start, Origin, Window string

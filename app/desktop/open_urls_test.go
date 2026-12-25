@@ -34,7 +34,9 @@ func TestOpenURLsAtLaunchAndWhileRunning(t *testing.T) {
 		a.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w.Body.String()
 	}
-	get("/?settings=1")
+	if body := get("/settings.html"); !strings.Contains(body, `src="settings.js"`) {
+		t.Fatal("the Settings window did not get its own page")
+	}
 	if body := get("/"); !strings.Contains(body, `data-start="`+html.EscapeString(first)+`"`) || strings.Contains(body, home) {
 		t.Fatalf("first link did not replace homepage: %s", body)
 	}
@@ -77,7 +79,10 @@ func TestOpenURLsChooseRegularWindows(t *testing.T) {
 	a, shutdown := application("", nil)
 	defer shutdown()
 	opened := make(chan shell.WindowOptions, 3)
-	a.open = func(o shell.WindowOptions) error { opened <- o; return nil }
+	a.open = func(o shell.WindowOptions) (appWindow, error) {
+		opened <- o
+		return new(shell.Window), nil
+	}
 	if err := a.newWindow("", true); err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +111,10 @@ func TestOpenURLsChooseRegularWindows(t *testing.T) {
 	a.forget("") // only the private window remains
 	resume := make(chan struct{})
 	defer close(resume)
-	a.open = func(o shell.WindowOptions) error {
+	a.open = func(o shell.WindowOptions) (appWindow, error) {
 		opened <- o
 		<-resume
-		return nil
+		return new(shell.Window), nil
 	}
 	a.openURLs("", []string{link})
 	select {

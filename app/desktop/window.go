@@ -23,27 +23,42 @@ type app struct {
 	prefs   *preferences
 	native  bool // windows paint natively: each gets a renderer
 
-	mu              sync.Mutex
-	renderers       map[string]*shell.Renderer // by window ID; "" is the first window
-	links           map[string]*windowLinks    // regular windows only
-	opening         *windowLinks               // a regular window requested by the OS
-	documents       openedDocuments
-	private         map[string]bool  // the private windows open, by ID
-	incognito       *browser.Browser // the private windows' (nil: none open)
-	next            int
-	settingsOpen    bool
-	settingsCurrent string // current page when Settings opened, never from a private window
+	mu        sync.Mutex
+	renderers map[string]*shell.Renderer // by window ID; "" is the first window
+	links     map[string]*windowLinks    // regular windows only
+	opening   *windowLinks               // a regular window requested by the OS
+	documents openedDocuments
+	private   map[string]bool  // the private windows open, by ID
+	incognito *browser.Browser // the private windows' (nil: none open)
+	next      int
 
-	// open opens a window: shell.OpenWindow, but for tests. newPrivate
-	// makes the browser of private windows.
-	open       func(shell.WindowOptions) error
+	// Settings can wait for the UI thread without blocking OS link delivery.
+	settingsMu sync.Mutex
+	settings   *settingsWindow
+
+	open       func(shell.WindowOptions) (appWindow, error)
 	newPrivate func() *browser.Browser
 }
 
+// appWindow is the part of a shell.Window Scout uses after opening it.
+type appWindow interface {
+	Show() error
+	Close() error
+	Bounds() (shell.Rect, error)
+	SetBounds(shell.Rect) error
+}
+
 func newApp(ctx context.Context, b *browser.Browser, h *history, first *shell.Renderer) *app {
-	a := &app{ctx: ctx, browser: b, history: h, native: first != nil, renderers: map[string]*shell.Renderer{},
-		links:   map[string]*windowLinks{"": newWindowLinks()},
-		private: map[string]bool{}, open: shell.OpenWindow, newPrivate: func() *browser.Browser { return browser.New(browser.Options{}) }}
+	a := &app{
+		ctx: ctx, browser: b, history: h, native: first != nil,
+		renderers: map[string]*shell.Renderer{},
+		links:     map[string]*windowLinks{"": newWindowLinks()},
+		private:   map[string]bool{},
+		open: func(opts shell.WindowOptions) (appWindow, error) {
+			return shell.NewWindow(opts)
+		},
+		newPrivate: func() *browser.Browser { return browser.New(browser.Options{}) },
+	}
 	if first != nil {
 		a.renderers[""] = first
 	}
@@ -127,7 +142,7 @@ func (a *app) openWindow(url, origin string, private bool, links *windowLinks) e
 	if !private {
 		opts.OnOpenURLs = func(urls []string) { a.openURLs(id, urls) }
 	}
-	err := a.open(opts)
+	_, err := a.open(opts)
 	if err != nil {
 		a.forget(id)
 	}

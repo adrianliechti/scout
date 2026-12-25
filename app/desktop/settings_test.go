@@ -266,13 +266,36 @@ func TestPendingFilterStartup(t *testing.T) {
 	}
 }
 
+type testSettingsWindow struct {
+	bounds shell.Rect
+	shows  int
+	closed bool
+}
+
+func (w *testSettingsWindow) Show() error {
+	if w.closed {
+		return shell.ErrWindowClosed
+	}
+	w.shows++
+	return nil
+}
+
+func (w *testSettingsWindow) Close() error                { w.closed = true; return nil }
+func (w *testSettingsWindow) Bounds() (shell.Rect, error) { return w.bounds, nil }
+func (w *testSettingsWindow) SetBounds(r shell.Rect) error {
+	w.bounds = r
+	return nil
+}
+
 func TestSettingsWindow(t *testing.T) {
 	a := newApp(t.Context(), nil, nil, nil)
 	a.private["2"] = true
 	var opened []shell.WindowOptions
-	a.open = func(o shell.WindowOptions) error {
+	var panel *testSettingsWindow
+	a.open = func(o shell.WindowOptions) (appWindow, error) {
 		opened = append(opened, o)
-		return nil
+		panel = new(testSettingsWindow)
+		return panel, nil
 	}
 	mux := http.NewServeMux()
 	a.settingsRoutes(mux)
@@ -288,16 +311,41 @@ func TestSettingsWindow(t *testing.T) {
 	current("2", "https://private.test/", "")
 	current("1", "file:///tmp/index.html", "")
 	current("1", "https://me:password@example.org/", "")
-	if len(opened) != 1 || !opened[0].Auxiliary || opened[0].Params["settings"] != "1" {
+	if len(opened) != 1 || !opened[0].Auxiliary || opened[0].Path != "/settings.html" || panel.shows != 4 {
 		t.Fatalf("expected a single auxiliary window, got %+v", opened)
 	}
+	if o := opened[0]; !o.Hidden || o.Width != 660 || o.Height != 486 || o.MinHeight > 236 || o.Renderer != nil {
+		t.Fatalf("settings window options: %+v", o)
+	}
+	// A user can resize Settings before switching to the shorter Developer tab.
+	full := shell.Rect{X: 100, Y: 50, Width: 720, Height: 650}
+	panel.bounds = full
+	settingsRequest(t, mux, "/settings/size?compact", "{}", 204)
+	if got := panel.bounds; got.X != full.X || got.Y != full.Y || got.Width != full.Width ||
+		(runtime.GOOS != "windows" && got.Height != 236) {
+		t.Fatalf("compact bounds: %+v", got)
+	}
+	settingsRequest(t, mux, "/settings/size?compact", "{}", 204)
+	settingsRequest(t, mux, "/settings/size", "{}", 204)
+	if panel.bounds != full {
+		t.Fatalf("expanded bounds: %+v, want %+v", panel.bounds, full)
+	}
+
+	// A delayed close notification must not discard a replacement window.
+	panel.closed = true
+	current("1", "https://other.test/", "https://other.test/")
 	opened[0].OnClose()
 	current("1", "https://other.test/", "https://other.test/")
 	if len(opened) != 2 {
-		t.Fatal("settings failed to reopen")
+		t.Fatal("settings failed to reopen or lost the replacement window")
 	}
-	opened[1].OnClose()
-	if a.settingsCurrent != "" || a.settingsOpen {
+	settingsRequest(t, mux, "/settings/close", "{}", 204)
+	if !panel.closed || a.settings != nil {
+		t.Fatal("settings did not close")
+	}
+	current("1", "https://reopen.test/", "https://reopen.test/")
+	opened[2].OnClose()
+	if a.settings != nil {
 		t.Fatal("retained current page after Settings closed")
 	}
 }

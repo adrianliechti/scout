@@ -211,7 +211,7 @@ for (const command of ['close', 'new', 'address', 'reload', 'inspect', 'history'
 }
 
 try {
-  await Promise.all([request('/ready', {}), currentPage()]);
+  await currentPage();
   saved = await request('');
   for (const [key, value] of Object.entries(saved.general)) $(key).value = value;
   for (const [key, value] of Object.entries(saved.developer)) $(key).checked = value;
