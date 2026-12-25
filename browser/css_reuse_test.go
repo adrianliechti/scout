@@ -121,10 +121,11 @@ func TestCSSStandIn(t *testing.T) {
 #ip2 { padding-left: inherit }
 #vf { padding-left: var(--nope, inherit) }
 #vf2 { --y: var(--nope, inherit); padding-left: var(--y) }
+#vf3 { padding-left: var(--y, var(--nope, inherit)) }
 #s::before { content: "x" }
 </style><body>
 <div id=p><div id=c><span id=s>text</span><b id=g>g</b></div><span id=iw></span><span id=vw></span><span id=disp>d</span>
-<div id=ip><div id=ip2></div></div><div id=vf></div><div id=vf2></div></div>
+<div id=ip><div id=ip2></div></div><div id=vf></div><div id=vf2></div><div id=vf3></div></div>
 <div class=under><span id=fp><span id=fc>x</span></span></div>
 </body>`
 	if err := p.SetContent(ctx, src); err != nil {
@@ -175,8 +176,13 @@ func TestCSSStandIn(t *testing.T) {
 		{`p.className = 'pad'; getComputedStyle(ip2).paddingLeft`, "5px"},
 		{`p.className = 'bg'; getComputedStyle(ip2).paddingLeft`, "4px"},
 		{`p.className = ''; getComputedStyle(ip2).paddingLeft`, "0px"},
-		{`p.className = 'pad'; getComputedStyle(vf).paddingLeft + ' ' + getComputedStyle(vf2).paddingLeft`, "5px 5px"},
-		{`p.className = 'bg'; getComputedStyle(vf).paddingLeft + ' ' + getComputedStyle(vf2).paddingLeft`, "4px 4px"},
+		// inherit in the definition of --y inherits that variable. With
+		// no --y on the parent, only the padding fallbacks inherit padding.
+		{`p.className = 'pad'; [vf,vf2,vf3].map(e => getComputedStyle(e).paddingLeft).join(" ")`, "5px 0px 5px"},
+		{`getComputedStyle(vf2).getPropertyValue('--y')`, ""},
+		{`p.className = 'bg'; [vf,vf2,vf3].map(e => getComputedStyle(e).paddingLeft).join(" ")`, "4px 0px 4px"},
+		{`p.style.setProperty("--y","7px"); [vf,vf2,vf3].map(e => getComputedStyle(e).paddingLeft).join(" ")`, "4px 7px 7px"},
+		{`p.style.removeProperty("--y"); [vf,vf2,vf3].map(e => getComputedStyle(e).paddingLeft).join(" ")`, "4px 0px 4px"},
 		// a flex container blockifies its children
 		{`p.className = 'flex'; getComputedStyle(disp).display`, "block"},
 		{`p.className = 'bg'; getComputedStyle(disp).display`, "inline"},
