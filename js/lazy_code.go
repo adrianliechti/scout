@@ -277,15 +277,12 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 	rs := &resolver{c: c}
 	vars := make([]variable, len(l.vars))
 	for i, x := range l.vars {
-		vars[i] = variable{name: x.name, kind: x.kind, tdz: x.tdz, isConst: x.isConst, sc: outer, cloIdx: -1, modCell: -1,
+		vars[i] = variable{name: x.name, kind: x.kind, tdz: x.tdz, isConst: x.isConst, sc: outer, idx: i, cloIdx: -1, modCell: -1,
 			allocated: true, isCell: true, captured: true, used: true}
 		outer.add(&vars[i])
 	}
 	fs := rs.walkFunc(f, outer)
 	rs.resolve()
-	for i := range vars {
-		fs.addCapture(&vars[i], fc.captures[i])
-	}
 	fs.code = fc
 	fs.curPos = f.Pos()
 	// A first call creates its own compiler. Reuse the same temporary
@@ -295,7 +292,9 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 	fs.functionBody(f)
 	fs.finish(fc)
 	r.lazyBufs = keepLazyBuffers(c.bufs)
-	if !slices.Equal(fs.captures, fc.captures) {
+	// The enclosing compiler fixed the captures. Resolving against
+	// that synthetic scope must never discover additional slots.
+	if len(fs.captures) != 0 || len(fc.captures) != len(vars) {
 		panic("js: a function captures other variables than when it was dropped")
 	}
 	fc.lazy = nil

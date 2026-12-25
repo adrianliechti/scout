@@ -877,6 +877,12 @@ func (fs *funcState) allocVar(v *variable) {
 
 // captureIndex returns the closure slot index through which fs accesses v.
 func (fs *funcState) captureIndex(v *variable) int {
+	// A synthetic outer scope (first call or direct eval) already
+	// describes this closure in slot order. A nested function must
+	// still capture through its own parent first.
+	if v.sc.fn == fs.parent && v.sc.kind == scEvalOuter {
+		return v.idx
+	}
 	if fs.captureIdx != nil {
 		if i, ok := fs.captureIdx[v]; ok {
 			return i

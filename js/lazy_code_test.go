@@ -45,6 +45,48 @@ func TestLazyClosureMetadata(t *testing.T) {
 	}
 }
 
+// Capture in a different order from the declaration, and again in a
+// child which has one more enclosing scope. Repeat in a new realm to
+// cover an image that already contains the compiled code.
+func TestLazyCaptureOrder(t *testing.T) {
+	lazyAlways(t)
+	for _, n := range []int{1, 3, 16, 17, 64} {
+		var vars, names, values []string
+		for i := 0; i < n; i++ {
+			vars = append(vars, fmt.Sprintf("x%d=%d", i, i))
+			names = append(names, fmt.Sprintf("x%d", n-i-1))
+			values = append(values, fmt.Sprint(n-i-1))
+		}
+		src := "function outer(){let " + strings.Join(vars, ",") + ";return function middle(){let y=2;return function inner(){const s=[" + strings.Join(names, ",") + "].join(); x0+=y; return s}}}\n" +
+			"let f=outer()(); f()+'|'+f()" + strings.Repeat(" ", codeCacheMin)
+		first := strings.Join(values, ",")
+		values[n-1] = "2"
+		want := first + "|" + strings.Join(values, ",")
+		r := New()
+		for range 2 {
+			if got := mustRun(t, r.NewRealm(), src).String(); got != want {
+				t.Fatalf("%d captures: got %s, want %s", n, got, want)
+			}
+		}
+	}
+}
+
+// The synthetic scopes of a direct eval include shadowed bindings,
+// with-objects and variables used only from a nested function.
+func TestEvalCaptureOrder(t *testing.T) {
+	r := New()
+	for _, tc := range []struct{ src, want string }{
+		{`(function(a,b){let c=8; const f=eval("()=>[c++,a,b]"); return [f(),f(),c].join()})(4,6)`, "8,4,6,9,4,6,10"},
+		{`(function(x){let y=5; {let x=9; eval("y=x+1; x++"); if(x!==10) throw "shadow"} return [x,y].join()})(3)`, "3,10"},
+		{`(function(){let a=3, b=4; with({a:9}){return eval("(()=>[b++,a,b].join())()")}})()`, "4,9,5"},
+		{`(function(a){const b=7;return eval("let c=2; eval(\"[c,b,a].join()\")")})(9)`, "2,7,9"},
+	} {
+		if got := mustRun(t, r.Realm(), tc.src).String(); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
 // An uncompiled function only needs metadata. It should leave the
 // preceding sibling's temporary storage for the next eager function.
 func TestLazySiblingBuffers(t *testing.T) {

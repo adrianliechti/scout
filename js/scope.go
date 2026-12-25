@@ -43,7 +43,7 @@ const (
 	scCatch
 	scWith
 	scClass
-	scEvalOuter // synthetic: variables of the caller of a direct eval
+	scEvalOuter // synthetic outer variables of direct eval and first-call compilation
 )
 
 // variable is a binding in a scope.

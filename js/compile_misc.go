@@ -123,10 +123,11 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 		scopes[d] = newScope(scEvalOuter, parent, outer)
 		parent = scopes[d]
 	}
+	fs.captures = make([]capture, len(ev.scope.vars))
 	for i, evv := range ev.scope.vars {
 		s := scopes[evv.scopeDepth]
 		v := &variable{name: evv.name, kind: evv.kind, tdz: evv.tdz, isConst: evv.isConst, sc: s, cloIdx: -1, modCell: -1,
-			allocated: true, isCell: true, captured: true, inVarScope: evv.inVarScope, used: true}
+			idx: i, allocated: true, isCell: true, captured: true, inVarScope: evv.inVarScope, used: true}
 		switch {
 		case evv.withObj:
 			v.name = "<with>"
@@ -139,7 +140,7 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 				s.add(v)
 			}
 		}
-		fs.addCapture(v, capture{idx: i})
+		fs.captures[i] = capture{idx: i}
 	}
 	if len(scopes) > 0 {
 		fs.scope.parent = scopes[0]
