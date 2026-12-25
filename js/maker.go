@@ -351,13 +351,23 @@ type kind[T any] struct {
 
 // zero is new(T).
 func (k *kind[T]) zero(r *Runtime) *T {
-	if k.supply.to == nil {
-		k.supply.to, k.supply.fill = &k.stock, fillZero[T]
-	}
+	k.init()
 	if o := k.supply.get(&r.maker); o != nil {
 		return o
 	}
 	return new(T)
+}
+
+// refill fills the empty stock for compiled code.
+func (k *kind[T]) refill(r *Runtime) {
+	k.init()
+	k.supply.refill(&r.maker)
+}
+
+func (k *kind[T]) init() {
+	if k.supply.to == nil {
+		k.supply.to, k.supply.fill = &k.stock, fillZero[T]
+	}
 }
 
 func fillZero[T any](list []*T) {
@@ -378,4 +388,5 @@ type kinds struct {
 	extended    kind[extObject]
 	promise     kind[promiseObject]
 	iter        kind[iterRecord]
+	rope        kind[String]
 }
