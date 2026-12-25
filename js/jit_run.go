@@ -36,6 +36,15 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 	var left *frame
 	replaced := jitReplaced.Load()
 	var enter uintptr // where optimized code goes on
+	// A host call enters through run, bypassing jitPush and the compiled
+	// call stub. Honor requests to watch the next call and enter only the
+	// optimized code belonging to this instance, never a shared jitAt.
+	if fr := r.frames[base]; len(r.frames) == base+1 && fr.pc == 0 && fr.opt == 0 && fr.gen == nil && fr.inst.opt != nil {
+		r.calledOptimizing(fr)
+		if c := fr.inst.opt.codes[0]; c != nil && r.optim.watching == 0 {
+			enter = c.entry
+		}
+	}
 	for {
 		r.optim.viewing = views
 		if r.optim.watching > 0 && enter == 0 && r.frames[len(r.frames)-1].opt == 0 {
