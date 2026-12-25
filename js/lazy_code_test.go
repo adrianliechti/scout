@@ -50,7 +50,7 @@ func TestLazyClosureMetadata(t *testing.T) {
 // cover an image that already contains the compiled code.
 func TestLazyCaptureOrder(t *testing.T) {
 	lazyAlways(t)
-	for _, n := range []int{1, 3, 16, 17, 64} {
+	for _, n := range []int{1, 3, 8, 9, 16, 17, 64, 65} {
 		var vars, names, values []string
 		for i := 0; i < n; i++ {
 			vars = append(vars, fmt.Sprintf("x%d=%d", i, i))

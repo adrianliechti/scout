@@ -433,7 +433,7 @@ type compiler struct {
 	bufs []codeBufs
 	// decls is a buffer of checkRedeclarations
 	decls []bodyDecl
-	// pool is where a dropper's analysis is made in
+	// pool holds temporary records for scope analysis and compilation.
 	pool *scopePool
 }
 
@@ -479,6 +479,12 @@ func (c *compiler) dotBefore(off int) int {
 func (c *compiler) syntaxErrorAt(off int, msg string) {
 	line, col := c.src.position(off)
 	panic(compileError{&parser.SyntaxError{Msg: msg, Offset: off, Line: line, Column: col, File: c.src.file}})
+}
+
+func (c *compiler) dummyParent() *funcState {
+	fs := c.newFuncState(nil, nil)
+	fs.dummy = true
+	return fs
 }
 
 func (c *compiler) newFuncState(f *parser.Func, parent *funcState) *funcState {
@@ -1206,6 +1212,8 @@ func (c *compiler) checkRedeclarations(body []parser.Stmt) {
 
 // compileProgram compiles a script, eval code or module body.
 func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err error) {
+	c.pool = compilerScopes.Get().(*scopePool)
+	defer c.releaseScopes()
 	defer func() {
 		if rec := recover(); rec != nil {
 			if ce, ok := rec.(compileError); ok {

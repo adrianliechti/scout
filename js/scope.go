@@ -129,6 +129,16 @@ func (s *scope) newVariable(name string, kind varKind) *variable {
 	return v
 }
 
+// outerVariable is a binding whose closure slot was assigned earlier,
+// either by the enclosing compiler or at the call of eval.
+func (s *scope) outerVariable(idx int, name string, kind varKind, tdz, isConst bool) *variable {
+	v := s.newVariable(name, kind)
+	v.idx = idx
+	v.tdz, v.isConst = tdz, isConst
+	v.allocated, v.isCell, v.captured, v.used = true, true, true, true
+	return v
+}
+
 func (s *scope) declare(name string, kind varKind) *variable {
 	if v := s.get(name); v != nil {
 		// redeclaration (var/function/param duplicates) keeps the first

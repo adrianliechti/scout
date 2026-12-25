@@ -102,7 +102,7 @@ func (fs *funcState) makeEvalScope(sc *scope) int32 {
 // setupEvalScopes builds the synthetic outer scopes of direct eval code
 // and returns the innermost one.
 func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
-	outer := &funcState{c: c, dummy: true, completionReg: -1}
+	outer := c.dummyParent()
 	fs.parent = outer
 	if ev.scope == nil {
 		return fs.scope
@@ -126,8 +126,8 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 	fs.captures = make([]capture, len(ev.scope.vars))
 	for i, evv := range ev.scope.vars {
 		s := scopes[evv.scopeDepth]
-		v := &variable{name: evv.name, kind: evv.kind, tdz: evv.tdz, isConst: evv.isConst, sc: s, cloIdx: -1,
-			idx: i, allocated: true, isCell: true, captured: true, inVarScope: evv.inVarScope, used: true}
+		v := s.outerVariable(i, evv.name, evv.kind, evv.tdz, evv.isConst)
+		v.inVarScope = evv.inVarScope
 		switch {
 		case evv.withObj:
 			v.name = "<with>"

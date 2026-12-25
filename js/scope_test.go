@@ -3,6 +3,8 @@ package js
 import (
 	"strings"
 	"testing"
+
+	"github.com/adrianliechti/scout/js/parser"
 )
 
 // Annex B.3.2 considers declarations surrounding the block, including
@@ -28,5 +30,42 @@ func TestBlockFunctionScopes(t *testing.T) {
 				t.Errorf("at depth %d with %s%s: got %q, want %q", n, tc.pre, tc.body, got, tc.want)
 			}
 		}
+	}
+}
+
+// Even a short compilation after a large one must start with empty records.
+func TestReleaseCompilerScopes(t *testing.T) {
+	var vars pool[variable]
+	for _, n := range []int{poolBlock*keepScopeBlocks + 1, 1, poolBlock, poolBlock + 1, 0} {
+		for i := 0; i < n; i++ {
+			v := vars.next()
+			*v = variable{name: "retained", sc: &scope{}, idx: i}
+		}
+		vars.release()
+		if vars.n != 0 || len(vars.blocks) > keepScopeBlocks {
+			t.Fatalf("after %d bindings, retained %d records in %d blocks", n, vars.n, len(vars.blocks))
+		}
+		for _, b := range vars.blocks {
+			for _, v := range b {
+				if v != (variable{}) {
+					t.Fatalf("after %d bindings, retained a compiler reference", n)
+				}
+			}
+		}
+	}
+}
+
+func TestCompilerScopesOnError(t *testing.T) {
+	si := &sourceInfo{src: "let x = 1; var x;"}
+	prog, err := parser.Parse(si.src, parser.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newCompiler(New(), prog, si)
+	if _, err = c.compileProgram(progScript, nil); err == nil || !strings.Contains(err.Error(), "already been declared") {
+		t.Fatalf("expected redeclaration error, got %v", err)
+	}
+	if c.pool != nil || c.scopes != nil || c.funcStates != nil {
+		t.Fatal("compiler retained scopes after an error")
 	}
 }
