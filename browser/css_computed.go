@@ -1347,7 +1347,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			case len(p) != 1 || p[0].isIdent("none") || p[0].isIdent("context-fill") || p[0].isIdent("context-stroke"):
 			case p[0].isToken(tkURL) || p[0].fn && strings.EqualFold(p[0].tok.value, "url"):
 				if !strings.HasPrefix(t, `url("#`) && !strings.HasPrefix(t, "url(#") {
-					t = c.cssResolveURLs(t, base)
+					t = c.cssResolveURLs(es, t, base)
 				}
 			default:
 				t = c.cssColorIn(es, t, c.cssGet(es, "color"))
@@ -1390,7 +1390,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			return "0px"
 		}
 	case "cursor":
-		return c.cssComputeImages(spec, base)
+		return c.cssComputeImages(es, spec, base)
 	case "visibility", "pointer-events", "text-transform", "white-space-collapse", "text-wrap-mode":
 		return spec
 	case "content":
@@ -1463,7 +1463,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		}
 		return spec
 	case pkImage:
-		return c.cssComputeImages(spec, base)
+		return c.cssComputeImages(es, spec, base)
 	case pkTime:
 		return cssComputeTimes(spec)
 	}
@@ -1632,7 +1632,7 @@ func cssCalcPct(v *cssValue, unit func(x float64, u string) (float64, bool)) (st
 
 func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.URL) string {
 	if strings.Contains(spec, "url(") || strings.Contains(spec, "image-set(") {
-		return c.cssResolveURLs(spec, base)
+		return c.cssResolveURLs(es, spec, base)
 	}
 	if prop == "mask-clip" || prop == "mask-origin" {
 		boxes := lySplitComma(spec)
@@ -1685,12 +1685,12 @@ func cssHasRelLength(spec string) bool {
 	return hasLen
 }
 
-func (c *Context) cssComputeImages(spec string, base *url.URL) string {
+func (c *Context) cssComputeImages(es *cssElemStyle, spec string, base *url.URL) string {
 	lower := strings.ToLower(spec)
 	if !strings.Contains(lower, "url(") && !strings.Contains(lower, "image-set(") && !strings.Contains(lower, "gradient(") {
 		return spec
 	}
-	return c.cssResolveURLs(spec, base)
+	return c.cssResolveURLs(es, spec, base)
 }
 
 var cssGradientFns = map[string]bool{
@@ -1701,14 +1701,30 @@ var cssGradientFns = map[string]bool{
 // cssComputeGradient computes a gradient function in place: colors, lengths
 // and angles computed, positions as percentages, a two-position color stop
 // split in two.
-func cssComputeGradient(v *cssValue) {
+func (c *Context) cssComputeGradient(es *cssElemStyle, v *cssValue) {
 	name := strings.ToLower(v.tok.value)
 	v.tok.value = name
 	args := cssSplitCommas(v.children)
-	var out [][]cssValue
+	var method string
+	if len(args) > 1 {
+		first, interp, ok := cssGradientHeader(args[0], v.children[len(args[0])+1:])
+		if ok {
+			args[0], method = first, interp
+		}
+	}
+	// Build one list rather than a separate slice per stop. A two-position
+	// stop adds one comma, a space and one more serialized stop.
+	children := make([]cssValue, 0, 3*len(args))
+	add := func(s string) {
+		if len(children) > 0 {
+			children = append(children, cssValue{tok: cssTk{typ: tkComma}}, cssSpace)
+		}
+		children = append(children, cssValue{tok: cssTk{typ: tkDelim, value: s}})
+	}
 	for i, a := range args {
 		parts := cssSplitSpaces(cssTrimWS(a))
-		var words []string
+		var inline [4]string
+		words := inline[:0]
 		color := ""
 		for _, p := range parts {
 			if len(p) != 1 {
@@ -1717,36 +1733,35 @@ func cssComputeGradient(v *cssValue) {
 			}
 			x := p[0]
 			if _, kw, ok := cssParseColor(&x); ok && kw == "" && !(x.isToken(tkIdent) && cssGradientKeyword(x.tok.value)) {
-				color = cssColorComputed(cssSerializeValues([]cssValue{x}), "", false) // (scheme resolved: cssSchemeIn)
+				color = cssColorComputed(cssSerializeValues(p), "", false) // (scheme resolved: cssSchemeIn)
 				continue
 			} else if ok && kw == "currentcolor" {
 				color = "currentcolor"
 				continue
 			}
-			words = append(words, cssGradientWord(x))
+			words = append(words, c.cssGradientWord(es, x))
 		}
 		if i == 0 && color == "" {
 			words = cssGradientPrelude(name, words)
-			if len(words) == 0 {
-				continue
+			if method != "" {
+				words = append(words, method)
 			}
-			out = append(out, []cssValue{{tok: cssTk{typ: tkDelim, value: strings.Join(words, " ")}}})
+			if len(words) > 0 {
+				add(strings.Join(words, " "))
+			}
 			continue
 		}
-		if color != "" && len(words) == 2 {
-			out = append(out, []cssValue{{tok: cssTk{typ: tkDelim, value: color + " " + words[0]}}})
-			out = append(out, []cssValue{{tok: cssTk{typ: tkDelim, value: color + " " + words[1]}}})
-			continue
+		switch {
+		case color == "":
+			add(strings.Join(words, " "))
+		case len(words) == 0:
+			add(color)
+		case len(words) == 2:
+			add(color + " " + words[0])
+			add(color + " " + words[1])
+		default:
+			add(color + " " + strings.Join(words, " "))
 		}
-		item := strings.Join(append([]string{color}, words...), " ")
-		out = append(out, []cssValue{{tok: cssTk{typ: tkDelim, value: strings.TrimSpace(item)}}})
-	}
-	var children []cssValue
-	for i, o := range out {
-		if i > 0 {
-			children = append(children, cssValue{tok: cssTk{typ: tkComma}}, cssSpace)
-		}
-		children = append(children, o...)
 	}
 	v.children = children
 }
@@ -1761,7 +1776,7 @@ func cssGradientKeyword(k string) bool {
 }
 
 // cssGradientWord computes one component of a gradient argument.
-func cssGradientWord(x cssValue) string {
+func (c *Context) cssGradientWord(es *cssElemStyle, x cssValue) string {
 	switch {
 	case x.isToken(tkIdent):
 		return strings.ToLower(x.tok.value)
@@ -1784,6 +1799,11 @@ func cssGradientWord(x cssValue) string {
 		if f, ok := cssAbsoluteLengthPx[u]; ok {
 			return cssPx(x.tok.num * f)
 		}
+		if cssLengthUnits[u] {
+			if px, ok := c.cssLengthPx(es, &x, c.cssFontSize(es), -1); ok {
+				return cssPx(px)
+			}
+		}
 	}
 	return cssSerializeValues([]cssValue{x})
 }
@@ -1794,29 +1814,6 @@ var cssAbsoluteLengthPx = map[string]float64{"cm": 96 / 2.54, "mm": 96 / 25.4, "
 // color stop: "to" sides in canonical order, positions as percentages, the
 // default direction left out.
 func cssGradientPrelude(name string, words []string) []string {
-	pos := func(ws []string) []string {
-		pct := map[string]string{"left": "0%", "top": "0%", "center": "50%", "right": "100%", "bottom": "100%"}
-		if len(ws) == 1 {
-			switch ws[0] {
-			case "top", "bottom":
-				ws = []string{"center", ws[0]}
-			default:
-				ws = []string{ws[0], "center"}
-			}
-		}
-		if len(ws) == 2 && (ws[0] == "top" || ws[0] == "bottom" || ws[1] == "left" || ws[1] == "right") {
-			ws[0], ws[1] = ws[1], ws[0]
-		}
-		out := make([]string, len(ws))
-		for i, w := range ws {
-			if p, ok := pct[w]; ok {
-				out[i] = p
-			} else {
-				out[i] = w
-			}
-		}
-		return out
-	}
 	var out []string
 	for i := 0; i < len(words); i++ {
 		w := words[i]
@@ -1831,7 +1828,11 @@ func cssGradientPrelude(name string, words []string) []string {
 			}
 			return append(append(out, "to"), sides...)
 		case "at":
-			return append(append(out, "at"), pos(words[i+1:])...)
+			pos := cssComputePosition(strings.Join(words[i+1:], " "))
+			if pos == "50% 50%" {
+				return out
+			}
+			return append(out, "at", pos)
 		}
 		out = append(out, w)
 	}
@@ -1842,7 +1843,7 @@ func cssGradientPrelude(name string, words []string) []string {
 }
 
 // cssResolveURLs makes url()s absolute and quoted.
-func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
+func (c *Context) cssResolveURLs(es *cssElemStyle, spec string, base *url.URL) string {
 	if base == nil {
 		base = c.baseURL()
 	}
@@ -1863,7 +1864,7 @@ func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
 				continue
 			}
 			if v.fn && cssGradientFns[strings.ToLower(v.tok.value)] {
-				cssComputeGradient(v)
+				c.cssComputeGradient(es, v)
 				continue
 			}
 			if cssIsImageSet(v) {
@@ -2593,7 +2594,7 @@ func (c *Context) cssComputeContent(es *cssElemStyle, spec string, base *url.URL
 			v.tok.value = strings.ToLower(v.tok.value)
 		}
 		if v.isToken(tkURL) || v.fn && (v.tok.value == "url" || cssIsImageSet(&v)) {
-			parts = append(parts, c.cssResolveURLs(cssSerializeValues([]cssValue{v}), base))
+			parts = append(parts, c.cssResolveURLs(es, cssSerializeValues([]cssValue{v}), base))
 			continue
 		}
 		parts = append(parts, cssSerializeValues([]cssValue{v}))

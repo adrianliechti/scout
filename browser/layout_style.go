@@ -2119,11 +2119,13 @@ func (s *lyStyler) position(es *cssElemStyle, v string, fs float64) layout.Lengt
 
 // gradient parses a computed linear, radial or conic gradient.
 func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Gradient {
-	vals := cssTrimWS(cssParseComponents(v))
-	if len(vals) != 1 || !vals[0].fn {
+	// v is already a serialized, computed image. Only the function name
+	// is needed here: the arguments are read by lySplitComma below.
+	name, argsText, found := strings.Cut(strings.TrimSpace(v), "(")
+	if !found || !strings.HasSuffix(argsText, ")") {
 		return nil
 	}
-	name := strings.ToLower(strings.TrimPrefix(vals[0].tok.value, "-webkit-"))
+	name = strings.TrimPrefix(strings.ToLower(name), "-webkit-")
 	g := &layout.Gradient{Angle: 180}
 	switch name {
 	case "linear-gradient":
@@ -2140,34 +2142,56 @@ func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Grad
 	default:
 		return nil
 	}
-	inner := v[strings.IndexByte(v, '(')+1 : strings.LastIndexByte(v, ')')]
-	args := lySplitComma(inner)
+	args := lySplitComma(argsText[:len(argsText)-1])
 	// A computed gradient keeps currentcolor, including in color-mix().
 	// Its used color belongs to the element painting the gradient.
 	current := lyColor(s.c.cssGet(es, "color"))
+	var space cssColorSpace
+	var hue cssHueMethod
+	var explicit bool
+	var colors *cssGradientColors
 	for i, a := range args {
 		f := lyFields(a)
 		if len(f) == 0 {
 			continue
 		}
-		col, isColor := cssParseColorNRGBA(f[0], current)
+		value, isColor := cssParsePaintColor(f[0], current)
 		if i == 0 && !isColor {
+			f, space, hue, explicit = lyGradientGeometry(f)
 			switch {
 			case g.Radial:
 				s.radialShape(es, g, f, fs)
 			case g.Conic:
 				s.conicShape(es, g, f, fs)
 			default:
-				g.Angle, g.ToX, g.ToY = lyGradientAngle(lyDropInterpolation(f))
+				g.Angle, g.ToX, g.ToY = lyGradientAngle(f)
 			}
 			continue
 		}
 		if !isColor {
 			continue
 		}
+		if colors == nil && (space != csSRGB || !explicit && !value.legacy) {
+			if !explicit {
+				space = csOklab
+			}
+			colors = &cssGradientColors{space: space, hue: hue, stops: make([]cssColor, 0, len(args))}
+			for _, stop := range g.Stops {
+				colors.stops = append(colors.stops, cssPaintColor(stop.Color).toForInterpolation(space))
+			}
+			g.Colors = colors
+		}
+		col := value.nrgba()
 		positions := f[1:]
 		if len(positions) > 2 {
 			positions = positions[:2]
+		}
+		if colors != nil {
+			color := value.toForInterpolation(space)
+			colors.stops = append(colors.stops, color)
+			if len(positions) == 2 {
+				colors.stops = append(colors.stops, color)
+			}
 		}
 		if len(positions) == 0 {
 			g.Stops = append(g.Stops, layout.GradientStop{Color: col, Pos: -1})
@@ -2191,25 +2215,33 @@ func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Grad
 	return g
 }
 
-// lyDropInterpolation removes a color interpolation method ("in oklab").
-func lyDropInterpolation(f []string) []string {
+// lyGradientGeometry separates an optional interpolation method from
+// the geometry of an already computed gradient.
+func lyGradientGeometry(f []string) ([]string, cssColorSpace, cssHueMethod, bool) {
 	for i, t := range f {
-		if t == "in" {
-			out := append([]string(nil), f[:i]...)
-			j := i + 2
-			if j < len(f) && strings.HasSuffix(f[j], "hue") {
-				j++
-			}
-			return append(out, f[min(j, len(f)):]...)
+		if t != "in" || i+1 >= len(f) {
+			continue
 		}
+		space, ok := cssColorSpaceByName(f[i+1], false)
+		hue := hueShorter
+		j := i + 2
+		if j+1 < len(f) && f[j+1] == "hue" {
+			for k, h := range cssHueMethodNames {
+				if f[j] == h {
+					hue = cssHueMethod(k)
+					break
+				}
+			}
+			j += 2
+		}
+		return append(f[:i], f[j:]...), space, hue, ok
 	}
-	return f
+	return f, csSRGB, hueShorter, false
 }
 
 // radialShape parses a radial gradient's first argument: shape, size and
 // position.
 func (s *lyStyler) radialShape(es *cssElemStyle, g *layout.Gradient, f []string, fs float64) {
-	f = lyDropInterpolation(f)
 	var lens []layout.Length
 	explicitShape := false
 	for i := 0; i < len(f); i++ {
@@ -2248,7 +2280,6 @@ func (s *lyStyler) radialShape(es *cssElemStyle, g *layout.Gradient, f []string,
 // conicShape parses a conic gradient's first argument: from angle and
 // position.
 func (s *lyStyler) conicShape(es *cssElemStyle, g *layout.Gradient, f []string, fs float64) {
-	f = lyDropInterpolation(f)
 	for i := 0; i < len(f); i++ {
 		switch f[i] {
 		case "from":

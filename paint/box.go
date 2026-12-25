@@ -1349,7 +1349,7 @@ func gradientImage(g *layout.Gradient, w, h int, scale float64, r image.Rectangl
 	lo, hi := math.Min(0, stops[0].Pos), math.Max(1, stops[len(stops)-1].Pos)
 	var lut [n + 1]color.RGBA
 	for i := 0; i <= n; i++ {
-		lut[i] = stopColor(stops, lo+(hi-lo)*float64(i)/n)
+		lut[i] = stopColor(stops, g.Colors, lo+(hi-lo)*float64(i)/n)
 	}
 	repeatLen := 1.0
 	if g.Repeating && len(stops) > 1 {
@@ -1520,7 +1520,7 @@ func resolveStops(in []layout.GradientStop, length float64) []layout.GradientSto
 	return s
 }
 
-func stopColor(s []layout.GradientStop, t float64) color.RGBA {
+func stopColor(s []layout.GradientStop, colors layout.GradientColors, t float64) color.RGBA {
 	if t <= s[0].Pos {
 		return premul(s[0].Color)
 	}
@@ -1530,6 +1530,9 @@ func stopColor(s []layout.GradientStop, t float64) color.RGBA {
 			f := 0.0
 			if b.Pos > a.Pos {
 				f = (t - a.Pos) / (b.Pos - a.Pos)
+			}
+			if colors != nil {
+				return premul(colors.At(i-1, f))
 			}
 			// interpolate in premultiplied space
 			ca, cb := premul(a.Color), premul(b.Color)

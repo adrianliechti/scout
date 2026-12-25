@@ -789,6 +789,13 @@ type TextStroke struct {
 	First bool // paint-order: below the fill
 }
 
+// GradientColors supplies colors interpolated outside the renderer's
+// default premultiplied sRGB space. At interpolates from stop i to i+1
+// at the given fraction, independent of the size of the box.
+type GradientColors interface {
+	At(i int, fraction float64) color.NRGBA
+}
+
 // Gradient is a linear (Angle in degrees, CSS convention: 180 = to
 // bottom), radial or conic (Angle: the from angle) gradient.
 type Gradient struct {
@@ -808,6 +815,7 @@ type Gradient struct {
 	Size   RadialSize
 	RX, RY Length
 	Stops  []GradientStop
+	Colors GradientColors
 }
 
 // RadialSize is the size of a radial gradient's ending shape.
