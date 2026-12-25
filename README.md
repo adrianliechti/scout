@@ -124,7 +124,8 @@ Reading commands take their snapshot shortly after `DOMContentLoaded` and
 then stop the page's scripts. For pages that render late, use `-until load`,
 `-until idle`, `-wait 2s` or `-wait-for SELECTOR`. `-no-js` skips
 JavaScript entirely, which is fastest for server-rendered pages. Run
-`scout help` for all flags, and `scout <server> -h` for a server's.
+`scout help` for the commands, and `scout help <command>` for the flags of
+a command or server.
 
 When a site's bot check rejects scout, `-trace-probes FILE` writes what the
 page's scripts looked at: every native call, and every computed property
