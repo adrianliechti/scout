@@ -566,6 +566,13 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 			return n - 1
 		}
 	}
+	// These slices are scratch. Grow both together, avoiding repeated
+	// copies of long instruction streams. For exceptionally large
+	// functions let append use its more conservative growth rate.
+	if n := len(fs.insts); n == cap(fs.insts) && n >= 512 && n < 1<<18 {
+		fs.insts = append(make([]instr, 0, 2*n), fs.insts...)
+		fs.pos = append(make([]int32, 0, 2*n), fs.pos...)
+	}
 	fs.insts = append(fs.insts, instr{op: op, a: a, b: b, c: c})
 	fs.pos = append(fs.pos, int32(fs.curPos))
 	switch op {
@@ -1343,11 +1350,23 @@ func (fs *funcState) takeBuffers() {
 		fs.insts, fs.pos, fs.consts = last.insts, last.pos, last.consts
 		fs.constStr, fs.constNum = last.constStr, last.constNum
 	}
+	if fs.insts == nil {
+		// The first few instructions and positions share one allocation.
+		b := new(struct {
+			insts [8]instr
+			pos   [8]int32
+		})
+		fs.insts, fs.pos = b.insts[:0], b.pos[:0]
+	}
 }
 
 // newCode creates the funcCode for fs.
 func (fs *funcState) newCode() *funcCode {
-	fs.takeBuffers()
+	// A dropped body has no instructions until its first call. Leave
+	// the buffers for siblings that need them now.
+	if fs.f == nil || fs.f.Dropped == nil {
+		fs.takeBuffers()
+	}
 	fc := &funcCode{codeHead: codeHead{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}}
 	fs.code = fc
 	if fs.f != nil {

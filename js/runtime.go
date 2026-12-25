@@ -176,7 +176,7 @@ type Runtime struct {
 	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
-	// lazyBufs holds one cleared code buffer for the next first call.
+	// lazyBufs holds cleared code buffers for the next first call.
 	lazyBufs []codeBufs
 	// spreadArgs is where spreadNative has the arguments.
 	spreadArgs []Value

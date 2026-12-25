@@ -45,6 +45,53 @@ func TestLazyClosureMetadata(t *testing.T) {
 	}
 }
 
+// An uncompiled function only needs metadata. It should leave the
+// preceding sibling's temporary storage for the next eager function.
+func TestLazySiblingBuffers(t *testing.T) {
+	lazyAlways(t)
+	lazyMin = 128
+	si := &sourceInfo{src: "function a(){return 1} function b(){" + strings.Repeat("/* deferred */", 12) + "return 2} function c(){return 3}"}
+	prog, err := parser.Parse(si.src, parser.Options{Drop: dropFrom(si)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newCompiler(New(), prog, si)
+	scratch := make([]instr, 32)
+	c.bufs = []codeBufs{{insts: scratch[:0]}, {}}
+	fc, err := c.compileProgram(progScript, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fc.funcs) != 3 || fc.funcs[0].lazy != nil || fc.funcs[1].lazy == nil || fc.funcs[2].lazy != nil {
+		t.Fatal("expected a lazy function between two eager siblings")
+	}
+	if len(c.bufs) != 2 || cap(c.bufs[0].insts) == 0 || &c.bufs[0].insts[:1][0] != &scratch[0] {
+		t.Fatal("lost the eager siblings' shared buffer")
+	}
+}
+
+func TestKeepLazyBuffers(t *testing.T) {
+	for _, extra := range []codeBufs{
+		{insts: make([]instr, 0, 4096)},
+		{consts: make([]Value, 0, 512)},
+	} {
+		bufs := make([]codeBufs, 4)
+		bufs[0] = extra
+		bufs[1] = codeBufs{insts: make([]instr, 0, 16), consts: make([]Value, 0, 8)}
+		bufs[2] = codeBufs{insts: make([]instr, 0, 32), consts: make([]Value, 0, 4)}
+		bufs[3] = extra // An earlier compiler used more buffers.
+		kept := keepLazyBuffers(bufs[:3])
+		if len(kept) != 2 || cap(kept[0].insts) != 16 || cap(kept[1].insts) != 32 {
+			t.Fatal("did not keep the two outer buffers in order")
+		}
+		for _, b := range bufs[2:] {
+			if b.insts != nil || b.consts != nil {
+				t.Fatal("retained a discarded buffer")
+			}
+		}
+	}
+}
+
 func TestLazyBufferReuse(t *testing.T) {
 	lazyAlways(t)
 	r := New()

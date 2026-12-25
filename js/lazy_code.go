@@ -294,13 +294,7 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 	fs.takeBuffers()
 	fs.functionBody(f)
 	fs.finish(fc)
-	// finish has copied the code and cleared all constants and map keys.
-	// Keep just the outer buffer, and let a large function's storage go.
-	buf := c.bufs[len(c.bufs)-1]
-	if cap(c.bufs) <= 8 && cap(buf.insts) <= 4096 && cap(buf.consts) <= 512 {
-		clear(c.bufs[:cap(c.bufs)])
-		r.lazyBufs = append(c.bufs[:0], buf)
-	}
+	r.lazyBufs = keepLazyBuffers(c.bufs)
 	if !slices.Equal(fs.captures, fc.captures) {
 		panic("js: a function captures other variables than when it was dropped")
 	}
@@ -314,4 +308,27 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 	if debugDisassemble {
 		fmt.Fprintln(os.Stderr, fc.disassemble())
 	}
+}
+
+// finish has copied the code and cleared the constants and map keys.
+// Reuse buffers for nested functions within the same budget as a single
+// first call. The outermost function finished last and is needed first.
+func keepLazyBuffers(bufs []codeBufs) []codeBufs {
+	if cap(bufs) > 8 {
+		return nil
+	}
+	insts, consts := 4096, 512
+	i := len(bufs)
+	for i > 0 {
+		buf := &bufs[i-1]
+		insts -= cap(buf.insts)
+		consts -= cap(buf.consts)
+		if insts < 0 || consts < 0 {
+			break
+		}
+		i--
+	}
+	n := copy(bufs, bufs[i:])
+	clear(bufs[n:cap(bufs)])
+	return bufs[:n]
 }
