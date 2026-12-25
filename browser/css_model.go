@@ -1165,10 +1165,17 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 		if !cssSubstValid(vals, &b.elemDep) {
 			return false
 		}
-		if cssOnlyLate(vals) && !cssBlockSet(&cssDeclBlock{rule: b.rule, quirks: b.quirks}, name, cssLateSample(vals), important, true) {
-			return false
+		var text string
+		if cssOnlyLate(vals) {
+			if !cssBlockSet(&cssDeclBlock{rule: b.rule, quirks: b.quirks}, name, cssLateSample(vals), important, true) {
+				return false
+			}
+			text = strings.TrimSpace(cssSerializeValues(vals))
+		} else {
+			// The grammar of the property applies after substitution.
+			// Preserve the original tokens, even an empty fallback.
+			text = cssCustomValueText(vals)
 		}
-		text := strings.TrimSpace(cssSerializeValues(vals))
 		if longs := cssBlockExpansion(name); longs != nil {
 			pending := &cssPending{name: name, text: text}
 			for _, l := range longs {

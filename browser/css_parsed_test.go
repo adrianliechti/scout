@@ -290,3 +290,14 @@ func TestCSSMatchedLists(t *testing.T) {
 		t.Fatal("shared a rule list with a different declaration block")
 	}
 }
+
+func TestCSSPendingFallbackSpacing(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<div id="box" style="width:var(--x, );left:inherit(--x , )"></div>`)
+	expect(t, p, `
+		const s=document.querySelector("#box").style;
+		const read=()=>[s.width,s.left].join("|");
+		read()
+	`, "var(--x, )|inherit(--x , )")
+	expect(t, p, `s.width="calc(var(--y , ) + 1px)"; s.left="inherit(--x,)"; read()`, "calc(var(--y , ) + 1px)|inherit(--x,)")
+}
