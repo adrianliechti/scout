@@ -34,7 +34,7 @@ type imgState struct {
 	gen      int     // bumped by every new request; stale tasks compare it
 	pending  bool    // a request is in flight
 	deferred bool    // (or waits for the viewport to come near: loading=lazy)
-	near     bool    // the viewport came near before: later requests don't wait
+	near     bool    // released from lazy loading for this source
 	broken   bool    // the last request failed or selected nothing
 	waiting  bool    // the node document is not fully active
 	doc      *html.Node
@@ -524,7 +524,7 @@ func (c *Context) imgDownloads(u *url.URL) bool {
 // (the img's own attributes changed) always starts a new request; an
 // unforced one (a <picture> mutation, an insertion) only when the selected
 // URL changes.
-func (c *Context) updateImage(n *html.Node, force bool) {
+func (c *Context) updateImage(n *html.Node, attrChanged bool) {
 	st := c.imgState(n)
 	if doc := c.ownerDocument(n); doc != c.doc {
 		// Wait until the element's node document is fully active (adopted
@@ -535,9 +535,7 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 		}
 		return
 	}
-	if st.waiting || st.doc != c.doc {
-		force = true
-	}
+	force := attrChanged || st.waiting || st.doc != c.doc
 	st.waiting, st.doc = false, c.doc
 	sel, density, ok := c.imgSelectSource(n)
 	if !ok {
@@ -575,21 +573,13 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 	c.imgSupersede(st)
 	c.keepImage(n, st, us)
 	st.url, st.density, st.pending, st.broken = us, density, true, false
-	if u.scheme == "blob" {
-		entry, ok := c.localBlob(us)
-		if ok {
-			st.encoded, st.mime = entry.data, entry.typ
-		}
-		c.imgQueue(n, st.gen, ok)
-		return
+	// Keep an already visible slide responsive during a source swap.
+	// If it has since scrolled away, let the new source wait again.
+	if st.near && attrChanged {
+		st.near = imgIsLazy(n) && c.imageInLastViewport(n)
 	}
-	if pu, err := url.Parse(us); err == nil && c.imgDownloads(pu) {
-		if c.imgWaits(n, st) {
-			st.deferred = true
-			c.watchLazyImage(n)
-			return
-		}
-		c.imgFetch(n, st, pu)
+	if pu, err := url.Parse(us); err == nil && (u.scheme == "blob" || c.imgDownloads(pu)) {
+		c.imgFetch(n, st, pu, attrChanged)
 		return
 	}
 	c.imgQueue(n, st.gen, true)
@@ -598,7 +588,7 @@ func (c *Context) updateImage(n *html.Node, force bool) {
 // imgWaits reports whether n's image is one to download only when the
 // viewport comes near.
 func (c *Context) imgWaits(n *html.Node, st *imgState) bool {
-	return !st.near && imgIsLazy(n) && c.page != nil && c.page.b.opts.LoadImages
+	return !st.near && imgIsLazy(n) && c.page != nil && c.page.b.opts.LoadImages && !c.page.scriptsOff() && !c.sandboxed(sandboxScripts)
 }
 
 // imgSetDensity updates the size of n's image for another density.
@@ -639,12 +629,46 @@ func (c *Context) imgEnvironmentChanged() {
 // imgFetch uses the response body to determine whether n has an image,
 // even for a non-success HTTP status. An image that the document
 // has is there at once, but for the event.
-func (c *Context) imgFetch(n *html.Node, st *imgState, u *url.URL) {
+func (c *Context) imgFetch(n *html.Node, st *imgState, u *url.URL, attrChanged bool) {
+	// Reuse only a complete image that matches the request. A pending
+	// download alone does not make an offscreen image available.
+	l := c.imageLoadOf(u, n)
+	lazy := c.imgWaits(n, st)
+	if l == nil || !l.settled || !l.ok {
+		if lazy {
+			st.deferred = true
+			c.watchLazyImage(n)
+			return
+		}
+		// A script can set loading immediately after src or srcset.
+		// Await a stable state before starting an uncached download.
+		if attrChanged && c.realmIfMade != nil && isHTMLTag(n, "img") && u.Scheme != "blob" {
+			gen := st.gen
+			c.queueMicrotask(func() {
+				if c.disposed || st.gen != gen {
+					return
+				}
+				if c.ownerDocument(n) != c.doc {
+					c.updateImage(n, false)
+					return
+				}
+				c.imgFetch(n, st, u, false)
+			})
+			return
+		}
+	}
+	if u.Scheme == "blob" {
+		entry, ok := c.localBlob(st.url)
+		if ok {
+			st.encoded, st.mime = entry.data, entry.typ
+		}
+		c.imgQueue(n, st.gen, ok)
+		return
+	}
 	if c.page == nil {
 		c.imgQueue(n, st.gen, false)
 		return
 	}
-	l := c.imageLoadOf(u, n)
 	if l == nil {
 		l = c.startImageLoad(u, n)
 	}
@@ -661,7 +685,7 @@ func (c *Context) imgFetch(n *html.Node, st *imgState, u *url.URL) {
 		c.imgComplete(n, st, true, l.w, l.h)
 		// The pixels are already available, but an eager image still
 		// delays the document through delivery of its load event.
-		delayed := !st.near && c.delayLoad()
+		delayed := !lazy && !st.near && c.delayLoad()
 		c.queueTask(0, func() {
 			if delayed {
 				defer c.undelayLoad()
@@ -701,14 +725,19 @@ func (c *Context) imgSupersede(st *imgState) {
 
 func (c *Context) imgSettleDecodes(st *imgState, ok bool) {
 	ds := st.decodes
-	st.decodes = nil
-	for _, d := range ds {
-		if ok {
-			d.resolve(js.Undefined)
-		} else {
-			d.reject(c.domExceptionValue("EncodingError", "The source image cannot be decoded."))
-		}
+	if len(ds) == 0 {
+		return
 	}
+	st.decodes = nil
+	c.queueTask(0, func() {
+		for _, d := range ds {
+			if ok {
+				d.resolve(js.Undefined)
+			} else {
+				d.reject(c.domExceptionValue("EncodingError", "The source image cannot be decoded."))
+			}
+		}
+	})
 }
 
 // imgQueue queues the task that completes request gen of n, firing load
@@ -1121,11 +1150,9 @@ func (c *Context) imgInserted(parent *html.Node, added []*html.Node) {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if n.Namespace == "" && n.Data == "img" {
-			if hs.img.get(n) != nil {
-				c.updateImage(n, false)
-			} else if hasAttr(n, "src") || imgUsesSrcset(n) {
+			if hs.img.get(n) != nil || hasAttr(n, "src") || imgUsesSrcset(n) {
 				// a <picture>'s img may take its source from the <source>s
-				c.updateImage(n, true)
+				c.updateImage(n, false)
 			}
 		} else if n.Namespace == "svg" && n.Data == "image" {
 			c.updateImage(n, false)
@@ -1217,19 +1244,29 @@ func (c *Context) installHTMLImage(img *class) {
 	img.method("decode", func(call *js.Call) (js.Value, error) {
 		n, st := state(call.This())
 		p, resolve, reject := vm.NewPromise()
-		fail := func() {
-			reject(c.domExceptionValue("EncodingError", "The source image cannot be decoded."))
+		var gen int
+		var loaded *imageLoad
+		if st != nil {
+			gen = st.gen
+			if !st.pending && !st.broken {
+				loaded = st.load
+			}
 		}
-		switch {
-		case c.ownerDocument(n) != c.doc, st == nil, st.waiting:
-			fail()
-		case st.pending:
-			st.decodes = append(st.decodes, imgDecode{resolve: resolve, reject: reject})
-		case st.broken:
-			fail()
-		default:
-			resolve(js.Undefined)
-		}
+		// Source selection runs in a microtask too. Check the document
+		// there, then settle a successful decode from a task.
+		c.queueMicrotask(func() {
+			// Reassigning the same available image queues another load
+			// event but leaves the pixels of this decode unchanged.
+			switch {
+			case c.ownerDocument(n) != c.doc, st == nil, st.waiting, st.broken,
+				st.gen != gen && (loaded == nil || loaded != st.load):
+				reject(c.domExceptionValue("EncodingError", "The source image cannot be decoded."))
+			case st.pending:
+				st.decodes = append(st.decodes, imgDecode{resolve: resolve, reject: reject})
+			default:
+				c.queueTask(0, func() { resolve(js.Undefined) })
+			}
+		})
 		return p.Value(), nil
 	})
 }

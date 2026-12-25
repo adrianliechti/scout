@@ -102,6 +102,64 @@ func TestCachedImageDelaysWindowLoad(t *testing.T) {
 	}
 }
 
+func TestImageLazyRequest(t *testing.T) {
+	s := newImageServer(t, `<!doctype html><img id=ready src=/24x12.png><div style="height:9000px"></div>`)
+	p := s.open(t, 1)
+	got := evalAsync(t, p, `
+		const cached = new Image();
+		cached.loading = 'lazy';
+		cached.src = ready.src;
+		document.body.append(cached);
+		const size = cached.naturalWidth;
+
+		const a = new Image(), b = new Image();
+		a.src = '/22x11.png';
+		a.loading = 'lazy';
+		document.body.append(a, b);
+		b.srcset = '/20x10.png 1x';
+		b.loading = 'lazy';
+
+		const slow = new Image();
+		slow.src = '/16x8-slow.png';
+		await Promise.resolve();
+		const pending = new Image();
+		pending.loading = 'lazy';
+		pending.src = slow.src;
+		document.body.append(pending);
+		await slow.decode();
+		[size, cached.complete, a.complete, b.complete, pending.complete].join()`)
+	if got != "24,true,false,false,false" {
+		t.Fatalf("lazy requests: %s", got)
+	}
+	if s.requests("24x12.png") != 1 || s.requests("16x8-slow.png") != 1 ||
+		s.requests("22x11.png") != 0 || s.requests("20x10.png") != 0 {
+		t.Fatal("downloaded a deferred or duplicate image")
+	}
+}
+
+func TestImageDecodeRequest(t *testing.T) {
+	s := newImageServer(t, `<!doctype html><img id=ready src=/24x12.png>`)
+	p := s.open(t, 1)
+	got := evalAsync(t, p, `
+		const same = ready.decode();
+		ready.src = ready.src;
+		let checkpoint = true;
+		const order = same.then(() => checkpoint ? 'microtask' : 'task');
+		await Promise.resolve();
+		await Promise.resolve();
+		checkpoint = false;
+
+		const other = document.implementation.createHTMLDocument();
+		const moved = new Image();
+		moved.src = '/16x8.png';
+		const decode = moved.decode().then(() => 'decoded', e => e.name);
+		other.body.append(moved);
+		[await order, await decode].join()`)
+	if got != "task,EncodingError" {
+		t.Fatalf("decode promises: %s", got)
+	}
+}
+
 // TestImageSources compares the sources picked from random source sets for
 // displays of several densities, and the images' sizes, with Chrome's.
 func TestImageSources(t *testing.T) {
@@ -191,7 +249,8 @@ func TestImageLoading(t *testing.T) {
 				"a.loading = 'eager'; await sleep(100); S()", "a true 100x50-a.png 100 100 50; b false - 0 0 0",
 				"b.src = '/50x50-b.png'; await sleep(100); S()", "a true 100x50-a.png 100 100 50; b false - 0 0 0",
 				"window.B = b; B.remove(); document.body.prepend(B); await sleep(150); S()", "b true 50x50-b.png 50 50 50; a true 100x50-a.png 100 100 50",
-				"B.src = '/40x40-b.png'; document.body.append(B); await sleep(100); S()", "a true 100x50-a.png 100 100 50; b true 40x40-b.png 40 40 40", // (once near, always)
+				"B.src = '/40x40-b.png'; document.body.append(B); await sleep(100); S()", "a true 100x50-a.png 100 100 50; b true 40x40-b.png 40 40 40", // (visible at the change)
+				"B.src = '/18x9-offscreen.png'; await sleep(100); [B.complete, B.currentSrc].join()", "false,",
 			}, "100x50-a.png:1 40x40-b.png:1 50x50-b.png:1"},
 		{"again", events + `<img id=a src=/100x50-a.png><img src=/100x50-a.png><img src=/100x50-a.png><img id=m src=/missing.png>`,
 			[]any{
