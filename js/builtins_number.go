@@ -104,7 +104,7 @@ func (r *Runtime) initNumber() {
 		if math.Abs(x) >= 1e21 || math.IsInf(x, 0) {
 			return strVal(r.numberToString(x))
 		}
-		return StringValue(toFixedString(x, int(f)))
+		return strVal(toFixedString(x, int(f)))
 	})
 	r.defineFunc(proto, "toExponential", 1, func(r *Runtime, this Value, args []Value) Value {
 		x := r.thisNumberValue(this, "toExponential")
@@ -119,7 +119,10 @@ func (r *Runtime) initNumber() {
 		if math.IsInf(f, 0) || f < 0 || f > 100 {
 			panic(r.newRangeError("toExponential() argument must be between 0 and 100"))
 		}
-		return StringValue(toExponentialString(x, int(f), fv.IsUndefined()))
+		if fv.IsUndefined() {
+			f = -1
+		}
+		return strVal(exponentialDigits(x, int(f), false))
 	})
 	r.defineFunc(proto, "toPrecision", 1, func(r *Runtime, this Value, args []Value) Value {
 		x := r.thisNumberValue(this, "toPrecision")
@@ -137,7 +140,7 @@ func (r *Runtime) initNumber() {
 		if math.IsInf(p, 0) || p < 1 || p > 100 {
 			panic(r.newRangeError("toPrecision() argument must be between 1 and 100"))
 		}
-		return StringValue(toPrecisionString(x, int(p)))
+		return strVal(exponentialDigits(x, int(p)-1, true))
 	})
 }
 
@@ -237,152 +240,105 @@ func nextDouble(x float64) float64 {
 	return math.Nextafter(x, math.Inf(1))
 }
 
-// exact decimal helpers: x = mant * 2^exp exactly.
-func floatParts(x float64) (*big.Int, int) {
-	mant, exp := math.Frexp(x)
-	m := int64(mant * (1 << 53))
-	return big.NewInt(m), exp - 53
+// strconv rounds halfway values to even. ECMAScript rounds the magnitude
+// up instead. We only need to adjust the final digit if the exact scaled
+// value is an even integer plus 1/2. That digit is even, so it cannot carry.
+func roundDecimal(digits []byte, x float64, scale int) {
+	if x == 0 || digits[len(digits)-1]&1 != 0 {
+		return
+	}
+	// Write |x| as odd m * 2^e. After scaling by 10^scale we need
+	// exactly one factor of two in the denominator and a numerator
+	// congruent to 1 mod 4. Multiplying by 5 does not change that residue.
+	f, e := math.Frexp(math.Abs(x))
+	m := uint64(f * (1 << 53))
+	zeros := bits.TrailingZeros64(m)
+	m >>= zeros
+	if e-53+zeros+scale != -1 || m&3 != 1 {
+		return
+	}
+	// For a negative scale the numerator must also supply all the
+	// factors of five. At most 22 can divide a 53-bit significand.
+	for ; scale < 0; scale++ {
+		if m%5 != 0 {
+			return
+		}
+		m /= 5
+	}
+	digits[len(digits)-1]++
 }
 
-// roundHalfUpScaled returns round_half_up(x * 10^scale) as a big integer
-// (x >= 0).
-func roundHalfUpScaled(x float64, scale int) *big.Int {
-	m, e := floatParts(x)
-	num := new(big.Int).Set(m)
-	den := big.NewInt(1)
-	if e >= 0 {
-		num.Lsh(num, uint(e))
-	} else {
-		den.Lsh(den, uint(-e))
-	}
-	ten := big.NewInt(10)
-	if scale >= 0 {
-		num.Mul(num, new(big.Int).Exp(ten, big.NewInt(int64(scale)), nil))
-	} else {
-		den.Mul(den, new(big.Int).Exp(ten, big.NewInt(int64(-scale)), nil))
-	}
-	// floor((2*num + den) / (2*den))
-	n2 := new(big.Int).Lsh(num, 1)
-	n2.Add(n2, den)
-	d2 := new(big.Int).Lsh(den, 1)
-	return n2.Quo(n2, d2)
-}
-
-// toFixedString implements the digit generation of Number.prototype.toFixed.
-func toFixedString(x float64, f int) string {
-	neg := x < 0
-	if neg {
-		x = -x
-	}
-	n := roundHalfUpScaled(x, f)
-	s := n.String()
-	if f > 0 {
-		if len(s) <= f {
-			s = strings.Repeat("0", f-len(s)+1) + s
-		}
-		s = s[:len(s)-f] + "." + s[len(s)-f:]
-	}
-	if neg && (n.Sign() != 0 || true) {
-		if x != 0 {
-			s = "-" + s
-		}
-	}
-	return s
-}
-
-// expDigits computes n (with p significant digits) and e such that
-// n * 10^(e-p+1) approximates x (ties: larger n).
-func expDigits(x float64, p int) (string, int) {
-	e := int(math.Floor(math.Log10(x)))
-	for {
-		n := roundHalfUpScaled(x, p-1-e)
-		s := n.String()
-		if len(s) > p {
-			e++
-			continue
-		}
-		if len(s) < p {
-			e--
-			continue
-		}
-		return s, e
-	}
-}
-
-func toExponentialString(x float64, f int, shortest bool) string {
-	neg := x < 0
-	if neg {
-		x = -x
-	}
-	var digits string
-	var e int
+// toFixedString is called only for finite |x| < 1e21 and f <= 100.
+func toFixedString(x float64, f int) *String {
 	if x == 0 {
-		if shortest {
-			f = 0
-		}
-		digits = strings.Repeat("0", f+1)
-		e = 0
-	} else if shortest {
-		s := strconv.FormatFloat(x, 'e', -1, 64)
-		mant, exp, _ := strings.Cut(s, "e")
-		digits = strings.Replace(mant, ".", "", 1)
-		e, _ = strconv.Atoi(exp)
-		f = len(digits) - 1
-	} else {
-		digits, e = expDigits(x, f+1)
+		x = 0
+	} // discard the sign of -0
+	var buf [128]byte
+	b := strconv.AppendFloat(buf[:0], x, 'f', f, 64)
+	roundDecimal(b, x, f)
+	return copyASCII(b)
+}
+
+// exponentialDigits implements toExponential and toPrecision. f is the
+// number of digits after the first significant digit, or -1 for shortest.
+// Use the decimal exponent after rounding, including a carry across a
+// power of ten. Estimating it with log10 loses precision at the boundary.
+func exponentialDigits(x float64, f int, precision bool) *String {
+	if x == 0 {
+		x = 0
 	}
-	s := digits[:1]
-	if f > 0 {
-		s += "." + digits[1:]
+	var buf [128]byte
+	b := strconv.AppendFloat(buf[:0], x, 'e', f, 64)
+	i := len(b) - 4 // "e+00" or "e+000"
+	if b[i] != 'e' {
+		i--
 	}
-	sign := "+"
-	if e < 0 {
-		sign = "-"
+	e := 0
+	for _, d := range b[i+2:] {
+		e = e*10 + int(d-'0')
+	}
+	if b[i+1] == '-' {
 		e = -e
 	}
-	s += "e" + sign + strconv.Itoa(e)
-	if neg {
-		s = "-" + s
+	if f >= 0 {
+		roundDecimal(b[:i], x, f-e)
 	}
-	return s
-}
-
-func toPrecisionString(x float64, p int) string {
-	neg := x < 0
-	if neg {
-		x = -x
-	}
-	var digits string
-	var e int
-	if x == 0 {
-		digits = strings.Repeat("0", p)
-		e = 0
-	} else {
-		digits, e = expDigits(x, p)
-	}
-	var s string
-	if e < -6 || e >= p {
-		s = digits[:1]
-		if p > 1 {
-			s += "." + digits[1:]
+	if !precision || e < -6 || e > f {
+		// ECMAScript exponents have no leading zero.
+		if b[i+2] == '0' {
+			b[i+2] = b[i+3]
+			b = b[:i+3]
 		}
-		sign := "+"
-		if e < 0 {
-			sign = "-"
-			e = -e
+		return copyASCII(b)
+	}
+	// toPrecision uses ordinary decimal notation for -6 <= e < p.
+	// Remove the point, then place it relative to the significant digits.
+	var fixed [112]byte
+	out := fixed[:0]
+	digits := b[:i]
+	if x < 0 {
+		out = append(out, '-')
+		digits = digits[1:]
+	}
+	if f > 0 {
+		digits[1] = digits[0]
+		digits = digits[1:]
+	}
+	switch {
+	case e < 0:
+		out = append(out, '0', '.')
+		for ; e < -1; e++ {
+			out = append(out, '0')
 		}
-		s += "e" + sign + strconv.Itoa(e)
-	} else if e == p-1 {
-		s = digits
-	} else if e >= 0 {
-		s = digits[:e+1] + "." + digits[e+1:]
-	} else {
-		s = "0." + strings.Repeat("0", -(e+1)) + digits
+		out = append(out, digits...)
+	case e == f:
+		out = append(out, digits...)
+	default:
+		out = append(out, digits[:e+1]...)
+		out = append(out, '.')
+		out = append(out, digits[e+1:]...)
 	}
-	if neg {
-		s = "-" + s
-	}
-	return s
+	return copyASCII(out)
 }
 
 // ---------------------------------------------------------------------------

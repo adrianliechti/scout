@@ -349,3 +349,33 @@ func TestURIProcessing(t *testing.T) {
 		}
 	}
 }
+
+func TestDecimalRounding(t *testing.T) {
+	// Include ties that round down with round-to-even, a negative scale,
+	// carries that change notation, and the representable value just below
+	// the mathematical 10^-21.
+	for _, tt := range []struct{ src, want string }{
+		{"(1.25).toFixed(1)", "1.3"},
+		{"(-1.75).toFixed(1)", "-1.8"},
+		{"(1.005).toFixed(2)", "1.00"},
+		{"(-0).toFixed(2)", "0.00"},
+		{"(-0.004).toFixed(2)", "-0.00"},
+		{"(125).toExponential(1)", "1.3e+2"},
+		{"(1251).toExponential(1)", "1.3e+3"},
+		{"(1249).toExponential(1)", "1.2e+3"},
+		{"(-0).toExponential()", "0e+0"},
+		{"(9.99).toExponential(1)", "1.0e+1"},
+		{"(1050).toPrecision(2)", "1.1e+3"},
+		{"(1e-21).toPrecision(16)", "9.999999999999999e-22"},
+		{"(0.00000099999).toPrecision(2)", "0.0000010"},
+		{"(-0).toPrecision(3)", "0.00"},
+		{"Number.MIN_VALUE.toPrecision(2)", "4.9e-324"},
+		{"Number.MAX_VALUE.toPrecision(2)", "1.8e+308"},
+		{"(1e23).toPrecision(100).length", "101"},
+		{"(-1e20).toFixed(100).length", "123"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %q, want %q", tt.src, got, tt.want)
+		}
+	}
+}
