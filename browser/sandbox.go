@@ -1,6 +1,9 @@
 package browser
 
 import (
+	"errors"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
@@ -28,11 +31,72 @@ const (
 )
 
 // Sandbox is the sandboxing that a window has from the sandboxed document
-// that opened it (WindowOpenEvent). The zero value takes nothing away.
+// that opened it (WindowOpenEvent). The zero value takes nothing away. An
+// embedder can pass it around as text.
 type Sandbox struct{ flags sandboxFlags }
 
-// SetSandbox sandboxes the documents that the page shows from now on.
+// SetSandbox sandboxes the documents that the page shows from now on, also
+// those that the user goes to, as Chrome does with a window that a sandboxed
+// document opened. (See OpenHere for a page that was there before.)
 func (p *Page) SetSandbox(s Sandbox) { p.sandbox.Store(uint32(s.flags)) }
+
+// MarshalText returns s as an <iframe sandbox> attribute says it, after the
+// word sandbox: "sandbox allow-scripts". The zero value is empty.
+func (s Sandbox) MarshalText() ([]byte, error) {
+	if s.flags == 0 {
+		return nil, nil
+	}
+	words := []string{"sandbox"}
+	for token, flags := range sandboxTokens {
+		if s.flags&flags == 0 {
+			words = append(words, token)
+		}
+	}
+	slices.Sort(words[1:])
+	return []byte(strings.Join(words, " ")), nil
+}
+
+// UnmarshalText is the inverse of MarshalText.
+func (s *Sandbox) UnmarshalText(text []byte) error {
+	words := strings.Fields(string(text))
+	if len(words) == 0 {
+		s.flags = 0
+		return nil
+	}
+	if words[0] != "sandbox" {
+		return errors.New("not a sandbox: " + strconv.Quote(string(text)))
+	}
+	s.flags = parseSandbox(strings.Join(words[1:], " "))
+	return nil
+}
+
+// OpenHere shows in p the window that one of its documents opens, for an
+// embedder that has a single one. The window's sandbox comes with it, for
+// the document and those that it leads to. It ends where the user goes back
+// to what was there before, or somewhere else (StartNavigation).
+func (p *Page) OpenHere(w WindowOpenEvent, onCommit func(loaderID string, err error)) {
+	p.startNavigation(w.URL, "", &navRequest{askedBy: w.Origin, sandbox: w.Sandbox.flags, onCommit: onCommit})
+}
+
+// openedWith is the sandbox that OpenHere gave what the navigation req of
+// the page's top-level document leads to.
+func (p *Page) openedWith(req *navRequest) sandboxFlags {
+	switch e := p.hist.target(req); {
+	case e != nil:
+		return e.openedWith
+	case req.browserUI && !req.reload:
+		return req.sandbox
+	case p.ctx != nil:
+		return p.ctx.openedWith
+	}
+	return 0
+}
+
+// sandboxFor is the flags of the top-level document that req leads to, its
+// policy's aside.
+func (p *Page) sandboxFor(req *navRequest) sandboxFlags {
+	return sandboxFlags(p.sandbox.Load()) | p.openedWith(req)
+}
 
 var sandboxTokens = map[string]sandboxFlags{
 	"allow-top-navigation":                    sandboxTopNav | sandboxTopNavUser,

@@ -132,6 +132,7 @@ type docState struct {
 
 	security       *atomic.Pointer[securityPolicy] // policy (security_policy.go)
 	sandbox        sandboxFlags                    // sandbox.go
+	openedWith     sandboxFlags                    // the part of it that Page.OpenHere gave the document
 	violationsSent map[string]bool                 // reports sent (sendViolation)
 	evalFree       int                             // >0: running an automation client's code (evalAllowed)
 

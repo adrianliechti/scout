@@ -42,11 +42,12 @@ type historyEntry struct {
 	// doc is the entry's document. It is held weakly: entries outlive their
 	// document (a later traversal loads it anew), and a discarded document
 	// must not stay in memory for them. docOrigin keeps its origin.
-	doc       weak.Pointer[Context]
-	docOrigin string
-	policy    *securityPolicy // the document's, if it comes from no server (makerPolicy)
-	initial   bool            // the initial about:blank document
-	askedBy   string          // the origin that navigated here first, "" for the user (samesite.go)
+	doc        weak.Pointer[Context]
+	docOrigin  string
+	policy     *securityPolicy // the document's, if it comes from no server (makerPolicy)
+	openedWith sandboxFlags    // the document's sandbox from Page.OpenHere
+	initial    bool            // the initial about:blank document
+	askedBy    string          // the origin that navigated here first, "" for the user (samesite.go)
 }
 
 // ctx returns the entry's document, nil once it has been collected.
@@ -56,7 +57,7 @@ func (e *historyEntry) ctx() *Context { return e.doc.Value() }
 func (e *historyEntry) setCtx(c *Context) {
 	e.doc = weak.Make(c)
 	if c != nil {
-		e.docOrigin, e.askedBy = c.origin(), c.askedBy
+		e.docOrigin, e.askedBy, e.openedWith = c.origin(), c.askedBy, c.openedWith
 		if inheritsPolicy(c.url) {
 			e.policy = c.policy()
 		}
@@ -315,15 +316,19 @@ func (c *Context) fullyActive() bool {
 	return c.page.ctx == c
 }
 
+// target returns the entry that req traverses to, nil if it does not.
+func (h *sessionHistory) target(req *navRequest) *historyEntry {
+	if req.histEntry == nil && req.histIndex >= 0 && req.histIndex < len(h.entries) {
+		return h.entries[req.histIndex]
+	}
+	return req.histEntry
+}
+
 // commitHistory records the document c, loaded for req, in the page's
 // top-level session history and returns the navigation type.
 func (p *Page) commitHistory(req *navRequest, c *Context, u *url.URL) string {
 	h := &p.hist
-	t := req.histEntry
-	if t == nil && req.histIndex >= 0 && req.histIndex < len(h.entries) {
-		t = h.entries[req.histIndex]
-	}
-	if t != nil {
+	if t := h.target(req); t != nil {
 		if i := h.indexOf(t); i >= 0 {
 			h.adopt(t.doc, c)
 			t.setCtx(c)

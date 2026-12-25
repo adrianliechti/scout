@@ -22,8 +22,9 @@ const zooms = new Map();
 const site = url => { try { return new URL(url).host; } catch { return ''; } };
 
 class Tab {
-  constructor(text, useNewTabPage, origin) {
+  constructor(text, useNewTabPage, origin, sandbox) {
     this.origin = origin; // of the page that opens it, '' for the user
+    this.sandbox = sandbox; // from that page: the tab keeps it, whatever it shows
     this.item = clone('tab');
     this.button = this.item.querySelector('[role=tab]');
     this.panel = clone('panel');
@@ -77,7 +78,7 @@ class Tab {
     ws.binaryType = 'arraybuffer';
     const pending = this.pending = [];
     ws.onopen = () => {
-      this.send('open', { Text: text, NewTab: useNewTabPage, Origin: this.origin, Dark: darkMode.matches, Hidden: this.hidden(), ...this.page.size() });
+      this.send('open', { Text: text, NewTab: useNewTabPage, Origin: this.origin, Sandbox: this.sandbox, Dark: darkMode.matches, Hidden: this.hidden(), ...this.page.size() });
       for (const msg of pending) ws.send(msg);
       this.pending = null;
     };
@@ -87,7 +88,7 @@ class Tab {
       switch (Type) {
         case 'location': this.location(Data); break;
         case 'suggestions': if (this === active) bar.show(Data); break;
-        case 'open': newTab(Data.URL, { background: Data.Background, opener: this, origin: Data.Origin }); break;
+        case 'open': newTab(Data.URL, { background: Data.Background, opener: this, origin: Data.Origin, sandbox: Data.Sandbox }); break;
         case 'command': command(Data); break;
         case 'history-page-menu': this.history?.contentWindow.menuCommand?.(Data); break;
         case 'inspect': if (!this.inspector) this.toggleInspector(); break;
@@ -216,10 +217,10 @@ class Tab {
 
 // A tab a page opens goes after its opener and the tabs opened from it
 // before, as in Chrome. A background tab opens without switching to it.
-function newTab(text, { background = false, opener = null, origin = '' } = {}) {
+function newTab(text, { background = false, opener = null, origin = '', sandbox = '' } = {}) {
   // A window's first tab and restored tabs already know what to show,
   // including an explicit empty string for the Start Page.
-  const tab = new Tab(text ?? '', text == null, origin);
+  const tab = new Tab(text ?? '', text == null, origin, sandbox);
   let i = tabs.length;
   if (opener && tabs.includes(opener)) {
     tab.opener = opener;
@@ -450,13 +451,13 @@ addEventListener('resize', () => active.page.resized());
 // addresses and zoom levels for that reload, scoped to this window's
 // session.
 addEventListener('pagehide', () => {
-  sessionStorage.setItem('tabs', JSON.stringify({ urls: tabs.map(t => t.loc.URL), selected: tabs.indexOf(active), zooms: [...zooms] }));
+  sessionStorage.setItem('tabs', JSON.stringify({ urls: tabs.map(t => t.loc.URL), sandboxes: tabs.map(t => t.sandbox), selected: tabs.indexOf(active), zooms: [...zooms] }));
 });
 const saved = JSON.parse(sessionStorage.getItem('tabs'));
 if (saved) {
   sessionStorage.removeItem('tabs');
   for (const [s, z] of saved.zooms ?? []) zooms.set(s, z);
-  for (const url of saved.urls) newTab(url);
+  saved.urls.forEach((url, i) => newTab(url, { sandbox: saved.sandboxes?.[i] }));
   activate(tabs[saved.selected]);
 } else {
   newTab(document.body.dataset.start, { origin: document.body.dataset.origin });

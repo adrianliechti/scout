@@ -29,6 +29,8 @@ type input struct {
 	Shift                float64
 	Hidden, Scroll, Dark bool
 	Proxy                string
+
+	popup *browser.WindowOpenEvent // not from page.js: the page opens a window
 }
 
 // Limits of the viewport: at most maxScale device px per CSS px, maxPixels
