@@ -59,3 +59,68 @@ addEventListener('message', () => { for (let i = 0; i < 50; i++) p.offsetHeight;
 	}
 	waitFor(t, p, `log.join()`, "resize 100x100 narrow")
 }
+
+// nestedFramePage gives each frame the width of the one containing it.
+func nestedFramePage(t testing.TB, depth int) *Page {
+	t.Helper()
+	b := New(Options{ViewportWidth: 800, Transport: siteFunc(func(r *http.Request) *http.Response {
+		path := r.URL.Path
+		src := "<!doctype html><style>body{margin:0}iframe{border:0;width:100%}</style><body>"
+		if len(path) <= depth {
+			src += `<iframe id="child" src="` + path + `x"></iframe>`
+		}
+		return siteResponse(r, 200, "text/html", []byte(src))
+	})})
+	t.Cleanup(b.Close)
+	p := b.NewPage()
+	if err := p.Navigate(t.Context(), "https://page.test/"); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestNestedFrameSize(t *testing.T) {
+	p := nestedFramePage(t, 4)
+	got := eval(t, p, `(() => {
+		const f = document.getElementById('child');
+		const leaf = frames[0][0][0][0];
+		const widths = [leaf.innerWidth];
+		f.style.width = "317px";
+		widths.push(leaf.innerWidth);
+		f.hidden = true;
+		widths.push(leaf.innerWidth);
+		f.hidden = false;
+		widths.push(leaf.innerWidth);
+		return widths.join();
+	})()`)
+	if got != "800,317,0,317" {
+		t.Errorf("nested viewport widths = %s", got)
+	}
+}
+
+func BenchmarkNestedFrameViewport(b *testing.B) {
+	for _, depth := range []int{2, 4, 6} {
+		b.Run(fmt.Sprint(depth), func(b *testing.B) {
+			p := nestedFramePage(b, depth)
+			if err := p.Do(func(c *Context) {
+				for range depth {
+					children := c.childFrames()
+					if len(children) != 1 {
+						b.Error("missing child frame")
+						return
+					}
+					c = children[0].ctx
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					if w, _ := c.viewport(); w != 800 {
+						b.Errorf("width = %g", w)
+						break
+					}
+				}
+			}); err != nil {
+				b.Fatal(err)
+			}
+		})
+	}
+}

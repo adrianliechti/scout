@@ -3,6 +3,7 @@ package browser
 import (
 	"bytes"
 	"container/heap"
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -39,8 +40,10 @@ type Context struct {
 	// rejected promises without a handler yet (reported after a checkpoint)
 	mutationObservers weakList[mutationObserver] // those made in this realm
 	pendingRejections map[*js.Object]bool
+	imports           *importMap
 	// onDispose hooks run once when the document is discarded (perf.go).
 	onDispose []func()
+	loadCtx   context.Context // subresource downloads of the main world (resourceContext)
 	// worker is set in a dedicated worker's realm (worker.go).
 	worker           *workerState
 	swController     *swVersion  // the service worker controlling the document (serviceworker.go): under sw.mu once a client
@@ -115,20 +118,30 @@ type Context struct {
 
 // docState is the state of a document shared by all of its worlds.
 type docState struct {
-	worldState // world.go
-	doc        *html.Node
-	url        *url.URL
+	prefetchQueue  *prefetchQueue
+	keepaliveBytes int           // upload budget shared by fetch and sendBeacon
+	headerReferrer string        // Referrer-Policy before any meta element
+	hintDoc        *hintDocument // immutable top document settings for early requests
+	importOptions  map[string]scriptOptions
+	worldState     // world.go
+	doc            *html.Node
+	url            *url.URL
+	urlOrigin      string // serialized once, before inherited and sandboxed origins
 	// scripting is whether scripting was enabled when the document was
 	// created: it decides how <noscript> parses, renders and serializes
-	scripting    bool
-	cookiePrompt *cookiePrompt // set only for opt-in handling (cookie_prompt.go)
-	fnScope      *cssFnScope   // the custom properties of the function called (css_function.go)
-	cqEval       *cssCQEval    // the container a container query reads (css_container.go)
-	loaderID     string
-	mimeType     string
-	askedBy      string     // the origin that navigated here, "" for the user (samesite.go)
-	cookies      cookieSite // which cookies its requests and scripts have
-	disposed     bool
+	scripting      bool
+	cookiePrompt   *cookiePrompt // set only for opt-in handling (cookie_prompt.go)
+	fnScope        *cssFnScope   // the custom properties visible to var() (css_function.go)
+	fnCall         *cssFnScope   // the active calls, even when resolving an outer variable
+	cqEval         *cssCQEval    // the container a container query reads (css_container.go)
+	loaderID       string
+	mimeType       string
+	askedBy        string     // the origin that navigated here, "" for the user (samesite.go)
+	cookies        cookieSite // which cookies its requests and scripts have
+	disposed       bool
+	inBeforeUnload bool
+	disposing      bool
+	unloadHidden   bool
 
 	security       *atomic.Pointer[securityPolicy] // policy (security_policy.go)
 	sandbox        sandboxFlags                    // sandbox.go
@@ -136,16 +149,18 @@ type docState struct {
 	violationsSent map[string]bool                 // reports sent (sendViolation)
 	evalFree       int                             // >0: running an automation client's code (evalAllowed)
 
-	scrollWait *scrollWait // of the running scroll method (scroll_smooth.go)
-	paintMarks []paintMark // the first frames a window showed (timePaint)
+	scrollWait    *scrollWait // of the running scroll method (scroll_smooth.go)
+	paintMarks    []paintMark // the first frames a window showed (timePaint)
+	visualContent bool        // more than a small initial fragment (frame pacing)
 
 	iterationEvents bool // someone listens for animationiteration (cssAnimListen)
 
-	// viewReads counts the reads of the viewport's size, and of what was
-	// computed from it, by the values of styles (css_viewport.go)
-	viewReads uint64
+	// unitReads counts reads of viewport and font metrics while
+	// computing styles (css_viewport.go).
+	unitReads cssUnitReads
 	// inFrameViewport: laying out for a child frame's viewport (frames.go)
-	inFrameViewport bool
+	inFrameViewport   bool
+	measuringViewport [2]float64
 
 	idleEmitted     bool
 	readyState      string
@@ -177,17 +192,11 @@ type docState struct {
 	sp                      *parserState
 	orderedScripts          []*scriptRun
 	preloads                map[string]*scriptFetch // URL -> unconsumed speculative fetch
-	credentialed            map[string]bool         // scripts of crossorigin=use-credentials (URLs, module names): their imports send cookies
-	importCredentials       bool                    // an import() from a use-credentials classic script is being fetched
-	importTrust             cspSubject              // of the script that calls import()
-	scriptTrust             map[string]cspSubject   // of scripts, by URL or module name (trustScript)
 	cssPreloads             map[string]*cssFetch    // URL -> unconsumed speculative style sheet fetch
 	imgPreloads             map[string]*imageLoad   // unconsumed speculative image downloads (image_resource.go)
 	imgLoads                map[string]weak.Pointer[imageLoad]
 	imgLoadsMax             int             // when to drop those that are gone
 	specURLs                map[string]bool // URLs fetched while parsing (speculate.go)
-	linkHints               nodeMap[bool]
-	hintedURLs              map[string]bool
 	scriptPos               nodeMap[[2]int]
 	handlerPos              nodeMap[[2]int]         // where handler attributes' code starts
 	moduleSrc               map[string]*scriptFetch // module URL -> prefetched source
@@ -200,6 +209,7 @@ type docState struct {
 	nthShared               map[nthKey]int64        // sibling indexes of :nth-*() without "of S", valid for nthSharedVer
 	nthSharedVer            int
 	ids                     idIndex               // getElementById's index (dom.go)
+	windowNames             windowNames           // named access on Window (window_named.go)
 	otherIDs                idIndex               // that of another tree than the document
 	suppressObservers       int                   // >0: mutation records aren't delivered (replace)
 	firingLoad              int                   // >0 while the window load event is dispatched
@@ -228,10 +238,9 @@ type docState struct {
 	shadowModes             nodeMap[string]
 	referrer                string
 	refresh                 *documentRefresh
-	refPolicy               struct { // referrerPolicy's, for a DOM version
-		value   string
-		version int
-		ok      bool
+	refPolicy               struct { // document policy, invalidated by changes to meta elements
+		value string
+		ok    bool
 	}
 	designMode         string
 	mediaProps         js.ObjectMap[map[string]js.Value]
@@ -303,7 +312,6 @@ type docState struct {
 	startedScripts nodeMap[bool]
 	refusedBase    string                // the <base> URL that the policy does not allow (baseAllowed)
 	styleAttrs     nodeMap[styleVerdict] // under a policy (styleAttr)
-	refusedScripts nodeMap[bool]         // inline scripts that the policy does not allow
 	parserScripts  nodeMap[bool]
 	parserLinks    nodeMap[bool] // <link> and <style> elements the document's parser created (css_link.go)
 	// renderBlocked's answer at DOM version renderBlockVer (render_blocking.go)
@@ -343,9 +351,11 @@ type docState struct {
 
 	baseCache         *url.URL // document base URL cache (scripts.go baseURL)
 	baseCacheVer      int
-	baseCacheFallback string
+	baseCacheFallback url.URL
+	baseCacheText     string
 	navTiming         *navTiming // the navigation's fetch timing (perf_nav.go)
 	historyState      js.Value
+	historyDepth      int // nested pushState and replaceState calls
 	// its Web Storage areas (joinStorage), nil for an opaque origin
 	localStorage   *storageArea
 	sessionStorage *storageArea
@@ -377,6 +387,7 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 			scripting:         scripting,
 			doc:               doc,
 			url:               u,
+			urlOrigin:         documentURLOrigin(u),
 			loaderID:          loaderID,
 			mimeType:          mimeType,
 			readyState:        "loading",
@@ -422,6 +433,23 @@ func (c *Context) parseWhole() {
 	c.attachDeclarativeShadows(doc, nil)
 }
 
+// resourceContext belongs to the document. Capture it on the loop.
+// Discarding the document cancels its outstanding downloads together,
+// without a goroutine watching for page closure for each of them.
+func (c *Context) resourceContext() context.Context {
+	m := c.MainWorld()
+	if m.loadCtx == nil {
+		ctx, cancel := context.WithCancel(m.page.lifetime)
+		m.loadCtx = ctx
+		if m.disposed {
+			cancel()
+		} else {
+			m.onDispose = append(m.onDispose, cancel)
+		}
+	}
+	return m.loadCtx
+}
+
 // Page returns the page that owns the context.
 func (c *Context) Page() *Page { return c.page }
 
@@ -429,7 +457,10 @@ func (c *Context) Page() *Page { return c.page }
 func (c *Context) VM() *js.Realm { return c.realm() }
 
 // Document returns the root document node.
-func (c *Context) Document() *html.Node { return c.doc }
+func (c *Context) Document() *html.Node {
+	c.completePDF()
+	return c.doc
+}
 
 // URL returns the document URL.
 func (c *Context) URL() *url.URL { return c.url }
@@ -447,28 +478,65 @@ func (c *Context) origin() string {
 	if o, ok := c.originOverride(); ok {
 		return o
 	}
-	switch c.url.Scheme {
-	case "http", "https", "ws", "wss":
-		return c.url.Scheme + "://" + c.url.Host
+	return c.urlOrigin
+}
+
+// The document's origin is fixed even as its URL changes with history.
+// Keep originOverride above authoritative for inherited and opaque origins.
+func documentURLOrigin(u *url.URL) string {
+	switch u.Scheme {
+	case "http", "https", "ws", "wss", "blob":
+		return urlOrigin(u)
 	case "file":
 		return "file://"
-	case "blob": // a blob URL's origin is its creator's (blob:https://host/uuid)
-		return urlOrigin(c.url)
 	}
 	return "null"
 }
 
-func (c *Context) dispose() {
-	if c.disposed {
+// beforeUnload runs for navigation and window close, including descendants,
+// but not when an iframe is simply removed. A child handler can detach
+// its own frame. The caller rechecks it before committing the new document.
+func (c *Context) beforeUnload() {
+	if c.disposed || c.disposing || c.inBeforeUnload {
 		return
 	}
-	if c.hasRealm() && c.readyState == "complete" {
-		c.fireWindow("pagehide", false, false)
-		c.fireWindow("unload", false, false)
+	c.inBeforeUnload = true
+	defer func() { c.inBeforeUnload = false }()
+	if c.hasRealm() && !c.unheard() && c.worker == nil {
+		c.dispatch(c.window(), c.newEventObject("BeforeUnloadEvent", "beforeunload", false, true))
+	}
+	for _, f := range c.childFrames() {
+		if !f.discarded && f.ctx != nil {
+			f.ctx.beforeUnload()
+		}
+	}
+}
+
+func (c *Context) dispose() {
+	if c.disposed || c.disposing {
+		return
+	}
+	c.disposing = true
+	// A removed frame or replaced navigation can no longer commit an
+	// intercepted route, even if its precommit promises later fulfill.
+	if c.worker == nil && c.hasRealm() {
+		f := c.bctx()
+		c.navAbortOngoing(f == nil || !f.discarding)
+	}
+	if c.worker == nil && c.hasRealm() && !c.unheard() && c.readyState == "complete" {
+		c.firePageTransition("pagehide")
+		if c.visibility(c.doc) == "visible" {
+			c.unloadHidden = true
+			c.fire(c.doc, "visibilitychange", true, false)
+		}
+		c.dispatchWithTargetOverride(c.newEventObject("Event", "unload", false, false))
 	}
 	c.discardChildFrames()
 	c.disposeWorlds() // world.go
 	c.disposed = true
+	if c.fr != nil {
+		c.fr.blob = nil
+	}
 	if u := c.page.popup; u != nil && u.owner == c {
 		c.page.closePopup()
 	}
@@ -478,10 +546,8 @@ func (c *Context) dispose() {
 	}
 	c.dropObservers() // mutation_observer.go
 	c.stopObserving() // observe.go
-	for _, f := range c.onDispose {
-		f()
-	}
-	c.onDispose = nil
+	c.dropWorkerClients()
+	c.releaseResources()
 	c.page.releaseDocument(c)
 	c.unmapWindow()
 	if c.realmIfMade != nil {
@@ -500,6 +566,17 @@ func (c *Context) dispose() {
 	if c.realmIfMade != nil && !c.isChildBrowsingContext() && c.page.jsDepth > 0 && (c.worker == nil || c.depth > 0) {
 		c.rt.Interrupt(interruptDisposed)
 	}
+}
+
+// Remove a hook before calling it. If it fails, the page's failure
+// handler can still release the remaining resources exactly once.
+func (c *Context) releaseResources() {
+	for len(c.onDispose) > 0 {
+		f := c.onDispose[0]
+		c.onDispose = c.onDispose[1:]
+		f()
+	}
+	c.onDispose = nil
 }
 
 // interruptDisposed interrupts the script of a document that went away
@@ -1139,14 +1216,15 @@ func (c *Context) runScriptSource(src, name string) (js.Value, error) {
 	return v, err
 }
 
-// runScriptAt runs a script that starts at line and col (1-based) of the
-// resource name names (0 when unknown), reporting exceptions to the page.
-func (c *Context) runScriptAt(src, name string, line, col int) (js.Value, error) {
-	v, err := c.guard(func() (js.Value, error) { return c.realm().RunScriptAt(name, src, line, col) })
+// runClassic keeps the script's name in stack traces even when its base
+// for imports differs. See also the string form of setTimeout.
+func (c *Context) runClassic(src, name, base string, line, col int, prepared *js.PreparedScript) {
+	_, err := c.guard(func() (js.Value, error) {
+		return c.realm().RunScriptWithBase(name, src, base, line, col, prepared)
+	})
 	if err != nil {
 		c.reportException(err)
 	}
-	return v, err
 }
 
 // Evaluate runs source in the global scope without reporting exceptions to
@@ -1443,6 +1521,10 @@ func (c *Context) addScriptTimer(fn js.Value, delay time.Duration, repeat bool, 
 	id := c.newTimer(c.timerSeq, fn, delay, repeat, args)
 	t := c.timerMap[id]
 	t.script, t.due = true, t.when
+	if fn.IsString() {
+		base := c.rt.ScriptReferrer()
+		t.run = func() { c.runClassic(toStr(fn), "", base, 0, 0, nil) }
+	}
 	if c.page.throttled {
 		t.when = c.throttled(t.due)
 		heap.Fix(&c.timers, t.index)

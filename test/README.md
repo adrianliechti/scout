@@ -1,5 +1,13 @@
 # Conformance and comparison
 
+The layout and screenshot comparisons use Chrome measurements from Linux.
+For consistent line breaks and glyph sizes across machines, run
+`sh test/reference-fonts.sh` once before `go test ./...`. It downloads and
+verifies four Debian packages and extracts DejaVu Sans, Noto Color Emoji,
+Loma and WenQuanYi Zen Hei into `test/reference-fonts`. Only the browser,
+layout and paint tests use that directory. Remove it to test with the
+machine's own fallback fonts again.
+
 `go test ./...` tests scout on its own. The commands here run scout against
 references from outside: test suites that need a checkout of their own,
 and Chrome.

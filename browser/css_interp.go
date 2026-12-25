@@ -651,32 +651,39 @@ func cssLerp(a, b, p float64) float64 { return a + (b-a)*p }
 // numbers, lengths, percentages, angles, calc() and colors pairwise, the
 // rest equal.
 func (c *Context) cssInterpValues(es *cssElemStyle, prop string, va, vb []cssValue, p float64) ([]cssValue, bool) {
-	// drop whitespace for the comparison, keep it in the output
-	strip := func(vs []cssValue) []cssValue {
-		out := make([]cssValue, 0, len(vs))
-		for _, v := range vs {
-			if !v.isWS() {
-				out = append(out, v)
+	// Walk the original lists. Animation samples often share these
+	// component values, and copying them just to drop spaces is costly.
+	count := func(vals []cssValue) int {
+		n := 0
+		for i := range vals {
+			if !vals[i].isWS() {
+				n++
 			}
 		}
-		return out
+		return n
 	}
-	sa, sb := strip(va), strip(vb)
-	if len(sa) != len(sb) {
+	n := count(va)
+	if n != count(vb) {
 		return nil, false
 	}
-	out := make([]cssValue, 0, 2*len(sa))
-	for i := range sa {
-		if i > 0 && !sa[i].isToken(tkComma) && !sa[i-1].isToken(tkComma) {
-			out = append(out, cssValue{tok: cssTk{typ: tkWhitespace, value: " "}})
-		} else if i > 0 && sa[i-1].isToken(tkComma) {
+	out := make([]cssValue, 0, max(0, 2*n-1))
+	j := 0
+	for i := range va {
+		if va[i].isWS() {
+			continue
+		}
+		for vb[j].isWS() {
+			j++
+		}
+		if len(out) > 0 && !va[i].isToken(tkComma) {
 			out = append(out, cssValue{tok: cssTk{typ: tkWhitespace, value: " "}})
 		}
-		v, ok := c.cssInterpValue(es, prop, &sa[i], &sb[i], p)
+		v, ok := c.cssInterpValue(es, prop, &va[i], &vb[j], p)
 		if !ok {
 			return nil, false
 		}
 		out = append(out, v)
+		j++
 	}
 	return out, true
 }
@@ -712,6 +719,24 @@ func (c *Context) cssInterpValue(es *cssElemStyle, prop string, a, b *cssValue, 
 	if a.isToken(tkDimension) && b.isToken(tkDimension) && strings.EqualFold(a.tok.value, "fr") && strings.EqualFold(b.tok.value, "fr") {
 		return raw(cssNumberString(math.Max(0, cssLerp(a.tok.num, b.tok.num, p))) + "fr"), true
 	}
+	// Pixels and percentages already use canonical units. Avoid building
+	// and merging unit maps for these common animation samples.
+	ax, bx := a.isToken(tkDimension) && a.tok.value == "px", b.isToken(tkDimension) && b.tok.value == "px"
+	if (ax || a.isToken(tkPercentage)) && (bx || b.isToken(tkPercentage)) {
+		// As in the map-based fallback, round the first product
+		// before adding the second (which may be a fused operation).
+		x := float64(a.tok.num * (1 - p))
+		switch {
+		case ax && bx:
+			return raw(cssPx(cssInterpClamp(prop, x+b.tok.num*p))), true
+		case ax:
+			return raw(cssPctPx(b.tok.num*p, x)), true
+		case bx:
+			return raw(cssPctPx(x, b.tok.num*p)), true
+		default:
+			return raw(cssNumberString(cssInterpClamp(prop, x+b.tok.num*p)) + "%"), true
+		}
+	}
 	// angles
 	if da, ok := cssAngleOnly(a); ok {
 		if db, ok := cssAngleOnly(b); ok {
@@ -742,7 +767,21 @@ func (c *Context) cssInterpValue(es *cssElemStyle, prop string, a, b *cssValue, 
 		}
 	}
 	if a.fn && b.fn && strings.EqualFold(a.tok.value, b.tok.value) {
-		if cssImageFunctions[strings.ToLower(a.tok.value)] {
+		name := strings.ToLower(a.tok.value)
+		if prop == "clip-path" || prop == "shape-outside" || prop == "offset-path" || prop == "d" {
+			switch name {
+			case "circle", "ellipse":
+				s, ok := c.cssInterpEllipse(es, name, a, b, p)
+				return raw(s), ok
+			case "inset":
+				s, ok := c.cssInterpInset(es, a, b, p)
+				return raw(s), ok
+			case "polygon", "path":
+				s, ok := c.cssInterpPath(es, name, a, b, p)
+				return raw(s), ok
+			}
+		}
+		if cssImageFunctions[name] {
 			if cssSerializeValues([]cssValue{*a}) == cssSerializeValues([]cssValue{*b}) {
 				return *a, true
 			}
@@ -855,15 +894,22 @@ func (c *Context) cssInterpTerms(es *cssElemStyle, v *cssValue) (map[string]floa
 // cssTermsString serializes px and % terms: one of them alone, else
 // calc().
 func cssTermsString(t map[string]float64) string {
-	px, hasPx := t["px"]
-	pct, hasPct := t["%"]
-	switch {
-	case hasPct && (!hasPx || px == 0):
-		return cssNumberString(pct) + "%"
-	case !hasPct:
-		return cssPx(px)
+	if pct, ok := t["%"]; ok {
+		return cssPctPx(pct, t["px"])
 	}
-	return (&cssCalc{terms: map[string]float64{"px": px, "%": pct}}).String()
+	return cssPx(t["px"])
+}
+
+// Keep a percentage term even at 0%: its presence affects how the
+// length resolves when the reference size is indefinite.
+func cssPctPx(pct, px float64) string {
+	if px == 0 {
+		return cssNumberString(pct) + "%"
+	}
+	if px < 0 {
+		return "calc(" + calcValueString(pct, "%") + " - " + calcValueString(-px, "px") + ")"
+	}
+	return "calc(" + calcValueString(pct, "%") + " + " + calcValueString(px, "px") + ")"
 }
 
 // ---------------------------------------------------------------------------

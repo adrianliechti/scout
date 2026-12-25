@@ -634,6 +634,9 @@ func cssNormalizeImage(v *cssValue) (string, bool) {
 			}
 			return "", false
 		}
+		if cssGradientFns[name] {
+			return cssNormalizeGradient(v)
+		}
 		if cssIsImageFunction(name) {
 			return cssSerializeValues([]cssValue{*v}), true
 		}

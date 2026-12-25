@@ -222,7 +222,7 @@ func (b *builder) instr(in *instr) {
 		b.callOp(in)
 	case OpNew:
 		b.newOp(in)
-	case OpObjectLit:
+	case OpObject, OpObjectLit:
 		if b.unseen() || !b.literal(in) {
 			b.step(in)
 		}
@@ -230,7 +230,7 @@ func (b *builder) instr(in *instr) {
 		if b.unseen() || !b.regexp() {
 			b.step(in)
 		}
-	case OpObject, OpArray, OpArrayPush, OpClosure, OpInstanceof,
+	case OpArray, OpArrayPush, OpClosure, OpInstanceof,
 		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal,
 		OpPow, OpRequireObjectCoercible, OpArrayHole, OpBuiltin:
 		b.step(in)
@@ -539,6 +539,20 @@ func (b *builder) slots(o *value) *value {
 // eachShape compiles what do does for each of the shapes that o has had, of
 // which it is told which it is. They have to leave as many operands.
 func (b *builder) eachShape(o *value, xs []access, do func(x *access, o *value)) {
+	// A later iteration can have seen a property that the first one
+	// still has to add. Never apply an access for another shape to
+	// the fields of a known object, even after an impossible guard.
+	if x := b.facts.fresh[o.plain()]; x != nil {
+		for i := range xs {
+			if xs[i].shape == x.shape {
+				do(&xs[i], o)
+				return
+			}
+		}
+		b.giveUp(noteShape)
+		return
+	}
+
 	key := func(x *access) memKey2 { return memKey2{place2{memShape, addressOf(x.shape)}, o.plain(), nil, 0} }
 	for i := range xs {
 		if at := b.facts.mem[key(&xs[i])]; at != nil { // (it is known)
@@ -706,9 +720,18 @@ func (b *builder) putField(in *instr) {
 			b.stack = b.then
 		}
 	}
+	// An ordinary literal can be made with room for properties that
+	// follow it. Its original capacity need not force a slow store.
+	literal := false
+	if s.full {
+		if p := b.best(b.stack[at]).made(); p != nil && b.facts.fresh[p] != nil {
+			literal = p.object.inst == nil && p.object.regexp == nil
+		}
+	}
 	if len(s.accesses) == 0 || s.odd ||
 		slices.ContainsFunc(s.accesses, func(x access) bool {
-			return x.holder != nil || x.next != nil && (s.full || s.notes&noteIndex != 0) || x.next == nil && in.op == OpDefineField
+			full := s.full && (!literal || x.idx >= madeSlots)
+			return x.holder != nil || x.next != nil && (full || s.notes&noteIndex != 0) || x.next == nil && in.op == OpDefineField
 		}) {
 		b.step(in)
 		return
@@ -747,6 +770,9 @@ func (b *builder) addSlot(o *value, x *access, v *value) {
 	b.add(&value{op: oAddSlot, args: append([]*value{o}, b.parts(v)...), imm: addressOf(x.next), aux: int64(x.idx)})
 	b.kill(kills{shapes: map[int64]bool{0: true, addressOf(x.shape): true}}, nil)
 	if p := o.plain(); b.facts.fresh[p] != nil {
+		if m := p.object; m.inst == nil && m.regexp == nil && x.idx < madeSlots {
+			m.room = max(m.room, int(x.idx)+1)
+		}
 		// (which kill does not touch)
 		delete(b.facts.mem, memKey2{place2{memShape, addressOf(x.shape)}, p, nil, 0})
 		delete(b.facts.mem, memKey2{place2{what: memShape}, p, nil, int64(offObjShape)})
@@ -1712,6 +1738,12 @@ func (b *builder) compare(in *instr) {
 			b.object(x)
 			x = b.best(x)
 		}
+		// New objects have distinct identities even if neither is ever
+		// allocated. An alias of the same definition compares equal.
+		if a, c := x.made(), y.made(); a != nil && c != nil {
+			put(b.boolean((a == c) == (cc == uint8(masm.EQ))))
+			return
+		}
 		put(b.cond(oSame, cc, b.ptr(x), b.ptr(y)))
 		return
 	}
@@ -1909,7 +1941,7 @@ func (b *builder) step(in *instr) {
 // stepAs performs the instruction in, which is the one here if as is nil.
 func (b *builder) stepAs(in, as *instr) {
 	b.stack = b.then
-	b.materialize()
+	b.materialize(false)
 	b.add(&value{op: oStep, aux: int64(b.before.sp()), as: as})
 	pops, height, _, _ := stackEffect(in, int32(len(b.stack)))
 	b.stack = b.stack[:len(b.stack)-int(pops)]
@@ -1948,7 +1980,7 @@ func (b *builder) stepJump(in *instr, to int32) {
 	}
 	s := b.site()
 	b.stack = b.then
-	b.materialize()
+	b.materialize(false)
 	v := b.add(&value{op: oStep, aux: int64(b.before.sp())})
 	pops, next, ha, hb := stackEffect(in, int32(len(b.stack)))
 	if to == in.a && in.op == OpFieldInit {
@@ -2244,7 +2276,7 @@ func (b *builder) newOp(in *instr) {
 // calling calls the function, or if new constructs an object, with the
 // operands from the base-th on.
 func (b *builder) calling(base, argc int, new uint8) {
-	b.materialize()
+	b.materialize(true)
 	c := b.add(&value{op: oCall, cc: new, imm: int64(base), aux: int64(argc)})
 	b.stack = b.stack[:base]
 	b.away(base)

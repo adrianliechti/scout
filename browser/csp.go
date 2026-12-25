@@ -152,7 +152,10 @@ func parseCSPSources(tokens []string) (s cspSources) {
 	return s
 }
 
-func standardBase64(s string) string { return strings.NewReplacer("-", "+", "_", "/").Replace(s) }
+func standardBase64(s string) string {
+	s = strings.TrimRight(s, "=")
+	return strings.ReplaceAll(strings.ReplaceAll(s, "-", "+"), "_", "/")
+}
 
 func parseCSPSource(t string) (s cspSource, ok bool) {
 	validScheme := func(s string) bool {
@@ -261,11 +264,20 @@ func (s *cspSource) matches(u, self *url.URL, redirected bool) bool {
 	if s.path == "" || s.path == "/" || redirected {
 		return true
 	}
-	want, got := percentDecode(s.path), percentDecode(u.EscapedPath())
-	if strings.HasSuffix(want, "/") {
-		return strings.HasPrefix(got, want)
+	// Split first so a percent-encoded slash stays in its own segment.
+	// A trailing slash permits descendants of that directory.
+	want, got := s.path, u.EscapedPath()
+	for {
+		a, more, slash := strings.Cut(want, "/")
+		b, rest, sep := strings.Cut(got, "/")
+		if slash != sep || a != b && percentDecode(a) != percentDecode(b) {
+			return false
+		}
+		if more == "" {
+			return true
+		}
+		want, got = more, rest
 	}
-	return got == want
 }
 
 // matchesSelf reports whether u is of the origin of self, or a more secure
@@ -305,7 +317,7 @@ func (s *cspSources) allowsHash(src string) bool {
 	return slices.ContainsFunc(s.hashes, func(h cspHash) bool {
 		sum, ok := sums[h.alg]
 		if !ok {
-			sum = hashOf(h.alg, []byte(src))
+			sum = standardBase64(hashOf(h.alg, []byte(src)))
 			sums[h.alg] = sum
 		}
 		return sum == h.sum
@@ -342,6 +354,7 @@ func hashOf(alg string, b []byte) string {
 // cspFallbacks lists the directives that decide for one that a policy does
 // not have, in order.
 var cspFallbacks = map[string][]string{
+	"default-src":     {"default-src"},
 	"script-src":      {"script-src", "default-src"},
 	"script-src-elem": {"script-src-elem", "script-src", "default-src"},
 	"script-src-attr": {"script-src-attr", "script-src", "default-src"},
@@ -414,6 +427,9 @@ func (p *cspPolicy) allowsInline(i inlineCode) (by *cspDirective, ok bool) {
 		return d, true
 	}
 	if i.element {
+		if i.dynamic && i.directive == "script-src-elem" && l.strictDynamic {
+			return d, true
+		}
 		return d, l.allowsNonce(i.nonce) || l.allowsHash(i.src)
 	}
 	return d, l.hashAttributes && l.allowsHash(i.src)

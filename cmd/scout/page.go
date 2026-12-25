@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -316,24 +317,47 @@ func screenshot(ctx context.Context, p *browser.Page, o options) (string, error)
 	return fmt.Sprintf("wrote %s (%d bytes)", o.out, len(data)), nil
 }
 
+type stdinReader struct {
+	io.Reader
+	n int64
+}
+
+func (r *stdinReader) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	r.n += int64(n)
+	return n, err
+}
+
 // open loads the page and waits as the flags ask.
 func open(ctx context.Context, s *agent.Session, page string, o options) error {
 	var res agent.Result
 	var err error
 	if page == "-" {
-		src, rerr := io.ReadAll(os.Stdin)
-		if rerr != nil {
-			return rerr
+		src := bufio.NewReader(os.Stdin)
+		prefix, peekErr := src.Peek(1024)
+		if peekErr != nil && peekErr != io.EOF {
+			return peekErr
 		}
 		if res, err = s.Navigate(ctx, "about:blank", false); err != nil {
 			return err
 		}
 		cctx, cancel := context.WithTimeout(ctx, o.timeout)
 		defer cancel()
-		if err := s.Active().Page.SetContent(cctx, string(src)); err != nil {
+		if bytes.HasPrefix(bytes.TrimSpace(prefix), []byte("%PDF-")) {
+			input := &stdinReader{Reader: src}
+			err = s.Active().Page.SetPDFReader(cctx, input)
+			res.Summary = fmt.Sprintf("loaded %d bytes of PDF from stdin", input.n)
+		} else {
+			data, errRead := io.ReadAll(src)
+			if errRead != nil {
+				return errRead
+			}
+			err = s.Active().Page.SetContent(cctx, string(data))
+			res.Summary = fmt.Sprintf("loaded %d bytes of HTML from stdin", len(data))
+		}
+		if err != nil {
 			return err
 		}
-		res.Summary = fmt.Sprintf("loaded %d bytes of HTML from stdin", len(src))
 	} else {
 		res, err = s.Navigate(ctx, page, false)
 		if err != nil {
@@ -359,20 +383,31 @@ func open(ctx context.Context, s *agent.Session, page string, o options) error {
 }
 
 // pageURL resolves the page argument and reports whether the user explicitly
-// chose a local file. URLs from the web and HTML on stdin get no file access.
+// chose a local file. URLs from the web and stdin get no file access.
 func pageURL(arg string) (string, bool, error) {
 	if arg == "-" {
 		return arg, false, nil
 	}
-	if u, err := url.Parse(arg); err == nil && u.Scheme != "" && (u.Host != "" || u.Opaque != "" || u.Scheme == "file") {
+	if u, err := url.Parse(arg); err == nil && !filepath.IsAbs(arg) && u.Scheme != "" && (u.Host != "" || u.Opaque != "" || u.Scheme == "file") {
 		return arg, u.Scheme == "file", nil
 	}
-	if st, err := os.Stat(arg); err == nil && !st.IsDir() {
-		abs, err := filepath.Abs(arg)
+	// A literal filename containing '#' wins over a PDF page fragment.
+	path, fragment := arg, ""
+	st, err := os.Stat(path)
+	if err != nil {
+		if file, page, ok := strings.Cut(arg, "#page="); ok && strings.EqualFold(filepath.Ext(file), ".pdf") {
+			path, fragment = file, "page="+page
+			st, err = os.Stat(path)
+		}
+	}
+	if err == nil && !st.IsDir() {
+		abs, err := filepath.Abs(path)
 		if err != nil {
 			return "", false, err
 		}
-		return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String(), true, nil
+		// A Windows drive belongs in the URL path, e.g. file:///C:/a.pdf.
+		path = "/" + strings.TrimPrefix(filepath.ToSlash(abs), "/")
+		return (&url.URL{Scheme: "file", Path: path, Fragment: fragment}).String(), true, nil
 	}
 	if strings.ContainsAny(arg, " \t") || !strings.Contains(arg, ".") && !strings.HasPrefix(arg, "localhost") {
 		return "", false, fmt.Errorf("%q is neither a URL nor a file", arg)

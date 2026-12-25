@@ -31,10 +31,10 @@ func (b *cssDeclBlock) varNames() []string {
 }
 
 // varNames returns the custom properties a declaration reads.
-func (e *cssExpanded) varNames() []string {
+func (e *cssDecl) varNames() []string {
 	text := e.value
-	if e.shorthand != "" {
-		text = e.raw
+	if e.pending != nil {
+		text = e.pending.text
 	}
 	if !cssHasSubstText(text) {
 		return nil
@@ -53,7 +53,7 @@ func (e *cssExpanded) varNames() []string {
 				for _, b := range branches {
 					out = append(out, b.names...)
 				}
-			case strings.EqualFold(v.tok.value, "var"):
+			case strings.EqualFold(v.tok.value, "var"), strings.EqualFold(v.tok.value, "inherit"):
 				if args := cssTrimWS(v.children); len(args) > 0 && args[0].isToken(tkIdent) {
 					out = append(out, args[0].tok.value)
 				}
@@ -132,7 +132,7 @@ func cssInlineOf(matched []cssMatched) *cssDeclBlock {
 // other values. ok is false when it cannot tell: those they share are in
 // another order, which decides between a property and its logical twin.
 func cssBlockDiff(a, b *cssDeclBlock) (names []string, ok bool) {
-	var as, bs []cssExpanded
+	var as, bs []cssDecl
 	if a != nil {
 		as = a.longhands()
 	}
@@ -143,9 +143,7 @@ func cssBlockDiff(a, b *cssDeclBlock) (names []string, ok bool) {
 	for i := range as {
 		j := -1
 		if b != nil {
-			if k, in := b.expanded[as[i].name]; in {
-				j = k
-			}
+			j = b.index(as[i].name)
 		}
 		if j < 0 {
 			names = append(names, as[i].name)
@@ -155,15 +153,13 @@ func cssBlockDiff(a, b *cssDeclBlock) (names []string, ok bool) {
 			return nil, false
 		}
 		last = j
-		if x, y := &as[i], &bs[j]; x.value != y.value || x.important != y.important || x.shorthand != y.shorthand || x.raw != y.raw {
+		if x, y := &as[i], &bs[j]; x.value != y.value || x.important != y.important || !x.pending.equal(y.pending) {
 			names = append(names, x.name)
 		}
 	}
 	for i := range bs {
-		if a != nil {
-			if _, in := a.expanded[bs[i].name]; in {
-				continue
-			}
+		if a != nil && a.index(bs[i].name) >= 0 {
+			continue
 		}
 		names = append(names, bs[i].name)
 	}
@@ -417,7 +413,7 @@ func (w *cssDeclWalk) element(n *html.Node, d cssDeclChange, env *cssEnv) bool {
 		}
 		if len(props) == 0 {
 			if len(d.names) > 0 {
-				w.drops = append(w.drops, func() { es.forget(d.names); es.env = env })
+				w.drops = append(w.drops, func() { es.forget(d.names, st.missingCustom); es.env = env })
 			}
 			continue
 		}
@@ -510,9 +506,12 @@ func (w *cssDeclWalk) effects(a *cssAnimState, n *html.Node, names []string) boo
 }
 
 // forget drops the values of custom properties es inherited.
-func (es *cssElemStyle) forget(names []string) {
+func (es *cssElemStyle) forget(names []string, missing map[string]uint32) {
 	for _, n := range names {
 		delete(es.inherited, n)
+		if es.missing != 0 {
+			es.missing &^= missing[n]
+		}
 	}
 }
 
@@ -527,7 +526,7 @@ func cssInherited(matched []cssMatched, props map[string]bool) []string {
 	for i := range matched {
 		for _, e := range matched[i].block.longhands() {
 			if props[cssFamily(e.name)] &&
-				(e.shorthand != "" || cssHasSubstText(e.value) || strings.Contains(cssLowerASCII(e.value), "inherit")) {
+				(e.pending != nil || cssHasSubstText(e.value) || strings.Contains(cssLowerASCII(e.value), "inherit")) {
 				out = append(out, e.name)
 			}
 		}

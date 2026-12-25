@@ -493,8 +493,7 @@ func (c *Context) cssAnimApply(st *cssState, es, old *cssElemStyle) {
 	}
 	base, now := c.cssAnimSample(a, k, ae, es)
 	if base.vals == nil {
-		es.values()
-		base.vals = es.vals
+		base.vals = es.computedVals()
 	}
 	if trans || len(a.trans[k]) > 0 {
 		c.cssTransCheck(es, old, base, ae, now)
@@ -2044,8 +2043,8 @@ func (c *Context) cssTransCandidates(es, before, base *cssElemStyle, list *cssTr
 	}
 	addBlock := func(b *cssDeclBlock) {
 		for _, e := range b.longhands() {
-			if e.shorthand != "" {
-				for _, l := range cssTransLonghands(e.shorthand) {
+			if e.pending != nil {
+				for _, l := range cssTransLonghands(e.pending.name) {
 					add(l)
 				}
 				continue
@@ -2108,8 +2107,8 @@ func (c *Context) cssInheritedChanges(bp, np *cssElemStyle) []string {
 	set := func(b *cssDeclBlock) {
 		for _, e := range b.longhands() {
 			note(e.name)
-			if e.shorthand != "" {
-				for _, l := range cssTransLonghands(e.shorthand) {
+			if e.pending != nil {
+				for _, l := range cssTransLonghands(e.pending.name) {
 					note(l)
 				}
 			}

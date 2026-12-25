@@ -785,18 +785,18 @@ func (s *lyStyler) tryStyle(st *layout.Style, es *cssElemStyle, r *cssRule, fs f
 	rtl := st.RTL
 	for _, d := range r.decls.longhands() {
 		name, v := d.name, d.value
-		if d.shorthand != "" || cssHasSubstText(v) {
+		if d.pending != nil || cssHasSubstText(v) {
 			text := v
-			if d.shorthand != "" {
-				text = d.raw
+			if d.pending != nil {
+				text = d.pending.text
 			}
 			sv, ok := s.c.cssSubstituteVars(es, text)
 			if !ok {
 				continue
 			}
-			if d.shorthand != "" {
-				exp := cssBlockExpansion(d.shorthand)
-				parts, ok := cssExpandShorthand(d.shorthand, cssParseComponents(sv))
+			if d.pending != nil {
+				exp := cssBlockExpansion(d.pending.name)
+				parts, ok := cssExpandShorthand(d.pending.name, cssParseComponents(sv))
 				if !ok {
 					continue
 				}
@@ -947,7 +947,7 @@ func (c *Context) cssTryComputed(es *cssElemStyle, name string) (string, bool) {
 			if p, ok := cssLogicalToPhysical[n]; ok && p != "" {
 				n = p
 			}
-			if _, ok := vals[n]; ok && d.shorthand == "" && !cssIsWideKeyword(d.value) {
+			if _, ok := vals[n]; ok && d.pending == nil && !cssIsWideKeyword(d.value) {
 				vals[n] = c.cssComputeLengths(es, d.value, false)
 			}
 		}

@@ -201,7 +201,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			}
 			r.jitReturn(v)
 		case exitMachine:
-			r.finishMachine(fr)
+			r.finishMachine()
 		case exitFuel:
 			j.fuel = optFuel
 			if r.interrupted.Load() {
@@ -462,12 +462,18 @@ func (r *Runtime) jitRefuel() bool {
 	return true
 }
 
+// callOperands returns the actual operands passed by the call stub. They
+// may be above the instruction's stack, e.g. the expanded arguments of
+// a spread call. The frame keeps that storage alive.
+func (j *jitState) callOperands() []Value {
+	return unsafe.Slice(*(**Value)(unsafe.Pointer(&j.args)), j.argc+2)
+}
+
 // callDirect performs a call that compiled code has left for with exitNative.
 // This is what jitCall does, with less to look at. It returns false if that is
 // to do it.
 func (r *Runtime) callDirect(fr *frame, exit *jitExit) bool {
-	j := &r.jit
-	vals := unsafe.Slice(*(**Value)(unsafe.Pointer(&j.args)), j.argc+2)
+	vals := r.jit.callOperands()
 	f := (*Object)(vals[1].p)
 	nf := &(*nativeObject)(unsafe.Pointer(f)).fn
 	// (what calls getters has another instruction)

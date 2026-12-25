@@ -150,7 +150,9 @@ func (p *Page) SetDeviceScaleFactor(f float64) {
 		if f == p.deviceScale {
 			return
 		}
+		p.cfgMu.Lock()
 		p.deviceScale = f
+		p.cfgMu.Unlock()
 		if c != nil {
 			c.densityChanged()
 		}
@@ -213,6 +215,12 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 			if n, err = c.QuerySelector(c.doc, o.Selector); err != nil {
 				return nil, err
 			}
+			if n == nil && ly.pdf != nil {
+				n, err = c.QuerySelector(c.Document(), o.Selector)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 		if n == nil {
 			return nil, errNoElement
@@ -240,6 +248,9 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 			opt.Clip.H = o.MaxHeight
 		}
 		opt.ScrollX, opt.ScrollY = 0, 0
+	}
+	if ly.pdf != nil && !opt.Clip.Empty() && c.pdfInView(tree, opt.Clip) {
+		tree = c.layoutTree()
 	}
 	opt.Image = c.paintImages(fetched, opt.Scale, 0)
 	opt.URLImage = ly.paintable
@@ -509,7 +520,9 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 			// documents its <use>s show (icon sprites)
 			walkSVGUses(b.Node, func(e *html.Node, href string) {
 				if e.Data != "use" {
+					node = e
 					add(c.svgImageURL(href), true, false)
+					node = nil
 				} else if doc, _ := c.svgExternalRef(href); doc != "" {
 					add(doc, true, false)
 				}
@@ -551,12 +564,7 @@ func walkSVGUses(n *html.Node, fn func(e *html.Node, href string)) {
 }
 
 func svgHrefOf(n *html.Node) string {
-	href, ok := getAttr(n, "href")
-	for _, at := range n.Attr {
-		if !ok && at.Key == "href" && at.Namespace == "xlink" {
-			href, ok = at.Val, true
-		}
-	}
+	href, _ := getSVGHref(n)
 	return strings.TrimSpace(href)
 }
 
@@ -616,6 +624,9 @@ func (c *Context) replacedURL(n *html.Node) string {
 			}
 		}
 	case "object", "embed":
+		if pdfSource(n) != "" {
+			return ""
+		}
 		k := "data"
 		if n.Data == "embed" {
 			k = "src"
@@ -631,6 +642,11 @@ func (c *Context) replacedURL(n *html.Node) string {
 
 // paintImage returns the content of a replaced element.
 func (c *Context) paintImage(n *html.Node) image.Image {
+	if isHTMLTag(n, "embed") {
+		if im := c.lyState().pdfPages.get(n); im != nil {
+			return im
+		}
+	}
 	if isHTMLTag(n, "canvas") {
 		if s := c.lyState().cvSurfaces.get(n); s != nil {
 			if bitmap := s.display(); bitmap != nil {
@@ -690,13 +706,8 @@ func (p *Page) fetchImages(ctx context.Context, images []paintedImage, timeout t
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	go func() {
-		select {
-		case <-p.closed:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
+	stop := context.AfterFunc(p.lifetime, cancel)
+	defer stop()
 	if len(images) > 300 {
 		images = images[:300]
 	}
@@ -714,12 +725,7 @@ func (p *Page) fetchImages(ctx context.Context, images []paintedImage, timeout t
 				return
 			}
 			defer func() { <-sem }()
-			var im image.Image
-			if r.load == nil {
-				im = p.fetchImage(ctx, r.req)
-			} else {
-				im = r.load.image(ctx, r.url)
-			}
+			im := p.fetchImage(ctx, r.req, r.load, r.url)
 			if im != nil {
 				mu.Lock()
 				out[r.url] = im
@@ -732,7 +738,11 @@ func (p *Page) fetchImages(ctx context.Context, images []paintedImage, timeout t
 }
 
 // fetchImage downloads and decodes an image to paint (nil: it failed).
-func (p *Page) fetchImage(ctx context.Context, req resourceRequest) image.Image {
+func (p *Page) fetchImage(ctx context.Context, req resourceRequest, shared *imageLoad, raw string) image.Image {
+	defer p.b.recoverLoad("image", nil)
+	if shared != nil {
+		return shared.image(ctx, raw)
+	}
 	u := req.url
 	res, err := p.doRequest(ctx, req)
 	if err != nil || res.status == 0 || res.status >= 400 || len(res.body) == 0 {

@@ -412,7 +412,7 @@ func (r *Runtime) optimize(fr *frame, pc int32) {
 		optimizeAside(j)
 		return
 	}
-	j.compile()
+	j.compile(false)
 	r.installOptimized()
 }
 
@@ -440,6 +440,10 @@ func (j *optJob) collect(r *Runtime, ci *codeInst, fc *funcCode, depth int) {
 		switch in := &fc.code[i]; in.op {
 		case OpNew:
 			s.object = r.madeBy(s)
+		case OpObject:
+			if in.a == 0 { // direct eval has a different kind of variable object
+				s.object = &madeObject{proto: r.objectProto, root: r.rootShape}
+			}
 		case OpObjectLit:
 			if shape := ci.caches[in.c].next; shape != nil {
 				s.object = &madeObject{proto: r.objectProto, root: shape, n: int(in.a)}
@@ -492,14 +496,17 @@ func optimizeAside(j *optJob) {
 			j := q.list[0]
 			q.list = slices.Delete(q.list, 0, 1)
 			q.Unlock()
-			j.compile()
+			j.compile(true)
 		}
 	}()
 }
 
 // compile makes the code, which installOptimized puts to use.
-func (j *optJob) compile() {
+func (j *optJob) compile(background bool) {
 	defer j.done.Store(true)
+	if background {
+		defer recoverCompilation(j.fc, j)
+	}
 	start := time.Now()
 	defer func() { j.took = time.Since(start).Round(time.Microsecond) }()
 	g, why := buildGraph(j)

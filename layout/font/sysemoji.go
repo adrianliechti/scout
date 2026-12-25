@@ -1,7 +1,6 @@
 package font
 
 import (
-	"encoding/binary"
 	"os"
 	"path/filepath"
 	"slices"
@@ -176,40 +175,27 @@ func parseLarge(path string) (f *Font, err error) {
 			file.Close()
 		}
 	}()
-	read := func(off int64, n int) []byte {
-		if n < 0 || n > maxFontData {
-			webFontFail(errWebFontSize)
-		}
-		b := make([]byte, n)
-		if _, err := file.ReadAt(b, off); err != nil {
-			webFontFail(errWebFontData)
-		}
-		return b
-	}
-	be := binary.BigEndian
-	base := int64(0)
-	hdr := read(0, 12)
-	if string(hdr[:4]) == "ttcf" {
-		base = int64(be.Uint32(read(12, 4)))
-		hdr = read(base, 12)
-	}
-	flavor, n := be.Uint32(hdr), int(be.Uint16(hdr[4:]))
-	if n == 0 || n > maxWebFontTables {
+	ff := fontFile{file}
+	bases := ff.fonts()
+	if len(bases) == 0 {
 		return nil, ErrFormat
 	}
-	dir := read(base+12, 16*n)
-	var tables []sfntTable
-	lazy := map[string]blob{}
-	for i := 0; i < n; i++ {
-		rec := dir[16*i:]
-		tag := string(rec[:4])
-		off, ln := int64(be.Uint32(rec[8:])), int(be.Uint32(rec[12:]))
-		if slices.Contains(lazyTables, tag) {
-			lazy[tag] = blob{r: file, off: off, n: ln}
-			continue
-		}
-		tables = append(tables, sfntTable{be.Uint32(rec), read(off, ln)})
+	hdr := ff.read(bases[0], 4)
+	if hdr == nil {
+		return nil, ErrFormat
 	}
-	f, err = parseSFNT(buildSFNT(flavor, tables), lazy)
-	return f, err
+	tables := ff.tables(bases[0])
+	lazy := map[string]blob{}
+	tables = slices.DeleteFunc(tables, func(t tableAt) bool {
+		if !slices.Contains(lazyTables, t.tag) {
+			return false
+		}
+		lazy[t.tag] = blob{r: file, off: t.off, n: int(t.n)}
+		return true
+	})
+	data, _, err := ff.sfnt(u32(hdr, 0), tables)
+	if err != nil {
+		return nil, err
+	}
+	return parseSFNT(data, lazy)
 }

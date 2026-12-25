@@ -84,6 +84,24 @@ func (s *imageServer) requests(name string) int {
 	return s.got[name]
 }
 
+func TestCachedImageDelaysWindowLoad(t *testing.T) {
+	s := newImageServer(t, `<!doctype html><script>
+		window.events = [];
+		window.onload = () => events.push("window");
+		function reuse() {
+			const img = new Image();
+			img.hidden = true;
+			img.onload = () => events.push("image");
+			img.src = "/10x10.png";
+			document.body.append(img);
+		}
+	</script><img src="/10x10.png" onload="reuse()">`)
+	p := s.open(t, 1)
+	if got := eval(t, p, "events.join()"); got != "image,window" || s.requests("10x10.png") != 1 {
+		t.Fatalf("load events %q, requests %d", got, s.requests("10x10.png"))
+	}
+}
+
 // TestImageSources compares the sources picked from random source sets for
 // displays of several densities, and the images' sizes, with Chrome's.
 func TestImageSources(t *testing.T) {
@@ -234,7 +252,7 @@ func TestImageLoading(t *testing.T) {
 // evalAsync runs a script that may await, and gives its last expression.
 func evalAsync(t *testing.T, p *Page, src string) string {
 	i := strings.LastIndex(src, ";")
-	eval(t, p, `window.result = undefined; (async () => { `+src[:i+1]+` return `+src[i+1:]+` })().then(v => { window.result = String(v) }, e => { window.result = 'failed: ' + e }); 0`)
+	eval(t, p, `window.result = undefined; (async () => { `+src[:i+1]+` return `+strings.TrimSpace(src[i+1:])+` })().then(v => { window.result = String(v) }, e => { window.result = 'failed: ' + e }); 0`)
 	for range 500 {
 		if r := eval(t, p, "String(window.result)"); r != "undefined" {
 			return r
@@ -258,5 +276,30 @@ func TestContainedReplacedSize(t *testing.T) {
 	want := "0x0 300x150 100x150 300x50 120x60 100x200 0x80 70x80 0x0 100x80 50x40 0x0 0x0"
 	if got := eval(t, p, `[...document.querySelectorAll('img,canvas,svg,iframe')].map(e => { const r = e.getBoundingClientRect(); return r.width + 'x' + r.height }).join(' ')`); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func BenchmarkPictureSelection(b *testing.B) {
+	br := New(Options{ViewportWidth: 1200, ViewportHeight: 800})
+	defer br.Close()
+	p := br.NewPage()
+	c := &Context{page: p, docState: &docState{}}
+	picture, source, img := newElement("picture", ""), newElement("source", ""), newElement("img", "")
+	picture.AppendChild(source)
+	picture.AppendChild(img)
+	for _, tc := range []struct{ name, set, sizes string }{
+		{"Density", "small.jpg 1x, medium.jpg 2x, large.jpg 3x", ""},
+		{"Width", "a.jpg 320w, b.jpg 640w, c.jpg 960w, d.jpg 1280w, e.jpg 1920w", "(min-width: 800px) 50vw, 100vw"},
+	} {
+		setAttrRaw(source, "srcset", tc.set)
+		setAttrRaw(source, "sizes", tc.sizes)
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, _, ok := c.imgSelectSource(img); !ok {
+					b.Fatal("missing source")
+				}
+			}
+		})
 	}
 }

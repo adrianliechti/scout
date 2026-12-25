@@ -166,6 +166,38 @@ func TestFlex(t *testing.T) {
 	d.eq("stretch", d.find("st2").H, 36)
 }
 
+// Reuse space from a larger row for a wrapping container, a nested
+// column and another sibling. A child must not overwrite its parent's
+// unfinished measurements.
+func TestNestedFlexLines(t *testing.T) {
+	d := lay(t, sans+`
+	<div style="display:flex;height:12px">
+		<div></div><div></div><div></div><div></div><div></div><div></div>
+	</div>
+	<div style="display:flex;width:300px;gap:10px">
+		<div id=wrap style="display:flex;flex-wrap:wrap;width:110px;gap:10px">
+			<div id=a style="width:50px;height:20px"></div>
+			<div id=b style="width:50px;height:20px"></div>
+			<div id=c style="width:50px;height:20px"></div>
+		</div>
+		<div id=col style="display:flex;flex-direction:column;flex:1;gap:4px">
+			<div id=d style="height:10px"></div><div id=e style="flex:1"></div>
+		</div>
+	</div>
+	<div style="display:flex;width:100px">
+		<div id=f style="flex:1;height:10px"></div><div id=g style="flex:1"></div>
+	</div>`)
+	d.rect("wrap", 0, 12, 110, 50)
+	d.rect("a", 0, 12, 50, 20)
+	d.rect("b", 60, 12, 50, 20)
+	d.rect("c", 0, 42, 50, 20)
+	d.rect("col", 120, 12, 180, 50)
+	d.rect("d", 120, 12, 180, 10)
+	d.rect("e", 120, 26, 180, 36)
+	d.rect("f", 0, 62, 50, 10)
+	d.rect("g", 50, 62, 50, 10)
+}
+
 func TestGrid(t *testing.T) {
 	d := lay(t, sans+`
 	<div style="display:grid;grid-template-columns:1fr 1fr;width:200px;padding:6px 20px">

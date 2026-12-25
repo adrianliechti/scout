@@ -125,14 +125,6 @@
     if (cl && !coded && /^\d+$/.test(cl[1].trim())) length = Number(cl[1].trim());
     return { type, status: res.status, statusText: res.statusText, url: res.url, headers, body, length };
   }
-  function blobResult(url, method) {
-    const blob = N.blobURLs && N.blobURLs.get(url.replace(/#.*$/, ''));
-    if (!blob || method !== 'GET') return { error: 'network' };
-    const bytes = N.blobBytes ? N.blobBytes(blob) : new Uint8Array(0);
-    const headers = [['content-length', String(blob.size)]];
-    if (blob.type) headers.push(['content-type', blob.type]);
-    return { status: 200, statusText: 'OK', url, urlList: [url], headers, body: bytes.slice().buffer };
-  }
 
   // ---------------------------------------------------------------- classes
   class XMLHttpRequestEventTarget extends EventTarget {
@@ -428,6 +420,7 @@
       s.uploadListener = false;
       s.method = method;
       s.url = parsed.href;
+      s.blob = parsed.protocol === 'blob:' ? N.requestBlob(s.url) : undefined;
       s.sync = !async;
       s.headers = [];
       s.body = null;
@@ -460,11 +453,11 @@
       if (s.method === 'GET' || s.method === 'HEAD') body = null;
       let bytes = null;
       if (body !== null && body !== undefined) {
-        let type = null;
+        const documentType = N.xhrDocumentType(body);
+        let type = documentType;
         const ct = s.headers.find((h) => h[0].toLowerCase() === 'content-type');
-        if (N.isNode(body) && body.nodeType === 9) {
+        if (documentType !== null) {
           bytes = new TextEncoder().encode(new (N.global('XMLSerializer'))().serializeToString(body));
-          type = body instanceof HTMLDocument ? 'text/html;charset=UTF-8' : 'application/xml;charset=UTF-8';
         } else {
           const ex = N.extractBody(body);
           bytes = ex.bytes || empty;
@@ -472,7 +465,8 @@
         }
         if (!ct) {
           if (type !== null) s.headers.push(['Content-Type', type]);
-        } else if (typeof body === 'string' || (N.isNode(body) && body.nodeType === 9)) {
+        } else if (typeof body === 'string' || documentType !== null || body instanceof URLSearchParams ||
+                   (type === 'application/x-www-form-urlencoded;charset=UTF-8' && N.foreignBrand(body) === 'URLSearchParams')) {
           const m = parseMime(ct[1]);
           if (m && m.params.has('charset') && m.params.get('charset').toLowerCase() !== 'utf-8') {
             m.params.set('charset', 'UTF-8');
@@ -490,9 +484,9 @@
         method: s.method, url: s.url, headers: s.headers.map((h) => [h[0], h[1]]), body: bytes,
         type: 'XHR', preflight: s.uploadListener, credentials: s.withCredentials ? 'include' : 'same-origin', timeout: s.sync ? s.timeout : 0,
       };
-      const isBlob = s.url.startsWith('blob:');
+      if (s.blob !== undefined) spec.blob = s.blob;
       if (s.sync) {
-        const res = isBlob ? blobResult(s.url, s.method) : N.request(spec);
+        const res = N.request(spec);
         s.uploadComplete = true;
         if (res.error) { requestError(this, s, res.error === 'timeout' ? 'timeout' : 'error', res.error === 'timeout' ? 'TimeoutError' : 'NetworkError'); return; }
         const response = toResponse(res, s.withCredentials);
@@ -510,11 +504,6 @@
         if (!alive()) return;
       }
       const x = this;
-      if (isBlob) {
-        const res = blobResult(s.url, s.method);
-        s.timer = setTimeout_(() => { s.timer = null; if (s.gen === gen) processResult(x, s, gen, res); }, 0);
-        return;
-      }
       s.reqId = N.request(spec, (res) => {
         s.reqId = null;
         if (s.gen !== gen) return;

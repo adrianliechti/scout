@@ -368,10 +368,9 @@
 
   // ---------------------------------------------------------------- sendBeacon
   {
-    const LIMIT = 64 * 1024; // keepalive body quota per document
-    let inflight = 0;
     const fail = (msg) => new TypeError("Failed to execute 'sendBeacon' on 'Navigator': " + msg);
     const sendBeacon = function sendBeacon(url, data) {
+      if (!isNavigator(this)) throw new TypeError('Illegal invocation');
       if (arguments.length < 1) throw fail('1 argument required, but only 0 present.');
       let u;
       try { u = new URL(String(url), document.baseURI); } catch (e) { throw fail(`The URL '${url}' is invalid.`); }
@@ -384,15 +383,13 @@
         bytes = r.bytes || bytes;
         type = r.type;
       }
-      const n = bytes.byteLength;
-      if (inflight + n > LIMIT) return false;
       if (typeof N.fetch !== 'function') return true;
-      inflight += n;
-      const done = () => { inflight -= n; };
       const headers = type ? [['content-type', type]] : [];
       try {
-        Promise.resolve(N.fetch('POST', u.href, headers, bytes, 'follow', 'Ping', 'include')).then(done, done);
-      } catch (e) { done(); }
+        const request = N.fetch('POST', u.href, headers, bytes, 'follow', 'Ping', 'include');
+        if (request === false) return false; // keepalive quota shared with fetch()
+        Promise.resolve(request).catch(() => {});
+      } catch (e) { return false; }
       return true;
     };
     define(NP, 'sendBeacon', native(sendBeacon));

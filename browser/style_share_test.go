@@ -7,6 +7,35 @@ import (
 	"time"
 )
 
+func TestStyleAttributeSharing(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><section style="--gap: 3px">
+		<div id=a style="padding: var(--gap)"></div>
+		<div id=b style="padding: var(--gap)"></div>
+		<div id=x data-w=31 style="width: attr(data-w px)"></div>
+		<div id=y data-w=54 style="width: attr(data-w px)"></div>
+	</section>
+	<section style="--gap: 8px"><div id=d style="padding: var(--gap)"></div></section>`)
+	snap := func(want string) {
+		t.Helper()
+		if got := eval(t, p, `[...[a,b,d].map(e=>getComputedStyle(e).paddingLeft),
+			...[x,y].map(e=>getComputedStyle(e).width)].join(" ")`); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	snap("3px 3px 8px 31px 54px")
+	p.Do(func(c *Context) {
+		a, b := c.elementByID(c.doc, "a"), c.elementByID(c.doc, "b")
+		if c.cssInlineBlock(a) != c.cssInlineBlock(b) || c.cssStyleOf(a, "").vals != c.cssStyleOf(b, "").vals {
+			t.Error("identical declarations with the same inputs were not shared")
+		}
+	})
+	eval(t, p, `a.style.paddingLeft="11px"; x.dataset.w="29"; b.parentNode.style.setProperty("--gap", "7px")`)
+	snap("11px 7px 8px 29px 54px")
+	eval(t, p, `a.setAttribute("style", b.getAttribute("style")); d.parentNode.appendChild(b)`)
+	snap("7px 8px 8px 29px 54px")
+}
+
 // TestStyleSharing checks that elements sharing computed values (and
 // layout styles) get the same computed styles and boxes as without
 // sharing, before and after mutations.

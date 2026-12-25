@@ -76,9 +76,9 @@ func TestExcerpt(t *testing.T) {
 
 // The menu's choices open tabs and windows of the app, and the inspector.
 func TestRunMenuCommand(t *testing.T) {
-	var opened []shell.WindowOptions
+	var opened windowLog
 	a := newApp(t.Context(), nil, nil, nil)
-	a.open = func(o shell.WindowOptions) error { opened = append(opened, o); return nil }
+	a.open = opened.open
 	v := &view{ctx: context.Background(), cancel: func() {}, events: make(chan event, 8), app: a}
 	m := engine.ContextMenu{Link: "https://go.dev/doc", Image: "https://go.dev/a.png", Selection: "go modules"}
 

@@ -658,3 +658,31 @@ func TestBidiNumberSpaces(t *testing.T) {
   return [num.left - after.right > 2, before.left - num.right > 2, before.left - num.right < 10].join();
 })()`, "true,true,true"}})
 }
+
+func TestFragmentRevealsAncestors(t *testing.T) {
+	_, p := newTestPage(t)
+	setContent(t, p, `<!doctype html><details id="outer"><summary id="tab">Title</summary>
+		<div hidden="until-found" id="box"><details id="inner" hidden="until-found">
+		<p id="item">target</p></details></div></details>`)
+	got := eval(t, p, `(() => {
+		location.hash = "#tab";
+		const log = [outer.open];
+		outer.addEventListener("beforematch", e => log.push(e.target.id, inner.open, outer.open));
+		location.hash = "#item";
+		log.push(inner.hidden, box.hidden, outer.open);
+		return log.join();
+	})()`)
+	if got != "false,inner,true,false,box,true,false,false,false,true" {
+		t.Fatal(got)
+	}
+	got = eval(t, p, `(() => {
+		outer.open = false;
+		inner.hidden = "until-found";
+		const element = inner; element.onbeforematch = () => element.remove();
+		location.hash = "#inner";
+		return [outer.open, element.isConnected].join();
+	})()`)
+	if got != "false,false" {
+		t.Fatal(got)
+	}
+}

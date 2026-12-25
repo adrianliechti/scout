@@ -39,9 +39,33 @@ type cssPropInfo struct {
 	noPercent bool
 	unitless  bool // quirky unitless lengths allowed
 	listed    bool // enumerated by getComputedStyle
+	slot      int  // index in cssVals.props, for listed properties
 	// hasColors: not a color, but colors in its value follow the color
 	// scheme (cssSchemeColorProps)
-	hasColors bool
+	hasColors       bool
+	hasTwin, isTwin bool // logical properties and legacy surrogates
+	directInitial   bool // the unset property's value needs no computation
+}
+
+// A non-inherited property's initial value can still depend on the
+// element (position in the top layer), on another axis (overflow), or
+// on layout. Only use the table directly for plain computed defaults.
+func (p *cssPropInfo) simpleInitial() bool {
+	if p.inherited {
+		return false
+	}
+	switch p.name {
+	case "position", "float", "overflow-x", "overflow-y", "width", "height",
+		"align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self":
+		return false
+	}
+	switch p.kind {
+	case pkKeyword, pkInteger, pkNumber, pkLength, pkLengths, pkImage:
+		return true
+	case pkAny:
+		return p.initial == "none" || p.initial == "auto"
+	}
+	return false
 }
 
 var cssProps = map[string]*cssPropInfo{}
@@ -688,6 +712,8 @@ func init() {
 				p.keywords[k] = true
 			}
 		}
+		p.slot = len(cssComputedList)
+		p.directInitial = p.simpleInitial()
 		cssProps[p.name] = p
 		cssComputedList = append(cssComputedList, p.name)
 	}
@@ -723,6 +749,16 @@ func init() {
 		}
 	}
 	cssWholeShorthands["all"] = all
+	for logical, physical := range cssLogicalToPhysical {
+		if physical != "" {
+			cssProps[physical].hasTwin = true
+			cssProps[logical].isTwin = true
+		}
+	}
+	for prop, surrogate := range cssSurrogates {
+		cssProps[prop].hasTwin = true
+		cssProps[surrogate].isTwin = true
+	}
 }
 
 // cssCanonicalProperty maps a property name (lowercase) to the property it

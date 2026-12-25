@@ -60,6 +60,15 @@ func (s *responseStream) read(res *resourceResponse, body io.Reader) error {
 	s.arrived()
 	s.mu.Lock()
 	s.res = res
+	// A cache hit already has a private, complete body. Transfer it to
+	// the response without building another copy in 32 KiB chunks.
+	if b, ok := body.(*bufferedBody); ok && b.Len() == len(b.data) && b.Len() <= maxStreamSize {
+		s.pending = b.take()
+		s.size = len(s.pending)
+		s.complete()
+		s.mu.Unlock()
+		return nil
+	}
 	s.mu.Unlock()
 	timer := time.AfterFunc(streamDelay, s.notify)
 	defer timer.Stop()
@@ -67,17 +76,15 @@ func (s *responseStream) read(res *resourceResponse, body io.Reader) error {
 	defer streamBuffers.Put(buf)
 	for {
 		n, err := body.Read(buf[:])
+		s.mu.Lock()
 		if s.size += n; s.size > maxStreamSize {
+			s.mu.Unlock()
 			return errBodyTooLarge
 		}
-		s.mu.Lock()
 		s.pending = append(s.pending, buf[:n]...)
 		s.report(buf[:n])
 		if err == io.EOF {
-			s.done = true
-			if !s.taken {
-				s.whole = s.pending // (nobody has any of it yet)
-			}
+			s.complete()
 			s.mu.Unlock()
 			return nil
 		}
@@ -89,6 +96,14 @@ func (s *responseStream) read(res *resourceResponse, body io.Reader) error {
 		if n > 0 && taken {
 			s.notify()
 		}
+	}
+}
+
+// complete finishes a successful stream while holding s.mu.
+func (s *responseStream) complete() {
+	s.done = true
+	if !s.taken && s.size <= maxReportedBody {
+		s.whole = s.pending
 	}
 }
 
@@ -126,7 +141,7 @@ func (s *responseStream) take() (*resourceResponse, []byte) {
 	var head *resourceResponse
 	if !s.taken {
 		s.taken, head = true, s.res
-		if s.size <= maxReportedBody {
+		if len(s.pending) <= maxReportedBody {
 			s.whole = append([]byte(nil), s.pending...)
 		}
 	}

@@ -35,11 +35,30 @@ func (r *replay) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
-	// A page's requests carry cache busters and time stamps: those of a
-	// later run find the response of the same address without its query.
 	exact := r.file(req.Method, req.URL.String(), body)
-	loose := r.file(req.Method, strings.SplitN(req.URL.String(), "?", 2)[0], nil)
-	for _, name := range []string{exact, loose} {
+	// Some resources carry cache busters. Documents and executable
+	// resources need their full URL even when recording. For example a
+	// script may request its next stage at the same path with a new query.
+	var loose, legacy string
+	switch req.Header.Get("Sec-Fetch-Dest") {
+	case "document", "frame", "iframe", "script", "worker", "sharedworker", "serviceworker", "audioworklet", "paintworklet":
+	default:
+		// A prefetch with destination "empty" can become the response
+		// of a later script or navigation through the HTTP cache.
+		if req.Header.Get("Sec-Purpose") != "prefetch" && (req.URL.RawQuery != "" || len(body) != 0) {
+			base, _, _ := strings.Cut(req.URL.String(), "?")
+			// A fallback must never replace a real queryless response.
+			legacy = r.file(req.Method, base, nil)
+			loose = legacy + ".fallback"
+			if r.record {
+				legacy = ""
+			}
+		}
+	}
+	for _, name := range [...]string{exact, loose, legacy} {
+		if name == "" {
+			continue
+		}
 		data, err := os.ReadFile(name)
 		if err != nil {
 			continue
@@ -76,8 +95,10 @@ func (r *replay) RoundTrip(req *http.Request) (*http.Response, error) {
 	var buf bytes.Buffer
 	if err := keep.Write(&buf); err == nil {
 		r.keep(exact, buf.Bytes())
-		if _, err := os.Stat(loose); err != nil {
-			r.keep(loose, buf.Bytes())
+		if loose != "" {
+			if _, err := os.Stat(loose); err != nil {
+				r.keep(loose, buf.Bytes())
+			}
 		}
 	}
 	res.Body = io.NopCloser(bytes.NewReader(data))

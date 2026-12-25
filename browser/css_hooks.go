@@ -285,7 +285,7 @@ func (c *Context) cssInserted(n *html.Node) {
 				c.cssStyleLoaded(e)
 			}
 		case "link":
-			c.cssLinkInserted(e)
+			c.cssLinkUpdate(e)
 		}
 	}
 	// shadow trees too (a declarative shadow root comes with its host)
@@ -342,9 +342,13 @@ func (c *Context) cssAttrChanged(n *html.Node, name string) {
 	switch n.Data {
 	case "link":
 		switch name {
-		case "href", "rel", "as", "media", "type", "disabled", "crossorigin":
+		case "href", "rel", "as", "import", "media", "type", "disabled", "crossorigin", "imagesrcset", "imagesizes", "referrerpolicy", "integrity":
 			if c.isConnected(n) {
 				c.cssLinkUpdate(n)
+				if name == "media" && hasAttr(n, "import") {
+					c.cssTreeChanged(rootOf(n))
+					c.cssSheetsMoved()
+				}
 			}
 		}
 	}
@@ -357,9 +361,9 @@ func (c *Context) cssQueueEvent(n *html.Node, typ string, check func() bool) {
 	if p == nil {
 		return
 	}
-	p.requestStarted()
+	requests := p.requestStarted()
 	c.post(func() {
-		defer p.requestFinished()
+		defer requests.finished()
 		if c.disposed {
 			return
 		}

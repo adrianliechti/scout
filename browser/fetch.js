@@ -168,6 +168,7 @@
     chunks.push(utf8(`--${boundary}--\r\n`));
     return { bytes: concat(chunks), type: 'multipart/form-data; boundary=' + boundary };
   }
+  N.encodeMultipart = encodeMultipart;
   function concat(chunks) {
     let n = 0;
     for (const c of chunks) n += c.byteLength;
@@ -562,6 +563,11 @@
       // another realm's stream, bytes or params (a frame's Request given
       // its parent's), read through that realm
       const fb = isObject(object) && N.foreignBrand ? N.foreignBrand(object) : undefined;
+      if (fb === 'FormData') {
+        // Only the owning realm can read a FormData's private entry list.
+        const part = N.foreignNative(object, 'encodeMultipart');
+        return { body: { stream: null, bytes: new Uint8Array(N.foreignBytes(part.bytes)), used: false, fetch: null }, type: part.type };
+      }
       const fbytes = fb !== undefined && fb !== 'ReadableStream' && fb !== 'URLSearchParams' ? N.foreignBytes(object) : null;
       if (fb === 'ReadableStream') {
         if (object.locked || N.foreignNative(object, 'streamIsDisturbed')) throw new TypeError('The provided ReadableStream is locked or disturbed.');
@@ -759,6 +765,9 @@
     return ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT'].includes(u) ? u : m;
   };
 
+  // Build the dependent signal in its source realm so that the normal
+  // AbortSignal brand check and propagation apply across frame boundaries.
+  N.requestSignal = signal => AbortSignal.any([signal]);
   class Request {
     constructor(input, init) {
       if (arguments.length < 1) throw new TypeError("Failed to construct 'Request': 1 argument required, but only 0 present.");
@@ -774,6 +783,7 @@
         try { parsed = new URL(urlString, docBase()); } catch (e) { throw new TypeError(`Failed to construct 'Request': Failed to parse URL from ${urlString}`); }
         if (parsed.username || parsed.password) throw new TypeError(`Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: ${urlString}`);
         r = { url: parsed.href, method: 'GET', mode: 'cors', credentials: 'same-origin', cache: 'default', redirect: 'follow', referrer: 'about:client', referrerPolicy: '', integrity: '', keepalive: false, priority: 'auto', destination: '' };
+        if (parsed.protocol === 'blob:') r.blob = N.requestBlob(r.url);
         fallbackMode = 'cors';
       } else {
         const s = rq(src);
@@ -813,8 +823,15 @@
       }
       if (o.priority !== undefined) r.priority = checkEnum('priority', o.priority);
       if (o.signal !== undefined) {
-        if (o.signal !== null && !(o.signal instanceof AbortSignal)) throw new TypeError("Failed to construct 'Request': member signal is not of type AbortSignal.");
         signal = o.signal;
+        if (signal !== null && !(signal instanceof AbortSignal)) {
+          if (N.foreignBrand(signal) !== 'AbortSignal') throw new TypeError("Failed to construct 'Request': member signal is not of type AbortSignal.");
+          const source = N.foreignNative(signal, 'requestSignal');
+          const controller = new AbortController();
+          if (source.aborted) controller.abort(source.reason);
+          else source.addEventListener('abort', () => controller.abort(source.reason), { once: true });
+          signal = controller.signal;
+        }
       }
       if (o.window !== undefined && o.window !== null) throw new TypeError("Failed to construct 'Request': The `window` member of RequestInit can only be set to `null`.");
       r.signal = signal ? AbortSignal.any([signal]) : new AbortController().signal;
@@ -835,6 +852,9 @@
         if (ex.type !== null && !hs(headers).list.some((e) => e[0] === 'content-type')) headersAppend(headers, 'Content-Type', ex.type);
       }
       let finalBody = initBody !== null ? initBody : inputBody;
+      if (r.keepalive && finalBody && finalBody.stream && !finalBody.bytes) {
+        throw new TypeError("Failed to construct 'Request': A stream body cannot be kept alive.");
+      }
       if (finalBody !== null && finalBody.stream && initBody !== null && r.mode !== 'same-origin' && r.mode !== 'cors') {
         throw new TypeError("Failed to construct 'Request': A stream body requires 'same-origin' or 'cors' mode.");
       }
@@ -1032,24 +1052,25 @@
       (async () => {
         let body = null;
         if (st.body !== null) {
-          if (st.body.stream && !st.body.used) body = await drainStreamBody(st.body.stream);
+          if (r.keepalive && st.body.bytes && !st.body.stream) {
+            // Dispatch an already buffered body before its frame can unload.
+            st.body.used = true;
+            body = st.body.bytes;
+            st.body.bytes = null;
+          } else if (st.body.stream && !st.body.used) body = await drainStreamBody(st.body.stream);
           else body = await consumeBytes(request);
         }
         if (fr.aborted) throw fr.reason;
         const url = r.url;
-        if (url.startsWith('blob:')) {
-          const blob = N.blobURLs && N.blobURLs.get(url.replace(/#.*$/, ''));
-          if (!blob || r.method !== 'GET') throw new TypeError('Failed to fetch');
-          const headers = newHeaders('immutable', [['content-length', String(blob.size)], ['content-type', blob.type]]);
-          return makeResponse({ type: 'basic', url, status: 200, statusText: 'OK', redirected: false }, { stream: null, bytes: blobBytes(blob).slice(), used: false, fetch: fr }, headers);
-        }
         const pairs = [];
         for (const e of hs(st.headers).list) pairs.push([e[0], e[1]]);
         const res = await new Promise((ok, fail) => {
           try {
-            reqId = N.request({
-              method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache, asker: r.asker, integrity: r.integrity,
-            }, (x) => {
+            const spec = {
+              method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache, asker: r.asker, integrity: r.integrity, keepalive: r.keepalive,
+            };
+            if (url.startsWith('blob:')) spec.blob = r.blob;
+            reqId = N.request(spec, (x) => {
               reqId = null;
               if (source) sourceEnd(source, x ? { reason: new TypeError('network error') } : null);
               else ok(x);

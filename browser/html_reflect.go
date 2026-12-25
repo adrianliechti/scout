@@ -261,7 +261,7 @@ type urlCache struct {
 
 // urlCacheFor returns the cache of the current base URL and encoding.
 func (c *Context) urlCacheFor() *urlCache {
-	text, enc := c.baseURL().String(), c.urlEncoding()
+	text, enc := c.baseURLText(), c.urlEncoding()
 	if uc := c.urlCache; uc != nil && uc.baseText == text && uc.enc == enc {
 		return uc
 	}

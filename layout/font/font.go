@@ -328,10 +328,12 @@ func (f *Font) parse() error {
 
 // parseData reads the tables of an OpenType font.
 func (f *Font) parseData(data []byte) error {
-	var err error
 	f.data = data
-	if f.sf, err = sfnt.Parse(f.data); err != nil {
-		return err
+	if f.sf == nil {
+		var err error
+		if f.sf, err = sfnt.Parse(f.data); err != nil {
+			return err
+		}
 	}
 	f.upem = float64(f.sf.UnitsPerEm())
 	f.advUpem = f.upem
@@ -570,7 +572,7 @@ func tableDir(b []byte) map[string][]byte {
 			break
 		}
 		off, ln := int(u32(b, rec+8)), int(u32(b, rec+12))
-		if off < 0 || ln < 0 || off+ln > len(b) {
+		if off < 0 || ln < 0 || off > len(b)-ln {
 			continue
 		}
 		t[string(b[rec:rec+4])] = b[off : off+ln]

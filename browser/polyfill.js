@@ -381,19 +381,6 @@
   tag(URLSearchParams, 'URLSearchParams');
   defineGlobal('URLSearchParams', URLSearchParams);
 
-  const blobURLs = new Map();
-  N.blobURLs = blobURLs; // fetch.js resolves blob: URLs through this map
-  {
-    // A blob URL another realm of the browser created (same origin): from
-    // the Go blob URL store (blob_urls.go).
-    const localGet = blobURLs.get.bind(blobURLs);
-    blobURLs.get = (k) => {
-      const b = localGet(k);
-      if (b !== undefined || !N.blobURLLookup) return b;
-      const r = N.blobURLLookup(String(k));
-      return r ? new globalThis.Blob([r.bytes], { type: r.type }) : undefined;
-    };
-  }
   const parseWithBase = N.parseURL; // (url, base)
   class URL {
     #r; // the parsed URL
@@ -417,14 +404,14 @@
     static canParse(url, base) { argsRequired(1, arguments, 'canParse', 'URL'); return parseWithBase(url, base) !== null; }
     static parse(url, base) { argsRequired(1, arguments, 'parse', 'URL'); try { return new URL(url, base); } catch (e) { return null; } }
     static createObjectURL(obj) {
-      const id = 'blob:' + N.parseURL(N.documentURL()).origin + '/' + crypto.randomUUID();
-      blobURLs.set(id, obj);
+      const id = 'blob:' + N.documentOrigin() + '/' + crypto.randomUUID();
       if (N.mediaSourceURL(id, obj)) return id; // a MediaSource, for a media element (media_source.go)
-      const bytes = N.blobBytes && N.blobBytes(obj);
-      if (bytes) N.blobURLRegister(id, bytes, obj.type); // for navigations and loads (blob_urls.go)
+      const data = blobDataOf(obj);
+      if (!data) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+      N.blobURLRegister(id, data.bytes, data.type);
       return id;
     }
-    static revokeObjectURL(id) { id = usv(id); blobURLs.delete(id); N.blobURLRevoke(id); }
+    static revokeObjectURL(id) { N.blobURLRevoke(usv(id)); }
     #apply(component, v) { const r = N.urlSet(this.#now().href, component, usv(v)); if (r) this.#r = r; }
     get href() { return this.#now().href; }
     set href(v) {
@@ -603,6 +590,10 @@
     return r;
   };
   const blobBytesOf = (parts, endings) => {
+    // A Blob's bytes are immutable. Only buffers supplied by the caller
+    // need a defensive copy.
+    if (parts.length === 1 && blobData.has(parts[0])) return blobData.get(parts[0]).bytes;
+    const limit = N.maxBlobBytes;
     const chunks = [];
     let len = 0;
     for (const p of parts) {
@@ -610,8 +601,9 @@
       if (typeof p === 'string') b = new Uint8Array(N.utf8Encode(endings === 'native' ? p.replace(/\r\n?/g, '\n') : p));
       else if (blobData.has(p)) b = blobData.get(p).bytes;
       else b = bufferBytes(p);
-      chunks.push(b);
       len += b.length;
+      if (len > limit) throw new RangeError('Blob is too large to store in memory');
+      chunks.push(b);
     }
     if (chunks.length === 1 && typeof parts[0] === 'string') return chunks[0];
     const out = new Uint8Array(len);
@@ -643,7 +635,8 @@
       };
       const from = rel(start, 0), to = rel(end, size);
       const type = contentType === undefined ? '' : blobType(String(contentType));
-      return makeBlob(Blob.prototype, bytes.slice(from, Math.max(to, from)), type);
+      const data = from === 0 && to === size ? bytes : bytes.slice(from, Math.max(to, from));
+      return makeBlob(Blob.prototype, data, type);
     }
     text() {
       try { return Promise.resolve(new TextDecoder().decode(blobOf(this, 'text').bytes)); } catch (e) { return Promise.reject(e); }

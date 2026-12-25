@@ -82,6 +82,10 @@ type RequestEvent struct {
 	PostData string
 	Type     string // Document, Script, XHR, Fetch, Other
 	Time     time.Time
+
+	// Resource Timing attributes a frame navigation to its container.
+	// Keep just the document ID, never a reference to the page.
+	frameOwnerID string
 }
 
 // ResponseEvent: response headers were received.
@@ -179,7 +183,8 @@ const (
 	FrameNavigating
 	// FrameFailed: fetching the document failed (Err).
 	FrameFailed
-	// FrameAborted: a download or later navigation took over before commit.
+	// FrameAborted: the navigation stopped, became a download or was
+	// superseded before commit.
 	FrameAborted
 	// FrameCommitted: a new document (Context) replaced the previous one.
 	FrameCommitted

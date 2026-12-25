@@ -43,6 +43,7 @@ func (r *Runtime) initBuiltins() {
 	r.registerLazy(lazyTyped)
 	r.registerLazy(lazyDisposable)
 	r.registerLazy(lazyIntl)
+	r.registerLazy(lazyTemporal)
 	r.initIteratorHelpers()
 	r.orderBuiltins(-1) // v8order.go
 }

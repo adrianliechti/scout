@@ -86,6 +86,10 @@ func (c *Context) thisNode(v js.Value) *html.Node {
 	if n == nil {
 		c.throwType("Illegal invocation")
 	}
+	// A script traversing the document needs the complete PDF tree.
+	if n == c.doc && c.readyState != "loading" {
+		c.completePDF()
+	}
 	return n
 }
 
@@ -289,9 +293,9 @@ func (c *Context) childrenSame(n *html.Node, version int) bool {
 }
 
 func (l *listObject) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil {
+	if i, ok := domIndex(key); ok {
 		items := l.items()
-		if i >= 0 && i < len(items) {
+		if i < len(items) {
 			return l.c.wrap(items[i])
 		}
 		return js.Undefined
@@ -482,7 +486,7 @@ func (c *Context) QuerySelector(root *html.Node, sel string) (n *html.Node, err 
 		}
 	}()
 	if root == nil {
-		root = c.doc
+		root = c.Document()
 	}
 	res := c.querySelectorAll(root, sel, true)
 	if len(res) == 0 {
@@ -499,7 +503,7 @@ func (c *Context) QuerySelectorAll(root *html.Node, sel string) (nodes []*html.N
 		}
 	}()
 	if root == nil {
-		root = c.doc
+		root = c.Document()
 	}
 	return c.querySelectorAll(root, sel, false), nil
 }
@@ -563,6 +567,7 @@ func (c *Context) nodesFromArgs(args []js.Value) *html.Node {
 		c.validateInsert(frag, n, nil) // e.g. a doctype can't go in a fragment
 		if n.Parent != nil {
 			c.removeNode(n)
+			c.recheckInsertion(frag, n, nil)
 		}
 		frag.AppendChild(n)
 	}
@@ -768,7 +773,7 @@ func (c *Context) installDOMClasses() {
 		}
 		return c.wrap(c.ownerDocument(n)), nil
 	})
-	node.getter("baseURI", func(this js.Value) (js.Value, error) { return js.Str(c.baseURL().String()), nil })
+	node.getter("baseURI", func(this js.Value) (js.Value, error) { return js.Str(c.baseURLText()), nil })
 	node.method("hasChildNodes", func(call *js.Call) (js.Value, error) {
 		return js.Bool(c.thisNode(call.This()).FirstChild != nil), nil
 	})
@@ -1146,7 +1151,7 @@ func (c *Context) installDOMClasses() {
 			n := c.thisNode(call.This())
 			ins := c.nodesFromArgs(call.Args())
 			c.validateReplaceAll(n, ins)
-			c.replaceChildren(n, []*html.Node{ins})
+			c.replaceAll(n, nil, ins)
 			return js.Undefined, nil
 		})
 		cl.method("querySelector", func(call *js.Call) (js.Value, error) {
@@ -2013,8 +2018,8 @@ type namedNodeMap struct {
 }
 
 func (m *namedNodeMap) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil {
-		if i >= 0 && i < len(m.n.Attr) {
+	if i, ok := domIndex(key); ok {
+		if i < len(m.n.Attr) {
 			return m.c.attrNode(m.n, qualifiedAttrName(m.n.Attr[i]))
 		}
 		return js.Undefined
@@ -2119,18 +2124,27 @@ func (c *Context) attrNode(n *html.Node, name string) js.Value {
 
 func (c *Context) installDocument(document *class) {
 	vm := c.realm()
+	// Metadata and hit testing need no offscreen PDF contents. In
+	// particular the realm reads visibilityState during installation.
 	docOf := func(this js.Value) *html.Node {
-		n := c.thisNode(this)
-		if !c.isDocument(n) {
+		n := c.nodeArg(this)
+		if n == nil || !c.isDocument(n) {
 			c.throwType("Illegal invocation")
 		}
 		return n
 	}
-	document.getter("documentElement", func(this js.Value) (js.Value, error) { return c.wrap(documentElement(docOf(this))), nil })
-	document.getter("head", func(this js.Value) (js.Value, error) { return c.wrap(docHead(docOf(this))), nil })
-	document.accessor("body", func(this js.Value) (js.Value, error) { return c.wrap(docBody(docOf(this))), nil },
+	docTree := func(this js.Value) *html.Node {
+		d := docOf(this)
+		if d == c.doc {
+			c.completePDF()
+		}
+		return d
+	}
+	document.getter("documentElement", func(this js.Value) (js.Value, error) { return c.wrap(documentElement(docTree(this))), nil })
+	document.getter("head", func(this js.Value) (js.Value, error) { return c.wrap(docHead(docTree(this))), nil })
+	document.accessor("body", func(this js.Value) (js.Value, error) { return c.wrap(docBody(docTree(this))), nil },
 		func(this js.Value, v js.Value) error {
-			d := docOf(this)
+			d := docTree(this)
 			nb := c.nodeArg(v)
 			if !isNullish(v) && (nb == nil || nb.Type != html.ElementNode || nb.Namespace != "") {
 				return js.TypeError("Failed to set the 'body' property on 'Document': Failed to convert value to 'HTMLElement'.")
@@ -2307,7 +2321,7 @@ func (c *Context) installDocument(document *class) {
 	c.cssInstallRootSheets(document) // styleSheets, adoptedStyleSheets (css_hooks.go)
 	collection := func(name string, tree bool, pred func(n *html.Node) bool) {
 		document.getter(name, func(this js.Value) (js.Value, error) {
-			d := docOf(this)
+			d := docTree(this)
 			key := name
 			if key == "plugins" {
 				key = "embeds" // the spec makes plugins return the embeds collection
@@ -2332,7 +2346,7 @@ func (c *Context) installDocument(document *class) {
 	collection("plugins", true, func(n *html.Node) bool { return isTag(n, "embed") })
 	collection("applets", true, func(n *html.Node) bool { return false })
 	document.getter("all", func(this js.Value) (js.Value, error) {
-		d := docOf(this)
+		d := docTree(this)
 		if v := c.docCollections.get(d)["all"]; !v.IsUndefined() {
 			return v, nil
 		}

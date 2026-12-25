@@ -38,12 +38,13 @@ func (r *Runtime) defaultLocale() string {
 // localeCaches keeps the formatters of toLocaleString() and
 // localeCompare() without arguments, for the default locale (and zone).
 type localeCaches struct {
-	num     *intl.NumberFormatter
-	numFor  string
-	date    map[string]*intl.DateFormatter
-	dateFor map[string]string
-	coll    *intl.Collator
-	collFor string
+	temporal *temporalLocaleCache
+	num      *intl.NumberFormatter
+	numFor   string
+	date     map[string]*intl.DateFormatter
+	dateFor  map[string]string
+	coll     *intl.Collator
+	collFor  string
 }
 
 // intlRealm holds a realm's Intl intrinsics.

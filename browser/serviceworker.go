@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -311,11 +312,7 @@ func (b *Browser) swStart(v *swVersion) bool {
 	v.host.post(func() {
 		ws := &workerState{page: v.host, url: u, loaderID: newLoaderID(), module: v.module, service: v}
 		// in the worker registry, the host's loop runs its timers
-		workerReg.Lock()
-		workerReg.seq++
-		ws.id = workerReg.seq
-		workerReg.list = append(workerReg.list, ws)
-		workerReg.Unlock()
+		ws.register()
 		c := newContext(v.host, u, []byte("<!DOCTYPE html><html><head></head><body></body></html>"), "text/html", ws.loaderID)
 		c.parseWhole()
 		c.worker = ws
@@ -325,10 +322,10 @@ func (b *Browser) swStart(v *swVersion) bool {
 		c.setPolicy(v.policy, nil, nil) // security_policy.go
 		c.joinSite(nil, nil)
 		c.install() // worker.js and serviceworker.js shape the global
+		c.realm().SetDynamicImportEnabled(false)
 		if v.module {
-			c.loadModuleGraph(u, string(v.script), "anonymous", cspSubject{directive: "script-src-elem"}, func() {
-				c.runModule(string(v.script), u, false, false, cspSubject{})
-				ok <- true
+			ws.runModule(string(v.script), u, func(err error) {
+				ok <- err == nil
 			})
 			return
 		}
@@ -343,14 +340,30 @@ func (b *Browser) swStart(v *swVersion) bool {
 	}
 }
 
-// swTerminate ends a version's realm and its host page.
+// swTerminate ends a version's realm on its host's event loop. Some
+// callers hold sw.mu, so wait for Close and retire the host asynchronously.
 func (b *Browser) swTerminate(v *swVersion) {
-	if c := v.ctx; c != nil && c.worker != nil {
-		c.worker.unregister()
+	host := v.host
+	if host == nil {
+		return
 	}
-	if v.host != nil {
-		go v.host.Close()
-	}
+	go func() {
+		host.Close()
+		b.sw.mu.Lock()
+		defer b.sw.mu.Unlock()
+		if i := slices.Index(b.sw.hosts, host); i >= 0 {
+			b.sw.hosts = slices.Delete(b.sw.hosts, i, i+1)
+		}
+		if b.sw.versions[v.id] == v {
+			// A late event may still need the former version's public
+			// state. Drop its script, page and realm.
+			if v.state == "redundant" {
+				b.sw.versions[v.id] = &swVersion{id: v.id, reg: v.reg, scriptURL: v.scriptURL, state: v.state}
+			} else {
+				delete(b.sw.versions, v.id) // failed to start
+			}
+		}
+	}()
 }
 
 // swDispatch fires an event in the version's realm and waits for it to

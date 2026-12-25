@@ -29,14 +29,16 @@ import (
 
 // frameRealm holds the per-Context state used by frames.
 type frameRealm struct {
-	frame    *frame
-	children map[*html.Node]*frame
+	frame     *frame
+	children  map[*html.Node]*frame
+	unloading []*html.Node // subtrees being removed, innermost last
 
 	// origin and base override the document's for about:blank and srcdoc
 	// documents, which inherit them from their creator; originKey
 	// identifies the origin (see Context.originKey).
 	origin    string
 	originKey string
+	blob      *blobEntry // the active document's entry, retained for reload
 	base      string
 
 	// frames of this document in tree order, cached by mutation version.

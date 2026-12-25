@@ -9,26 +9,58 @@ package browser
 
 import (
 	"bytes"
-	"mime"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 // mimeEssence is the lowercased essence of a Content-Type ("" if none or
 // unparsable).
 func mimeEssence(ct string) string {
-	if strings.TrimSpace(ct) == "" {
+	// Only the two HTTP tokens matter. Avoid parsing the parameters
+	// and allocating a parameter map for every script and style.
+	m, _, _ := strings.Cut(ct, ";")
+	m = strings.Trim(m, " \t\r\n")
+	typ, sub, ok := strings.Cut(m, "/")
+	if !ok || !httpguts.ValidHeaderFieldName(typ) || !httpguts.ValidHeaderFieldName(sub) {
 		return ""
 	}
-	m, _, err := mime.ParseMediaType(ct)
-	if err != nil {
-		m = strings.TrimSpace(strings.SplitN(ct, ";", 2)[0])
-		if !strings.Contains(m, "/") {
-			return ""
+	return strings.ToLower(m)
+}
+
+// Fetch's "extract a MIME type" takes the last valid type other than
+// */*, ignoring commas inside quoted parameter values.
+func extractedMIME(h http.Header) string {
+	last := ""
+	for _, v := range h.Values("Content-Type") {
+		for v != "" {
+			end := len(v)
+			if strings.IndexByte(v, ',') >= 0 {
+				quoted := false
+				for i := 0; i < len(v); i++ {
+					if v[i] == ',' && !quoted {
+						end = i
+						break
+					}
+					if v[i] == '"' {
+						quoted = !quoted
+					} else if quoted && v[i] == '\\' {
+						i++
+					}
+				}
+			}
+			if typ := mimeEssence(v[:end]); typ != "" && typ != "*/*" {
+				last = typ
+			}
+			if end == len(v) {
+				break
+			}
+			v = v[end+1:]
 		}
 	}
-	return strings.ToLower(m)
+	return last
 }
 
 // jsMIMEEssence reports whether a MIME type essence is a JavaScript MIME
@@ -189,7 +221,7 @@ func sniffJSONObject(b []byte) bool {
 // keeps a JSON reply from running as a script.
 func sniffParserBreaker(b []byte) bool {
 	b = skipSniffSpace(b)
-	for _, p := range []string{")]}'", "{}&&", "for(;;);"} {
+	for _, p := range []string{")]}'", "{}&&", "{} &&", "for(;;);"} {
 		if bytes.HasPrefix(b, []byte(p)) {
 			return true
 		}

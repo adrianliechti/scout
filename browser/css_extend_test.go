@@ -99,3 +99,28 @@ func sameScope(t *testing.T, i int, got, want *cssScope) {
 		t.Errorf("sheet %d: other at-rules", i)
 	}
 }
+
+// The index folds ASCII for quirks matching. Non-ASCII letters must
+// keep their case on both insertion and lookup.
+func TestCSSIndexCase(t *testing.T) {
+	for _, doctype := range []string{"<!doctype html>", ""} {
+		_, p := newTestPage(t)
+		loadHTML(t, p, doctype+`<style>
+			.Étage { margin-top: 1px }
+			#Ωa { margin-left: 2px }
+			.Étage + .Ωmega { margin-right: 3px }
+			:is(.Ωmega,.Étage) { margin-bottom: 4px }
+			.étage, #ωa { padding-left: 5px }
+		</style><div class="Étage" id="Ωa"></div><div class="Ωmega"></div>`)
+		got := eval(t, p, `(() => {
+			const [a,b] = document.querySelectorAll("div");
+			const s = getComputedStyle(a), t = getComputedStyle(b);
+			const values = [s.marginTop,s.marginLeft,t.marginRight,t.marginBottom,s.paddingLeft];
+			a.className = "étage";
+			return values.concat(t.marginRight,s.paddingLeft).join(" ");
+		})()`)
+		if got != "1px 2px 3px 4px 0px 0px 5px" {
+			t.Errorf("doctype %q: %s", doctype, got)
+		}
+	}
+}

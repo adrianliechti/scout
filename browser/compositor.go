@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/parallel"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/paint"
 )
@@ -94,6 +95,7 @@ type Compositor struct {
 	// frames after; dropped when nothing painted for a while
 	cache *paint.Cache
 	idle  *time.Timer
+	tiles *tileBuffers
 }
 
 // derivedKept is how long a compositor that paints nothing keeps the images
@@ -391,7 +393,108 @@ type layerKey struct {
 // new frame would show them.
 func (p *Page) NewCompositor(onChange func()) *Compositor {
 	p.painted.Store(true)
-	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0), cache: paint.NewCache(0), pause: canvasPause, still: snapStill}
+	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0), cache: paint.NewCache(0), tiles: new(tileBuffers), pause: canvasPause, still: snapStill}
+}
+
+// A window can give back the pixels it has uploaded. Keep a bounded
+// number of buffers per compositor, including the edges of the document,
+// partial updates and fixed layers. Drop them when the page goes idle.
+type tileBuffers struct {
+	mu    sync.Mutex
+	free  []*image.RGBA
+	bytes int
+	idle  *time.Timer
+}
+
+const (
+	defaultTileSize = 512
+	tileBufferLimit = 24 << 20
+	maxTileBuffers  = 96
+)
+
+func (b *tileBuffers) take(r image.Rectangle) *image.RGBA {
+	w, h := r.Dx(), r.Dy()
+	if w <= 0 || h <= 0 || w > maxLayerPixels || h > maxLayerPixels || w*h*4 > tileBufferLimit {
+		return image.NewRGBA(r)
+	}
+	n := w * h * 4
+	// Search from the newest, taking the smallest buffer that fits.
+	// Don't tie up a full tile for a tiny patch.
+	b.mu.Lock()
+	best, limit := -1, 4*n
+	for i := len(b.free) - 1; i >= 0; i-- {
+		if size := cap(b.free[i].Pix); size >= n && size <= limit {
+			best = i
+			if size == n {
+				break
+			}
+			limit = size - 1
+		}
+	}
+	if best < 0 {
+		b.mu.Unlock()
+		return image.NewRGBA(r)
+	}
+	im := b.free[best]
+	b.free = slices.Delete(b.free, best, best+1)
+	b.bytes -= cap(im.Pix)
+	b.mu.Unlock()
+
+	// PaintInto replaces every pixel in the rectangle. Clear any unused
+	// tail so extending Pix to its capacity cannot reveal a prior frame.
+	if len(im.Pix) > n {
+		clear(im.Pix[n:])
+	}
+	im.Pix, im.Rect, im.Stride = im.Pix[:n], r, 4*w
+	return im
+}
+
+// put is called under the lock. Prefer the most recently used sizes.
+func (b *tileBuffers) put(im *image.RGBA) {
+	if im == nil || len(im.Pix) == 0 || cap(im.Pix) > tileBufferLimit {
+		return
+	}
+	n := 0
+	b.bytes += cap(im.Pix)
+	for b.bytes > tileBufferLimit || len(b.free)-n >= maxTileBuffers {
+		b.bytes -= cap(b.free[n].Pix)
+		n++
+	}
+	b.free = append(slices.Delete(b.free, 0, n), im)
+}
+
+// ReleaseFrame lets the compositor reuse the pixels of a frame. It is
+// optional. Pass the frame unmodified, once, after the window has finished
+// reading its pixels. Its images must not be used again.
+func (cp *Compositor) ReleaseFrame(f CompositorFrame) {
+	if len(f.Tiles) == 0 && len(f.Contents) == 0 {
+		return
+	}
+	b := cp.tiles
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := range f.Tiles {
+		b.put(f.Tiles[i].Image)
+		f.Tiles[i].Image = nil
+	}
+	for i := range f.Contents {
+		c := &f.Contents[i]
+		if c.W == 0 && c.H == 0 { // canvas bitmaps belong to their surfaces
+			b.put(c.Image)
+			c.Image = nil
+		}
+	}
+	if len(b.free) != 0 {
+		if b.idle == nil {
+			b.idle = time.AfterFunc(derivedKept, func() {
+				b.mu.Lock()
+				b.free, b.bytes = nil, 0
+				b.mu.Unlock()
+			})
+		} else {
+			b.idle.Reset(derivedKept)
+		}
+	}
 }
 
 // Frame renders the next frame. It is for one goroutine at a time. It runs
@@ -407,7 +510,10 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 	if q != nil && o.Full && !q.full {
 		// (a frame afresh replaces what the one queued changes)
 		cp.wait(q)
-		cp.take(q)
+		if _, err := cp.take(q); err != nil {
+			cp.queued = nil
+			return CompositorFrame{}, err
+		}
 		q = nil
 	}
 	if q == nil {
@@ -456,7 +562,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	}
 	ts := o.TileSize
 	if ts <= 0 {
-		ts = 512
+		ts = defaultTileSize
 	}
 	sx, sy := c.windowScroll()
 	vw, vh := c.viewport()
@@ -515,11 +621,6 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	if relayered {
 		cp.commits++
 		cp.relayer(c, tree, opt, ts, pw, ph, o.Live && o.Canvases, now, &f)
-		// (the canvas's background covers all tiles)
-		if sig := canvasImages(c.lyState(), tree) ^ canvasFill(c.lyState(), tree, f.Background); sig != cp.canvasSig {
-			cp.canvasSig = sig
-			cp.layers[0].damage(image.Rect(0, 0, pw, ph), ts)
-		}
 		if sc := c.scrollers(tree); f.Reset || !slices.Equal(sc, cp.scroll) {
 			f.ScrollersChanged, f.Scrollers, cp.scroll = true, sc, sc
 		}
@@ -559,7 +660,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		cost := paints.Sub(start) + time.Since(paints)*time.Duration(min(cp.workers, len(jobs)))
 		c.page.frameCost = (c.page.frameCost + float64(cost)/float64(time.Millisecond)) / 2
 	}
-	if o.Live && relayered && len(jobs) > 0 && len(c.paintMarks) < 2 {
+	if o.Live && relayered && len(jobs) > 0 && c.awaitingPaint() {
 		cp.timePaint(c, tree, opt, start)
 	}
 	cp.popupLayer(c, scale, &f)
@@ -570,11 +671,20 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	return f, nil
 }
 
+// A skip link or an icon can register first-contentful-paint on its own.
+// While parsing, give the window priority until a frame shows some text
+// or a larger image, like WebKit's visually non-empty layout milestone.
+// This affects scheduling only. Small pages finish at the end of parsing.
+func (c *Context) awaitingPaint() bool {
+	return len(c.paintMarks) < 2 || c.readyState == "loading" && !c.visualContent
+}
+
 // timePaint reports the first frame that shows something of the page, and
 // the first that shows content of it (Paint Timing's first-paint and
 // first-contentful-paint).
 func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options, start time.Time) {
 	something, content := false, false
+	chars := 0
 	for _, it := range tree.DisplayList() {
 		b := it.Box
 		if b == nil || b.Style == nil {
@@ -582,18 +692,28 @@ func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options
 		}
 		switch it.Kind {
 		case layout.ItemText:
-			content = strings.TrimSpace(b.Frags[it.Frag].Text) != ""
+			for range strings.TrimSpace(b.Frags[it.Frag].Text) {
+				content = true
+				chars++
+				if chars > 32 {
+					c.visualContent = true
+					break
+				}
+			}
 		case layout.ItemReplaced:
-			content = b.Node != nil && opt.Image != nil && opt.Image(b.Node) != nil
+			if b.Node != nil && opt.Image != nil && opt.Image(b.Node) != nil {
+				content = true
+				c.visualContent = b.W*b.H > 32*32
+			}
 			something = true
 		case layout.ItemBox, layout.ItemInline:
 			something = something || b.Style.BgColor.A > 0 || len(b.Style.BgLayers) > 0 || b.Border != [4]float64{}
 		}
-		if content {
+		if c.visualContent || content && c.readyState != "loading" {
 			break
 		}
 	}
-	if !something && !content {
+	if len(c.paintMarks) == 2 || !something && !content {
 		return
 	}
 	began := float64(start.Sub(c.timeOrigin).Microseconds()/100) / 10
@@ -634,56 +754,11 @@ func (cp *Compositor) track(y float64, now time.Time) {
 // devicePixels rounds a length in device pixels up, as paint.Size does.
 func devicePixels(v float64) int { return max(1, int(math.Ceil(v-0.001))) }
 
-// canvasFill signs what fills the canvas: its color, and the box and style
-// of background images. (canvasSig changes with the page's height too.)
-func canvasFill(ly *lyState, t *layout.Tree, bg color.NRGBA) uint64 {
-	h := sigHash{h: 14695981039346656037}
-	h.color(bg)
-	b := t.Root
-	for b != nil {
-		if len(b.Style.BgLayers) > 0 {
-			h.ptr(b.Style)
-			h.rect(b.BorderBox())
-			for _, l := range b.Style.BgLayers {
-				ly.signImage(&h, l.URL)
-			}
-			break
-		}
-		if b != t.Root || b.Style.BgColor.A > 0 {
-			break
-		}
-		var body *layout.Box
-		for _, ch := range b.Children {
-			if ch.Node != nil && ch.Node.Data == "body" {
-				body = ch
-				break
-			}
-		}
-		b = body
-	}
-	return h.h
-}
-
 // canvasBackground is the color of the canvas: the root's background color, or
 // the body's, propagated to it (paint.CanvasColor when it has none).
 func canvasBackground(t *layout.Tree) color.NRGBA {
 	base := paint.CanvasColor(t)
-	r := t.Root
-	has := func(st *layout.Style) bool { return st != nil && (st.BgColor.A > 0 || len(st.BgLayers) > 0) }
-	src := r
-	if !has(r.Style) {
-		src = nil
-		if r.Node != nil && r.Node.Data == "html" {
-			for _, ch := range r.Children {
-				if ch.Node != nil && ch.Node.Data == "body" && ch.Node.Parent == r.Node {
-					if has(ch.Style) {
-						src = ch
-					}
-					break
-				}
-			}
-		}
-	}
+	src := paint.CanvasSource(t)
 	if src == nil || src.Style.BgColor.A == 0 {
 		return base
 	}
@@ -979,6 +1054,14 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		l.bitmap = p.bitmap
 		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || l.canvas != p.canvas || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
 	}
+	// The canvas background fills the first layer, including the pixels
+	// outside the box whose background it is. Backdrops see it too.
+	if sig := canvasSig(c.lyState(), tree); sig != cp.canvasSig {
+		cp.canvasSig = sig
+		d := image.Rect(0, 0, pw, ph)
+		layers[0].damage(d, ts)
+		damaged[layers[0]] = []image.Rectangle{d}
+	}
 	staleBackdrops(layers, damaged, opt)
 	was := cp.layers
 	cp.layers = layers
@@ -1130,15 +1213,16 @@ func (l *compLayer) setFramePart(n *html.Node, p framePart) {
 // bounds returns the area a fixed or sticky layer's items paint, cut to
 // the viewport (fixed) or the document (sticky).
 func (l *compLayer) bounds(pw, ph, vw, vh int) image.Rectangle {
-	var r image.Rectangle
-	for _, s := range l.sigs {
-		r = r.Union(s.area)
-	}
 	lim := image.Rect(0, 0, pw, ph)
 	if l.Kind == FixedLayer {
 		lim = image.Rect(0, 0, vw, vh)
 	}
-	r = r.Intersect(lim)
+	// Offscreen items, e.g. closed drawers, should not extend the
+	// bounding rectangle of the visible part of the layer.
+	var r image.Rectangle
+	for _, s := range l.sigs {
+		r = r.Union(s.area.Intersect(lim))
+	}
 	if r.Dx() > maxLayerPixels {
 		r.Max.X = r.Min.X + maxLayerPixels
 	}
@@ -1485,7 +1569,7 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 			p := j.tile.Mul(ts)
 			o.Clip = layout.Rect{X: float64(p.X) / s, Y: float64(p.Y) / s, W: float64(ts) / s, H: float64(ts) / s}
 			o.Whole = image.Rect(0, 0, cp.pw, cp.ph).Sub(p)
-			j.img = image.NewRGBA(j.rect)
+			j.img = cp.tiles.take(j.rect)
 			paint.PaintInto(j.img, j.rect, tree, o)
 		default:
 			if j.l.rect.Empty() {
@@ -1500,7 +1584,7 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 			}
 			size := j.l.size
 			o.Clip = layout.Rect{X: x, Y: y, W: float64(size.X) / s, H: float64(size.Y) / s}
-			j.img = image.NewRGBA(image.Rectangle{Max: size})
+			j.img = cp.tiles.take(image.Rectangle{Max: size})
 			paint.PaintInto(j.img, j.img.Bounds(), tree, o)
 		}
 	}
@@ -1524,12 +1608,7 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 	if area < fewPixels {
 		workers = 1
 	}
-	var wg sync.WaitGroup
-	for range workers - 1 {
-		wg.Go(loop)
-	}
-	loop()
-	wg.Wait()
+	parallel.Run(workers, loop)
 	return painted
 }
 

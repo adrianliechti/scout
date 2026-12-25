@@ -500,3 +500,26 @@ func replicateGlyphs(tb testing.TB, data []byte, n int) []byte {
 	}
 	return out
 }
+
+func sfntFromTables(version uint32, tables map[string][]byte) []byte {
+	data, err := packInstance(version, tables)
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
+// sfntWordSum sums b, padded to whole words, as big-endian words.
+func sfntWordSum(b []byte) uint32 {
+	var s uint32
+	for len(b) >= 4 {
+		s += u32(b, 0)
+		b = b[4:]
+	}
+	if len(b) > 0 {
+		var w [4]byte
+		copy(w[:], b)
+		s += u32(w[:], 0)
+	}
+	return s
+}

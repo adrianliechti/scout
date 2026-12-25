@@ -1308,18 +1308,30 @@ func cssModernColorComputed(v *cssValue, cur string, dark bool) (string, bool) {
 // cssParseColorNRGBA parses a color value for painting, current being
 // currentcolor (paint.SVG's ParseColor).
 func cssParseColorNRGBA(v string, current color.NRGBA) (color.NRGBA, bool) {
-	vals := cssTrimWS(cssParseComponents(v))
-	if len(vals) != 1 {
-		return color.NRGBA{}, false
-	}
-	cur := cssColor{space: csSRGB, alpha: float64(current.A) / 255, legacy: true,
-		c: [3]float64{float64(current.R) / 255, float64(current.G) / 255, float64(current.B) / 255}}
-	p := cssColorParser{cur: &cur}
-	c, ok := p.color(&vals[0])
+	c, ok := cssParsePaintColor(v, current)
 	if !ok {
 		return color.NRGBA{}, false
 	}
+	return c.nrgba(), true
+}
+
+func cssPaintColor(current color.NRGBA) cssColor {
+	return cssColor{space: csSRGB, alpha: float64(current.A) / 255, legacy: true,
+		c: [3]float64{float64(current.R) / 255, float64(current.G) / 255, float64(current.B) / 255}}
+}
+
+func cssParsePaintColor(v string, current color.NRGBA) (cssColor, bool) {
+	vals := cssTrimWS(cssParseComponents(v))
+	if len(vals) != 1 {
+		return cssColor{}, false
+	}
+	cur := cssPaintColor(current)
+	p := cssColorParser{cur: &cur}
+	return p.color(&vals[0])
+}
+
+func (c cssColor) nrgba() color.NRGBA {
 	rgba := c.rgba()
 	cl := func(f float64) uint8 { return uint8(math.Max(0, math.Min(255, math.Round(f)))) }
-	return color.NRGBA{cl(rgba.r), cl(rgba.g), cl(rgba.b), cl(rgba.a * 255)}, true
+	return color.NRGBA{cl(rgba.r), cl(rgba.g), cl(rgba.b), cl(rgba.a * 255)}
 }

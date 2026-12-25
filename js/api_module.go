@@ -20,7 +20,23 @@ type ModuleFetcher func(re *Realm, specifier, referrer string, done func(name, s
 // SetModuleFetcher installs the asynchronous module hook used by
 // Realm.LoadModule and by import(). Without one, the synchronous
 // ModuleLoader is used for both.
-func (r *Runtime) SetModuleFetcher(f ModuleFetcher) { r.moduleFetcher = f }
+func (r *Runtime) SetModuleFetcher(f ModuleFetcher) {
+	r.moduleFetcher = f
+	r.moduleSourceFetcher = nil
+}
+
+// ModuleSourceFetcher also receives the requested module type ("" for
+// JavaScript, "json", "text" or "css"). It can supply the result of
+// PrepareModule for JavaScript or a ModuleSource.Default for CSS.
+type ModuleSourceFetcher func(re *Realm, specifier, referrer, typ string, done func(ModuleSource, error))
+
+// SetModuleSourceFetcher installs a type-aware ModuleFetcher. With this
+// hook import() starts fetching immediately. An installed ImportScheduler
+// defers evaluation and settlement until a later task.
+func (r *Runtime) SetModuleSourceFetcher(f ModuleSourceFetcher) {
+	r.moduleSourceFetcher = f
+	r.moduleFetcher = nil
+}
 
 // LoadModule parses the module src named name, fetches its dependency
 // graph (with the ModuleFetcher, or the ModuleLoader), links and evaluates
@@ -32,16 +48,40 @@ func (r *Runtime) SetModuleFetcher(f ModuleFetcher) { r.moduleFetcher = f }
 // parsed again: it is evaluated once, as HTML's module map has it for
 // two <script type=module> elements of the same URL.
 func (re *Realm) LoadModule(name, src string, done func(ns *Object, err error)) {
-	r := re.rt
-	m := re.modules[name]
-	if m == nil {
-		var err error
-		r.inRealm(re.in(), func() { m, err = r.parseModule(name, src) })
+	re.FetchModuleGraph(ModuleSource{Name: name, Source: src}, func(g *ModuleGraph, err error) {
 		if err != nil {
 			done(nil, err)
 			return
 		}
-		re.modules[name] = m
+		g.Evaluate(done)
+	})
+}
+
+// ModuleGraph is a fetched graph in a realm. Evaluation may wait for
+// earlier scripts to run or for the document's parser to finish.
+type ModuleGraph struct {
+	re   *realm
+	root *moduleRecord
+}
+
+// Evaluate links and evaluates g, with the same completion as LoadModule.
+func (g *ModuleGraph) Evaluate(done func(ns *Object, err error)) {
+	g.re.rt.evaluateLoaded(g.re, g.root, done)
+}
+
+// FetchModuleGraph parses source and fetches its static imports without
+// running them. done runs on the realm's goroutine, possibly synchronously.
+func (re *Realm) FetchModuleGraph(source ModuleSource, done func(*ModuleGraph, error)) {
+	r := re.rt
+	m := re.modules[source.Name]
+	if m == nil {
+		var err error
+		r.inRealm(re.in(), func() { m, err = r.parseModuleSource(source) })
+		if err != nil {
+			done(nil, err)
+			return
+		}
+		re.modules[source.Name] = m
 	}
 	g := &graphLoad{r: r, re: re.in(), visited: map[*moduleRecord]bool{}, pending: 1}
 	g.finish = func(err error) {
@@ -49,7 +89,7 @@ func (re *Realm) LoadModule(name, src string, done func(ns *Object, err error)) 
 			done(nil, err)
 			return
 		}
-		r.evaluateLoaded(re.in(), m, done)
+		done(&ModuleGraph{re.in(), m}, nil)
 	}
 	g.visit(m)
 	g.release()
@@ -136,6 +176,8 @@ type graphLoad struct {
 	re       *realm
 	pending  int
 	err      error
+	failed   map[modKey]error
+	root     *moduleRecord
 	finished bool
 	visited  map[*moduleRecord]bool
 	finish   func(err error)
@@ -152,6 +194,9 @@ func (re *realm) lookupModule(referrer, specifier string) *moduleRecord {
 func (g *graphLoad) visit(m *moduleRecord) {
 	if m.synthetic != nil || g.visited[m] {
 		return
+	}
+	if g.root == nil {
+		g.root = m
 	}
 	g.visited[m] = true
 	for _, req := range m.info.requests {
@@ -180,7 +225,9 @@ func (g *graphLoad) request(referrer, specifier string, then func(*moduleRecord)
 		if f.err != nil {
 			if g.err == nil {
 				g.err = f.err
+				g.failed = map[modKey]error{}
 			}
+			g.failed[key] = f.err
 		} else {
 			if then != nil {
 				then(f.m)
@@ -196,11 +243,8 @@ func (g *graphLoad) request(referrer, specifier string, then func(*moduleRecord)
 	f = &modFetch{waiters: []func(){cont}}
 	re.moduleFetches[key] = f
 	spec, typ, terr := g.r.splitModuleRequest(specifier)
-	fetch := g.r.fetchModule
-	if terr != nil {
-		fetch = func(_ *Realm, _, _ string, done func(name, src string, err error)) { done("", "", terr) }
-	}
-	fetch((*Realm)(re), spec, referrer, func(name, src string, err error) {
+	complete := func(source ModuleSource, err error) {
+		name := source.Name
 		if f.done {
 			return
 		}
@@ -214,7 +258,7 @@ func (g *graphLoad) request(referrer, specifier string, then func(*moduleRecord)
 			m := re.modules[mkey]
 			if m == nil {
 				var perr error
-				g.r.inRealm(re, func() { m, mkey, perr = g.r.moduleFromSource(name, src, typ) })
+				g.r.inRealm(re, func() { m, mkey, perr = g.r.moduleFromSource(source, typ) })
 				if perr != nil {
 					err = perr
 				} else {
@@ -234,7 +278,16 @@ func (g *graphLoad) request(referrer, specifier string, then func(*moduleRecord)
 			w()
 		}
 		f.waiters = nil
-	})
+	}
+	if terr != nil {
+		complete(ModuleSource{}, terr)
+	} else if fetch := g.r.moduleSourceFetcher; fetch != nil {
+		fetch((*Realm)(re), spec, referrer, typ, complete)
+	} else {
+		g.r.fetchModule((*Realm)(re), spec, referrer, func(name, src string, err error) {
+			complete(ModuleSource{Name: name, Source: src}, err)
+		})
+	}
 }
 
 // release drops one pending reference and completes the graph at zero.
@@ -242,8 +295,32 @@ func (g *graphLoad) release() {
 	g.pending--
 	if g.pending <= 0 && !g.finished {
 		g.finished = true
+		if len(g.failed) > 1 {
+			if err := g.firstError(g.root); err != nil {
+				g.err = err
+			}
+		}
 		g.finish(g.err)
 	}
+}
+
+// Concurrent requests finish in network order. With several errors, walk
+// this root's imports in source order, once, to choose the error to report.
+// A different root in the same cycle can see a different error first.
+func (g *graphLoad) firstError(m *moduleRecord) error {
+	if !g.visited[m] {
+		return nil
+	}
+	delete(g.visited, m)
+	for _, spec := range m.info.requests {
+		if err := g.failed[modKey{m.name, spec}]; err != nil {
+			return err
+		}
+		if err := g.firstError(g.re.lookupModule(m.name, spec)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // fetchModule calls the ModuleFetcher, or adapts the synchronous
@@ -266,7 +343,7 @@ func (r *Runtime) fetchModule(re *Realm, specifier, referrer string, done func(n
 
 // importAsync implements import() through the graph loader: cap is
 // settled with the namespace once the graph is fetched and evaluated.
-func (r *Runtime) importAsync(specifier, referrer string, cap *promiseCapability) {
+func (r *Runtime) importAsync(specifier, referrer string, cap *promiseCapability, schedule func(*Realm, func())) {
 	re := r.realm
 	var root *moduleRecord
 	g := &graphLoad{r: r, re: re, visited: map[*moduleRecord]bool{}, pending: 1}
@@ -284,6 +361,10 @@ func (r *Runtime) importAsync(specifier, referrer string, cap *promiseCapability
 				}
 			})
 		})
+	}
+	if schedule != nil {
+		finish := g.finish
+		g.finish = func(err error) { schedule((*Realm)(re), func() { finish(err) }) }
 	}
 	g.request(referrer, specifier, func(m *moduleRecord) { root = m })
 	g.release()
@@ -335,9 +416,15 @@ func (re *Realm) SetJobsEnabled(on bool) { re.jobsDisabled = !on }
 // keep settling their promises (what browsers do).
 func (re *Realm) SetCallbacksEnabled(on bool) { re.callbacksDisabled = !on }
 
-// SetImportScheduler makes import() continue in a later task: instead of
+// SetDynamicImportEnabled controls import() for this realm, including
+// requests for modules already in its module map. Static imports are
+// unaffected. New realms allow both.
+func (re *Realm) SetDynamicImportEnabled(on bool) { re.dynamicImportDisabled = !on }
+
+// SetImportScheduler makes import() continue in a later task. Instead of
 // starting the module load in a microtask, the engine calls s with the
 // importing realm and a continuation, which the host calls from a task of
 // its event loop. The continuation loads (or finds in the module map),
 // evaluates and settles the import promise, then runs the microtasks.
+// With SetModuleSourceFetcher only evaluation and settlement are deferred.
 func (r *Runtime) SetImportScheduler(s func(re *Realm, cont func())) { r.importScheduler = s }

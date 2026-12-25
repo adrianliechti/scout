@@ -41,12 +41,43 @@ type MutationInfo struct {
 	AttrName string
 }
 
+// Base URLs and referrer policies are read by almost every request.
+// Inspect a changed subtree once and carry unaffected caches forward.
+func (c *Context) trackRequestMetadata(rec *mutationRecord) {
+	base := c.baseCache != nil && c.baseCacheVer == c.treeVersion-1
+	if !base && !c.refPolicy.ok {
+		return
+	}
+	check := func(n *html.Node) bool {
+		if base && isTag(n, "base") {
+			base = false
+		}
+		if c.refPolicy.ok && isTag(n, "meta") {
+			c.refPolicy.ok = false
+		}
+		return !base && !c.refPolicy.ok
+	}
+	switch rec.typ {
+	case "attributes":
+		check(rec.target)
+	case "childList":
+		for _, nodes := range [...][]*html.Node{rec.added, rec.removed} {
+			for _, n := range nodes {
+				if n.Type == html.ElementNode && (check(n) || n.FirstChild != nil && findFirst(n, check) != nil) {
+					return
+				}
+			}
+		}
+	}
+	if base {
+		c.baseCacheVer = c.treeVersion
+	}
+}
+
 func (c *Context) queueMutation(rec mutationRecord) {
 	c.mutationVersion++
 	c.treeVersion++ // DOM changes only (mutationVersion also counts form state)
-	if c.baseCacheVer == c.treeVersion-1 && !changesBase(&rec) {
-		c.baseCacheVer = c.treeVersion
-	}
+	c.trackRequestMetadata(&rec)
 	if rec.typ == "childList" {
 		c.childrenChanged(rec.target)
 	}
@@ -328,6 +359,7 @@ func (c *Context) checkInsertion(parent, node, ref, replaced *html.Node) {
 // insertBefore inserts node (or a fragment's children) into parent before ref.
 func (c *Context) insertBefore(parent, node, ref *html.Node) {
 	c.validateInsert(parent, node, ref)
+	moving := node.Parent != nil
 	defer c.moveFromOtherRealm(node)() // another realm's node leaves its tree there (membrane.go)
 	if ref == node {
 		ref = node.NextSibling
@@ -363,6 +395,9 @@ func (c *Context) insertBefore(parent, node, ref *html.Node) {
 			// frames load again (ParentNode.moveBefore keeps it connected).
 			c.removeNode(node)
 		}
+		if moving {
+			c.recheckInsertion(parent, node, ref)
+		}
 		nodes = []*html.Node{node}
 	}
 	if len(nodes) == 0 {
@@ -383,10 +418,23 @@ func (c *Context) insertBefore(parent, node, ref *html.Node) {
 	c.afterInsert(nodes)
 }
 
+// Removing a subtree can run blur and iframe unload handlers. They can
+// move the parent, the reference child or the node being inserted, even
+// across documents. Check the live tree before linking it back together.
+func (c *Context) recheckInsertion(parent, node, ref *html.Node) {
+	c.validateInsert(parent, node, ref)
+	if node.Parent != nil {
+		c.throwDOM("HierarchyRequestError", "The new child was reattached during removal.")
+	}
+}
+
 func (c *Context) appendChild(parent, node *html.Node) { c.insertBefore(parent, node, nil) }
 
 func (c *Context) afterInsert(nodes []*html.Node) {
 	for _, n := range nodes {
+		if isTag(n, "details") {
+			c.detailsGroup(n, false)
+		}
 		if !c.connectedAnywhere(n) {
 			continue
 		}
@@ -402,18 +450,16 @@ func (c *Context) afterInsert(nodes []*html.Node) {
 		}
 		if isScriptElement(n) {
 			scripts = append(scripts, n)
-		} else if isTag(n, "link") {
-			c.linkConnected(n)
 		} else if isTag(n, "meta") {
 			c.metaConnected(n)
 		}
 		walkDescendants(n, func(d *html.Node) bool {
 			if isScriptElement(d) {
 				scripts = append(scripts, d)
-			} else if isTag(d, "link") {
-				c.linkConnected(d)
 			} else if isTag(d, "meta") {
 				c.metaConnected(d)
+			} else if isTag(d, "details") {
+				c.detailsGroup(d, false)
 			}
 			if hasAttr(d, "autofocus") {
 				c.autofocusInserted(d)
@@ -441,11 +487,18 @@ func (c *Context) removeNode(node *html.Node) bool {
 			return false
 		}
 	}
+	c.disconnectFrames(node, false)
+	if node.Parent != parent {
+		return false
+	}
 	prev, next := node.PrevSibling, node.NextSibling
 	connected := c.connectedAnywhere(node)
 	doc := c.ownerDocument(parent)
 	c.rangesOnRemove(node) // live ranges (range.go)
 	parent.RemoveChild(node)
+	if connected {
+		c.cssRemoved(node)
+	}
 	if c.parserForm.some() {
 		c.parserFormRemoved(node) // (forms.go)
 	}
@@ -456,8 +509,6 @@ func (c *Context) removeNode(node *html.Node) bool {
 	c.queueMutation(mutationRecord{typ: "childList", target: parent, removed: []*html.Node{node}, prev: prev, next: next})
 	if connected {
 		c.disconnectedCallbacks(node)
-		c.framesDisconnected(node)
-		c.cssRemoved(node) // stylesheet links (css_link.go)
 		if len(c.sel.topLayer)+len(c.sel.openDialogs) > 0 {
 			c.topLayerRemoved()
 		}
@@ -465,13 +516,50 @@ func (c *Context) removeNode(node *html.Node) bool {
 	return true
 }
 
-// replaceChildren removes all children of parent and inserts nodes.
+// replacementNodes runs after the old children have been removed. If a
+// handler invalidates the insertion, observers and layout still need to
+// see the removal.
+func (c *Context) replacementNodes(parent, live *html.Node, removed []*html.Node) []*html.Node {
+	checked := false
+	defer func() {
+		if !checked && len(removed) > 0 {
+			c.queueMutation(mutationRecord{typ: "childList", target: parent, removed: removed})
+		}
+	}()
+	if live.Parent != nil {
+		c.removeNode(live)
+	}
+	c.recheckInsertion(parent, live, nil)
+	checked = true
+	if !c.isFragment(live) {
+		return []*html.Node{live}
+	}
+	nodes := childNodes(live)
+	for _, n := range nodes {
+		c.rangesOnRemove(n)
+		live.RemoveChild(n)
+	}
+	if len(nodes) > 0 {
+		c.queueMutation(mutationRecord{typ: "childList", target: live, removed: nodes})
+	}
+	return nodes
+}
+
+// replaceChildren replaces a subtree with freshly constructed nodes.
 func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
+	c.replaceAll(parent, nodes, nil)
+}
+
+// ParentNode.replaceChildren can supply a live node or fragment. Other
+// callers (such as innerHTML) supply a list of new nodes.
+func (c *Context) replaceAll(parent *html.Node, nodes []*html.Node, live *html.Node) {
 	if c.focused != nil && c.focused != parent {
 		if f := c.focused; containsNode(parent, f) {
 			c.focusRemoving(f)
 		}
 	}
+	// Unload callbacks can change this list. Snapshot it afterwards.
+	c.disconnectFrames(parent, true)
 	removed := childNodes(parent)
 	wasConnected := len(removed) > 0 && c.connectedAnywhere(parent)
 	oldDoc := c.ownerDocument(parent)
@@ -486,11 +574,10 @@ func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
 		}
 	}
 	if wasConnected {
+		c.cssRemoved(removed...)
 		for _, n := range removed {
 			c.disconnectedCallbacks(n)
-			c.framesDisconnected(n)
 		}
-		c.cssRemoved(parent) // stylesheet links (css_link.go)
 		if len(c.sel.topLayer)+len(c.sel.openDialogs) > 0 {
 			c.topLayerRemoved()
 		}
@@ -498,23 +585,9 @@ func (c *Context) replaceChildren(parent *html.Node, nodes []*html.Node) {
 	for _, n := range removed {
 		c.focusRemoved(n, parent, nil)
 	}
-	var added []*html.Node
-	for _, n := range nodes {
-		if c.isFragment(n) {
-			for _, ch := range childNodes(n) {
-				c.rangesOnRemove(ch) // live ranges (range.go)
-				n.RemoveChild(ch)
-				added = append(added, ch)
-			}
-			c.childrenChanged(n)
-			continue
-		}
-		c.rangesOnRemove(n)
-		if n.Parent != nil {
-			c.childrenChanged(n.Parent)
-		}
-		detach(n)
-		added = append(added, n)
+	added := nodes
+	if live != nil {
+		added = c.replacementNodes(parent, live, removed)
 	}
 	doc := c.docForInsert(parent)
 	for _, n := range added {
@@ -616,6 +689,9 @@ func (c *Context) replaceChild(parent, node, child *html.Node) {
 	prev := child.PrevSibling // captured before node moves (DOM "replace" step)
 	if node.Parent != nil && !c.isFragment(node) {
 		c.removeNode(node) // its own record, at its old parent
+		if child != node {
+			c.validateReplace(parent, node, child)
+		}
 	}
 	var added []*html.Node
 	if c.isFragment(node) {

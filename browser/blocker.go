@@ -186,7 +186,7 @@ func (cc *cssCompiler) contentCSS(css string) {
 		return
 	}
 	sheet := &cssSheet{ua: true, loaded: true}
-	for _, r := range cssParseSheetText(nil, sheet, css) {
+	for _, r := range cssParseSheetText(sheet, css) {
 		if r.kind != cssRuleStyle {
 			continue
 		}

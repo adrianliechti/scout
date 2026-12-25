@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -81,7 +82,7 @@ func (d *ifcData) setContexts() {
 			if it.ctx.Joins() || it.box.Style.LetterSpacing != 0 && it.ctx.Cursive() {
 				// (the box's text is measured without it)
 				it.segs = slices.Clone(it.segs)
-				measureSegs(it.text, it.segs, it.m, it.box.Style, it.ctx)
+				d.measureSegs(it.text, it.segs, it.m, it.box.Style, it.ctx)
 			}
 		case iOpen, iClose:
 		default:
@@ -125,6 +126,8 @@ type floatMark struct {
 }
 
 type ifcData struct {
+	run   font.Run // scratch for measurement and kerning
+	segs  []seg    // scratch for processing one text node
 	items []item
 	atoms []atom
 	bidi  bool  // has right-to-left text or direction (bidi.go)
@@ -136,12 +139,27 @@ type ifcData struct {
 	floats   bool // has floats
 }
 
+// Both intrinsic sizing and line layout flatten the same inline content.
+// Only the fragments on the boxes survive either pass. Nested formatting
+// contexts hold independent scratch buffers until their own last line.
+var inlineBuffers = sync.Pool{New: func() any { return new(ifcData) }}
+
+func (d *ifcData) release() {
+	if cap(d.items) > 256 || cap(d.atoms) > 512 {
+		return
+	}
+	clear(d.items) // release the boxes, text and font metrics
+	*d = ifcData{segs: d.segs, items: d.items[:0], atoms: d.atoms[:0]}
+	inlineBuffers.Put(d)
+}
+
 // prepareInline collects the inline content of b, the inline boxes'
 // percentage edges resolved against cw (< 0: zero). For layout it also
 // resets the inline boxes' fragments and edges; for intrinsic sizes it
 // changes no box, as their current layout may be one the cache keeps.
 func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
-	d := &ifcData{emphasis: b.Style.Emphasis != ""}
+	d := inlineBuffers.Get().(*ifcData)
+	d.emphasis = b.Style.Emphasis != ""
 	before := lineStart
 	rootM := lc.metrics(b.Style)
 	var walk func(p *Box, parent int)
@@ -153,7 +171,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 				if layout {
 					ch.Frags = ch.Frags[:0]
 				}
-				td := lc.prepared(ch, &before)
+				td := d.prepared(lc, ch, &before)
 				if len(td.segs) == 0 {
 					continue
 				}
@@ -213,7 +231,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 	for i := range d.items {
 		n += max(len(d.items[i].segs), 1)
 	}
-	d.atoms = make([]atom, 0, n)
+	d.atoms = slices.Grow(d.atoms, n)
 	// Between two items a line breaks where their text allows it and the
 	// first or a box between them that the second isn't in wraps; the
 	// spaces the first ends with have to be its own to wrap.
@@ -241,7 +259,7 @@ func (lc *lctx) prepareInline(b *Box, cw float64, layout bool) *ifcData {
 		case iText:
 			between(it)
 			if set >= 0 {
-				if k := kernAcross(&d.items[set], it); k != 0 {
+				if k := d.kernAcross(&d.items[set], it); k != 0 {
 					a, end := &d.atoms[last], d.items[set].box.text.end
 					k = snapWidth(end+k) - snapWidth(end)
 					if a.sw > 0 {
@@ -362,6 +380,7 @@ func inlineEdges(b *Box, cw float64) (start, end float64) {
 // content height.
 func (lc *lctx) layoutInline(b *Box, cw, cbH float64, f *floats, cx, cy float64) float64 {
 	d := lc.prepareInline(b, cw, true)
+	defer d.release()
 	ox, oy := b.Border[Left]+b.Padding[Left], b.Border[Top]+b.Padding[Top]
 	// atomic inlines first: their sizes
 	for i := range d.atoms {

@@ -428,15 +428,20 @@ func (l ladder) add(v, k float64) float64 {
 	return l.float(l.int(v) + int64(k)*l.s)
 }
 
+// stripInputNewlines keeps the common single-line value allocation-free.
+func stripInputNewlines(v string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(v, "\r", ""), "\n", "")
+}
+
 // sanitize implements the value sanitization algorithm of input type t.
 func (c *Context) sanitize(n *html.Node, t, v string) string {
 	switch t {
 	case "text", "search", "tel", "password":
-		return strings.NewReplacer("\r", "", "\n", "").Replace(v)
+		return stripInputNewlines(v)
 	case "url":
-		return strings.Trim(strings.NewReplacer("\r", "", "\n", "").Replace(v), "\t\n\f\r ")
+		return strings.Trim(stripInputNewlines(v), "\t\n\f\r ")
 	case "email":
-		v = strings.NewReplacer("\r", "", "\n", "").Replace(v)
+		v = stripInputNewlines(v)
 		if hasAttr(n, "multiple") {
 			parts := strings.Split(v, ",")
 			for i, p := range parts {

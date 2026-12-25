@@ -11,9 +11,8 @@ import (
 
 type intlDateTimeFormat struct {
 	locale   string
-	calendar string
-	ns       string
-	zone     string
+	data     *intl.Locale
+	temporal *[numTemporalKinds]*intl.DateFormatter
 	o        intl.DateOptions
 	f        *intl.DateFormatter
 	bound    *Object
@@ -61,10 +60,9 @@ func setComponent(o *intl.DateOptions, name, v string) {
 	}
 }
 
-// newDateTimeFormat implements CreateDateTimeFormat; required and
-// defaults are "any"/"date" for the constructor, and what the
-// toLocale*String methods ask.
-func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults string, nt *Object) *Object {
+// dateTimeOptions performs the observable part of CreateDateTimeFormat.
+// Temporal formats share the resolved options but apply different defaults.
+func (r *Runtime) dateTimeOptions(locales, options Value, required string, zone *temporalZone) *intlDateTimeFormat {
 	req := r.canonicalizeLocaleList(locales)
 	opts := r.coerceOptions(options)
 	const svc = "Intl.DateTimeFormat"
@@ -91,7 +89,7 @@ func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults s
 		}
 		return false
 	}, optKw)
-	dtf := &intlDateTimeFormat{locale: res.Tag.String()}
+	dtf := &intlDateTimeFormat{locale: res.Tag.String(), data: res.Data}
 	o := &dtf.o
 	o.Hour12 = hour12
 	o.Calendar = res.Keywords["ca"]
@@ -110,11 +108,18 @@ func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults s
 	}
 	tz := r.optGet(opts, "timeZone")
 	if tz.IsUndefined() {
-		o.TimeZone = TimeZoneID(r.zone())
+		if zone != nil {
+			o.TimeZone = zone.id
+		} else {
+			o.TimeZone = TimeZoneID(r.zone())
+		}
 		if c, ok := intl.CanonicalZone(o.TimeZone); ok {
 			o.TimeZone = c
 		}
 	} else {
+		if zone != nil {
+			panic(r.newTypeError("Cannot specify timeZone for a ZonedDateTime"))
+		}
 		name := r.toString(tz).String()
 		c, ok := intl.CanonicalZone(name)
 		if !ok {
@@ -151,7 +156,14 @@ func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults s
 		if required == "time" && o.DateStyle != "" {
 			panic(r.newTypeError("Invalid option : dateStyle"))
 		}
-	} else {
+	}
+	return dtf
+}
+
+func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults string, nt *Object) *Object {
+	dtf := r.dateTimeOptions(locales, options, required, nil)
+	o := dtf.o
+	if o.DateStyle == "" && o.TimeStyle == "" {
 		need := true
 		if required == "date" || required == "any" {
 			if o.Weekday != "" || o.Year != "" || o.Month != "" || o.Day != "" {
@@ -170,7 +182,7 @@ func (r *Runtime) newDateTimeFormat(locales, options Value, required, defaults s
 			o.Hour, o.Minute, o.Second = "numeric", "numeric", "numeric"
 		}
 	}
-	dtf.f = intl.NewDateFormatter(res.Data, dtf.locale, *o)
+	dtf.f = intl.NewDateFormatter(dtf.data, dtf.locale, o)
 	obj := r.ordinaryCreateFromConstructor(nt, r.intlR().dateTimeFormatProto, classObject)
 	obj.extend().internal = dtf
 	return obj
@@ -238,36 +250,53 @@ func (r *Runtime) initDateTimeFormat(ns *Object) {
 	})
 	r.defineFunc(p, "formatToParts", 1, func(r *Runtime, this Value, args []Value) Value {
 		d := thisIntl[intlDateTimeFormat](r, this, "Intl.DateTimeFormat.prototype.formatToParts")
-		return r.partsArray(d.f.Format(r.dateValue(arg(args, 0))), nil)
+		f, t := d.formatValue(r, arg(args, 0))
+		return r.partsArray(f.Format(t), nil)
 	})
 	r.defineGetter(p, r.atoms.internGo("format"), "format", func(r *Runtime, this Value, args []Value) Value {
 		d := thisIntl[intlDateTimeFormat](r, this, "UnwrapDateTimeFormat")
 		return r.boundFormat(&d.bound, 1, func(r *Runtime, v Value) Value {
-			return StringValue(d.f.FormatString(r.dateValue(v)))
+			f, t := d.formatValue(r, v)
+			return StringValue(f.FormatString(t))
 		})
 	}, nil)
-	rangeArgs := func(r *Runtime, args []Value) (float64, float64) {
-		if arg(args, 0).IsUndefined() {
-			panic(r.newTypeError("Invalid start : undefined"))
+	rangeArgs := func(r *Runtime, d *intlDateTimeFormat, args []Value) (*intl.DateFormatter, float64, float64) {
+		a, b := arg(args, 0), arg(args, 1)
+		if a.IsUndefined() || b.IsUndefined() {
+			panic(r.newTypeError("Both start and end are required"))
 		}
-		if arg(args, 1).IsUndefined() {
-			panic(r.newTypeError("Invalid end : undefined"))
+		x, y := temporalData(a), temporalData(b)
+		if x != nil || y != nil {
+			// ToDateTimeFormattable runs on both endpoints before
+			// SameTemporalType, including observable numeric coercion.
+			if x == nil {
+				r.toNumber(a)
+			}
+			if y == nil {
+				r.toNumber(b)
+			}
+			if x == nil || y == nil || x.kind != y.kind {
+				panic(r.newTypeError("Temporal types must match"))
+			}
+			f, ta := d.formatValue(r, a)
+			_, tb := d.formatValue(r, b)
+			return f, ta, tb
 		}
-		a, b := timeClip(r.toNumber(arg(args, 0))), timeClip(r.toNumber(arg(args, 1)))
-		if math.IsNaN(a) || math.IsNaN(b) {
+		ta, tb := timeClip(r.toNumber(a)), timeClip(r.toNumber(b))
+		if math.IsNaN(ta) || math.IsNaN(tb) {
 			panic(r.newRangeError("Invalid time value"))
 		}
-		return a, b
+		return d.f, ta, tb
 	}
 	r.defineFunc(p, "formatRange", 2, func(r *Runtime, this Value, args []Value) Value {
 		d := thisIntl[intlDateTimeFormat](r, this, "Intl.DateTimeFormat.prototype.formatRange")
-		a, b := rangeArgs(r, args)
-		return StringValue(joinIntlParts(d.f.FormatRange(a, b)))
+		f, a, b := rangeArgs(r, d, args)
+		return StringValue(joinIntlParts(f.FormatRange(a, b)))
 	})
 	r.defineFunc(p, "formatRangeToParts", 2, func(r *Runtime, this Value, args []Value) Value {
 		d := thisIntl[intlDateTimeFormat](r, this, "Intl.DateTimeFormat.prototype.formatRangeToParts")
-		a, b := rangeArgs(r, args)
-		return r.partsArray(d.f.FormatRange(a, b), nil)
+		f, a, b := rangeArgs(r, d, args)
+		return r.partsArray(f.FormatRange(a, b), nil)
 	})
 }
 

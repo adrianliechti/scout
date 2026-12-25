@@ -23,21 +23,40 @@ const (
 
 type cssSimpleSel struct {
 	kind cssSimpleKind
-	name string     // tag (as written), id, class, attribute name, pseudo name (lowercased)
-	text string     // serialized form
-	args []cssValue // pseudo-class/element arguments
-	sub  []*cssComplexSel
+	name string // tag (as written), id, class, attribute name, pseudo name (lowercased)
+	text string // serialized form
+	fn   *cssPseudoArgs
+}
+
+// Only functional pseudo-classes and pseudo-elements need arguments.
+// Keep the parsed selector list or the raw tokens used by :nth-child
+// and ::part, whichever the matcher needs after serialization.
+type cssPseudoArgs struct {
+	sub []*cssComplexSel
+	raw []cssValue
+}
+
+func (s *cssSimpleSel) subs() []*cssComplexSel {
+	if s.fn == nil {
+		return nil
+	}
+	return s.fn.sub
+}
+
+func (s *cssSimpleSel) arguments() []cssValue {
+	if s.fn == nil {
+		return nil
+	}
+	return s.fn.raw
 }
 
 type cssCompound struct {
 	simples []cssSimpleSel
+	comb    string // preceding combinator, empty for the start of an absolute selector
 }
 
 type cssComplexSel struct {
-	// compounds[i] is preceded by combs[i] (combs[0] is "" or a leading
-	// combinator of a relative selector)
 	compounds []cssCompound
-	combs     []string
 	facts     *cssSelInfo // (info)
 }
 
@@ -82,23 +101,45 @@ var cssLegacyPseudoElements = map[string]bool{"before": true, "after": true, "fi
 // cssParseSelectorList parses a selector list. nested allows `&` and relative
 // selectors (a nested rule's prelude).
 func cssParseSelectorList(vals []cssValue, nested bool) (*cssSelectorList, bool) {
-	parts := cssSplitCommas(vals)
-	sl := &cssSelectorList{}
-	for _, part := range parts {
-		cs, ok := cssParseComplex(cssTrimWS(part), nested)
-		if !ok {
-			return nil, false
+	return cssSelectorParts(vals, nested, false)
+}
+
+// Parse one comma-separated entry at a time. Forgiving selector lists
+// (as for :is and :where) keep all their valid entries.
+func cssSelectorParts(vals []cssValue, nested, forgiving bool) (*cssSelectorList, bool) {
+	// Most style rules have one selector. Keep the first pointer in the
+	// same allocation as the list, even if append later grows it.
+	storage := new(struct {
+		cssSelectorList
+		first [1]*cssComplexSel
+	})
+	sl := &storage.cssSelectorList
+	sl.list = storage.first[:0]
+	allOK := true
+	start := 0
+	for i := 0; i <= len(vals); i++ {
+		if i < len(vals) && !vals[i].isToken(tkComma) {
+			continue
 		}
-		sl.list = append(sl.list, cs)
+		cs, ok := cssParseComplex(cssTrimWS(vals[start:i]), nested)
+		if ok {
+			sl.list = append(sl.list, cs)
+		} else if !forgiving {
+			return nil, false
+		} else {
+			allOK = false
+		}
+		start = i + 1
 	}
-	return sl, len(sl.list) > 0
+	return sl, allOK && len(sl.list) > 0
 }
 
 func cssParseComplex(vals []cssValue, relative bool) (*cssComplexSel, bool) {
 	if len(vals) == 0 {
 		return nil, false
 	}
-	cs := &cssComplexSel{}
+	var local [4]cssCompound
+	compounds := local[:0]
 	i := 0
 	comb := ""
 	sawWS := false
@@ -113,7 +154,7 @@ func cssParseComplex(vals []cssValue, relative bool) (*cssComplexSel, bool) {
 			if comb != "" && comb != " " {
 				return nil, false
 			}
-			if len(cs.compounds) == 0 && !relative {
+			if len(compounds) == 0 && !relative {
 				return nil, false
 			}
 			comb = v.tok.value
@@ -124,7 +165,7 @@ func cssParseComplex(vals []cssValue, relative bool) (*cssComplexSel, bool) {
 		if v.isDelim("|") && i+1 < len(vals) && vals[i+1].isDelim("|") {
 			return nil, false // column combinator unsupported
 		}
-		if len(cs.compounds) > 0 && comb == "" {
+		if len(compounds) > 0 && comb == "" {
 			if !sawWS {
 				return nil, false
 			}
@@ -134,8 +175,8 @@ func cssParseComplex(vals []cssValue, relative bool) (*cssComplexSel, bool) {
 		if !ok || n == 0 {
 			return nil, false
 		}
-		cs.compounds = append(cs.compounds, comp)
-		cs.combs = append(cs.combs, comb)
+		comp.comb = comb
+		compounds = append(compounds, comp)
 		comb = ""
 		sawWS = false
 		i += n
@@ -143,54 +184,65 @@ func cssParseComplex(vals []cssValue, relative bool) (*cssComplexSel, bool) {
 	if comb != "" && comb != " " {
 		return nil, false // trailing combinator
 	}
-	if len(cs.compounds) == 0 {
+	if len(compounds) == 0 {
 		return nil, false
 	}
 	// a pseudo-element must be in the last compound
-	for ci, comp := range cs.compounds {
+	for ci, comp := range compounds {
 		for _, s := range comp.simples {
-			if s.kind == cssSelPseudoElt && ci != len(cs.compounds)-1 && s.name != "part" && s.name != "slotted" {
+			if s.kind == cssSelPseudoElt && ci != len(compounds)-1 && s.name != "part" && s.name != "slotted" {
 				return nil, false
 			}
 		}
 	}
-	return cs, true
+	if len(compounds) == 1 {
+		storage := new(struct {
+			cssComplexSel
+			first [1]cssCompound
+		})
+		storage.first[0] = compounds[0]
+		storage.compounds = storage.first[:]
+		return &storage.cssComplexSel, true
+	}
+	return &cssComplexSel{compounds: slices.Clone(compounds)}, true
 }
 
 // cssParseCompound parses one compound selector, returning the number of
 // component values consumed.
 func cssParseCompound(vals []cssValue, nested bool) (cssCompound, int, bool) {
-	var comp cssCompound
+	var local [3]cssSimpleSel
+	simples := local[:0]
 	i := 0
 	sawPseudoElt := false
+compound:
 	for i < len(vals) {
 		v := &vals[i]
 		switch {
 		case v.isWS() || v.isDelim(">") || v.isDelim("+") || v.isDelim("~") || v.isToken(tkComma):
-			return comp, i, len(comp.simples) > 0
+			break compound
 		case v.isDelim("&"):
-			comp.simples = append(comp.simples, cssSimpleSel{kind: cssSelNesting, text: "&"})
+			simples = append(simples, cssSimpleSel{kind: cssSelNesting, text: "&"})
 			i++
 		case v.isDelim("*"):
-			if len(comp.simples) > 0 {
-				return comp, 0, false
+			if len(simples) > 0 {
+				return cssCompound{}, 0, false
 			}
-			comp.simples = append(comp.simples, cssSimpleSel{kind: cssSelType, name: "*", text: "*"})
+			simples = append(simples, cssSimpleSel{kind: cssSelType, name: "*", text: "*"})
 			i++
 			// namespace prefix *|x
 			if i < len(vals) && vals[i].isDelim("|") {
 				i++
 				if i < len(vals) && (vals[i].isToken(tkIdent) || vals[i].isDelim("*")) {
-					comp.simples[0].name = vals[i].tok.value
-					comp.simples[0].text = "*|" + cssTokenString(vals[i].tok)
+					simples[0].name = vals[i].tok.value
+					simples[0].text = "*|" + cssTokenString(vals[i].tok)
 					i++
 				} else {
-					return comp, 0, false
+					return cssCompound{}, 0, false
 				}
 			}
 		case v.isToken(tkIdent):
-			if len(comp.simples) > 0 && !(len(comp.simples) == 1 && comp.simples[0].kind == cssSelNesting) {
-				return comp, 0, false
+			if len(simples) > 0 && !(len(simples) == 1 && simples[0].kind == cssSelNesting) {
+				return cssCompound{}, 0, false
 			}
 			name := v.tok.value
 			text := cssEscapeIdent(name)
@@ -203,29 +255,29 @@ func cssParseCompound(vals []cssValue, nested bool) (cssCompound, int, bool) {
 					i += 2
 				}
 			}
-			if len(comp.simples) == 1 {
+			if len(simples) == 1 {
 				// &div is invalid: a type selector must come first
-				return comp, 0, false
+				return cssCompound{}, 0, false
 			}
-			comp.simples = append(comp.simples, cssSimpleSel{kind: cssSelType, name: name, text: text})
+			simples = append(simples, cssSimpleSel{kind: cssSelType, name: name, text: text})
 		case v.isToken(tkHash):
 			if !v.tok.idHash {
-				return comp, 0, false
+				return cssCompound{}, 0, false
 			}
-			comp.simples = append(comp.simples, cssSimpleSel{kind: cssSelID, name: v.tok.value, text: "#" + cssEscapeIdent(v.tok.value)})
+			simples = append(simples, cssSimpleSel{kind: cssSelID, name: v.tok.value, text: "#" + cssEscapeIdent(v.tok.value)})
 			i++
 		case v.isDelim("."):
 			if i+1 >= len(vals) || !vals[i+1].isToken(tkIdent) {
-				return comp, 0, false
+				return cssCompound{}, 0, false
 			}
-			comp.simples = append(comp.simples, cssSimpleSel{kind: cssSelClass, name: vals[i+1].tok.value, text: "." + cssEscapeIdent(vals[i+1].tok.value)})
+			simples = append(simples, cssSimpleSel{kind: cssSelClass, name: vals[i+1].tok.value, text: "." + cssEscapeIdent(vals[i+1].tok.value)})
 			i += 2
 		case v.block == '[':
 			s, ok := cssParseAttrSel(v.children)
 			if !ok {
-				return comp, 0, false
+				return cssCompound{}, 0, false
 			}
-			comp.simples = append(comp.simples, s)
+			simples = append(simples, s)
 			i++
 		case v.isToken(tkColon):
 			i++
@@ -235,7 +287,7 @@ func cssParseCompound(vals []cssValue, nested bool) (cssCompound, int, bool) {
 				i++
 			}
 			if i >= len(vals) {
-				return comp, 0, false
+				return cssCompound{}, 0, false
 			}
 			pv := &vals[i]
 			i++
@@ -250,82 +302,77 @@ func cssParseCompound(vals []cssValue, nested bool) (cssCompound, int, bool) {
 				args = pv.children
 				isFn = true
 			default:
-				return comp, 0, false
+				return cssCompound{}, 0, false
 			}
 			if !elt && cssLegacyPseudoElements[name] && !isFn {
 				elt = true
 			}
 			if elt {
 				if !cssKnownPseudoElements[name] && !strings.HasPrefix(name, "-webkit-") {
-					return comp, 0, false
+					return cssCompound{}, 0, false
 				}
-				s := cssSimpleSel{kind: cssSelPseudoElt, name: name, args: args}
+				s := cssSimpleSel{kind: cssSelPseudoElt, name: name}
 				if isFn {
 					s.text = "::" + name + "(" + cssRoundNumbers(cssSerializeValues(cssTrimWS(args))) + ")"
-					if name == "slotted" {
+					if name == "part" {
+						s.fn = &cssPseudoArgs{raw: args}
+					} else if name == "slotted" {
 						sub, ok := cssParseSelectorList(args, false)
 						if !ok || len(sub.list) != 1 || len(sub.list[0].compounds) != 1 {
-							return comp, 0, false
+							return cssCompound{}, 0, false
 						}
-						s.sub = sub.list
+						s.fn = &cssPseudoArgs{sub: sub.list}
 						s.text = "::slotted(" + sub.list[0].String() + ")"
 					}
 				} else {
 					s.text = "::" + name
 				}
 				sawPseudoElt = true
-				comp.simples = append(comp.simples, s)
+				simples = append(simples, s)
 				continue
 			}
 			if !cssKnownPseudoClasses[name] && !strings.HasPrefix(name, "-webkit-") {
-				return comp, 0, false
+				return cssCompound{}, 0, false
 			}
 			if sawPseudoElt {
 				// only user-action pseudo-classes may follow a pseudo-element
 				switch name {
 				case "hover", "active", "focus", "focus-visible", "focus-within":
 				default:
-					return comp, 0, false
+					return cssCompound{}, 0, false
 				}
 			}
-			s := cssSimpleSel{kind: cssSelPseudo, name: name, args: args}
+			s := cssSimpleSel{kind: cssSelPseudo, name: name}
 			if isFn {
 				switch name {
 				case "not", "is", "where", "matches", "-webkit-any", "host", "host-context":
-					sub, ok := cssParseForgivingList(args, nested || name == "not" || name == "is" || name == "where")
+					sub, ok := cssSelectorParts(args, nested || name == "not" || name == "is" || name == "where", true)
 					if !ok && (name == "not" || name == "host" || name == "host-context") {
-						return comp, 0, false
+						return cssCompound{}, 0, false
 					}
-					if sub != nil {
-						s.sub = sub.list
-					}
-					parts := make([]string, len(s.sub))
-					for k, c := range s.sub {
-						parts[k] = c.String()
-					}
-					s.text = ":" + name + "(" + strings.Join(parts, ", ") + ")"
+					s.fn = &cssPseudoArgs{sub: sub.list}
+					s.text = ":" + name + "(" + sub.String() + ")"
 				case "has":
 					sub, ok := cssParseSelectorList(args, true)
 					if !ok {
-						return comp, 0, false
+						return cssCompound{}, 0, false
 					}
-					s.sub = sub.list
-					parts := make([]string, len(s.sub))
-					for k, c := range s.sub {
-						parts[k] = c.String()
-					}
-					s.text = ":has(" + strings.Join(parts, ", ") + ")"
+					s.fn = &cssPseudoArgs{sub: sub.list}
+					s.text = ":has(" + sub.String() + ")"
 				case "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type", "nth-col", "nth-last-col":
 					if name != "nth-col" && name != "nth-last-col" && !nested {
 						// the selector engine's An+B rules (ranges, "n-<digits>"...)
 						if _, err := compileSelector(":" + name + "(" + cssSourceText(cssTrimWS(args)) + ")"); err != nil {
-							return comp, 0, false
+							return cssCompound{}, 0, false
 						}
+					}
+					if name == "nth-child" || name == "nth-last-child" {
+						s.fn = &cssPseudoArgs{raw: args}
 					}
 					s.text = ":" + name + "(" + cssSerializeNth(args) + ")"
 				case "heading":
 					if _, err := compileSelector(":heading(" + cssSourceText(cssTrimWS(args)) + ")"); err != nil {
-						return comp, 0, false
+						return cssCompound{}, 0, false
 					}
 					s.text = ":" + name + "(" + cssRoundNumbers(cssSerializeValues(cssTrimWS(args))) + ")"
 				default:
@@ -335,32 +382,16 @@ func cssParseCompound(vals []cssValue, nested bool) (cssCompound, int, bool) {
 				switch name {
 				case "not", "is", "where", "has", "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type",
 					"lang", "dir", "host-context", "state":
-					return comp, 0, false
+					return cssCompound{}, 0, false
 				}
 				s.text = ":" + name
 			}
-			comp.simples = append(comp.simples, s)
+			simples = append(simples, s)
 		default:
-			return comp, 0, false
+			return cssCompound{}, 0, false
 		}
 	}
-	return comp, i, len(comp.simples) > 0
-}
-
-// cssParseForgivingList parses :is()/:where() arguments, dropping invalid
-// entries.
-func cssParseForgivingList(vals []cssValue, nested bool) (*cssSelectorList, bool) {
-	sl := &cssSelectorList{}
-	allOK := true
-	for _, part := range cssSplitCommas(vals) {
-		cs, ok := cssParseComplex(cssTrimWS(part), nested)
-		if !ok {
-			allOK = false
-			continue
-		}
-		sl.list = append(sl.list, cs)
-	}
-	return sl, allOK && len(sl.list) > 0
+	return cssCompound{simples: slices.Clone(simples)}, i, len(simples) > 0
 }
 
 func cssParseAttrSel(vals []cssValue) (cssSimpleSel, bool) {
@@ -468,17 +499,20 @@ func cssSerializeNth(args []cssValue) string {
 
 // String serializes a complex selector.
 func (cs *cssComplexSel) String() string {
+	if len(cs.compounds) == 1 && cs.compounds[0].comb == "" && len(cs.compounds[0].simples) == 1 {
+		return cs.compounds[0].simples[0].text
+	}
 	var sb strings.Builder
 	for i, comp := range cs.compounds {
-		switch cs.combs[i] {
+		switch comp.comb {
 		case "":
 		case " ":
 			sb.WriteByte(' ')
 		default:
 			if i > 0 {
-				sb.WriteString(" " + cs.combs[i] + " ")
+				sb.WriteString(" " + comp.comb + " ")
 			} else {
-				sb.WriteString(cs.combs[i] + " ")
+				sb.WriteString(comp.comb + " ")
 			}
 		}
 		for j, s := range comp.simples {
@@ -493,6 +527,9 @@ func (cs *cssComplexSel) String() string {
 }
 
 func (sl *cssSelectorList) String() string {
+	if len(sl.list) == 1 {
+		return sl.list[0].String()
+	}
 	parts := make([]string, len(sl.list))
 	for i, c := range sl.list {
 		parts[i] = c.String()
@@ -566,7 +603,7 @@ func (s *cssSimpleSel) specificity(nesting cssSpecificity) cssSpecificity {
 		return cssSpec(0, 0, 1)
 	case cssSelPseudoElt:
 		if s.name == "slotted" {
-			return cssSpec(0, 0, 1).add(cssMaxSpec(s.sub, nesting))
+			return cssSpec(0, 0, 1).add(cssMaxSpec(s.subs(), nesting))
 		}
 		return cssSpec(0, 0, 1)
 	case cssSelNesting:
@@ -576,14 +613,15 @@ func (s *cssSimpleSel) specificity(nesting cssSpecificity) cssSpecificity {
 		case "where":
 			return 0
 		case "is", "not", "has", "matches", "-webkit-any":
-			return cssMaxSpec(s.sub, nesting)
+			return cssMaxSpec(s.subs(), nesting)
 		case "host", "host-context":
-			return cssSpec(0, 1, 0).add(cssMaxSpec(s.sub, nesting))
+			return cssSpec(0, 1, 0).add(cssMaxSpec(s.subs(), nesting))
 		case "nth-child", "nth-last-child":
 			sp := cssSpec(0, 1, 0)
-			for i := range s.args {
-				if s.args[i].isIdent("of") {
-					if sl, ok := cssParseSelectorList(cssTrimWS(s.args[i+1:]), false); ok {
+			args := s.arguments()
+			for i := range args {
+				if args[i].isIdent("of") {
+					if sl, ok := cssParseSelectorList(cssTrimWS(args[i+1:]), false); ok {
 						sp = sp.add(cssMaxSpec(sl.list, nesting))
 					}
 					break
@@ -637,7 +675,7 @@ func (cs *cssComplexSel) hasNesting() bool {
 			if s.kind == cssSelNesting {
 				return true
 			}
-			for _, sub := range s.sub {
+			for _, sub := range s.subs() {
 				if sub.hasNesting() {
 					return true
 				}
@@ -655,7 +693,7 @@ func (cs *cssComplexSel) hasScope() bool {
 			if s.kind == cssSelPseudo && s.name == "scope" {
 				return true
 			}
-			for _, sub := range s.sub {
+			for _, sub := range s.subs() {
 				if sub.hasScope() {
 					return true
 				}
@@ -667,11 +705,7 @@ func (cs *cssComplexSel) hasScope() bool {
 
 // cssWhereScope is :where(:scope): what & stands for in an @scope rule, and
 // what the selectors in one are relative to.
-var cssWhereScope = &cssComplexSel{
-	compounds: []cssCompound{{simples: []cssSimpleSel{{kind: cssSelPseudo, name: "where", text: ":where(:scope)",
-		sub: []*cssComplexSel{{compounds: []cssCompound{{simples: []cssSimpleSel{{kind: cssSelPseudo, name: "scope", text: ":scope"}}}}, combs: []string{""}}}}}}},
-	combs: []string{""},
-}
+var cssWhereScope, _ = cssParseComplex(cssParseOwned(":where(:scope)"), false)
 
 // resolveScoped makes a selector of a style rule in @scope absolute, as
 // css-cascade-6 scopes it: & is :where(:scope), and a selector that starts
@@ -679,7 +713,7 @@ var cssWhereScope = &cssComplexSel{
 // scoping root (`.b` is `:where(:scope) .b`, and does not match the root).
 // The caller matches it with :scope set to the root.
 func (cs *cssComplexSel) resolveScoped() []*cssComplexSel {
-	if cs.combs[0] == "" && !cs.hasNesting() && cs.hasScope() {
+	if cs.compounds[0].comb == "" && !cs.hasNesting() && cs.hasScope() {
 		return []*cssComplexSel{cs}
 	}
 	return cs.resolveNesting([]*cssComplexSel{cssWhereScope})
@@ -694,22 +728,16 @@ func (cs *cssComplexSel) resolveNesting(parents []*cssComplexSel) []*cssComplexS
 		if !cs.hasNesting() {
 			return []*cssComplexSel{cs}
 		}
-		return cs.substituteNesting(&cssComplexSel{compounds: []cssCompound{{simples: []cssSimpleSel{{kind: cssSelPseudo, name: "root", text: ":root"}}}}, combs: []string{""}})
+		return cs.substituteNesting(&cssComplexSel{compounds: []cssCompound{{simples: []cssSimpleSel{{kind: cssSelPseudo, name: "root", text: ":root"}}}}})
 	}
 	var out []*cssComplexSel
 	for _, p := range parents {
 		if !cs.hasNesting() {
 			// relative: `& <comb> sel`
-			r := &cssComplexSel{}
-			r.compounds = append(r.compounds, p.compounds...)
-			r.combs = append(r.combs, p.combs...)
-			comb := cs.combs[0]
-			if comb == "" {
-				comb = " "
+			r := &cssComplexSel{compounds: slices.Concat(p.compounds, cs.compounds)}
+			if first := &r.compounds[len(p.compounds)]; first.comb == "" {
+				first.comb = " "
 			}
-			r.compounds = append(r.compounds, cs.compounds...)
-			r.combs = append(r.combs, comb)
-			r.combs = append(r.combs, cs.combs[1:]...)
 			out = append(out, r)
 			continue
 		}
@@ -723,7 +751,7 @@ func (cs *cssComplexSel) resolveNesting(parents []*cssComplexSel) []*cssComplexS
 func (cs *cssComplexSel) substituteNesting(p *cssComplexSel) []*cssComplexSel {
 	r := &cssComplexSel{}
 	for i, comp := range cs.compounds {
-		comb := cs.combs[i]
+		comb := comp.comb
 		hasAmp := false
 		var rest []cssSimpleSel
 		for _, s := range comp.simples {
@@ -731,19 +759,18 @@ func (cs *cssComplexSel) substituteNesting(p *cssComplexSel) []*cssComplexSel {
 				hasAmp = true
 				continue
 			}
-			if len(s.sub) > 0 {
+			if len(s.subs()) > 0 {
 				s = s.withResolvedSubs(p)
 			}
 			rest = append(rest, s)
 		}
 		if !hasAmp {
-			r.compounds = append(r.compounds, cssCompound{simples: rest})
-			r.combs = append(r.combs, comb)
+			r.compounds = append(r.compounds, cssCompound{simples: rest, comb: comb})
 			continue
 		}
 		// & here: the parent's compounds, the last merged with the rest
 		for k, pc := range p.compounds {
-			pcomb := p.combs[k]
+			pcomb := pc.comb
 			if k == 0 {
 				pcomb = comb
 				if pcomb == "" && i > 0 {
@@ -754,12 +781,11 @@ func (cs *cssComplexSel) substituteNesting(p *cssComplexSel) []*cssComplexSel {
 			if k == len(p.compounds)-1 {
 				simples = cssMergeCompound(simples, rest)
 			}
-			r.compounds = append(r.compounds, cssCompound{simples: simples})
-			r.combs = append(r.combs, pcomb)
+			r.compounds = append(r.compounds, cssCompound{simples: simples, comb: pcomb})
 		}
 	}
-	if len(r.combs) > 0 && r.combs[0] == " " {
-		r.combs[0] = ""
+	if len(r.compounds) > 0 && r.compounds[0].comb == " " {
+		r.compounds[0].comb = ""
 	}
 	return []*cssComplexSel{r}
 }
@@ -787,14 +813,14 @@ func cssMergeCompound(base, extra []cssSimpleSel) []cssSimpleSel {
 
 func (s cssSimpleSel) withResolvedSubs(p *cssComplexSel) cssSimpleSel {
 	var subs []*cssComplexSel
-	for _, sub := range s.sub {
+	for _, sub := range s.subs() {
 		if sub.hasNesting() {
 			subs = append(subs, sub.substituteNesting(p)...)
 		} else {
 			subs = append(subs, sub)
 		}
 	}
-	s.sub = subs
+	s.fn = &cssPseudoArgs{sub: subs}
 	parts := make([]string, len(subs))
 	for i, c := range subs {
 		parts[i] = c.String()
@@ -810,9 +836,14 @@ func (s cssSimpleSel) withResolvedSubs(p *cssComplexSel) cssSimpleSel {
 // matchText serializes a complex selector for the matching engine, without
 // its pseudo-element.
 func (cs *cssComplexSel) matchText() string {
+	if len(cs.compounds) == 1 && len(cs.compounds[0].simples) == 1 {
+		if s := &cs.compounds[0].simples[0]; s.kind != cssSelPseudoElt {
+			return s.text
+		}
+	}
 	var sb strings.Builder
 	for i, comp := range cs.compounds {
-		switch cs.combs[i] {
+		switch comp.comb {
 		case "":
 		case " ":
 			if i > 0 {
@@ -820,7 +851,7 @@ func (cs *cssComplexSel) matchText() string {
 			}
 		default:
 			if i > 0 {
-				sb.WriteString(" " + cs.combs[i] + " ")
+				sb.WriteString(" " + comp.comb + " ")
 			}
 		}
 		n := 0
@@ -841,38 +872,49 @@ func (cs *cssComplexSel) matchText() string {
 	return sb.String()
 }
 
-// key returns the rule-index key of a complex selector's subject compound:
-// "#id", ".class", "tag" or "" for the universal bucket.
+// indexKey returns the key for an ID or class, reusing the serialized
+// selector if the name did not need escaping. Quirks mode only folds ASCII.
+func (s *cssSimpleSel) indexKey(prefix string) string {
+	if len(s.text) > 0 && s.text[:1] == prefix && s.text[1:] == s.name {
+		return cssLowerASCII(s.text)
+	}
+	return prefix + cssLowerASCII(s.name)
+}
+
+// key returns the rule-index key of a complex selector's subject compound.
 func (cs *cssComplexSel) key() string {
 	last := cs.compounds[len(cs.compounds)-1]
-	tag := ""
-	cls := ""
-	att := ""
-	for _, s := range last.simples {
+	var cls *cssSimpleSel
+	var tag, att string
+	for i := range last.simples {
+		s := &last.simples[i]
 		switch s.kind {
 		case cssSelID:
-			return "#" + s.name
+			return s.indexKey("#")
 		case cssSelClass:
-			if cls == "" {
-				cls = "." + s.name
+			if cls == nil {
+				cls = s
 			}
 		case cssSelType:
 			if s.name != "*" && !strings.Contains(s.name, "|") {
-				tag = strings.ToLower(s.name)
+				tag = s.name
 			}
 		case cssSelAttr:
 			if att == "" {
-				att = "[" + strings.ToLower(s.name)
+				att = s.name
 			}
 		}
 	}
-	if cls != "" {
-		return cls
+	if cls != nil {
+		return cls.indexKey(".")
 	}
 	if tag != "" {
-		return tag
+		return cssLowerASCII(tag)
 	}
-	return att
+	if att != "" {
+		return "[" + cssLowerASCII(att)
+	}
+	return ""
 }
 
 // cssRootKey is the rule-index key of the subject compounds that only the
@@ -895,11 +937,11 @@ func (cs *cssComplexSel) keys(scoped bool) []string {
 		}
 	}
 	for _, s := range last.simples {
-		if s.kind != cssSelPseudo || s.name != "is" && s.name != "where" || len(s.sub) == 0 {
+		if s.kind != cssSelPseudo || s.name != "is" && s.name != "where" || len(s.subs()) == 0 {
 			continue
 		}
 		var out []string
-		for _, arg := range s.sub {
+		for _, arg := range s.subs() {
 			ks := arg.keys(scoped)
 			if len(ks) == 0 {
 				out = nil
@@ -937,7 +979,7 @@ func (cs *cssComplexSel) stateDependent() bool {
 					}
 				}
 			}
-			for _, sub := range s.sub {
+			for _, sub := range s.subs() {
 				if sub.stateDependent() {
 					return true
 				}

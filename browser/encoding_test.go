@@ -195,3 +195,86 @@ func TestExternalScriptText(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeUTF8Chunks(t *testing.T) {
+	const text = "body{font-family:'Grüße🙂'}"
+	for i := 0; i <= len(text); i++ {
+		d := newTextDecoder("utf-8")
+		a, ok := d.decode([]byte(text[:i]), false, true)
+		b, end := d.decode([]byte(text[i:]), true, true)
+		if !ok || !end || a+b != text {
+			t.Fatalf("split at %d: %q + %q", i, a, b)
+		}
+	}
+	d := newTextDecoder("utf-8")
+	d.decode([]byte{0xe2}, false, true)
+	if _, ok := d.decode([]byte("a"), true, true); ok {
+		t.Fatal("incomplete sequence followed by ASCII")
+	}
+}
+
+func BenchmarkDecodeCSS(b *testing.B) {
+	input := []byte(strings.Repeat(".card{color:#456;padding:1rem}/*é*/", 30000))
+	b.SetBytes(int64(len(input)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if len(cssDecodeSheet(input, "text/css")) != len(input) {
+			b.Fatal()
+		}
+	}
+}
+
+func TestLegacyOutputEncoding(t *testing.T) {
+	for _, test := range []struct{ enc, text, encoded string }{
+		{"EUC-JP", "¥‾−ｶ丂", "\\~\xa1\xdd\x8e\xb6&#19970;"},
+		{"Shift_JIS", "¥‾−ｶ\u0080劜甁", "\\~\x81\x7c\xb6\x80\xfa\x85\xfb\x6e"},
+		{"Shift_JIS", "\ue000", "&#57344;"},
+		{"ISO-2022-JP", "¥x‾", "\x1b(J\\x~\x1b(B"},
+		{"ISO-2022-JP", "¥\\‾~", "\x1b(J\\\x1b(B\\\x1b(J~\x1b(B~"},
+		{"ISO-2022-JP", "あい😀う", "\x1b$B$\"$$\x1b(B&#128512;\x1b$B$&\x1b(B"},
+		{"ISO-2022-JP", "ｶﾞ", "\x1b$B%+!+\x1b(B"},
+		{"ISO-2022-JP", "\x0e\x0f\x1b", "&#65533;&#65533;&#65533;"},
+		{"Big5", "港十卅", "\xb4\xe4\xa4\x51\xa4\xca"},
+		{"Big5", "\u9ea6", "&#40614;"},
+		{"EUC-KR", "한글", "\xc7\xd1\xb1\xdb"},
+		{"windows-1252", "①é😀", "&#9312;\xe9&#128512;"},
+		{"windows-1252", strings.Repeat("é", 550) + "😀€", strings.Repeat("\xe9", 550) + "&#128512;\x80"},
+	} {
+		if got := string(encEncodeNCR(test.text, test.enc)); got != test.encoded {
+			t.Errorf("%s %q encoded to %q, want %q", test.enc, test.text, got, test.encoded)
+		}
+	}
+	// A bare & is legal in the query, but never at the start of a
+	// synthesized reference.
+	if got := encPctEncodeQuery("x=港&y=麦", "Big5", inSpecialQuerySet); got != "x=%B4%E4&y=%26%2340614%3B" {
+		t.Errorf("Big5 query = %q", got)
+	}
+}
+
+func BenchmarkLegacyQuery(b *testing.B) {
+	const query = "q=新しいカメラ&city=東京&currency=¥&label=限定版😀"
+	for _, name := range []string{"EUC-JP", "Shift_JIS", "ISO-2022-JP", "Big5", "EUC-KR", "windows-1252"} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				encPctEncodeQuery(query, name, inSpecialQuerySet)
+			}
+		})
+	}
+}
+
+func TestTextDocumentEncoding(t *testing.T) {
+	site := &policySite{pages: map[string]string{
+		"test.example/plain": "Content-Type: text/plain;charset=windows-1252\n\n\n\x80 <script>document.title='oops'</script> &amp;",
+		"test.example/bom":   "Content-Type: text/plain;charset=windows-1252\n\n\xff\xfe<\x00i\x00>\x00",
+		"test.example/meta":  "Content-Type: text/plain\n\n<meta charset=windows-1252>€",
+	}}
+	p, _ := policyPage(t, site, Options{}, "http://test.example/plain")
+	const text = "document.characterSet+' '+document.inputEncoding+' '+document.querySelector('pre').textContent"
+	expect(t, p, text, "windows-1252 windows-1252 \n€ <script>document.title='oops'</script> &amp;")
+	expect(t, p, "document.querySelectorAll('script').length + ' ' + document.compatMode", "0 CSS1Compat")
+	policyLoad(t, p, "http://test.example/bom")
+	expect(t, p, text, "UTF-16LE UTF-16LE <i>")
+	policyLoad(t, p, "http://test.example/meta")
+	expect(t, p, text, "UTF-8 UTF-8 <meta charset=windows-1252>€")
+}

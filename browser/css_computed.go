@@ -87,15 +87,29 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		return ""
 	}
 	c.cssAnimCatchUp(n, false)
-	if st := c.cssState(); !st.pinned {
+	st := c.cssState()
+	if !st.pinned {
 		// Container queries and scroll timelines read sizes from layout.
 		if len(st.cq.used) == 0 {
 			c.cssStyleOf(n, pseudo) // (the first may)
 		}
 		if len(st.cq.used) > 0 || st.anim != nil && len(st.anim.scroll) > 0 {
 			c.layoutTree()
+		} else {
+			// Lazy computation can discover the first container unit
+			// while resolving this very value. Lay out and read it
+			// again if it was based on a provisional size.
+			v := c.cssResolvedValue(n, pseudo, name)
+			if len(st.cq.used) == 0 {
+				return v
+			}
+			c.layoutTree()
 		}
 	}
+	return c.cssResolvedValue(n, pseudo, name)
+}
+
+func (c *Context) cssResolvedValue(n *html.Node, pseudo, name string) string {
 	if !strings.HasPrefix(name, "--") {
 		name = cssCanonicalProperty(name)
 		if name == "" {
@@ -531,7 +545,7 @@ func cssInitial(prop string) string {
 
 // cssDeclFor returns the cascaded declaration of a longhand, considering its
 // logical/physical twin.
-func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssExpanded, cssKey, *cssMatched, bool) {
+func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssDecl, cssKey, *cssMatched, bool) {
 	ex, k, m, ok := es.cascaded(prop, nil, false)
 	twin := cssPhysicalToLogical[prop]
 	if twin != "" {
@@ -550,34 +564,24 @@ func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssExpanded, cssKey
 	return ex, k, m, ok
 }
 
-func (b *cssDeclBlock) index(prop string) int {
-	if b.expanded == nil {
-		b.expand()
-	}
-	if i, ok := b.expanded[prop]; ok {
-		return i
-	}
-	return -1
-}
-
 // cssGet returns the computed value of a longhand.
 func (c *Context) cssGet(es *cssElemStyle, prop string) string {
-	vals := es.values()
-	if v, ok := vals[prop]; ok {
-		if es.vals.view[prop] {
-			c.viewReads++
+	vals := es.computedVals()
+	if v, ok := vals.lookup(prop); ok {
+		if vals.uses != 0 {
+			c.unitReads.read(vals.units[prop])
 		}
 		return v
 	}
 	if !es.begin(prop) {
 		return cssInitial(prop)
 	}
-	reads := c.viewReads
+	reads := c.unitReads
 	v := c.cssCompute(es, prop)
 	es.end(prop)
-	vals[prop] = v
-	if c.viewReads != reads {
-		es.ofView(prop)
+	vals.store(prop, v)
+	if c.unitReads != reads {
+		es.ofUnits(prop, c.unitReads.since(reads))
 	}
 	return v
 }
@@ -603,6 +607,9 @@ func (c *Context) cssInherited(es *cssElemStyle, prop string) string {
 func (c *Context) cssSpecified(es *cssElemStyle, prop string) (val string, base *url.URL, inherit bool) {
 	info := cssProps[prop]
 	inheritedProp := info != nil && info.inherited
+	if v := es.vals; v != nil && v.props != nil && !v.props.mayDeclare(info) {
+		return "", nil, inheritedProp
+	}
 	ex, _, m, ok := c.cssDeclFor(es, prop)
 	for guard := 0; guard < 4; guard++ {
 		if !ok {
@@ -612,12 +619,12 @@ func (c *Context) cssSpecified(es *cssElemStyle, prop string) (val string, base 
 			base = m.base
 		}
 		v := ex.value
-		if ex.shorthand != "" {
-			sub, valid := c.cssSubstituteVars(es, ex.raw)
+		if ex.pending != nil {
+			sub, valid := c.cssSubstituteVars(es, ex.pending.text)
 			if !valid {
 				return "", nil, inheritedProp
 			}
-			v, valid = cssLonghandFromShorthand(ex.shorthand, sub, prop)
+			v, valid = c.cssLonghandFromShorthand(ex.pending.name, sub, prop)
 			if !valid {
 				return "", nil, inheritedProp
 			}
@@ -663,8 +670,8 @@ func (c *Context) cssSpecified(es *cssElemStyle, prop string) (val string, base 
 }
 
 // cssUADecl finds the user-agent declaration of a property.
-func (c *Context) cssUADecl(es *cssElemStyle, prop string) (cssExpanded, cssKey, *cssMatched, bool) {
-	var best cssExpanded
+func (c *Context) cssUADecl(es *cssElemStyle, prop string) (cssDecl, cssKey, *cssMatched, bool) {
+	var best cssDecl
 	var bestKey cssKey
 	var bestM *cssMatched
 	found := false
@@ -685,30 +692,51 @@ func (c *Context) cssUADecl(es *cssElemStyle, prop string) (cssExpanded, cssKey,
 	return best, bestKey, bestM, found
 }
 
-// cssLonghandFromShorthand expands a shorthand (after var() substitution)
-// and returns one longhand's value.
-func cssLonghandFromShorthand(shorthand, value, prop string) (string, bool) {
-	vals := cssTrimWS(cssParseComponents(value))
-	if len(vals) == 1 && vals[0].isToken(tkIdent) && cssIsWideKeyword(vals[0].tok.value) {
-		return strings.ToLower(vals[0].tok.value), true
-	}
-	if longs := cssBlockShorthands[shorthand]; longs != nil {
-		parts, ok := cssExpandShorthand(shorthand, vals)
+type cssShorthandExpansion struct {
+	value string
+	parts []string
+	whole [][2]string
+}
+
+// cssLonghandFromShorthand expands a shorthand after substitution. All its
+// longhands can use the same expansion. Cache only the result of parsing
+// the substituted text: each read still resolves the variables and records
+// dependencies on the element that reads them.
+func (c *Context) cssLonghandFromShorthand(shorthand, value, prop string) (string, bool) {
+	st := c.cssState()
+	expanded, hit := st.shorthands[shorthand]
+	longs := cssBlockShorthands[shorthand]
+	if !hit || expanded.value != value {
+		vals := cssTrimWS(cssParseComponents(value))
+		if len(vals) == 1 && vals[0].isToken(tkIdent) && cssIsWideKeyword(vals[0].tok.value) {
+			return strings.ToLower(vals[0].tok.value), true
+		}
+		expanded = cssShorthandExpansion{value: value}
+		var ok bool
+		if longs != nil {
+			expanded.parts, ok = cssExpandShorthand(shorthand, vals)
+		} else {
+			expanded.whole, ok = cssExpandWhole(shorthand, vals, nil)
+		}
 		if !ok {
 			return "", false
 		}
+		if len(value) <= cssParsedMaxLen {
+			if st.shorthands == nil {
+				st.shorthands = make(map[string]cssShorthandExpansion)
+			}
+			st.shorthands[shorthand] = expanded
+		}
+	}
+	if longs != nil {
 		for i, l := range longs {
 			if l == prop || cssLogicalToPhysical[l] == prop {
-				return parts[i], true
+				return expanded.parts[i], true
 			}
 		}
 		return "", false
 	}
-	exp, ok := cssExpandWhole(shorthand, vals, nil)
-	if !ok {
-		return "", false
-	}
-	for _, kv := range exp {
+	for _, kv := range expanded.whole {
 		if kv[0] == prop || cssLogicalToPhysical[kv[0]] == prop {
 			return kv[1], true
 		}
@@ -719,22 +747,48 @@ func cssLonghandFromShorthand(shorthand, value, prop string) (string, bool) {
 // ---------------------------------------------------------------------------
 // Custom properties and var()
 
+// missingBit shares the keys for absent variables across descendants.
+// Fall back to the ordinary map for further names or very long ones.
+func (st *cssState) missingBit(name string) uint32 {
+	if bit := st.missingCustom[name]; bit != 0 {
+		return bit
+	}
+	if len(st.missingCustom) >= 32 || len(name) > 128 {
+		return 0
+	}
+	if st.missingCustom == nil {
+		st.missingCustom = make(map[string]uint32)
+	}
+	bit := uint32(1) << len(st.missingCustom)
+	st.missingCustom[strings.Clone(name)] = bit
+	return bit
+}
+
 // cssCustom returns the computed value of a custom property.
 func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	key := name
+	if es.missing != 0 && es.missing&c.cssState().missingCustom[key] != 0 {
+		return "", false
+	}
 	v, ok := es.inherited[key]
-	if !ok {
-		v, ok = es.values()[key]
+	if !ok && es.vals != nil {
+		v, ok = es.vals.m[key]
 	}
 	if ok {
-		if es.vals != nil && es.vals.view[key] {
-			c.viewReads++
+		if es.vals != nil && es.vals.uses != 0 {
+			c.unitReads.read(es.vals.units[key])
+		}
+		if s, tainted := strings.CutPrefix(v, cssAttrCustom); tainted {
+			c.cssState().attrUses++
+			v = s
 		}
 		if v == cssInvalidCustom {
 			return "", false
 		}
 		return v, true
 	}
+	st := c.cssState()
+	attrUses := st.attrUses
 	if !es.begin(key) {
 		// a cycle: each of its properties is invalid at computed-value
 		// time, whatever their fallbacks
@@ -742,11 +796,11 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		es.cyclic = append(es.cyclic, es.inProgress[i:]...)
 		return "", false
 	}
-	reads := c.viewReads
+	reads := c.unitReads
 	defer func() {
 		es.end(key)
-		if c.viewReads != reads {
-			es.ofView(key)
+		if c.unitReads != reads {
+			es.ofUnits(key, c.unitReads.since(reads))
 		}
 	}()
 	reg := c.cssRegisteredProperty(name)
@@ -757,80 +811,101 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		}
 		return c.cssRegisteredInitial(es, reg), true
 	}
-	ex, _, _, ok := es.cascaded(name, nil, false)
-	v = ""
-	valid := true
-	own := true // v is not the parent's computed value
-	if !ok {
-		if inherits {
-			if ps := c.cssParentStyle(es); ps != nil {
-				v, valid = c.cssCustom(ps, name)
-				own = false
-			} else {
-				valid = false
-			}
-		} else {
-			valid = false
+	ex, priority, match, found := es.cascaded(name, nil, false)
+	// A substitution can return a CSS-wide keyword. Treat it just like
+	// the literal keyword here, including looking up the next matching
+	// declaration when it rolls back part of the cascade.
+	valid, own := false, true
+resolve:
+	for steps := len(es.matched); found; steps-- {
+		if steps == 0 {
+			found = false
+			break
+		}
+		v, valid = ex.value, true
+		if cssHasSubstText(v) {
+			v, valid = c.cssSubstitute(es, v, true)
 		}
 		if !valid {
-			v, valid = initial()
-			own = own || valid
+			break
 		}
-	} else {
-		raw := ex.value
-		switch strings.ToLower(strings.TrimSpace(raw)) {
-		case "inherit", "unset":
-			if ps := c.cssParentStyle(es); ps != nil && (inherits || strings.TrimSpace(raw) == "inherit") {
-				v, valid = c.cssCustom(ps, name)
-				if !inherits {
-					ps.computedVals().given = true
-				}
-				own = false
-			} else {
-				valid = false
+		if len(v) > len("revert-layer") {
+			break
+		}
+		switch strings.ToLower(v) {
+		case "revert":
+			if match == nil || match.ua {
+				found = false
+				continue
 			}
-		case "initial":
-			valid = false
+			ex, priority, match, found = c.cssUADecl(es, name)
+		case "revert-layer":
+			ex, priority, match, found = c.cssRevertLayer(es, name, match)
+		case "revert-rule":
+			ex, priority, match, found = es.cascaded(name, &priority, false)
 		default:
-			if cssHasSubstText(raw) {
-				v, valid = c.cssSubstitute(es, raw, true)
-			} else {
-				v = raw
-			}
-			if valid && reg != nil {
-				v, valid = c.cssRegisteredValue(es, reg, v)
-			}
-			if !valid && reg != nil && inherits {
-				// invalid at computed-value time: as unset
-				if ps := c.cssParentStyle(es); ps != nil {
-					v, valid = c.cssCustom(ps, name)
-				}
-			}
+			break resolve
 		}
-		if !valid {
-			v, valid = initial()
-			own = own || valid
+	}
+	inherit := !found && inherits
+	if !found {
+		valid = false
+	} else if valid {
+		switch {
+		case strings.EqualFold(v, "initial"):
+			valid = false
+		case strings.EqualFold(v, "inherit"), strings.EqualFold(v, "unset"):
+			inherit = inherits || strings.EqualFold(v, "inherit")
+			valid = false
+		case reg != nil:
+			v, valid = c.cssRegisteredValue(es, reg, v)
+			inherit = !valid && inherits
 		}
+	} else if reg != nil && inherits {
+		inherit = true // invalid at computed-value time: as unset
+	}
+	if inherit {
+		if ps := c.cssParentStyle(es); ps != nil {
+			v, valid = c.cssCustom(ps, name)
+			if !inherits {
+				ps.computedVals().given = true
+			}
+			own = false
+		}
+	}
+	if !valid {
+		v, valid = initial()
+		own = own || valid
 	}
 	if len(es.cyclic) > 0 && slices.Contains(es.cyclic, key) {
 		if es.cyclic = slices.DeleteFunc(es.cyclic, func(p string) bool { return p == key }); own {
 			valid = false
 		}
 	}
+	// Attribute taint and unit dependencies must be replayed on a hit.
+	if !own && !valid && st.attrUses == attrUses && c.unitReads == reads {
+		if bit := st.missingBit(key); bit != 0 {
+			es.missing |= bit
+			return "", false
+		}
+	}
 	vals := es.inherited
 	switch {
 	case own:
-		vals = es.values()
+		vals = es.computedVals().extra()
 	case vals == nil:
 		vals = map[string]string{}
 		es.inherited = vals
 	}
+	cached := v
 	if !valid {
-		vals[key] = cssInvalidCustom
-		return "", false
+		v, cached = "", cssInvalidCustom
 	}
-	vals[key] = v
-	return v, true
+	if st.attrUses != attrUses {
+		cached = cssAttrCustom + cached
+	}
+	vals[key] = cached
+	return v, valid
 }
 
 // cssRegisteredColor computes the value of a custom property registered
@@ -937,10 +1012,10 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	fams := lyFamilies(c.cssGet(es, "font-family"))
 	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
 	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size), fontFeatures{}); wf != nil {
-		// a web font's, computed again when its faces load (fontsMoved)
 		f = wf
-		c.webfonts.unitsUsed = true
 	}
+	// A face added to document.fonts can also replace the fallback.
+	c.unitReads.font++
 	switch unit {
 	case "ex":
 		return f.Metrics(size).XHeight
@@ -1031,7 +1106,7 @@ func (c *Context) cssOuterUnitPx(n float64, u string) (float64, bool) {
 	}
 	if len(u) > 1 && u[0] != 'c' && strings.IndexByte(u, 'v') >= 0 { // (vw, svh, dvmin...)
 		vw, vh := c.viewport()
-		c.viewReads++
+		c.unitReads.view++
 		switch strings.TrimLeft(u, "sld") {
 		case "vw", "vi":
 			return n * vw / 100, true
@@ -1299,7 +1374,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			case len(p) != 1 || p[0].isIdent("none") || p[0].isIdent("context-fill") || p[0].isIdent("context-stroke"):
 			case p[0].isToken(tkURL) || p[0].fn && strings.EqualFold(p[0].tok.value, "url"):
 				if !strings.HasPrefix(t, `url("#`) && !strings.HasPrefix(t, "url(#") {
-					t = c.cssResolveURLs(t, base)
+					t = c.cssResolveURLs(es, t, base)
 				}
 			default:
 				t = c.cssColorIn(es, t, c.cssGet(es, "color"))
@@ -1320,7 +1395,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			parts = append(parts, c.cssComputeLengths(es, item, true))
 		}
 		return strings.Join(parts, ", ")
-	case "opacity", "fill-opacity", "stroke-opacity", "flood-opacity", "stop-opacity":
+	case "opacity", "fill-opacity", "stroke-opacity", "flood-opacity", "stop-opacity", "shape-image-threshold":
 		vals := cssTrimWS(cssParseComponents(spec))
 		if len(vals) == 1 {
 			if vals[0].isToken(tkPercentage) {
@@ -1342,7 +1417,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			return "0px"
 		}
 	case "cursor":
-		return c.cssComputeImages(spec, base)
+		return c.cssComputeImages(es, spec, base)
 	case "visibility", "pointer-events", "text-transform", "white-space-collapse", "text-wrap-mode":
 		return spec
 	case "content":
@@ -1363,8 +1438,15 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			out[i] = strings.TrimSpace(modes[i%len(modes)])
 		}
 		return strings.Join(out, ", ")
-	case "clip-path":
-		if s, ok := cssNormalizeClipPath(cssTrimWS(cssParseComponents(spec)), true); ok {
+	case "clip-path", "shape-outside":
+		if !strings.Contains(spec, "(") {
+			return spec
+		}
+		if strings.HasPrefix(spec, "url(") || prop == "shape-outside" && (strings.Contains(spec, "gradient(") || strings.Contains(spec, "image-set(")) {
+			return c.cssComputeImages(es, spec, base)
+		}
+		sh := cssShapeParser{c: c, es: es}
+		if s, ok := sh.parse(cssTrimWS(cssParseComponents(spec)), prop == "shape-outside"); ok {
 			return s
 		}
 		return spec
@@ -1415,7 +1497,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		}
 		return spec
 	case pkImage:
-		return c.cssComputeImages(spec, base)
+		return c.cssComputeImages(es, spec, base)
 	case pkTime:
 		return cssComputeTimes(spec)
 	}
@@ -1584,7 +1666,7 @@ func cssCalcPct(v *cssValue, unit func(x float64, u string) (float64, bool)) (st
 
 func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.URL) string {
 	if strings.Contains(spec, "url(") || strings.Contains(spec, "image-set(") {
-		return c.cssResolveURLs(spec, base)
+		return c.cssResolveURLs(es, spec, base)
 	}
 	if prop == "mask-clip" || prop == "mask-origin" {
 		boxes := lySplitComma(spec)
@@ -1637,12 +1719,12 @@ func cssHasRelLength(spec string) bool {
 	return hasLen
 }
 
-func (c *Context) cssComputeImages(spec string, base *url.URL) string {
+func (c *Context) cssComputeImages(es *cssElemStyle, spec string, base *url.URL) string {
 	lower := strings.ToLower(spec)
 	if !strings.Contains(lower, "url(") && !strings.Contains(lower, "image-set(") && !strings.Contains(lower, "gradient(") {
 		return spec
 	}
-	return c.cssResolveURLs(spec, base)
+	return c.cssResolveURLs(es, spec, base)
 }
 
 var cssGradientFns = map[string]bool{
@@ -1653,14 +1735,30 @@ var cssGradientFns = map[string]bool{
 // cssComputeGradient computes a gradient function in place: colors, lengths
 // and angles computed, positions as percentages, a two-position color stop
 // split in two.
-func cssComputeGradient(v *cssValue) {
+func (c *Context) cssComputeGradient(es *cssElemStyle, v *cssValue) {
 	name := strings.ToLower(v.tok.value)
 	v.tok.value = name
 	args := cssSplitCommas(v.children)
-	var out [][]cssValue
+	var method string
+	if len(args) > 1 {
+		first, interp, ok := cssGradientHeader(args[0], v.children[len(args[0])+1:])
+		if ok {
+			args[0], method = first, interp
+		}
+	}
+	// Build one list rather than a separate slice per stop. A two-position
+	// stop adds one comma, a space and one more serialized stop.
+	children := make([]cssValue, 0, 3*len(args))
+	add := func(s string) {
+		if len(children) > 0 {
+			children = append(children, cssValue{tok: cssTk{typ: tkComma}}, cssSpace)
+		}
+		children = append(children, cssValue{tok: cssTk{typ: tkDelim, value: s}})
+	}
 	for i, a := range args {
 		parts := cssSplitSpaces(cssTrimWS(a))
-		var words []string
+		var inline [4]string
+		words := inline[:0]
 		color := ""
 		for _, p := range parts {
 			if len(p) != 1 {
@@ -1669,36 +1767,35 @@ func cssComputeGradient(v *cssValue) {
 			}
 			x := p[0]
 			if _, kw, ok := cssParseColor(&x); ok && kw == "" && !(x.isToken(tkIdent) && cssGradientKeyword(x.tok.value)) {
-				color = cssColorComputed(cssSerializeValues([]cssValue{x}), "", false) // (scheme resolved: cssSchemeIn)
+				color = cssColorComputed(cssSerializeValues(p), "", false) // (scheme resolved: cssSchemeIn)
 				continue
 			} else if ok && kw == "currentcolor" {
 				color = "currentcolor"
 				continue
 			}
-			words = append(words, cssGradientWord(x))
+			words = append(words, c.cssGradientWord(es, x))
 		}
 		if i == 0 && color == "" {
 			words = cssGradientPrelude(name, words)
-			if len(words) == 0 {
-				continue
+			if method != "" {
+				words = append(words, method)
 			}
-			out = append(out, []cssValue{{tok: cssTk{typ: tkDelim, value: strings.Join(words, " ")}}})
+			if len(words) > 0 {
+				add(strings.Join(words, " "))
+			}
 			continue
 		}
-		if color != "" && len(words) == 2 {
-			out = append(out, []cssValue{{tok: cssTk{typ: tkDelim, value: color + " " + words[0]}}})
-			out = append(out, []cssValue{{tok: cssTk{typ: tkDelim, value: color + " " + words[1]}}})
-			continue
+		switch {
+		case color == "":
+			add(strings.Join(words, " "))
+		case len(words) == 0:
+			add(color)
+		case len(words) == 2:
+			add(color + " " + words[0])
+			add(color + " " + words[1])
+		default:
+			add(color + " " + strings.Join(words, " "))
 		}
-		item := strings.Join(append([]string{color}, words...), " ")
-		out = append(out, []cssValue{{tok: cssTk{typ: tkDelim, value: strings.TrimSpace(item)}}})
-	}
-	var children []cssValue
-	for i, o := range out {
-		if i > 0 {
-			children = append(children, cssValue{tok: cssTk{typ: tkComma}}, cssSpace)
-		}
-		children = append(children, o...)
 	}
 	v.children = children
 }
@@ -1713,7 +1810,7 @@ func cssGradientKeyword(k string) bool {
 }
 
 // cssGradientWord computes one component of a gradient argument.
-func cssGradientWord(x cssValue) string {
+func (c *Context) cssGradientWord(es *cssElemStyle, x cssValue) string {
 	switch {
 	case x.isToken(tkIdent):
 		return strings.ToLower(x.tok.value)
@@ -1736,6 +1833,11 @@ func cssGradientWord(x cssValue) string {
 		if f, ok := cssAbsoluteLengthPx[u]; ok {
 			return cssPx(x.tok.num * f)
 		}
+		if cssLengthUnits[u] {
+			if px, ok := c.cssLengthPx(es, &x, c.cssFontSize(es), -1); ok {
+				return cssPx(px)
+			}
+		}
 	}
 	return cssSerializeValues([]cssValue{x})
 }
@@ -1746,29 +1848,6 @@ var cssAbsoluteLengthPx = map[string]float64{"cm": 96 / 2.54, "mm": 96 / 25.4, "
 // color stop: "to" sides in canonical order, positions as percentages, the
 // default direction left out.
 func cssGradientPrelude(name string, words []string) []string {
-	pos := func(ws []string) []string {
-		pct := map[string]string{"left": "0%", "top": "0%", "center": "50%", "right": "100%", "bottom": "100%"}
-		if len(ws) == 1 {
-			switch ws[0] {
-			case "top", "bottom":
-				ws = []string{"center", ws[0]}
-			default:
-				ws = []string{ws[0], "center"}
-			}
-		}
-		if len(ws) == 2 && (ws[0] == "top" || ws[0] == "bottom" || ws[1] == "left" || ws[1] == "right") {
-			ws[0], ws[1] = ws[1], ws[0]
-		}
-		out := make([]string, len(ws))
-		for i, w := range ws {
-			if p, ok := pct[w]; ok {
-				out[i] = p
-			} else {
-				out[i] = w
-			}
-		}
-		return out
-	}
 	var out []string
 	for i := 0; i < len(words); i++ {
 		w := words[i]
@@ -1783,7 +1862,11 @@ func cssGradientPrelude(name string, words []string) []string {
 			}
 			return append(append(out, "to"), sides...)
 		case "at":
-			return append(append(out, "at"), pos(words[i+1:])...)
+			pos := cssComputePosition(strings.Join(words[i+1:], " "))
+			if pos == "50% 50%" {
+				return out
+			}
+			return append(out, "at", pos)
 		}
 		out = append(out, w)
 	}
@@ -1794,7 +1877,7 @@ func cssGradientPrelude(name string, words []string) []string {
 }
 
 // cssResolveURLs makes url()s absolute and quoted.
-func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
+func (c *Context) cssResolveURLs(es *cssElemStyle, spec string, base *url.URL) string {
 	if base == nil {
 		base = c.baseURL()
 	}
@@ -1815,7 +1898,7 @@ func (c *Context) cssResolveURLs(spec string, base *url.URL) string {
 				continue
 			}
 			if v.fn && cssGradientFns[strings.ToLower(v.tok.value)] {
-				cssComputeGradient(v)
+				c.cssComputeGradient(es, v)
 				continue
 			}
 			if cssIsImageSet(v) {
@@ -2491,7 +2574,7 @@ func (c *Context) cssDisplay(n *html.Node) string {
 // (layout walks look up thousands of elements).
 func (c *Context) cssDisplayIn(st *cssState, n *html.Node) string {
 	if es := st.styles[n]; es != nil {
-		if v, ok := es.values()["display"]; ok {
+		if v, ok := es.computedVals().lookup("display"); ok {
 			return v
 		}
 	}
@@ -2545,7 +2628,7 @@ func (c *Context) cssComputeContent(es *cssElemStyle, spec string, base *url.URL
 			v.tok.value = strings.ToLower(v.tok.value)
 		}
 		if v.isToken(tkURL) || v.fn && (v.tok.value == "url" || cssIsImageSet(&v)) {
-			parts = append(parts, c.cssResolveURLs(cssSerializeValues([]cssValue{v}), base))
+			parts = append(parts, c.cssResolveURLs(es, cssSerializeValues([]cssValue{v}), base))
 			continue
 		}
 		parts = append(parts, cssSerializeValues([]cssValue{v}))
@@ -2555,8 +2638,8 @@ func (c *Context) cssComputeContent(es *cssElemStyle, spec string, base *url.URL
 
 // cssRevertLayer finds the declaration revert-layer rolls back to: the
 // cascade without the layer of m and the layers after it.
-func (c *Context) cssRevertLayer(es *cssElemStyle, prop string, cur *cssMatched) (cssExpanded, cssKey, *cssMatched, bool) {
-	var best cssExpanded
+func (c *Context) cssRevertLayer(es *cssElemStyle, prop string, cur *cssMatched) (cssDecl, cssKey, *cssMatched, bool) {
+	var best cssDecl
 	var bestKey cssKey
 	var bestM *cssMatched
 	found := false

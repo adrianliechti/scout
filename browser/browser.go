@@ -168,7 +168,8 @@ type Browser struct {
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
-	blobs    sync.Map           // blob URL store: URL -> blobEntry (blob_urls.go)
+	shared   browserShared      // clipboard and permissions
+	blobs    blobStore          // blob_urls.go
 	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
 	hints    map[string]hintSet // the client hints origins asked for (client_hints.go)
 	hsts     *hstsStore         // the hosts to reach over https only (hsts.go)
@@ -231,6 +232,7 @@ func New(opts Options) *Browser {
 	if opts.Cache != nil {
 		// above the cookies: a response from the cache sets none
 		cache = newHTTPCache(opts.Cache, opts.CacheSize)
+		cache.log = opts.Logger
 		next := client.Transport
 		if next == nil {
 			next = http.DefaultTransport

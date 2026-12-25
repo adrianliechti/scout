@@ -71,7 +71,7 @@ type jitState struct {
 	frame   *frame  // the frame to enter
 	target  uintptr // the code to enter it at
 	base    int     // the index of the frame that runJIT returns from
-	args    uintptr // exitNative: where the operands of the call are, and
+	args    uintptr // exitNative/exitMachine: where the operands of the call are, and
 	argc    int     // how many arguments
 	fuel    int32
 	reason  int32   // why the code left: exit*

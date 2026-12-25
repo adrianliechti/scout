@@ -1727,7 +1727,7 @@ func (e *optEmitter) fragment(m *mop) {
 	for len(e.leaders) < n {
 		e.leaders = append(e.leaders, true) // (for the instruction to be by itself)
 	}
-	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: seen, leader: e.leaders[:n], at: int32(fr.at), depth: info.depth, flow: make([]flow, n),
+	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: seen, leader: e.leaders[:n], at: int32(fr.at), depth: info.depth,
 		labels: make([]masm.Label, n), entry: make([]masm.Label, n), locals: make([]local, fc.nlocals), stack: make([]entry, m.v.aux)}}
 	c.out, c.interp, c.ret = e.out, a.NewLabel(), a.NewLabel()
 	for i := range c.entry {

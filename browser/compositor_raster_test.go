@@ -1,11 +1,26 @@
 package browser
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestCompositorFailure(t *testing.T) {
+	_, p := newTestPage(t)
+	cp := p.NewCompositor(nil)
+	_, err := cp.Frame(CompositeOptions{Before: func(*Context) { panic("before frame") }})
+	if !errors.Is(err, ErrCompositorFailed) || !strings.Contains(err.Error(), "before frame") {
+		t.Fatalf("frame error: %v", err)
+	}
+	// If a paint failed, no contents exist for the fades prepared before it.
+	cp.fades = []canvasFade{{at: 3}}
+	if _, err := cp.take(&loopFrame{err: ErrCompositorFailed}); !errors.Is(err, ErrCompositorFailed) {
+		t.Fatalf("partial frame error: %v", err)
+	}
+}
 
 // rasterWindow is a window that scrolls by itself, for a Compositor's
 // CompositeOptions.Before and Window.

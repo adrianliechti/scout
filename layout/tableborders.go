@@ -248,7 +248,7 @@ func (b *Box) setCollapsed(w *[4]float64) {
 		}
 		b.tb = &tableBox{collapsed: true, border: *w}
 	}
-	b.laidOut, b.earlier, b.intrValid = false, nil, false
+	b.cur, b.earlier, b.intrValid = nil, nil, false
 }
 
 // hEdge is the edge above row r at column c, vEdge the one before column c

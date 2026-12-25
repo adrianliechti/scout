@@ -21,10 +21,12 @@ type popoverState struct {
 	previous *html.Node    // what had the focus, to give it back
 	watcher  *closeWatcher // (close_watcher.go)
 
-	// popover toggle task tracker (coalesces toggle events)
-	pending    bool
-	pendingOld string
-	pendingGen int
+	toggle toggleTask
+}
+
+type toggleTask struct {
+	id       int
+	oldState string
 }
 
 // popoverMode returns the state of n's popover attribute: "auto", "manual",
@@ -111,18 +113,19 @@ func (c *Context) firePopoverBeforeToggle(n *html.Node, oldState, newState strin
 // queuePopoverToggle implements "queue a popover toggle event task":
 // pending toggle events of the same popover coalesce into one.
 func (c *Context) queuePopoverToggle(n *html.Node, oldState, newState string, source *html.Node) {
-	st := c.popoverStateOf(n)
-	if st.pending {
-		oldState = st.pendingOld
+	c.queueToggle(&c.popoverStateOf(n).toggle, n, oldState, newState, source)
+}
+
+// Keep the first old state and last new state, and replace any pending
+// task in the queue. A details element can itself also be a popover.
+func (c *Context) queueToggle(task *toggleTask, n *html.Node, oldState, newState string, source *html.Node) {
+	if task.id != 0 {
+		oldState = task.oldState
+		c.clearTimer(task.id)
 	}
-	st.pending, st.pendingOld = true, oldState
-	st.pendingGen++
-	gen := st.pendingGen
-	c.queueTask(0, func() {
-		if !st.pending || st.pendingGen != gen {
-			return
-		}
-		st.pending = false
+	task.oldState = oldState
+	task.id = c.queueTask(0, func() {
+		task.id = 0
 		ev := c.newEventObject("ToggleEvent", "toggle", false, false)
 		c.setEventField(ev, "oldState", oldState)
 		c.setEventField(ev, "newState", newState)

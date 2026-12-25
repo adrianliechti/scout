@@ -1,6 +1,7 @@
 package paint
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"testing"
@@ -153,6 +154,73 @@ func TestBlurBoxes(t *testing.T) {
 		if n != tc.n || size != tc.size || off != tc.offs {
 			t.Errorf("sigma %v: %d boxes %v at %v, want %d %v at %v", tc.sigma, n, size, off, tc.n, tc.size, tc.offs)
 		}
+	}
+}
+
+// Compare the strips and parallel passes with a single line at a time.
+// Include an incomplete strip and a blur that reaches beyond both edges
+// of the image. Bytes between rows must be untouched.
+func TestBlurStrips(t *testing.T) {
+	for _, tc := range []struct {
+		w, h, ch int
+		sigma    float64
+	}{
+		{1, 1, 4, 8}, {17, 3, 1, 5}, {115, 64, 4, 12},
+		{1033, 200, 4, 72},
+	} {
+		w, h, ch := tc.w, tc.h, tc.ch
+		stride := w*ch + 19
+		_, size, off := blurBoxes(tc.sigma)
+		pad := blurReach(tc.sigma)
+		for _, mirror := range []bool{false, true} {
+			want := make([]byte, h*stride)
+			for i := range want {
+				want[i] = byte(i*17 + i/7)
+			}
+			for i := 1; i < min(h, 12); i++ {
+				copy(want[i*stride:], want[:w*ch])
+			}
+			got := bytes.Clone(want)
+			blurPlane(got, stride, w, h, ch, tc.sigma, mirror)
+			pass := func(count, n, step, pitch int) {
+				line := make([]float32, (n+2*pad)*ch)
+				tmp := make([]float32, len(line))
+				for i := range count {
+					clear(line)
+					for j := -pad; j < n+pad; j++ {
+						if !mirror && (j < 0 || j >= n) {
+							continue
+						}
+						at := i*pitch + mirrorIndex(j, n)*step
+						for k := range ch {
+							line[(j+pad)*ch+k] = float32(want[at+k])
+						}
+					}
+					out := boxPasses(line, tmp, ch, size, off)
+					for j := range n {
+						for k := range ch {
+							want[i*pitch+j*step+k] = round8(out[(j+pad)*ch+k])
+						}
+					}
+				}
+			}
+			pass(h, w, ch, stride)
+			pass(w, h, stride, ch)
+			if !bytes.Equal(got, want) {
+				t.Errorf("different pixels for %+v, mirror %v", tc, mirror)
+			}
+		}
+	}
+}
+
+// BenchmarkBlurHeader models a shallow, fixed backdrop at scale 2.
+func BenchmarkBlurHeader(b *testing.B) {
+	img := image.NewRGBA(image.Rect(0, 0, 2568, 112))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i*17 + i/7)
+	}
+	for b.Loop() {
+		blurRGBA(img, 96, true)
 	}
 }
 

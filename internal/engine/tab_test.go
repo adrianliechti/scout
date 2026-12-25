@@ -4,6 +4,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -53,6 +55,71 @@ type shown struct {
 }
 
 func newTestView() *testView { return &testView{ch: make(chan struct{}, 1)} }
+
+type brokenView struct{ *testView }
+
+func (*brokenView) ShowFrame(browser.CompositorFrame, ScrollState) { panic("frame failed") }
+
+func TestTabStopDuringNavigation(t *testing.T) {
+	started, stopped, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/held" {
+			http.NotFound(w, r)
+			return
+		}
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(stopped)
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := newTestView()
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL("<title>old</title><script>window.stop=()=>{}</script>"))
+	defer tab.Close()
+	defer close(release)
+	v.waitFor(t, "old page", func() bool { return v.loc.Title == "old" && !v.loc.Loading })
+	tab.Navigate(srv.URL + "/held")
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no navigation")
+	}
+	v.waitFor(t, "loading indicator", func() bool { return v.loc.Loading })
+	tab.Stop()
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not reach the network")
+	}
+	v.waitFor(t, "stopped", func() bool { return !v.loc.Loading && v.loc.Title == "old" })
+	tab.Navigate(dataURL("<title>next</title>"))
+	v.waitFor(t, "next page", func() bool { return v.loc.Title == "next" && !v.loc.Loading })
+}
+
+func TestTabFailureIsIsolated(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	good := newTestView()
+	other := NewTab(b, good, browser.Window{}, 400, 250, 1, false, "about:blank")
+	defer other.Close()
+	bad := NewTab(b, &brokenView{newTestView()}, browser.Window{}, 400, 250, 1, false, "about:blank")
+	defer bad.Close()
+	select {
+	case <-bad.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("window wasn't notified of the failed tab")
+	}
+	bad.Close()
+	if !bad.page.Closed() {
+		t.Fatal("page still open")
+	}
+	other.Navigate("data:text/html,<title>alive</title>")
+	good.waitFor(t, "navigation in other tab", func() bool { return good.loc.Title == "alive" })
+}
 
 func (v *testView) ShowFrame(f browser.CompositorFrame, s ScrollState) {
 	v.mu.Lock()

@@ -326,3 +326,33 @@ func TestOriginCheck(t *testing.T) {
 		t.Fatal("cross-origin WebSocket accepted")
 	}
 }
+
+func TestStopLoading(t *testing.T) {
+	started, stopped, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(stopped)
+		case <-release:
+		}
+	}))
+	defer site.Close()
+	defer close(release)
+	c, sid := dialPage(t)
+	c.call(sid, "Page.enable", nil)
+	c.call(sid, "Runtime.evaluate", map[string]any{"expression": fmt.Sprintf("location.href = %q", site.URL)})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no navigation")
+	}
+	c.waitEvent("Page.frameStartedLoading")
+	c.call(sid, "Page.stopLoading", nil)
+	c.waitEvent("Page.frameStoppedLoading")
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request still in progress")
+	}
+}

@@ -38,10 +38,16 @@ func Parse(data []byte, name string) (*Font, error) {
 // parseSFNT reads an OpenType font; lazy has tables it left in its file
 // (sysemoji.go).
 func parseSFNT(b []byte, lazy map[string]blob) (*Font, error) {
+	return parseFace(b, lazy, nil)
+}
+
+// A large installed face can supply a file-backed sfnt.Font. Its
+// in-memory tables still provide metrics and shaping data.
+func parseFace(b []byte, lazy map[string]blob, sf *sfnt.Font) (*Font, error) {
 	if len(b) > maxFontData {
 		return nil, errWebFontSize
 	}
-	f := &Font{class: Sans, lazy: lazy}
+	f := &Font{class: Sans, lazy: lazy, sf: sf}
 	f.once.Do(func() {
 		// (golang.org/x/image/font/sfnt can panic on malformed tables)
 		defer func() {

@@ -913,9 +913,9 @@ func (t *tokenList) tokens() []string {
 }
 
 func (t *tokenList) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil {
+	if i, ok := domIndex(key); ok {
 		toks := t.tokens()
-		if i >= 0 && i < len(toks) {
+		if i < len(toks) {
 			return js.Str(toks[i])
 		}
 		return js.Undefined

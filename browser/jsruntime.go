@@ -39,7 +39,7 @@ func (p *Page) jsRuntime() *js.Runtime {
 			c.reportException(err)
 		}
 	})
-	rt.SetModuleFetcher(p.fetchModule)
+	rt.SetModuleSourceFetcher(p.fetchModule)
 	rt.SetImportMeta(p.importMetaHook)
 	rt.SetImportScheduler(p.importScheduler)
 	rt.SetCodeGeneration(func(re *js.Realm, src string) error {

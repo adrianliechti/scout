@@ -246,12 +246,10 @@ func (c *Context) disposeRealm() {
 	c.stopObserving() // observe.go
 	c.timers = nil
 	c.timerMap = map[int]*jsTimer{}
-	c.unmapWindow()
 	if c.realmIfMade != nil {
 		c.realm().SetCallbacksEnabled(false)
 	}
-	for _, f := range c.onDispose {
-		f()
-	}
-	c.onDispose = nil
+	c.dropWorkerClients()
+	c.releaseResources()
+	c.unmapWindow()
 }

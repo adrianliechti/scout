@@ -115,6 +115,186 @@ func BenchmarkCSSMutateRead(b *testing.B) { benchCSSScript(b, cssBenchScript) }
 // (100 iterations), which needs the position of every rendered element.
 func BenchmarkCSSMutateRect(b *testing.B) { benchCSSScript(b, cssBenchRectScript) }
 
+// BenchmarkCSSParseSheet covers both top-level rules and grouping rules
+// such as the media queries and cascade layers of a large bundle.
+func BenchmarkCSSParseSheet(b *testing.B) {
+	_, css, _ := strings.Cut(cssBenchPage(), "<style>")
+	css, _, _ = strings.Cut(css, "</style>")
+	css += "@layer controls { @media (min-width: 640px) {" + css + "}}"
+	b.SetBytes(int64(len(css)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if len(cssParseSheetText(&cssSheet{}, css)) < 3000 {
+			b.Fatal("lost rules")
+		}
+	}
+}
+
+// Repeated rows commonly put the same declarations on every item.
+func BenchmarkCSSInlineList(b *testing.B) {
+	br := New(Options{ViewportWidth: 1280, ViewportHeight: 720})
+	defer br.Close()
+	p := br.NewPage()
+	const row = `<div style="display:flex;gap:4px;margin-bottom:2px"><p style="font-size:12px;margin:0">A</p><span style="display:inline-block;padding:5px">B</span></div>`
+	page := "<!doctype html><section>" + strings.Repeat(row, 500) + "</section>"
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := p.SetContent(b.Context(), page); err != nil {
+			b.Fatal(err)
+		}
+		if err := p.Do(func(c *Context) { c.layoutTree() }); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// A utility stylesheet can have more selectors than the shared cache.
+func BenchmarkCSSCompileSelectors(b *testing.B) {
+	selectors := make([]string, 10000)
+	for i := range selectors {
+		pattern := []string{".card%d", "div.row%d > a:hover", ".pane%d .child[data-type=x]",
+			".item%d:is(.selected, :focus) + button", ".row%d:nth-child(2n + 1):not([hidden])"}[i%5]
+		selectors[i] = fmt.Sprintf(pattern, i)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, s := range selectors {
+			if _, err := compileSelector(s); err != nil {
+				b.Fatal(s, err)
+			}
+		}
+	}
+}
+
+// Exercise the path from stylesheet bytes to an indexed set of rules.
+func BenchmarkCSSLoadRules(b *testing.B) {
+	var css strings.Builder
+	for i := 0; i < 6000; i++ {
+		pattern := []string{".Label_%d", ".theme .row%d:hover", ".Card%d[data-active] > .action", "#item-%d", ".Title%d::before", "p.row%d.selected", ".menu%d:has(.selected) .option", ":where(.btn,.link%d)"}[i%8]
+		fmt.Fprintf(&css, pattern+"{color:red}", i)
+	}
+	text := css.String()
+	c := &Context{}
+	b.ReportAllocs()
+	for b.Loop() {
+		sheet := &cssSheet{}
+		sheet.rules = cssParseSheetText(sheet, text)
+		sc := cssCompileScope(c, nil, []*cssSheet{sheet}, false)
+		if sc.refIndex().n != 6000 {
+			b.Fatal("lost entries")
+		}
+	}
+}
+
+// Recompile a parsed sheet, as when a media query starts matching.
+// Force an index lookup on every build to cover rule matching as well.
+func BenchmarkCSSCompileScope(b *testing.B) {
+	for _, n := range []int{4, 64, 12000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			var css strings.Builder
+			for i := 0; i < n; i++ {
+				pattern := []string{".Label_%d", ".Theme .row%d:hover", ".Card%d[data-active] > .action", "#item-%d", ".Title%d::before", "p.Row%d.selected"}[i%6]
+				fmt.Fprintf(&css, pattern+"{color:red}", i)
+			}
+			c := &Context{}
+			sheet := &cssSheet{}
+			sheet.rules = cssParseSheetText(sheet, css.String())
+			sheets := []*cssSheet{sheet}
+			if len(cssCompileScope(c, nil, sheets, false).entries) != n {
+				b.Fatal("lost entries")
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				sc := cssCompileScope(c, nil, sheets, false)
+				if sc.byClass["label_0"] != 1 {
+					b.Fatal("lost .Label_0")
+				}
+			}
+		})
+	}
+}
+
+// A large sheet typically mixes many unique class names with a few
+// heavily reused ancestor classes, attributes and states.
+func BenchmarkCSSRuleReferences(b *testing.B) {
+	for _, n := range []int{32, 12000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			var sc cssScope
+			for i := 0; i < n; i++ {
+				s := fmt.Sprintf(".Card_module_row__%d", i)
+				switch i % 4 {
+				case 1:
+					s = ".menu:hover > " + s
+				case 2:
+					s += ":not([disabled]) + .icon"
+				case 3:
+					s = ".theme .menu:has(.active) " + s + ":is(.selected,:focus)"
+				}
+				compiled, err := compileSelector(s)
+				if err != nil {
+					b.Fatal(err)
+				}
+				sc.entries = append(sc.entries, &cssEntry{cssSelInfo: &cssSelInfo{compiled: compiled}})
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				sc.refs = newCSSRefs()
+				for _, e := range sc.entries {
+					sc.refs.add(e.compiled)
+				}
+				sc.ix = &cssRefIndex{}
+				sc.refIndex()
+			}
+		})
+	}
+}
+
+// BenchmarkCSSSwitchPanels moves focus and switches between two panels
+// kept in the DOM. Hiding a panel removes its query container's box but
+// leaves the size condition false. The height read forces layout.
+func BenchmarkCSSSwitchPanels(b *testing.B) {
+	br := New(Options{ViewportWidth: 1280, ViewportHeight: 720})
+	defer br.Close()
+	p := br.NewPage()
+	item := `<div class=item><span>Title</span><button>More</button></div>`
+	panel := `<section><div class=panel>` + strings.Repeat(item, 60) + `</div></section>`
+	if err := p.SetContent(b.Context(), `<!doctype html><style>
+	section { container-type: inline-size }
+	.item { display: flex; gap: 8px }
+	.item::before { content: "-" }
+	@container (width > 1500px) { .panel { margin: 2px } }
+	:focus .item { background-color: red }
+	nav:focus-within button { outline: 1px solid }
+	</style><nav>`+strings.Repeat("<div>", 10)+`<button id=left>1</button><button id=right>2</button>`+
+		strings.Repeat("</div>", 10)+`</nav>
+	<main id=one>`+panel+`</main><main id=two style="display:none">`+panel+`</main>
+	<script>
+	function switchPanel() {
+		const showFirst = one.style.display === "none"
+		const shown = showFirst ? one : two
+		const hidden = showFirst ? two : one
+		const button = showFirst ? left : right
+		button.focus()
+		hidden.style.display = "none"
+		shown.style.display = ""
+		return shown.offsetHeight
+	}
+	switchPanel()
+	switchPanel()
+	</script>`); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if err := p.Do(func(c *Context) {
+			if _, err := c.Evaluate("switchPanel()"); err != nil {
+				b.Error(err)
+			}
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func TestCSSStyleInvalidation(t *testing.T) {
 	_, p := newTestPage(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -186,5 +366,48 @@ div:empty { display: inline }
 		if got := eval(t, p, tc.src); got != tc.want {
 			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
 		}
+	}
+}
+
+// Many cards share a theme but substitute different local values. Each
+// border shorthand serves all of its sides, widths, styles and colors.
+func BenchmarkCSSVariableBorders(b *testing.B) {
+	br := New(Options{})
+	defer br.Close()
+	p := br.NewPage()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	src := `<!DOCTYPE html><style>
+	main { --line: 1px solid; --ink: red }
+	main.alt { --ink: blue }
+	section { border: var(--line) var(--ink); padding: var(--pad) }
+	</style><main>`
+	var sb strings.Builder
+	sb.WriteString(src)
+	for i := range 300 {
+		fmt.Fprintf(&sb, `<section style="--pad: %dpx"></section>`, i)
+	}
+	if err := p.SetContent(ctx, sb.String()); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	if err := p.Do(func(c *Context) {
+		for b.Loop() {
+			_, err := c.Evaluate(`(() => {
+				document.querySelector('main').classList.toggle('alt')
+				let n=0
+				for(const el of document.querySelectorAll('section')) {
+					const s=getComputedStyle(el)
+					n += s.borderTopWidth.length + s.borderBottomWidth.length + s.borderLeftStyle.length + s.borderRightColor.length + s.paddingLeft.length
+				}
+				return n
+			})()`)
+			if err != nil {
+				b.Error(err)
+				return
+			}
+		}
+	}); err != nil {
+		b.Fatal(err)
 	}
 }

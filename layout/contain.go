@@ -28,7 +28,7 @@ type ContentVisibilityStyler interface {
 func (bd *builder) setSkip(b *Box, n *html.Node) {
 	b.skip, b.rem, b.hasRem = false, [2]float64{}, [2]bool{}
 	st := b.Style
-	if st.ContentVisibility == CVVisible && !st.IntrinsicW.Auto && !st.IntrinsicH.Auto || b.Pseudo != "" || !sizeContainable(b) {
+	if st.ContentVisibility == CVVisible && !st.IntrinsicW.Auto && !st.IntrinsicH.Auto || b.Pseudo != "" || !b.CanContainSize() {
 		return
 	}
 	var skipped bool
@@ -43,9 +43,9 @@ func (bd *builder) setSkip(b *Box, n *html.Node) {
 	}
 }
 
-// sizeContainable reports whether size containment applies to b: not to
+// CanContainSize reports whether size containment applies to b: not to
 // inline boxes, tables and the parts of tables (css-contain-2 §3.2).
-func sizeContainable(b *Box) bool {
+func (b *Box) CanContainSize() bool {
 	switch b.kind {
 	case kInline, kText, kBreak, kTable, kRowGroup, kRow, kCell, kColumn:
 		return false
@@ -69,11 +69,24 @@ func (b *Box) containedSize(axis int) (float64, bool) {
 	if axis == 1 {
 		flag, is = ContainSizeH, st.IntrinsicH
 	}
-	if !b.skip && st.Contain&flag == 0 || !sizeContainable(b) {
+	if !b.skip && st.Contain&flag == 0 || !b.CanContainSize() {
 		return 0, false
 	}
-	if is.Auto && b.hasRem[axis] {
-		return b.rem[axis], true
+	// Only skipped contents use remembered dimensions. Visible
+	// containers use their current intrinsic fallback on a contained axis.
+	if b.skip && is.Auto {
+		// The stored content box uses physical axes. The current style
+		// is in the outer writing mode, or the box's own for its contents.
+		wm := b.owm
+		if b.inner {
+			wm = st.WritingMode
+		}
+		if wm.Vertical() {
+			axis = 1 - axis
+		}
+		if b.hasRem[axis] {
+			return b.rem[axis], true
+		}
 	}
 	if is.None {
 		return 0, true

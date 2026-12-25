@@ -217,33 +217,8 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return [][2]string{{"row-gap", out[0]}, {"column-gap", out[1]}}, true
 	case "place-content", "place-items", "place-self":
 		longs := cssWholeShorthands[name]
-		parts := cssSplitSpaces(vals)
-		var a, b string
-		var ok bool
-		switch len(parts) {
-		case 1:
-			if a, ok = cssNormalizeValue(longs[0], parts[0]); !ok {
-				return nil, false
-			}
-			b = a
-			if b == "baseline" || b == "last baseline" {
-				b = "start"
-				if name != "place-content" {
-					b = a
-				}
-			}
-		case 2:
-			if a, ok = cssNormalizeValue(longs[0], parts[0]); !ok {
-				// "first baseline" / "last baseline" as one
-				if v, ok2 := cssNormalizeValue(longs[0], vals); ok2 {
-					return [][2]string{{longs[0], v}, {longs[1], v}}, true
-				}
-				return nil, false
-			}
-			if b, ok = cssNormalizeValue(longs[1], parts[1]); !ok {
-				return nil, false
-			}
-		default:
+		a, b, ok := cssPlacePair(name, vals)
+		if !ok {
 			return nil, false
 		}
 		return [][2]string{{longs[0], a}, {longs[1], b}}, true
@@ -1034,28 +1009,23 @@ func cssExpandBorderLike(name string, vals []cssValue) ([][2]string, bool) {
 	if color == "" {
 		color = "currentcolor"
 	}
-	sides := map[string][]string{
-		"border":        {"top", "right", "bottom", "left"},
-		"border-top":    {"top"},
-		"border-right":  {"right"},
-		"border-bottom": {"bottom"},
-		"border-left":   {"left"},
-		"border-block":  {"block-start", "block-end"}, "border-inline": {"inline-start", "inline-end"},
-		"border-block-start": {"block-start"}, "border-block-end": {"block-end"},
-		"border-inline-start": {"inline-start"}, "border-inline-end": {"inline-end"},
-	}
-	var out [][2]string
+	// Reuse the longhand names and keep width, style and color in
+	// side order. A full border also resets the border-image longhands.
+	sides, resets := []string{name}, 0
 	switch name {
-	case "outline":
-		return [][2]string{{"outline-width", width}, {"outline-style", style}, {"outline-color", color}}, true
+	case "border":
+		sides, resets = []string{"border-top", "border-right", "border-bottom", "border-left"}, 5
+	case "border-block":
+		sides = []string{"border-block-start", "border-block-end"}
+	case "border-inline":
+		sides = []string{"border-inline-start", "border-inline-end"}
 	case "-webkit-text-stroke":
 		return [][2]string{{"-webkit-text-stroke-width", width}, {"-webkit-text-stroke-color", color}}, true
-	case "column-rule":
-		return [][2]string{{"column-rule-width", width}, {"column-rule-style", style}, {"column-rule-color", color}}, true
 	}
-	for _, s := range sides[name] {
-		out = append(out, [2]string{"border-" + s + "-width", width}, [2]string{"border-" + s + "-style", style},
-			[2]string{"border-" + s + "-color", color})
+	out := make([][2]string, 0, len(sides)*3+resets)
+	for _, side := range sides {
+		long := cssWholeShorthands[side]
+		out = append(out, [2]string{long[0], width}, [2]string{long[1], style}, [2]string{long[2], color})
 	}
 	if name == "border" {
 		out = append(out, [2]string{"border-image-source", "none"}, [2]string{"border-image-slice", "100%"},

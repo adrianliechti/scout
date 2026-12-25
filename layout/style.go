@@ -735,17 +735,44 @@ const (
 	ShapePath
 )
 
+// ShapeOutline holds a CSS shape() whose lengths still depend on the
+// reference box. Its commands map to SVG segments when painted.
+type ShapeOutline struct {
+	Start    [2]Length
+	Commands []ShapeCommand
+}
+
+type ShapeAnchor uint8
+
+const (
+	ShapeOrigin ShapeAnchor = iota
+	ShapeStart
+	ShapeEnd
+)
+
+// ShapeCommand is a segment of a shape() outline. Verb uses the SVG
+// command letters. H and V use only the matching coordinate of End.
+type ShapeCommand struct {
+	Verb                   byte
+	Relative               bool
+	End                    [2]Length
+	Control                [2][2]Length // control points, or the two radii of an arc in Control[0]
+	Anchor                 [2]ShapeAnchor
+	Angle                  float64
+	Circular, Large, Sweep bool
+}
+
 // ClipShape is a clip-path basic shape (CSS Shapes 1 §3, CSS Masking 1
 // §6.1) in its reference box. Lengths resolve against the reference box
 // (percentages of a circle's radius against its normalized diagonal).
 type ClipShape struct {
 	Kind ShapeKind
-	// Box is the reference box: AreaBorder, AreaPadding, AreaContent or
-	// AreaMargin.
+	// Box is the reference box: AreaBorder, AreaPadding, AreaContent,
+	// AreaHalfBorder or AreaMargin.
 	Box uint8
 	// circle() and ellipse(): the radii, by a keyword (ClosestSide,
 	// FarthestSide, ClosestCorner, FarthestCorner) or explicit
-	// (ExplicitSize); a circle has RX alone. Center is the position.
+	// (ExplicitSize); a circle and rounded polygon use RX alone. Center is the position.
 	RX, RY         Length
 	RXKind, RYKind RadialSize
 	Center         [2]Length
@@ -756,6 +783,7 @@ type ClipShape struct {
 	// reference box's origin.
 	Points  [][2]Length
 	Path    string
+	Outline *ShapeOutline
 	EvenOdd bool
 	// BoxCorners: a reference box alone, an inset(0) with the box's
 	// border radii (Radius), shrunk or grown to the box.
@@ -780,6 +808,7 @@ const (
 	AreaText        // background-clip: text, the glyphs of the box's text
 	AreaBorderLines // background-clip: border-area, where the borders paint
 	AreaTextAndLines
+	AreaHalfBorder // clip-path: midway between the border and padding edges
 )
 
 // TextStroke is a text's -webkit-text-stroke.
@@ -787,6 +816,13 @@ type TextStroke struct {
 	Width float64
 	Color color.NRGBA
 	First bool // paint-order: below the fill
+}
+
+// GradientColors supplies colors interpolated outside the renderer's
+// default premultiplied sRGB space. At interpolates from stop i to i+1
+// at the given fraction, independent of the size of the box.
+type GradientColors interface {
+	At(i int, fraction float64) color.NRGBA
 }
 
 // Gradient is a linear (Angle in degrees, CSS convention: 180 = to
@@ -808,6 +844,7 @@ type Gradient struct {
 	Size   RadialSize
 	RX, RY Length
 	Stops  []GradientStop
+	Colors GradientColors
 }
 
 // RadialSize is the size of a radial gradient's ending shape.
@@ -1230,8 +1267,8 @@ type Style struct {
 // an independent formatting context, a stacking context and the
 // containing block of its absolutely positioned descendants; paint
 // containment also clips its content to the padding box. A size container
-// (container-type: size or inline-size) is an independent formatting
-// context only (css-conditional-5).
+// (container-type: size or inline-size) establishes an independent
+// formatting context and contains size on its query axes (css-conditional-5).
 type Contain uint8
 
 const (

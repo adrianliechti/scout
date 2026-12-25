@@ -10,8 +10,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,18 +48,25 @@ import (
 //   - the cache has a size, beyond which the entries used least recently
 //     go (Options.CacheSize), and an entry takes at most an eighth of it.
 type httpCache struct {
+	log   *slog.Logger
 	fsys  CacheFS
 	limit int64
 
 	mu           sync.Mutex
-	index        map[string]*cacheIndexEntry // by file name; nil until loaded
+	index        map[string]cacheIndexEntry // by file name, changes only while scanning
+	scanning     chan struct{}              // non-nil until the first disk index has been merged
 	size         int64
-	inflight     map[string]chan struct{} // the requests that fetch an entry
-	revalidating map[string]bool          // the entries revalidated in the background
+	inflight     map[string]cacheFlight // the requests that fetch an entry
+	revalidating map[string]bool        // the entries revalidated in the background
 
 	ctx    context.Context // canceled when the browser closes (close)
 	cancel context.CancelFunc
 	bg     sync.WaitGroup // the background revalidations
+}
+
+type cacheFlight struct {
+	done     chan struct{}
+	prefetch context.CancelFunc
 }
 
 type cacheIndexEntry struct {
@@ -77,12 +86,20 @@ func newHTTPCache(fsys CacheFS, limit int64) *httpCache {
 		limit = defaultCacheSize
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &httpCache{fsys: fsys, limit: limit, inflight: map[string]chan struct{}{}, revalidating: map[string]bool{},
+	return &httpCache{fsys: fsys, limit: limit, inflight: map[string]cacheFlight{}, revalidating: map[string]bool{},
 		ctx: ctx, cancel: cancel}
 }
 
 // close stops the background revalidations.
-func (c *httpCache) close() { c.cancel() }
+func (c *httpCache) close() {
+	c.cancel()
+	c.mu.Lock()
+	done := c.scanning
+	c.mu.Unlock()
+	if done != nil {
+		<-done // release the directory before its owner closes it
+	}
+}
 
 // cacheRequest is how a request uses the cache: its partition, and the
 // fetch cache mode ("" is "default").
@@ -90,6 +107,7 @@ type cacheRequest struct {
 	partition string
 	mode      string
 	stream    bool // the body is read as it arrives
+	prefetch  context.CancelFunc
 }
 
 type cacheCtxKey struct{}
@@ -124,6 +142,20 @@ func cachePartition(r resourceRequest) string {
 	return site
 }
 
+var errCacheMiss = errors.New("only-if-cached: not in the cache")
+
+// only-if-cached also forbids network access for requests that bypass
+// storage (for example ranges and requests without a cache partition).
+func (cr cacheRequest) bypass(req *http.Request, next http.RoundTripper) (*http.Response, error) {
+	if cr.mode == "only-if-cached" {
+		if req.Body != nil {
+			req.Body.Close()
+		}
+		return nil, errCacheMiss
+	}
+	return next.RoundTrip(req)
+}
+
 // cacheTransport is the round tripper with the cache in front of next.
 type cacheTransport struct {
 	cache *httpCache
@@ -133,7 +165,7 @@ type cacheTransport struct {
 func (t *cacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	cr, ok := req.Context().Value(cacheCtxKey{}).(cacheRequest)
 	if !ok || cr.partition == "" || req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return t.next.RoundTrip(req)
+		return cr.bypass(req, t.next)
 	}
 	return t.cache.roundTrip(req, cr, t.next)
 }
@@ -149,20 +181,36 @@ type storedResponse struct {
 	ResponseTime time.Time   `json:"responded"`
 	BodySize     int         `json:"size"`
 	body         []byte
+	fileSize     int64 // encoded size on a hit, including metadata
 }
 
 const cacheMagic = "scouthc1"
 
-func (s *storedResponse) encode() ([]byte, error) {
+// write stores the same format on disk and in memory. A disk write can
+// send the immutable body straight to the temporary file.
+func (s *storedResponse) write(fsys CacheFS, name string) (int64, error) {
 	meta, err := json.Marshal(s)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	out := make([]byte, 0, len(cacheMagic)+4+len(meta)+len(s.body))
-	out = append(out, cacheMagic...)
-	out = binary.BigEndian.AppendUint32(out, uint32(len(meta)))
-	out = append(out, meta...)
-	return append(out, s.body...), nil
+	n := len(cacheMagic) + 4 + len(meta)
+	size := int64(n) + int64(len(s.body))
+	disk, ok := fsys.(*dirCache)
+	if !ok {
+		n += len(s.body)
+	}
+	b := make([]byte, 0, n)
+	b = append(b, cacheMagic...)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(meta)))
+	b = append(b, meta...)
+	if ok {
+		return size, disk.writeParts(name, 0o600, b, s.body)
+	}
+	b = append(b, s.body...)
+	if m, ok := fsys.(*memCache); ok {
+		return size, m.writeOwned(name, b, 0o600)
+	}
+	return size, fsys.WriteFile(name, b, 0o600)
 }
 
 func decodeStored(b []byte) (*storedResponse, error) {
@@ -172,10 +220,10 @@ func decodeStored(b []byte) (*storedResponse, error) {
 	b = b[len(cacheMagic):]
 	n := int(binary.BigEndian.Uint32(b))
 	b = b[4:]
-	if n > len(b) {
+	if n < 0 || n > len(b) {
 		return nil, errors.New("truncated cache entry")
 	}
-	s := &storedResponse{}
+	s := &storedResponse{fileSize: int64(len(cacheMagic) + 4 + len(b))}
 	if err := json.Unmarshal(b[:n], s); err != nil {
 		return nil, err
 	}
@@ -198,7 +246,7 @@ func cacheKey(req *http.Request, partition string) (key, name string) {
 func (c *httpCache) roundTrip(req *http.Request, cr cacheRequest, next http.RoundTripper) (*http.Response, error) {
 	key, name := cacheKey(req, cr.partition)
 	if req.Method != http.MethodGet {
-		res, err := next.RoundTrip(req)
+		res, err := cr.bypass(req, next)
 		if err == nil && req.Method != http.MethodHead && res.StatusCode < 400 {
 			c.remove(name) // (an unsafe method changed what the URL has)
 		}
@@ -207,10 +255,10 @@ func (c *httpCache) roundTrip(req *http.Request, cr cacheRequest, next http.Roun
 	reqCC := parseCacheControl(req.Header.Values("Cache-Control"))
 	_, noStore := reqCC["no-store"]
 	if noStore || cr.mode == "no-store" || bypassesCache(req) {
-		return next.RoundTrip(req)
+		return cr.bypass(req, next)
 	}
 	// the cache lock: one request at a time fetches an entry
-	if err := c.lock(req.Context(), name); err != nil {
+	if err := c.lock(req.Context(), name, cr.prefetch); err != nil {
 		return nil, err
 	}
 	unlock := sync.OnceFunc(func() { c.unlock(name) })
@@ -230,18 +278,18 @@ func (c *httpCache) roundTrip(req *http.Request, cr cacheRequest, next http.Roun
 		_, noCache := reqCC["no-cache"]
 		fresh := !noCache && cr.mode != "no-cache" && stored.fresh(now, reqCC)
 		if fresh || cr.mode == "force-cache" || cr.mode == "only-if-cached" {
-			c.touch(name)
+			c.remember(name, stored.fileSize)
 			return stored.response(req), nil
 		}
-		if cr.mode == "" && len(reqCC) == 0 && stored.staleWhileRevalidate(now) {
-			c.touch(name)
+		if cr.prefetch == nil && cr.mode == "" && len(reqCC) == 0 && stored.staleWhileRevalidate(now) {
+			c.remember(name, stored.fileSize)
 			res := stored.response(req)
 			c.revalidate(req, name, key, stored, next)
 			return res, nil
 		}
 	}
 	if cr.mode == "only-if-cached" {
-		return nil, errors.New("only-if-cached: not in the cache")
+		return nil, errCacheMiss
 	}
 	out := req
 	if stored != nil && stored.validatable() {
@@ -267,18 +315,22 @@ func (c *httpCache) roundTrip(req *http.Request, cr cacheRequest, next http.Roun
 		c.store(name, stored)
 		return stored.response(req), nil
 	}
-	if cr.stream && storable(res) && (res.StatusCode < 300 || res.StatusCode > 399) {
+	if (cr.prefetch != nil || cr.stream && (res.StatusCode < 300 || res.StatusCode > 399)) && storable(res) {
 		// the page gets the body as it comes; it is stored at its end
 		streaming = true
 		timer := time.AfterFunc(cacheLockTimeout, unlock)
 		head := *res
 		head.Header = res.Header.Clone() // (the page's may change)
-		res.Body = &storingBody{ReadCloser: res.Body, limit: c.limit / 8, end: func(body []byte, complete bool) {
+		limit := c.limit / 8
+		if cr.prefetch != nil {
+			limit = min(limit, maxPrefetchBytes)
+		}
+		res.Body = &storingBody{ReadCloser: res.Body, limit: limit, end: func(body []byte, complete bool) {
+			defer unlock()
+			timer.Stop()
 			if complete {
 				c.storeBody(name, key, req, &head, body, sent, received)
 			}
-			timer.Stop()
-			unlock()
 		}}
 		return res, nil
 	}
@@ -318,8 +370,9 @@ func (s *storingBody) Close() error {
 
 func (s *storingBody) finish(complete bool) {
 	if s.end != nil {
-		s.end(s.body, complete)
+		end, body := s.end, s.body
 		s.end, s.body = nil, nil
+		end(body, complete)
 	}
 }
 
@@ -349,8 +402,20 @@ func (c *httpCache) revalidate(req *http.Request, name, key string, stored *stor
 	}
 	s := *stored
 	s.Header = stored.Header.Clone()
+	// A 304 stores the original bytes again. The page can already
+	// be using its private copy as a mutable ArrayBuffer by then.
+	if conditional {
+		s.body = slices.Clone(s.body)
+	} else {
+		s.body = nil
+	}
 	go func() {
 		defer c.bg.Done()
+		defer func() {
+			if v := recover(); v != nil && c.log != nil {
+				c.log.Error("scout: cache revalidation failed", "panic", v, "stack", string(debug.Stack()))
+			}
+		}()
 		defer func() {
 			c.mu.Lock()
 			delete(c.revalidating, name)
@@ -404,18 +469,23 @@ func pragmaNoCache(h http.Header, cc map[string]string) bool {
 	return len(cc) == 0 && strings.EqualFold(strings.TrimSpace(h.Get("Pragma")), "no-cache")
 }
 
-func (c *httpCache) lock(ctx context.Context, name string) error {
+func (c *httpCache) lock(ctx context.Context, name string, prefetch context.CancelFunc) error {
 	for {
 		c.mu.Lock()
-		ch := c.inflight[name]
-		if ch == nil {
-			c.inflight[name] = make(chan struct{})
+		f := c.inflight[name]
+		if f.done == nil {
+			c.inflight[name] = cacheFlight{make(chan struct{}), prefetch}
 			c.mu.Unlock()
 			return nil
 		}
 		c.mu.Unlock()
+		if prefetch == nil && f.prefetch != nil {
+			// The page needs this resource now. A low priority hint
+			// must not keep a foreground request waiting for its body.
+			f.prefetch()
+		}
 		select {
-		case <-ch:
+		case <-f.done:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -424,7 +494,7 @@ func (c *httpCache) lock(ctx context.Context, name string) error {
 
 func (c *httpCache) unlock(name string) {
 	c.mu.Lock()
-	ch := c.inflight[name]
+	ch := c.inflight[name].done
 	delete(c.inflight, name)
 	c.mu.Unlock()
 	if ch != nil {
@@ -459,15 +529,20 @@ func (c *httpCache) maybeStore(name, key string, req *http.Request, res *http.Re
 		return res
 	}
 	limit := c.limit / 8
-	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	body, err := readResponseBody(res, limit+1)
 	if err != nil || int64(len(body)) > limit {
-		// too large (or cut off): the page reads it as it comes
-		res.Body = readCloser{io.MultiReader(bytes.NewReader(body), res.Body), res.Body}
+		// Replay the prefix and any terminal error. A second read
+		// of a cut-off response may only report a clean EOF.
+		var rest io.Reader = res.Body
+		if err != nil {
+			rest = readFailure{err}
+		}
+		res.Body = readCloser{io.MultiReader(bytes.NewReader(body), rest), res.Body}
 		return res
 	}
 	res.Body.Close()
-	res.Body = io.NopCloser(bytes.NewReader(body))
 	c.storeBody(name, key, req, res, body, sent, received)
+	res.Body = newBufferedBody(body)
 	return res
 }
 
@@ -499,6 +574,10 @@ type readCloser struct {
 	io.Closer
 }
 
+type readFailure struct{ err error }
+
+func (f readFailure) Read([]byte) (int, error) { return 0, f.err }
+
 // storable reports whether a response to a GET may be stored: one whose
 // status a cache understands, that it may reuse for some time or
 // revalidate, and that does not forbid it.
@@ -526,21 +605,26 @@ func storable(res *http.Response) bool {
 // store writes an entry, and evicts the entries used least recently while
 // the cache is over its size.
 func (c *httpCache) store(name string, s *storedResponse) {
-	b, err := s.encode()
-	if err != nil {
-		return
+	size, err := s.write(c.fsys, name)
+	if err == nil {
+		c.remember(name, size)
 	}
-	if err := c.fsys.WriteFile(name, b, 0o600); err != nil {
-		return
-	}
+}
+
+// remember accounts for a hit or replacement. Both paths know the file
+// size, even if the directory scan has yet to reach this entry.
+func (c *httpCache) remember(name string, size int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.loadIndex()
-	if e := c.index[name]; e != nil {
-		c.size -= e.size
+	c.size += size - c.index[name].size
+	c.index[name] = cacheIndexEntry{size: size, used: time.Now()}
+	if c.scanning == nil {
+		c.evict(name)
 	}
-	c.index[name] = &cacheIndexEntry{size: int64(len(b)), used: time.Now()}
-	c.size += int64(len(b))
+}
+
+func (c *httpCache) evict(name string) {
 	if c.size <= c.limit {
 		return
 	}
@@ -554,7 +638,7 @@ func (c *httpCache) store(name string, s *storedResponse) {
 		if c.size <= c.limit/10*9 {
 			break
 		}
-		if n == name {
+		if _, busy := c.inflight[n]; busy || n == name {
 			continue
 		}
 		if err := c.fsys.Remove(n); err == nil || errors.Is(err, fs.ErrNotExist) {
@@ -564,44 +648,78 @@ func (c *httpCache) store(name string, s *storedResponse) {
 	}
 }
 
-// loadIndex lists the entries the file system has, once (c.mu is held).
+// loadIndex starts on first use. Only eviction needs the full directory.
+// A hit or a new response can be returned while the disk scan runs.
 func (c *httpCache) loadIndex() {
 	if c.index != nil {
 		return
 	}
-	c.index = map[string]*cacheIndexEntry{}
+	if _, disk := c.fsys.(*dirCache); !disk {
+		c.index, c.size = c.readIndex()
+		return
+	}
+	c.index = map[string]cacheIndexEntry{}
+	if c.ctx.Err() != nil {
+		return
+	}
+	c.scanning = make(chan struct{})
+	go c.scanDisk()
+}
+
+func (c *httpCache) scanDisk() {
+	index, size := c.readIndex()
+	c.mu.Lock()
+	defer func() {
+		close(c.scanning)
+		c.scanning = nil
+		c.mu.Unlock()
+	}()
+	if c.ctx.Err() != nil {
+		return
+	}
+	// A request made during the scan has newer information than the
+	// directory snapshot, including the last-use time of a cache hit.
+	for name, e := range c.index {
+		size -= index[name].size
+		if e.size == 0 {
+			delete(index, name)
+		} else {
+			index[name] = e
+		}
+	}
+	c.index, c.size = index, size+c.size
+	c.evict("")
+}
+
+func (c *httpCache) readIndex() (map[string]cacheIndexEntry, int64) {
 	entries, _ := fs.ReadDir(c.fsys, ".")
+	index := make(map[string]cacheIndexEntry, len(entries))
+	var size int64
 	for _, e := range entries {
+		if c.ctx.Err() != nil {
+			break
+		}
 		if e.IsDir() || len(e.Name()) != 64 {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil {
+		if err != nil || info.Size() <= 0 {
 			continue
 		}
-		c.index[e.Name()] = &cacheIndexEntry{size: info.Size(), used: info.ModTime()}
-		c.size += info.Size()
+		index[e.Name()] = cacheIndexEntry{size: info.Size(), used: info.ModTime()}
+		size += info.Size()
 	}
-}
-
-func (c *httpCache) touch(name string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.loadIndex()
-	if e := c.index[name]; e != nil {
-		e.used = time.Now()
-	}
+	return index, size
 }
 
 func (c *httpCache) remove(name string) {
 	_ = c.fsys.Remove(name)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.index == nil {
-		return
-	}
-	if e := c.index[name]; e != nil {
-		c.size -= e.size
+	c.size -= c.index[name].size
+	if c.scanning != nil {
+		c.index[name] = cacheIndexEntry{} // invalidate the pending directory entry
+	} else {
 		delete(c.index, name)
 	}
 }
@@ -610,7 +728,7 @@ func (c *httpCache) remove(name string) {
 func (s *storedResponse) response(req *http.Request) *http.Response {
 	return &http.Response{
 		Status: s.Status, StatusCode: s.StatusCode, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
-		Header: s.Header.Clone(), Body: io.NopCloser(bytes.NewReader(s.body)), ContentLength: int64(len(s.body)),
+		Header: s.Header.Clone(), Body: newBufferedBody(s.body), ContentLength: int64(len(s.body)),
 		Request: req,
 	}
 }

@@ -203,6 +203,7 @@ func (c *Context) metaPolicy(n *html.Node) {
 	s.csp = append(slices.Clip(s.csp), add...)
 	s.findUpgrade(c.siteURL())
 	c.security.Store(&s)
+	c.baseCache = nil
 }
 
 // ---------------------------------------------------------------------------
@@ -236,10 +237,14 @@ func (r *resourceRequest) cspDirective() string {
 		return "frame-src"
 	case "Script":
 		switch r.dest {
+		case "style":
+			return "style-src-elem"
 		case "worker", "sharedworker", "serviceworker":
 			return "worker-src"
 		}
 		return "script-src-elem"
+	case "Prefetch":
+		return "default-src"
 	case "Stylesheet":
 		return "style-src-elem"
 	case "Image":
@@ -261,6 +266,9 @@ func (r *resourceRequest) cspDirective() string {
 func (p *Page) admit(r *resourceRequest, u *url.URL, redirected bool) (*url.URL, error) {
 	if r.typ == "Preflight" {
 		return u, nil // (part of a request that was admitted)
+	}
+	if u.Scheme == "blob" && r.client != nil && r.blob == nil {
+		return u, errBlobNotFound
 	}
 	c := r.policyOwner()
 	if c != nil {
@@ -379,6 +387,7 @@ type cspViolation struct {
 
 // refusals say what a directive refuses, for the console.
 var refusals = map[string]string{
+	"default-src":     "prefetch the resource '%'",
 	"script-src-elem": "load the script '%'",
 	"style-src-elem":  "load the stylesheet '%'",
 	"img-src":         "load the image '%'",
@@ -424,7 +433,7 @@ func (c *Context) cspAllows(s cspSubject, u *url.URL, report bool) bool {
 		}
 		v := cspViolation{policy: p, by: by, directive: s.directive, blocked: reportURL(about), node: s.node,
 			refused: strings.Replace(refusals[s.directive], "%", about.String(), 1)}
-		c.post(func() { c.reportViolation(v) })
+		c.queueViolation(v)
 	}
 	return ok
 }
@@ -437,6 +446,7 @@ type inlineCode struct {
 	node      *html.Node // its element
 	nonce     string     // of a script or style element
 	element   bool       // a script or style element, not an attribute or URL
+	dynamic   bool       // an inline script not inserted by the parser
 }
 
 // inlineAllowed reports whether c's policies allow inline code, and tells
@@ -516,6 +526,13 @@ func (c *Context) queueViolation(v cspViolation) { c.post(func() { c.reportViola
 // listeners and the policy's report-uri about v.
 func (c *Context) reportViolation(v cspViolation) {
 	if c.disposed {
+		return
+	}
+	// A redirect or a response Link can be refused before HTML arrives.
+	// The incoming document has no event classes or window yet. Keep
+	// its reports with the response so a canceled load drops them too.
+	if f := c.page.fetching; f != nil && f.links != nil && f.links.provisional == c {
+		f.links.violations = append(f.links.violations, v)
 		return
 	}
 	msg := "Refused to " + v.refused + " because it violates the following Content Security Policy directive: \"" + v.by.text + "\"." + v.note

@@ -68,3 +68,56 @@ func TestNavigationReferrer(t *testing.T) {
 		})
 	}
 }
+
+// Appending a card or changing its state often starts an image request.
+// Updating the card should not require another full scan for meta tags.
+func BenchmarkReferrerAfterAttribute(b *testing.B) {
+	br := New(Options{})
+	defer br.Close()
+	p := br.NewPage()
+	if err := p.SetContent(b.Context(), `<!doctype html><meta name=referrer content=origin><body>`+strings.Repeat(`<article><h2>Title</h2></article>`, 3000)); err != nil {
+		b.Fatal(err)
+	}
+	if err := p.Do(func(c *Context) {
+		n := c.doc.LastChild.LastChild.LastChild
+		b.ReportAllocs()
+		for b.Loop() {
+			c.setAttribute(n, "data-active", "1")
+			if c.referrerPolicy() != "origin" {
+				b.Error("lost policy")
+				break
+			}
+		}
+	}); err != nil {
+		b.Fatal(err)
+	}
+}
+
+func TestReferrerMetaChanges(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<meta name=referrer content=no-referrer><body><article></article>`)
+	for _, tc := range []struct{ script, policy, base string }{
+		{"", "no-referrer", ""},
+		{`document.body.append(document.createElement('div'))`, "no-referrer", ""},
+		{`document.querySelector("article").innerHTML='<p><meta id=m name=referrer content=origin><base href="https://example.test/"></p>'`, "origin", "https://example.test/"},
+		{`document.getElementById('m').setAttribute('content','same-origin')`, "same-origin", "https://example.test/"},
+		{`document.getElementById('m').removeAttribute('name')`, "no-referrer", "https://example.test/"},
+		{`document.getElementById('m').setAttribute('name','Referrer')`, "same-origin", "https://example.test/"},
+		{`document.querySelector('article').remove()`, "no-referrer", ""},
+		{`document.head.textContent=''`, "", ""},
+	} {
+		if tc.script != "" {
+			eval(t, p, tc.script+";''")
+		}
+		if err := p.Do(func(c *Context) {
+			if got := c.referrerPolicy(); got != tc.policy {
+				t.Errorf("after %q: policy %q, want %q", tc.script, got, tc.policy)
+			}
+			if got := c.baseURLText(); (tc.base != "" && got != tc.base) || (tc.base == "" && strings.HasPrefix(got, "https://example.test/")) {
+				t.Errorf("after %q: base %q", tc.script, got)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

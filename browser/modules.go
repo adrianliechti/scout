@@ -11,136 +11,186 @@ import (
 // ES modules run natively in the engine. The engine's module fetcher
 // (Page.jsRuntime installs fetchModule) resolves specifiers against the
 // referrer and the document's import map, and downloads sources through
-// the page's network stack: synchronously when loadModuleGraph prefetched
+// the page's network stack: synchronously when a link already prefetched
 // them, else from a task once they arrive. Module maps are per realm.
 
 // inlineModuleTag marks the URL fragment that makes an inline module's
 // name unique (runModule); import.meta.url leaves it out.
 const inlineModuleTag = "scout-inline-"
 
-// fetchModule implements js.ModuleFetcher.
-func (p *Page) fetchModule(re *js.Realm, specifier, referrer string, done func(name, src string, err error)) {
+// Network failures fire error on the script element. Parsing and evaluation
+// failures instead report the JavaScript exception to the window.
+type moduleFetchError struct{ error }
+
+func (e *moduleFetchError) Unwrap() error { return e.error }
+
+// A module inherits its fetch options from the request that populated
+// the module map. Classic scripts with the same URL can each have their
+// own options, even when their import() calls happen much later.
+type scriptOptions struct {
+	nonce       string
+	credentials bool
+}
+
+func (c *Context) setImportOptions(key string, options scriptOptions) {
+	if options == (scriptOptions{}) {
+		return
+	}
+	if c.importOptions == nil {
+		c.importOptions = map[string]scriptOptions{}
+	}
+	c.importOptions[key] = options
+}
+
+// classicKey identifies the usual base for compilation even on a loading
+// thread. Never include a nonce value in shared code, traces or a URL.
+func (o scriptOptions) classicKey(base string, external bool) string {
+	switch {
+	case o.nonce != "":
+		return base + "\x00nonce"
+	case o.credentials:
+		return base + "\x00include"
+	case external:
+		return base + "\x00classic"
+	default:
+		return base
+	}
+}
+
+func (c *Context) classicImportBase(base string, r *scriptRun) string {
+	key := r.options.classicKey(base, r.external)
+	// Multiple scripts with the same URL may import with different
+	// options. Keep the earlier script's imports bound to its own options.
+	if r.options.nonce != "" {
+		if old, used := c.importOptions[key]; used && old != r.options {
+			key = fmt.Sprintf("%s\x00%d", base, len(c.importOptions))
+		}
+	}
+	c.setImportOptions(key, r.options)
+	return key
+}
+
+// fetchModule implements js.ModuleSourceFetcher.
+func (p *Page) fetchModule(re *js.Realm, specifier, referrer, typ string, done func(js.ModuleSource, error)) {
 	c := ctxOf(re)
 	if c == nil || c.disposed {
-		done("", "", js.Errorf("Cannot import module from an inactive browsing context."))
+		done(js.ModuleSource{}, js.Errorf("Cannot import module from an inactive browsing context."))
+		return
+	}
+	// "Module type allowed" depends on the importing global. Workers
+	// don't expose CSSStyleSheet, so reject before issuing a request.
+	if typ == "css" && c.worker != nil {
+		done(js.ModuleSource{}, js.TypeError("CSS modules are unavailable in workers."))
 		return
 	}
 	base := c.baseURL()
 	if referrer != "" {
-		if u, err := url.Parse(referrer); err == nil {
+		name, _, _ := strings.Cut(referrer, "\x00")
+		name, _, _ = strings.Cut(name, "#"+inlineModuleTag)
+		if u, err := url.Parse(name); err == nil {
 			base = u
 		}
 	}
-	target, err := c.resolveModuleSpecifier(specifier, base)
+	target, err := c.resolveModuleSpecifier(specifier, base, true)
 	if err != nil {
-		done("", "", js.TypeError("%s", err.Error()))
+		done(js.ModuleSource{}, js.TypeError("%s", err.Error()))
 		return
 	}
 	cors := "anonymous"
-	if referrer == "" && c.importCredentials || c.credentialed[referrer] {
+	options := c.importOptions[referrer]
+	if options.credentials {
 		cors = "use-credentials"
 	}
-	by := c.importTrust
-	if t, ok := c.scriptTrust[referrer]; ok && by.directive == "" {
-		by = t
+	req := c.importRequest(cors, base)
+	req.nonce = options.nonce
+	if typ == "css" {
+		req.dest = "style"
+	} else if typ != "" {
+		req.dest = typ
 	}
-	by = by.imports()
-	by.parserMade = false // (what import() loads; the other imports are loading already)
-	f := c.moduleSource(target, cors, base, by)
+	f := c.moduleSource(target.toNetURL(), req)
 	finish := func() {
-		if f.err != nil {
-			done("", "", js.TypeError("Failed to fetch dynamically imported module: %s", target))
+		if f.err != nil || !req.acceptsType(f.ctype) {
+			done(js.ModuleSource{}, &moduleFetchError{js.TypeError("Failed to fetch dynamically imported module: %s", target)})
 			return
 		}
-		done(f.url.String(), f.src, nil)
+		source := f.moduleSource()
+		if typ == "css" {
+			sheet := c.moduleSheet(f)
+			if sheet == nil {
+				done(js.ModuleSource{}, &moduleFetchError{js.TypeError("Invalid CSS module: %s", target)})
+				return
+			}
+			v := c.cssSheetObject(sheet)
+			source.Default = &v
+		}
+		c.setImportOptions(source.Name, f.options)
+		done(source, nil)
 	}
-	// Prefetched (a module script's static graph): link it now. import()
-	// already runs in a task of its own (importScheduler).
+	// A preload or a previous import may already have the response.
 	select {
 	case <-f.done:
 		finish()
 		return
 	default:
 	}
-	go func() {
-		<-f.done
-		c.post(func() {
-			if c.disposed {
-				return
-			}
-			_, _ = c.guard(func() (js.Value, error) {
-				finish()
-				return js.Undefined, nil
-			})
+	c.afterScript(f, func() {
+		if c.disposed {
+			return
+		}
+		_, _ = c.guard(func() (js.Value, error) {
+			finish()
+			return js.Undefined, nil
 		})
-	}()
+	})
+}
+
+func (c *Context) importRequest(cors string, base *url.URL) scriptRequest {
+	return scriptRequest{dynamic: true, kind: scriptModule, cors: cors, dest: "script", ref: navigationReferrer{source: base, policy: c.referrerPolicy()}}
+}
+
+// Module maps are keyed by URL and module type, independent of credentials.
+func (r scriptRequest) moduleKey(u *url.URL) string {
+	switch r.dest {
+	case "style", "json", "text":
+		return u.String() + "\x00" + r.dest
+	}
+	return u.String()
 }
 
 // moduleSource returns the (pending) download of the module at u, shared by
-// every import of it in this realm: a cors request with the credentials of
-// the importing script's (scriptCORS), at base, for by.
-func (c *Context) moduleSource(u *url.URL, cors string, base *url.URL, by cspSubject) *scriptFetch {
+// modulepreload, script elements and every import in this realm. The
+// first request determines the credentials and referrer.
+func (c *Context) moduleSource(u *url.URL, r scriptRequest) *scriptFetch {
+	r = c.scriptIntegrity(u, r)
+	if !c.scriptAllowed(u, r, true) {
+		return refusedScript(u, errCSP)
+	}
 	if c.moduleSrc == nil {
 		c.moduleSrc = map[string]*scriptFetch{}
 	}
-	key := u.String()
+	key := r.moduleKey(u)
 	f := c.moduleSrc[key]
 	if f == nil {
-		f = c.fetchScript(u, cors, base, by)
+		f = c.takeScript(u, r)
+		f.options = c.scriptOptions(r.nonce, r.cors)
 		c.moduleSrc[key] = f
 	}
 	return f
 }
 
-// setCredentialed records that the script at URL or module name k was
-// fetched or run with crossorigin=use-credentials.
-func (c *Context) setCredentialed(k string) {
-	if c.credentialed == nil {
-		c.credentialed = map[string]bool{}
-	}
-	c.credentialed[k] = true
-}
-
-// trustScript records what the document's policy knows of the script at URL
-// or module name k, which what it imports inherits.
-func (c *Context) trustScript(k string, by cspSubject) {
-	if by.nonce == "" && !by.parserMade {
-		return
-	}
-	if c.scriptTrust == nil {
-		c.scriptTrust = map[string]cspSubject{}
-	}
-	c.scriptTrust[k] = by
-}
-
-// imports is what the policy knows of the scripts that the script by
-// imports: its nonce is theirs too.
-func (by cspSubject) imports() cspSubject {
-	return cspSubject{directive: "script-src-elem", nonce: by.nonce, parserMade: by.parserMade, node: by.node}
-}
-
-// importScheduler runs an import() from a task of its own: even a module
-// map hit settles in a later task, as in browsers.
+// Resolve and start loading import() at its call site. Even a module map
+// hit evaluates and settles in a later task.
 func (p *Page) importScheduler(re *js.Realm, cont func()) {
 	c := ctxOf(re)
 	if c == nil {
 		cont()
 		return
 	}
-	// An import() from a classic script uses its credentials mode.
-	cred := c.currentScript != nil && scriptCORS(c.currentScript) == "use-credentials"
-	var by cspSubject
-	if c.currentScript != nil {
-		by = c.scriptSubject(c.currentScript)
-	}
 	c.post(func() {
 		if c.disposed {
-			// The fetcher rejects it ("inactive browsing context").
-			cont()
 			return
 		}
-		c.importCredentials, c.importTrust = cred, by
-		defer func() { c.importCredentials, c.importTrust = false, cspSubject{} }()
 		_, _ = c.guard(func() (js.Value, error) {
 			cont()
 			return js.Undefined, nil
@@ -171,7 +221,7 @@ func (p *Page) importMetaHook(module string, meta *js.Object) {
 		u = c.url
 	}
 	_ = meta.Set("resolve", newFn(c.realm(), "resolve", func(call *js.Call) (js.Value, error) {
-		target, err := c.resolveModuleSpecifier(call.String(0), u)
+		target, err := c.resolveModuleSpecifier(call.String(0), u, true)
 		if err != nil {
 			return js.Undefined, js.TypeError("%s", err.Error())
 		}
@@ -179,211 +229,55 @@ func (p *Page) importMetaHook(module string, meta *js.Object) {
 	}))
 }
 
-func (c *Context) resolveModuleSpecifier(spec string, base *url.URL) (*url.URL, error) {
-	ref, err := url.Parse(spec)
-	if err != nil {
-		return nil, fmt.Errorf("bad module specifier %q", spec)
+func (f *scriptFetch) moduleSource() js.ModuleSource {
+	if f.parsed != nil {
+		return *f.parsed
 	}
-	if !strings.HasPrefix(spec, ".") && !strings.HasPrefix(spec, "/") && ref.Scheme == "" {
-		mapped := ""
-		if !c.disposed { // the import map goes with the realm
-			mapped = c.importMap(spec)
-		}
-		if mapped == "" {
-			return nil, fmt.Errorf("Failed to resolve module specifier %q. Relative references must start with either \"/\", \"./\", or \"../\".", spec)
-		}
-		ref, _ = url.Parse(mapped)
-	}
-	return base.ResolveReference(ref), nil
+	return js.ModuleSource{Name: f.url.String(), Source: f.src}
 }
 
-// ---------------------------------------------------------------------------
-// Module graph prefetching: the static imports of a module are downloaded
-// before it runs, while the event loop keeps going (timers, other scripts),
-// so that the engine then links the graph synchronously.
-
-// moduleDeps lists the static import specifiers of module source code (a
-// cheap scan; the engine does the real parse): the strings of
-//
-//	import "x"; import a, {b} from "x"; export * as n from "x"; export {a} from "x"
-//
-// after the start, a newline, ';', '}' or a space. (A hand-written scan:
-// a regular expression took seconds on megabytes of bundles.)
-func moduleDeps(code string) []string {
-	var out []string
-	for i := 0; ; {
-		k := strings.Index(code[i:], "port")
-		if k < 0 {
-			return out
-		}
-		at := i + k - 2 // of "import" or "export"
-		i += k + 4
-		if at < 0 || at > 0 && !moduleSpaceByte(code[at-1]) && code[at-1] != ';' && code[at-1] != '}' {
-			continue
-		}
-		rest := code[i:]
-		var n int
-		switch code[at : at+2] {
-		case "im":
-			n = moduleImportLen(rest)
-		case "ex":
-			n = moduleExportLen(rest)
-		}
-		if n > 0 {
-			q := strings.LastIndexAny(rest[:n-1], `"'`)
-			out = append(out, rest[q+1:n-1])
-			i += n
+// Start the graph when the element is prepared. A deferred or ordered
+// module can download all its dependencies while the parser continues and
+// earlier scripts run. Only executeScript will evaluate the graph.
+func (c *Context) startModuleGraph(r *scriptRun) {
+	ready := func(g *js.ModuleGraph, err error) {
+		r.graph, r.graphErr, r.graphLoaded = g, err, true
+		if fn := r.graphWait; fn != nil {
+			r.graphWait = nil
+			c.post(fn)
 		}
 	}
-}
-
-// moduleImportLen returns the length of the rest of an import declaration
-// up to its specifier's closing quote: `"x"` or `a, {b as c} from "x"` (0:
-// none).
-func moduleImportLen(s string) int {
-	if n := moduleSpecLen(s); n > 0 {
-		return n
-	}
-	// a clause of names, braces, stars, commas and spaces, then from
-	for j := 1; j < len(s) && moduleClauseByte(s[j-1]); j++ {
-		if s[j] != 'f' && !moduleSpaceByte(s[j]) {
-			continue
+	load := func() {
+		if c.disposed {
+			return
 		}
-		r := moduleSkipSpace(s[j:])
-		if r, ok := strings.CutPrefix(r, "from"); ok {
-			if n := moduleSpecLen(r); n > 0 {
-				return len(s) - len(r) + n
+		var source js.ModuleSource
+		if f := r.fetch; f != nil {
+			if f.err != nil {
+				ready(nil, f.err)
+				return
 			}
+			if !isJavaScriptMIME(f.ctype) {
+				ready(nil, &moduleFetchError{js.TypeError("Expected a JavaScript module script.")})
+				return
+			}
+			source = f.moduleSource()
+			r.options = f.options
+		} else {
+			source = js.ModuleSource{Name: inlineModuleName(r.base), Source: r.source}
+		}
+		c.setImportOptions(source.Name, r.options)
+		_, err := c.guard(func() (js.Value, error) {
+			c.realm().FetchModuleGraph(source, ready)
+			return js.Undefined, nil
+		})
+		if err != nil {
+			ready(nil, err)
 		}
 	}
-	return 0
-}
-
-// moduleExportLen is moduleImportLen for a re-export: `* from "x"`,
-// `* as n from "x"` or `{a, b} from "x"`.
-func moduleExportLen(s string) int {
-	r := moduleSkipSpace(s)
-	switch {
-	case strings.HasPrefix(r, "*"):
-		r = r[1:]
-		if a := moduleSkipSpace(r); strings.HasPrefix(a, "as") && len(a) > 2 && moduleSpaceByte(a[2]) {
-			a = moduleSkipSpace(a[2:])
-			n := 0
-			for n < len(a) && (moduleWordByte(a[n]) || a[n] == '$') {
-				n++
-			}
-			if n > 0 {
-				r = a[n:]
-			}
-		}
-	case strings.HasPrefix(r, "{"):
-		end := strings.IndexByte(r, '}')
-		if end < 0 {
-			return 0
-		}
-		r = r[end+1:]
-	default:
-		return 0
+	if r.external {
+		c.afterScript(r.fetch, load)
+	} else {
+		load()
 	}
-	r, ok := strings.CutPrefix(moduleSkipSpace(r), "from")
-	if !ok {
-		return 0
-	}
-	if n := moduleSpecLen(r); n > 0 {
-		return len(s) - len(r) + n
-	}
-	return 0
-}
-
-// moduleSpecLen returns the length of spaces and a quoted specifier at the
-// start of s, closing quote included (either quote ends it, as the
-// pattern this replaced had it); 0 if there is none.
-func moduleSpecLen(s string) int {
-	r := moduleSkipSpace(s)
-	if r == "" || r[0] != '"' && r[0] != '\'' {
-		return 0
-	}
-	n := 1
-	for n < len(r) && r[n] != '"' && r[n] != '\'' && r[n] != '\n' {
-		n++
-	}
-	if n == 1 || n == len(r) || r[n] == '\n' {
-		return 0
-	}
-	return len(s) - len(r) + n + 1
-}
-
-func moduleSkipSpace(s string) string {
-	for len(s) > 0 && moduleSpaceByte(s[0]) {
-		s = s[1:]
-	}
-	return s
-}
-
-func moduleSpaceByte(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
-}
-
-func moduleWordByte(b byte) bool {
-	return b == '_' || '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
-}
-
-func moduleClauseByte(b byte) bool {
-	return moduleWordByte(b) || moduleSpaceByte(b) || b == '$' || b == '*' || b == '{' || b == '}' || b == ','
-}
-
-// loadModuleGraph fetches every module statically imported (transitively)
-// by code at base, then calls then: synchronously when nothing needs
-// downloading, else from a task once everything arrived. The imports are
-// cors requests with credentials cors (scriptCORS), the root script's, for
-// by.
-func (c *Context) loadModuleGraph(base *url.URL, code, cors string, by cspSubject, then func()) {
-	pending := 0
-	finished := false
-	visited := map[string]bool{}
-	var visit func(base *url.URL, code string)
-	done := func() {
-		if pending == 0 && !finished {
-			finished = true
-			then()
-		}
-	}
-	visit = func(base *url.URL, code string) {
-		for _, spec := range moduleDeps(code) {
-			target, err := c.resolveModuleSpecifier(spec, base)
-			if err != nil {
-				continue // reported when the module is linked
-			}
-			key := target.String()
-			if visited[key] {
-				continue
-			}
-			visited[key] = true
-			f := c.moduleSource(target, cors, base, by)
-			select {
-			case <-f.done:
-				if f.err == nil {
-					visit(f.url, f.src)
-				}
-				continue
-			default:
-			}
-			pending++
-			go func() {
-				<-f.done
-				c.post(func() {
-					pending--
-					if c.disposed {
-						return
-					}
-					if f.err == nil {
-						visit(f.url, f.src)
-					}
-					done()
-				})
-			}()
-		}
-	}
-	visit(base, code)
-	done()
 }

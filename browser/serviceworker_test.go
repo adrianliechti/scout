@@ -61,6 +61,32 @@ func swNavigate(t *testing.T, p *Page, u string) {
 	}
 }
 
+// Forwarding a navigation with fetch(event.request) must not dispatch a
+// second fetch event to the worker. Bound the recursion even on failure.
+func TestServiceWorkerForwardsNavigation(t *testing.T) {
+	site := &swSite{scripts: map[string]string{"/sw.js": `
+		let calls = 0;
+		addEventListener('fetch', event => {
+			if (event.request.mode !== 'navigate') return;
+			if (++calls > 1) {
+				event.respondWith(new Response('called twice'));
+				return;
+			}
+			event.respondWith(fetch(event.request).then(async res => new Response(
+				(await res.text()).replace('network', 'forwarded ' + calls),
+				{headers: {'Content-Type': 'text/html'}})));
+		});`}}
+	b := New(Options{Transport: site})
+	defer b.Close()
+	p := b.NewPage()
+	swNavigate(t, p, "https://a.test/")
+	await(t, p, `navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => true)`)
+	swNavigate(t, p, "https://a.test/next")
+	if got := eval(t, p, `document.title`); got != "forwarded 1" {
+		t.Errorf("forwarded navigation title = %q", got)
+	}
+}
+
 // TestServiceWorker registers a worker and checks its lifecycle, the
 // requests and navigations it serves, the caches it shares with pages,
 // messaging and unregistering.
@@ -139,6 +165,48 @@ self.addEventListener('fetch', (e) => { if (new URL(e.request.url).pathname === 
 	if got := await(t, r, `navigator.serviceWorker.getRegistrations().then((l) => document.title + ' ' + l.length)`); got != "network 0" {
 		t.Errorf("after unregistering: %s", got)
 	}
+	// Both the updated version and the original must release their host
+	// pages while the browser remains open.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		b.sw.mu.Lock()
+		retained := len(b.sw.hosts) != 0
+		for _, v := range b.sw.versions {
+			retained = retained || v.host != nil || v.ctx != nil || len(v.script) != 0
+		}
+		b.sw.mu.Unlock()
+		if !retained {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("unregistered service worker still holds its page or script")
+		}
+	}
+}
+
+func TestServiceWorkerModuleImports(t *testing.T) {
+	site := &swSite{scripts: map[string]string{
+		"/sw.js": `
+			import text from "./file.js" with {type:"text"};
+			self.onmessage = event => event.waitUntil(
+				import("./file.js", {with:{type:"text"}}).then(
+					() => event.source.postMessage("allowed"),
+					e => event.source.postMessage(text + ":" + e.name)));`,
+		"/file.js": "plain text served with a JavaScript MIME type",
+	}}
+	b := New(Options{Transport: site})
+	defer b.Close()
+	p := b.NewPage()
+	swNavigate(t, p, "https://a.test/index.html")
+	got := await(t, p, `(async () => {
+		await navigator.serviceWorker.register("/sw.js", {type:"module"});
+		const r = await navigator.serviceWorker.ready;
+		const message = new Promise(resolve => navigator.serviceWorker.onmessage = e => resolve(e.data));
+		r.active.postMessage("go");
+		return await message;
+	})()`)
+	if got != site.scripts["/file.js"]+":TypeError" {
+		t.Fatalf("service worker imports = %q", got)
+	}
 }
 
 // TestServiceWorkerRegisterErrors checks register()'s rejections, which
@@ -199,5 +267,49 @@ self.addEventListener('message', (e) => e.waitUntil((async () => {
 		navigator.serviceWorker.controller.postMessage('clients');
 	})`); got != "https://a.test/moved.html?x top-level, https://a.test/second.html top-level | https://a.test/moved.html?x | true" {
 		t.Errorf("clients: %s", got)
+	}
+}
+
+// The service worker owns its host context. Looking up a missing blob
+// through that owner used to reenter the same JavaScript map recursively.
+func TestWorkerBlobLookup(t *testing.T) {
+	const script = `
+self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+self.addEventListener('message',e=>e.waitUntil((async()=>{
+  try { e.source.postMessage(await (await fetch(e.data)).text()) }
+  catch(err){e.source.postMessage(err.name)}
+})()));`
+	site := &swSite{scripts: map[string]string{"/sw.js": script}}
+	b := New(Options{Transport: site})
+	defer b.Close()
+	p := b.NewPage()
+	swNavigate(t, p, "https://a.test/index.html")
+	if got := await(t, p, `(async()=>{
+ const ready=new Promise(r=>navigator.serviceWorker.oncontrollerchange=r)
+ await navigator.serviceWorker.register('/sw.js')
+ await ready
+ const ask=u=>new Promise(r=>{
+  navigator.serviceWorker.onmessage=e=>r(e.data)
+  navigator.serviceWorker.controller.postMessage(u)
+ })
+ const url=URL.createObjectURL(new Blob(["stored"]))
+ const answer=await ask(url)
+ URL.revokeObjectURL(url)
+ return [answer,await ask(url),await ask('blob:https://a.test/missing')].join()
+})()`); got != "stored,TypeError,TypeError" {
+		t.Errorf("service worker: %s", got)
+	}
+	if got := await(t, p, `(async()=>{
+ const data=URL.createObjectURL(new Blob(['from-page']))
+ const script=URL.createObjectURL(new Blob(['onmessage=async e=>{try{postMessage(await(await fetch(e.data)).text())}catch(err){postMessage(err.name)}}']))
+ const w=new Worker(script)
+ const ask=()=>new Promise(r=>{w.onmessage=e=>r(e.data);w.postMessage(data)})
+ const first=await ask()
+ URL.revokeObjectURL(data)
+ const second=await ask()
+ w.terminate()
+ return first+','+second
+})()`); got != "from-page,TypeError" {
+		t.Errorf("dedicated worker: %s", got)
 	}
 }

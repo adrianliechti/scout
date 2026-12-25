@@ -87,7 +87,7 @@ func (si *sourceInfo) evalOrigin() string {
 
 // importReferrer is the name import() resolves against.
 func (si *sourceInfo) importReferrer() string {
-	if si.eval {
+	if si.eval || si.referrer != "" {
 		return si.referrer
 	}
 	return si.file
@@ -96,8 +96,8 @@ func (si *sourceInfo) importReferrer() string {
 // capture describes how a closure obtains one captured cell from the frame
 // that creates it.
 type capture struct {
-	fromCell bool // parent's own cell (else parent's closure slot)
-	idx      int
+	fromCell bool  // parent's own cell (else parent's closure slot)
+	idx      int32 // same width as the bytecode slot operand
 }
 
 // evalVar describes one binding visible at a direct eval call site.
@@ -137,6 +137,7 @@ type globalDecl struct {
 
 // funcCode is a compiled function template (QuickJS "function bytecode").
 type funcCode struct {
+	codeHead
 	codeBody
 	// lazy is how to compile it, if that waits until it is called: until then
 	// there is no code (lazy_code.go).
@@ -144,6 +145,19 @@ type funcCode struct {
 	// img is its image for other runtimes, if there is to be one (code_image.go).
 	img    *codeImage
 	jitted // (jit.go)
+}
+
+// codeHead is fixed before the enclosing function runs. Its compiler may
+// read the captures and generator flag of an OpClosure in the background
+// while the first call of this function compiles or installs its body.
+type codeHead struct {
+	captures []capture
+	source   *sourceInfo
+	kind     parser.FuncKind
+	strict   bool
+	isArrow  bool
+	isAsync  bool
+	isGen    bool
 }
 
 // codeBody is what the compiler makes of a function. Pages have tens of
@@ -156,8 +170,6 @@ type codeBody struct {
 	pos      []int32
 	consts   []Value
 	funcs    []*funcCode
-	captures []capture
-	source   *sourceInfo
 	nameStr  *String
 	extra    *codeExtra
 
@@ -170,13 +182,8 @@ type codeBody struct {
 	maxStack   int32
 	ncache     int32
 
-	kind       parser.FuncKind
-	strict     bool
-	isArrow    bool
-	isAsync    bool
 	awaits     bool // it is async and has an await
 	readsArgs  bool // it can see arguments beyond its parameters
-	isGen      bool
 	isProgram  bool
 	isModule   bool
 	isEvalCode bool // direct or indirect eval code
@@ -339,13 +346,15 @@ type ctrlEntry struct {
 
 // funcState holds per-function compilation state.
 type funcState struct {
-	c       *compiler
-	parent  *funcState
-	f       *parser.Func
-	scope   *scope
-	strict  bool
-	isArrow bool
-	hasEval bool
+	c        *compiler
+	parent   *funcState
+	f        *parser.Func
+	scope    *scope
+	strict   bool
+	isArrow  bool
+	hasEval  bool
+	dummy    bool // eval-outer dummy parent
+	inParams bool // emitting non-simple parameter initializers
 	// body is the scope of what the body declares, if it isn't in scope
 	body    *scope
 	kind    parser.FuncKind
@@ -355,32 +364,30 @@ type funcState struct {
 	isEval  bool
 	module  bool
 
-	code       *funcCode
-	insts      []instr
-	pos        []int32
-	consts     []Value
-	constStr   map[string]int
-	constNum   map[uint64]int
-	nregs      int
-	ncells     int
-	depth      int
-	maxDepth   int
-	bound      int // where a label was bound last
-	captures   []capture
-	captured   []*variable       // of captures
-	captureIdx map[*variable]int // the place in them if they are many
-	ctrl       *ctrlEntry
-	curPos     int
-	ncache     int
-	litKeys    [][]Atom
-	chainL     *label
+	code          *funcCode
+	insts         []instr
+	pos           []int32
+	consts        []Value
+	constStr      map[string]int
+	constNum      map[uint64]int
+	nregs         int
+	ncells        int
+	depth         int
+	maxDepth      int
+	bound         int // where a label was bound last
+	captures      []capture
+	captured      []*variable       // of captures
+	firstCaptured [2]*variable      // initial storage for captured, local to compilation
+	captureIdx    map[*variable]int // the place in them if they are many
+	ctrl          *ctrlEntry
+	curPos        int
+	ncache        int
+	litKeys       [][]Atom
+	chainL        *label
 	// completionReg receives expression statement values in programs (-1)
 	completionReg int
-	// eval-outer dummy parent
-	dummy bool
 	// evalVarDefs lists var/function names declared by a sloppy direct eval
 	evalVarDefs []string
-	inParams    bool // emitting non-simple parameter initializers
 
 	// patSrc is the expression whose value an array pattern destructures,
 	// for V8's "x is not iterable" (emitArrayPattern takes it once)
@@ -426,7 +433,7 @@ type compiler struct {
 	bufs []codeBufs
 	// decls is a buffer of checkRedeclarations
 	decls []bodyDecl
-	// pool is where a dropper's analysis is made in
+	// pool holds temporary records for scope analysis and compilation.
 	pool *scopePool
 }
 
@@ -472,6 +479,12 @@ func (c *compiler) dotBefore(off int) int {
 func (c *compiler) syntaxErrorAt(off int, msg string) {
 	line, col := c.src.position(off)
 	panic(compileError{&parser.SyntaxError{Msg: msg, Offset: off, Line: line, Column: col, File: c.src.file}})
+}
+
+func (c *compiler) dummyParent() *funcState {
+	fs := c.newFuncState(nil, nil)
+	fs.dummy = true
+	return fs
 }
 
 func (c *compiler) newFuncState(f *parser.Func, parent *funcState) *funcState {
@@ -558,6 +571,13 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 			l.c++
 			return n - 1
 		}
+	}
+	// These slices are scratch. Grow both together, avoiding repeated
+	// copies of long instruction streams. For exceptionally large
+	// functions let append use its more conservative growth rate.
+	if n := len(fs.insts); n == cap(fs.insts) && n >= 512 && n < 1<<18 {
+		fs.insts = append(make([]instr, 0, 2*n), fs.insts...)
+		fs.pos = append(make([]int32, 0, 2*n), fs.pos...)
 	}
 	fs.insts = append(fs.insts, instr{op: op, a: a, b: b, c: c})
 	fs.pos = append(fs.pos, int32(fs.curPos))
@@ -709,37 +729,38 @@ func (fs *funcState) bindDepth(l *label, depth int) {
 	fs.depth = depth
 }
 
-func (fs *funcState) constIdx(v Value) int32 {
-	switch v.Kind() {
-	case KindString:
-		key := v.str().WTF8()
-		if i, ok := fs.constStr[key]; ok {
-			return int32(i)
-		}
-		if fs.constStr == nil {
-			fs.constStr = map[string]int{}
-		}
-		fs.consts = append(fs.consts, v)
-		fs.constStr[key] = len(fs.consts) - 1
-		return int32(len(fs.consts) - 1)
-	case KindNumber:
-		bits := math.Float64bits(v.num())
-		if i, ok := fs.constNum[bits]; ok {
-			return int32(i)
-		}
-		if fs.constNum == nil {
-			fs.constNum = map[uint64]int{}
-		}
-		fs.consts = append(fs.consts, v)
-		fs.constNum[bits] = len(fs.consts) - 1
-		return int32(len(fs.consts) - 1)
+// stringIdx looks up the parser's WTF-8 bytes before making a JS
+// string. This also avoids encoding a wide literal back to WTF-8.
+func (fs *funcState) stringIdx(s string) int32 {
+	if i, ok := fs.constStr[s]; ok {
+		return int32(i)
 	}
+	if fs.constStr == nil {
+		fs.constStr = map[string]int{}
+	}
+	fs.constStr[s] = len(fs.consts)
+	return fs.addConst(StringValue(s))
+}
+
+func (fs *funcState) numberIdx(v Value) int32 {
+	bits := math.Float64bits(v.num())
+	if i, ok := fs.constNum[bits]; ok {
+		return int32(i)
+	}
+	if fs.constNum == nil {
+		fs.constNum = map[uint64]int{}
+	}
+	fs.constNum[bits] = len(fs.consts)
+	return fs.addConst(v)
+}
+
+func (fs *funcState) addConst(v Value) int32 {
 	fs.consts = append(fs.consts, v)
 	return int32(len(fs.consts) - 1)
 }
 
 func (fs *funcState) emitString(s string) {
-	fs.emit(OpConst, fs.constIdx(StringValue(s)), 0)
+	fs.emit(OpConst, fs.stringIdx(s), 0)
 }
 
 func (fs *funcState) emitNumber(f float64) {
@@ -747,7 +768,7 @@ func (fs *funcState) emitNumber(f float64) {
 		fs.emit(OpInt, i, 0)
 		return
 	}
-	fs.emit(OpConst, fs.constIdx(Number(f)), 0)
+	fs.emit(OpConst, fs.numberIdx(Number(f)), 0)
 }
 
 func (fs *funcState) atom(name string) int32 {
@@ -863,6 +884,12 @@ func (fs *funcState) allocVar(v *variable) {
 
 // captureIndex returns the closure slot index through which fs accesses v.
 func (fs *funcState) captureIndex(v *variable) int {
+	// A synthetic outer scope (first call or direct eval) already
+	// describes this closure in slot order. A nested function must
+	// still capture through its own parent first.
+	if v.sc.fn == fs.parent && v.sc.kind == scEvalOuter {
+		return v.idx
+	}
 	if fs.captureIdx != nil {
 		if i, ok := fs.captureIdx[v]; ok {
 			return i
@@ -873,16 +900,16 @@ func (fs *funcState) captureIndex(v *variable) int {
 	var cp capture
 	if v.sc.fn == fs.parent {
 		if v.cloIdx >= 0 {
-			cp = capture{fromCell: false, idx: v.cloIdx}
+			cp = capture{fromCell: false, idx: int32(v.cloIdx)}
 		} else {
 			if !v.isCell {
 				// should not happen: captured variables are cells
 				v.isCell = true
 			}
-			cp = capture{fromCell: true, idx: v.idx}
+			cp = capture{fromCell: true, idx: int32(v.idx)}
 		}
 	} else {
-		cp = capture{fromCell: false, idx: fs.parent.captureIndex(v)}
+		cp = capture{fromCell: false, idx: int32(fs.parent.captureIndex(v))}
 	}
 	fs.addCapture(v, cp)
 	return len(fs.captures) - 1
@@ -890,11 +917,14 @@ func (fs *funcState) captureIndex(v *variable) int {
 
 func (fs *funcState) addCapture(v *variable, cp capture) {
 	fs.captures = append(fs.captures, cp)
+	if fs.captured == nil {
+		fs.captured = fs.firstCaptured[:0]
+	}
 	fs.captured = append(fs.captured, v)
 	if fs.captureIdx != nil {
 		fs.captureIdx[v] = len(fs.captures) - 1
 	} else if len(fs.captured) > 16 {
-		fs.captureIdx = map[*variable]int{}
+		fs.captureIdx = make(map[*variable]int, len(fs.captured))
 		for i, v := range fs.captured {
 			fs.captureIdx[v] = i
 		}
@@ -1183,6 +1213,8 @@ func (c *compiler) checkRedeclarations(body []parser.Stmt) {
 
 // compileProgram compiles a script, eval code or module body.
 func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err error) {
+	c.pool = compilerScopes.Get().(*scopePool)
+	defer c.releaseScopes()
 	defer func() {
 		if rec := recover(); rec != nil {
 			if ce, ok := rec.(compileError); ok {
@@ -1336,12 +1368,24 @@ func (fs *funcState) takeBuffers() {
 		fs.insts, fs.pos, fs.consts = last.insts, last.pos, last.consts
 		fs.constStr, fs.constNum = last.constStr, last.constNum
 	}
+	if fs.insts == nil {
+		// The first few instructions and positions share one allocation.
+		b := new(struct {
+			insts [8]instr
+			pos   [8]int32
+		})
+		fs.insts, fs.pos = b.insts[:0], b.pos[:0]
+	}
 }
 
 // newCode creates the funcCode for fs.
 func (fs *funcState) newCode() *funcCode {
-	fs.takeBuffers()
-	fc := &funcCode{codeBody: codeBody{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}}
+	// A dropped body has no instructions until its first call. Leave
+	// the buffers for siblings that need them now.
+	if fs.f == nil || fs.f.Dropped == nil {
+		fs.takeBuffers()
+	}
+	fc := &funcCode{codeHead: codeHead{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}}
 	fs.code = fc
 	if fs.f != nil {
 		fc.start, fc.end = int32(fs.f.Start), int32(fs.f.End)
@@ -1385,7 +1429,9 @@ func (fs *funcState) finish(fc *funcCode) {
 	fc.frameSize = fc.nlocals + fc.maxStack
 	fc.bindThis = !fc.strict && !fc.isArrow
 	fc.special = fc.bindThis || fc.isClassCtor
-	fc.captures = fs.captures
+	if fc.lazy == nil {
+		fc.captures = fs.captures
+	}
 	fc.ncache = int32(fs.ncache)
 	if fs.litKeys != nil {
 		fc.more().litKeys = fs.litKeys

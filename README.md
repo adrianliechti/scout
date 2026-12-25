@@ -40,6 +40,8 @@ or as a Go library.
   New Roman and Courier New; emoji in the system's color emoji font
   (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji), in the page and
   in canvas text, as Chrome sets and draws them.
+- **[PDF viewing](#pdfs).** Scout paints PDF pages, including scans, and
+  exposes their text and links to users and agents.
 - **Built for agents.** The page is a short text view in which every
   interactive element has an `[id]`. Each action reports what happened:
   `navigated to …`, `page changed`, or `no change`.
@@ -102,9 +104,10 @@ scout <server> [flags]
 | `eval` | the value of a JavaScript expression evaluated in the page |
 | `screenshot` | a PNG or JPEG of the page |
 
-The page is a URL (`https://` is added when the scheme is missing), a local
-HTML file, or `-` for HTML on stdin. Only a local path or an explicit
-`file:` URL enables file access for that run. Use trusted files only.
+The page is a URL (`https://` is added when the scheme is missing), a
+local HTML or PDF file, or `-` for HTML or PDF on stdin. Only a local path
+or an explicit `file:` URL enables file access for that run. Use trusted
+files only.
 
 Markdown and text follow the layout, not just the tags: what is displayed
 as a block gets a line of its own, pieces of text rendered apart are kept
@@ -148,6 +151,41 @@ scout eval -trace-probes probes.txt https://example.com 'document.title'
 | `mcp` | Model Context Protocol tools for AI agents |
 | `cdp` | Chrome DevTools Protocol, on 127.0.0.1:9222 |
 | `driver` | WebDriver classic and BiDi, on 127.0.0.1:4444 |
+
+### PDFs
+
+Open a PDF link like any page. For a local file in the [desktop
+app](app/desktop#viewing-pdfs), choose **File → Open PDF…**. Scroll,
+select text, follow links, or append `#page=2` to a URL or CLI file path
+to jump to page two. Each sheet is a `section` with a one-based
+`data-page` attribute.
+
+```sh
+scout text report.pdf
+scout md -selector '[data-page="2"]' report.pdf
+scout screenshot -selector '[data-page="1"]' -scale 2 -o cover.png report.pdf
+scout text - < report.pdf
+```
+
+The [reader](internal/pdf) and [painter](paint/pdf.go) run in Go. Scout
+indexes page sizes and links, then loads the requested page and nearby
+pages as you scroll. Large local PDFs are read directly from disk.
+Large streamed inputs use a private temporary file. Network PDFs finish
+downloading before the viewer opens and have a 1 GiB temporary storage
+budget per response. Local files and stdin have no file-size cap.
+Searching or extracting the whole document loads the remaining pages.
+
+The same viewer handles PDF frames and PDF sources in `object` and
+`embed`. In Go, use `Page.Navigate` for a URL, `Page.SetPDF(ctx, data)`
+for bytes or `Page.SetPDFReader(ctx, r)` for a stream. Attachments keep
+the usual download behavior.
+
+Scout reads the document's existing text layer. Scans without one can
+be viewed, but Scout doesn't perform OCR. The reader supports up to
+4,096 pages and limits decompression, image size and drawing complexity.
+It doesn't run PDF JavaScript or open encrypted files.
+JPEG 2000 and JBIG2 images are unsupported. Some fonts and advanced
+graphics may render differently or be missing.
 
 ### Content blocking
 
@@ -538,6 +576,16 @@ cd /path/to/wpt
 ./wpt manifest
 ./wpt serve --config /path/to/scout/test/wpttest/serve-config.json --no-websocket-h3
 ```
+
+Use `-all` to run all browser `testharness.js` directories, including
+internationalization, groups outside the basic set and the Test262
+pages served by WPT. The runner skips JS shell, ShadowRealm and
+WebSocket-over-HTTP/3 variants. Other WPT formats such as reference
+comparisons and manual tests use separate runners.
+
+`-list` prints the selected URLs in order. Split a large run into
+batches with `-offset` and `-n`. For example, `-all -offset 1000 -n 500`
+runs URLs 1001 through 1500 from `-all -list`.
 
 `-json` writes a `wptreport.json`, and `-summary` merges several of them
 into one table.

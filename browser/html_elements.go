@@ -36,15 +36,18 @@ type htmlState struct {
 	sameObj        nodeMap[map[string]js.Value]
 	dialogFocus    nodeMap[*html.Node] // previously focused element of open dialogs
 	dialogWatchers nodeMap[*closeWatcher]
+	detailsToggles nodeMap[*toggleTask]
 	img            nodeMap[*imgState] // image requests (html_image.go)
 	imgs           nodeList           // the elements that have one
+	posters        nodeMap[*posterLoad]
 	media          nodeMap[*mediaState]
 	medias         nodeList
 	busyMedia      map[*mediaState]bool // those with a resource: they live until it is closed
 	mediaSources   js.ObjectMap[*msObj] // (media_source.go)
 	mediaLists     js.ObjectMap[*msObj] // by its buffers lists
 	sourceBuffers  js.ObjectMap[*sbObj]
-	msURLs         map[string]*msObj // object URLs of media sources
+	blobURLs       map[string]struct{} // revoked together on disposal (blob_urls.go)
+	msURLs         map[string]*msObj   // object URLs of media sources
 	timeRanges     js.ObjectMap[[]float64]
 	submitDefer    nodeMap[*submitDeferral] // forms whose submit button is being clicked
 }
@@ -163,7 +166,7 @@ func (c *Context) installHTMLElementsExtra(sub func(string) *class) {
 	opt.getter("index", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		if s := c.selectOf(n); s != nil {
-			for i, o := range c.selectOptions(s) {
+			for i, o := range selectOptionNodes(s) {
 				if o == n {
 					return js.Int(int64(i)), nil
 				}

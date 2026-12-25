@@ -35,6 +35,7 @@ func TestScriptResponseBlocking(t *testing.T) {
 			"tag":   "<script>x</script>",
 			"xml":   `<?xml version="1.0"?><a/>`,
 			"pb":    ")]}'\n{\"a\":1}",
+			"pbws":  "{} && {\"a\":1}",
 			"arr":   "[1, 2, 3]",
 			"block": "{}",
 		}[strings.TrimPrefix(r.URL.Path, "/")]
@@ -75,6 +76,7 @@ func TestScriptResponseBlocking(t *testing.T) {
 		{x + "/tag?ct=text/plain", "error"},
 		{x + "/xml?ct=application/xml", "error"},
 		{x + "/pb?ct=text/plain", "error"},
+		{x + "/pbws?ct=text/javascript", "error"},
 		{x + "/js?ct=application/pdf", "error"},
 		{x + "/js?ct=text/html", "load 1"},
 		{x + "/js?ct=application/json", "load 1"},

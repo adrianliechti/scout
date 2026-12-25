@@ -378,9 +378,9 @@ func (c *Context) mediaFetch(m *mediaState, cands []mediaCandidate, children boo
 		}
 		timeout := p.resourceTimeout()
 		ref := c.navigationReferrer(m.n)
-		p.requestStarted()
+		requests := p.requestStarted()
 		go func() {
-			defer c.post(p.requestFinished)
+			defer c.post(requests.finished)
 			loaded := false
 			defer func() {
 				if !loaded {

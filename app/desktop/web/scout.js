@@ -72,6 +72,7 @@ class Tab {
   }
 
   connect(text, useNewTabPage = false) {
+    this.retryURL = null;
     this.panel.querySelector('[role=alert]').hidden = true;
     this.page.reset();
     const ws = this.socket = new WebSocket('ws://' + location.host + '/tab?window=' + encodeURIComponent(windowID));
@@ -102,12 +103,15 @@ class Tab {
       }
     };
     ws.onclose = () => {
+      if (ws !== this.socket) return;
       if (this === active) bar.dismiss();
       if (this.inspector) this.toggleInspector();
+      this.retryURL = this.submitted ?? this.loc.URL;
+      this.location({ ...this.loc, Back: false, Forward: false, Loading: false });
       this.showHistory(false);
       const error = this.panel.querySelector('[role=alert]');
       error.hidden = false;
-      error.querySelector('button').onclick = () => { this.origin = ''; this.connect(this.loc.URL); };
+      error.querySelector('button').onclick = () => this.send('reload');
     };
   }
 
@@ -119,6 +123,14 @@ class Tab {
 
   // (Before the socket, open tells the page what it needs.)
   send(Type, data) {
+    if (this.socket?.readyState === WebSocket.CLOSED && ['reload', 'navigate', 'home'].includes(Type)) {
+      const text = Type === 'reload' ? this.retryURL ?? this.submitted ?? this.loc.URL : data?.Text ?? '';
+      this.origin = '';
+      this.location({ URL: text, Title: '', Loading: !!text });
+      this.connect(text);
+      // The desktop resolves the configured home page on the new socket.
+      if (Type !== 'home') return;
+    }
     const msg = JSON.stringify({ Type, ...data });
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(msg);
     else if (this.socket?.readyState === WebSocket.CONNECTING) this.pending.push(msg);
@@ -354,6 +366,9 @@ const bar = omnibar(address, {
     if (/^scout:\/\/(settings|preferences)\/?$/i.test(Text)) return command('settings');
     if (background) return newTab(Text, { background: true, opener: active });
     active.submitted = Text;
+    // A busy page can still be finishing its last task. Acknowledge
+    // Enter in this window's turn, before the page receives the request.
+    active.location({ ...active.loc, Loading: true });
     active.send('navigate', { Text });
   },
 });
@@ -365,6 +380,9 @@ function command(name) {
     case 'private-window': return fetch('/window?private', { method: 'POST' });
     case 'close': return closeTab(active);
     case 'address': return bar.focus();
+    case 'open-pdf':
+      if (!privateWindow) active.send('open-pdf');
+      return;
     case 'inspect': return active.toggleInspector();
     case 'history': return openHistory();
     case 'settings':
@@ -405,7 +423,7 @@ function shortcut(e) {
   } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
     else {
-      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings' }[key];
+      name = { t: 'new', n: 'window', w: 'close', l: 'address', o: 'open-pdf', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings' }[key];
       if (!name) return;
     }
   } else return;
@@ -442,6 +460,7 @@ for (const id of ['back', 'forward']) {
   }, true);
 }
 addEventListener('shell:command', e => command(e.detail));
+dispatchEvent(new CustomEvent('shell:command-state', { detail: { command: 'open-pdf', enabled: !privateWindow } }));
 addEventListener('keydown', shortcut, true);
 document.addEventListener('visibilitychange', () => active.send('hidden', { Hidden: active.hidden() }));
 const resize = new ResizeObserver(() => active.page.resized());

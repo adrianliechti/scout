@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/adrianliechti/scout/js/internal/calendar"
 )
 
 // Date objects (§21.4).
@@ -58,25 +60,9 @@ var cumDays = [13]float64{0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334,
 
 // civil returns the year, month (from 0) and day of the month of a time that
 // is not NaN.
-func civil(t float64) (y, m, d float64) {
-	// Counted in years that begin in March, the leap day comes last, and all
-	// eras of 400 years have the same number of days.
-	const era = 146097
-	n := int64(math.Floor(t/msPerDay)) + 719468 // from 0000-03-01
-	e := n / era
-	if n < 0 {
-		e = (n - era + 1) / era
-	}
-	n -= e * era
-	yoe := (n - n/1460 + n/36524 - n/146096) / 365
-	n -= 365*yoe + yoe/4 - yoe/100 // of the year
-	mp := (5*n + 2) / 153
-	d = float64(n - (153*mp+2)/5 + 1)
-	yoe += e * 400
-	if mp < 10 {
-		return float64(yoe), float64(mp + 2), d
-	}
-	return float64(yoe + 1), float64(mp - 10), d
+func civil(t float64) (float64, float64, float64) {
+	d := calendar.ISODate(int64(math.Floor(t / msPerDay)))
+	return float64(d.Year), float64(d.Month - 1), float64(d.Day)
 }
 
 func yearFromTime(t float64) float64  { y, _, _ := civil(t); return y }
@@ -343,6 +329,11 @@ func (r *Runtime) initDate() {
 			return r.dateToLocaleString(t, arg(args, 0), arg(args, 1), required, defaults)
 		})
 	}
+	r.defineFunc(proto, "toTemporalInstant", 0, func(r *Runtime, this Value, args []Value) Value {
+		_, t := r.thisTimeValue(this, "toTemporalInstant")
+		r.need(lazyTemporal)
+		return r.newTemporal(temporalValue{kind: temporalInstant, temporalTime: r.epochMillis(t)}, nil)
+	})
 	locFn("toLocaleString", "any", "all")
 	locFn("toLocaleDateString", "date", "date")
 	locFn("toLocaleTimeString", "time", "time")

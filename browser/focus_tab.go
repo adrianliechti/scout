@@ -162,7 +162,7 @@ type tabScope struct {
 	nodes []*html.Node // in tree order
 }
 
-func (c *Context) documentScope() *tabScope { return c.newTabScope(nil, childNodes(c.doc)) }
+func (c *Context) documentScope() *tabScope { return c.newTabScope(nil, childNodes(c.Document())) }
 
 // shadowScope is the one of a host's shadow tree.
 func (c *Context) shadowScope(host *html.Node) *tabScope {

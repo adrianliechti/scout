@@ -87,6 +87,16 @@ func (c *Context) cssRuleObject(r *cssRule) js.Value {
 	return o.Value()
 }
 
+// A prototype change cannot give a rule the backing fields of another
+// at-rule (such as a media list or a function's parameters).
+func (c *Context) cssThisAtRule(v js.Value, kinds ...cssRuleKind) *cssRule {
+	r := c.cssThisRule(v)
+	if r.cssAtRule == nil || !slices.Contains(kinds, r.kind) {
+		c.throwType("Illegal invocation")
+	}
+	return r
+}
+
 func (c *Context) cssThisRule(v js.Value) *cssRule {
 	o, _ := asObj(v)
 	if o != nil {
@@ -105,9 +115,9 @@ type cssRuleList struct {
 }
 
 func (l *cssRuleList) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
+	if i, ok := domIndex(key); ok {
 		rs := l.rules()
-		if i >= 0 && i < len(rs) {
+		if i < len(rs) {
 			return l.c.cssRuleObject(rs[i])
 		}
 		return js.Undefined
@@ -116,8 +126,8 @@ func (l *cssRuleList) Get(key string) js.Value {
 }
 func (l *cssRuleList) Set(key string, val js.Value) bool { return false }
 func (l *cssRuleList) Has(key string) bool {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		return i >= 0 && i < len(l.rules())
+	if i, ok := domIndex(key); ok {
+		return i < len(l.rules())
 	}
 	return false
 }
@@ -157,8 +167,8 @@ type cssKeyframesList struct {
 }
 
 func (k *cssKeyframesList) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		if i >= 0 && i < len(k.r.children) {
+	if i, ok := domIndex(key); ok {
+		if i < len(k.r.children) {
 			return k.c.cssRuleObject(k.r.children[i])
 		}
 	}
@@ -166,8 +176,8 @@ func (k *cssKeyframesList) Get(key string) js.Value {
 }
 func (k *cssKeyframesList) Set(key string, val js.Value) bool { return false }
 func (k *cssKeyframesList) Has(key string) bool {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		return i >= 0 && i < len(k.r.children)
+	if i, ok := domIndex(key); ok {
+		return i < len(k.r.children)
 	}
 	return false
 }
@@ -186,12 +196,12 @@ type cssStyleSheetList struct {
 	root *html.Node
 }
 
-func (l *cssStyleSheetList) sheets() []*cssSheet { return l.c.cssOwnerSheets(l.root) }
+func (l *cssStyleSheetList) sheets() []*cssSheet { return l.c.cssOwnerSheets(l.root, false) }
 
 func (l *cssStyleSheetList) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
+	if i, ok := domIndex(key); ok {
 		ss := l.sheets()
-		if i >= 0 && i < len(ss) {
+		if i < len(ss) {
 			return l.c.cssSheetObject(ss[i])
 		}
 	}
@@ -199,8 +209,8 @@ func (l *cssStyleSheetList) Get(key string) js.Value {
 }
 func (l *cssStyleSheetList) Set(key string, val js.Value) bool { return false }
 func (l *cssStyleSheetList) Has(key string) bool {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		return i >= 0 && i < len(l.sheets())
+	if i, ok := domIndex(key); ok {
+		return i < len(l.sheets())
 	}
 	return false
 }
@@ -233,8 +243,8 @@ type cssMediaListObj struct {
 }
 
 func (m *cssMediaListObj) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		if i >= 0 && i < len(m.ml.queries) {
+	if i, ok := domIndex(key); ok {
+		if i < len(m.ml.queries) {
 			return js.Str(m.ml.queries[i].text)
 		}
 	}
@@ -242,8 +252,8 @@ func (m *cssMediaListObj) Get(key string) js.Value {
 }
 func (m *cssMediaListObj) Set(key string, val js.Value) bool { return false }
 func (m *cssMediaListObj) Has(key string) bool {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		return i >= 0 && i < len(m.ml.queries)
+	if i, ok := domIndex(key); ok {
+		return i < len(m.ml.queries)
 	}
 	return false
 }
@@ -304,7 +314,7 @@ func (c *Context) cssInsertRule(sheet *cssSheet, parent *cssRule, text string, i
 			c.throwDOM("HierarchyRequestError", "Nesting is too deep.")
 		}
 	}
-	r, errName := cssParseOneRule(c, sheet, text, parent, depth+1)
+	r, errName := cssParseOneRule(sheet, text, parent, depth+1)
 	if errName != "" {
 		c.throwDOM(errName, "Failed to parse the rule '"+text+"'.")
 	}
@@ -738,7 +748,7 @@ func (c *Context) cssInstall() {
 	groupMethods(grouping)
 	cond := c.defineClass("CSSConditionRule", grouping, nil)
 	cond.getter("conditionText", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleMedia, cssRuleSupports, cssRuleContainer)
 		switch r.kind {
 		case cssRuleMedia:
 			return js.Str(r.media.text()), nil
@@ -749,10 +759,10 @@ func (c *Context) cssInstall() {
 	})
 	media := c.defineClass("CSSMediaRule", cond, nil)
 	media.accessor("media", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleMedia)
 		return c.cssMediaObject(r.media), nil
 	}, func(this js.Value, v js.Value) error {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleMedia)
 		s := ""
 		if !v.IsNull() {
 			s = toStr(v)
@@ -764,11 +774,11 @@ func (c *Context) cssInstall() {
 	c.defineClass("CSSSupportsRule", cond, nil)
 	container := c.defineClass("CSSContainerRule", cond, nil)
 	container.getter("containerName", func(this js.Value) (js.Value, error) {
-		name, _ := cssSplitContainerPrelude(c.cssThisRule(this).condition)
+		name, _ := cssSplitContainerPrelude(c.cssThisAtRule(this, cssRuleContainer).condition)
 		return js.Str(name), nil
 	})
 	container.getter("containerQuery", func(this js.Value) (js.Value, error) {
-		_, q := cssSplitContainerPrelude(c.cssThisRule(this).condition)
+		_, q := cssSplitContainerPrelude(c.cssThisAtRule(this, cssRuleContainer).condition)
 		return js.Str(cssRoundNumbers(q)), nil
 	})
 
@@ -805,15 +815,15 @@ func (c *Context) cssInstall() {
 	styleRule.accessor("style", styleGetter, styleSetter)
 
 	importRule := c.defineClass("CSSImportRule", rule, nil)
-	importRule.getter("href", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).href), nil })
+	importRule.getter("href", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisAtRule(this, cssRuleImport).href), nil })
 	importRule.accessor("media", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleImport)
 		if r.media == nil {
 			r.media = &cssMediaList{}
 		}
 		return c.cssMediaObject(r.media), nil
 	}, func(this js.Value, v js.Value) error {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleImport)
 		if r.media == nil {
 			r.media = &cssMediaList{}
 		}
@@ -822,21 +832,21 @@ func (c *Context) cssInstall() {
 		return nil
 	})
 	importRule.getter("styleSheet", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleImport)
 		if r.importSheet == nil {
 			return js.Null, nil
 		}
 		return c.cssSheetObject(r.importSheet), nil
 	})
 	importRule.getter("layerName", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleImport)
 		if !r.hasLayer {
 			return js.Null, nil
 		}
 		return js.Str(r.importLayer), nil
 	})
 	importRule.getter("supportsText", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleImport)
 		if r.supportsText == "" {
 			return js.Null, nil
 		}
@@ -846,9 +856,9 @@ func (c *Context) cssInstall() {
 	c.defineClass("CSSFontFaceRule", rule, nil).getter("style", styleGetter)
 	page := c.defineClass("CSSPageRule", grouping, nil)
 	page.accessor("style", styleGetter, styleSetter)
-	page.accessor("selectorText", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).prelude), nil },
+	page.accessor("selectorText", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisAtRule(this, cssRulePage).prelude), nil },
 		func(this js.Value, v js.Value) error {
-			r := c.cssThisRule(this)
+			r := c.cssThisAtRule(this, cssRulePage)
 			s := strings.TrimSpace(toStr(v))
 			if s == "" || strings.HasPrefix(s, ":") || cssValidIdentStart(s) {
 				r.prelude = s
@@ -856,28 +866,35 @@ func (c *Context) cssInstall() {
 			return nil
 		})
 	c.defineClass("CSSMarginRule", rule, nil).accessor("style", styleGetter, styleSetter).getter("name", func(this js.Value) (js.Value, error) {
-		return js.Str(c.cssThisRule(this).name), nil
+		return js.Str(c.cssThisAtRule(this, cssRuleMargin).name), nil
 	})
 	nd := c.defineClass("CSSNestedDeclarations", rule, nil)
 	nd.accessor("style", styleGetter, styleSetter)
 
 	kfs := c.defineClass("CSSKeyframesRule", rule, nil)
-	kfs.accessor("name", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).name), nil },
+	kfs.accessor("name", func(this js.Value) (js.Value, error) {
+		return js.Str(c.cssThisAtRule(this, cssRuleKeyframes).name), nil
+	},
 		func(this js.Value, v js.Value) error {
-			c.cssThisRule(this).name = toStr(v)
+			c.cssThisAtRule(this, cssRuleKeyframes).name = toStr(v)
 			c.cssChanged()
 			return nil
 		})
-	kfs.getter("cssRules", func(this js.Value) (js.Value, error) { return c.cssChildRules(c.cssThisRule(this)).Value(), nil })
-	kfs.getter("length", func(this js.Value) (js.Value, error) { return js.Int(int64(len(c.cssThisRule(this).children))), nil })
+	kfs.getter("cssRules", func(this js.Value) (js.Value, error) {
+		return c.cssChildRules(c.cssThisAtRule(this, cssRuleKeyframes)).Value(), nil
+	})
+	kfs.getter("length", func(this js.Value) (js.Value, error) {
+		return js.Int(int64(len(c.cssThisAtRule(this, cssRuleKeyframes).children))), nil
+	})
 	kfs.method("appendRule", func(call *js.Call) (js.Value, error) {
-		r := c.cssThisRule(call.This())
-		bc := &cssBuildCtx{c: c, sheet: r.sheet}
-		raws := cssRulesFromValues(cssParseComponents(call.String(0)))
-		if len(raws) != 1 || raws[0].at {
+		r := c.cssThisAtRule(call.This(), cssRuleKeyframes)
+		bc := &cssBuildCtx{sheet: r.sheet}
+		p := cssParser{vals: cssParseComponents(call.String(0))}
+		raw, ok := p.nextRule(false)
+		if _, more := p.nextRule(false); !ok || raw.at || more {
 			return js.Undefined, nil
 		}
-		if k := bc.buildKeyframe(raws[0], r); k != nil {
+		if k := bc.buildKeyframe(raw, r); k != nil {
 			k.parent = r
 			k.sheet = r.sheet
 			r.children = append(r.children, k)
@@ -898,7 +915,7 @@ func (c *Context) cssInstall() {
 		return -1
 	}
 	kfs.method("deleteRule", func(call *js.Call) (js.Value, error) {
-		r := c.cssThisRule(call.This())
+		r := c.cssThisAtRule(call.This(), cssRuleKeyframes)
 		if i := findKey(r, call.String(0)); i >= 0 {
 			r.children[i].parent = nil
 			r.children = without(r.children, i)
@@ -907,16 +924,18 @@ func (c *Context) cssInstall() {
 		return js.Undefined, nil
 	})
 	kfs.method("findRule", func(call *js.Call) (js.Value, error) {
-		r := c.cssThisRule(call.This())
+		r := c.cssThisAtRule(call.This(), cssRuleKeyframes)
 		if i := findKey(r, call.String(0)); i >= 0 {
 			return c.cssRuleObject(r.children[i]), nil
 		}
 		return js.Null, nil
 	})
 	kf := c.defineClass("CSSKeyframeRule", rule, nil)
-	kf.accessor("keyText", func(this js.Value) (js.Value, error) { return js.Str(cssRoundNumbers(c.cssThisRule(this).name)), nil },
+	kf.accessor("keyText", func(this js.Value) (js.Value, error) {
+		return js.Str(cssRoundNumbers(c.cssThisAtRule(this, cssRuleKeyframe).name)), nil
+	},
 		func(this js.Value, v js.Value) error {
-			r := c.cssThisRule(this)
+			r := c.cssThisAtRule(this, cssRuleKeyframe)
 			kt, ok := cssParseKeyText(cssParseComponents(toStr(v)))
 			if !ok {
 				return js.DOMException("SyntaxError", "The key '"+toStr(v)+"' is invalid and cannot be parsed")
@@ -928,14 +947,20 @@ func (c *Context) cssInstall() {
 	kf.accessor("style", styleGetter, styleSetter)
 
 	ns := c.defineClass("CSSNamespaceRule", rule, nil)
-	ns.getter("namespaceURI", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).href), nil })
-	ns.getter("prefix", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).nsPrefix), nil })
+	ns.getter("namespaceURI", func(this js.Value) (js.Value, error) {
+		return js.Str(c.cssThisAtRule(this, cssRuleNamespace).href), nil
+	})
+	ns.getter("prefix", func(this js.Value) (js.Value, error) {
+		return js.Str(c.cssThisAtRule(this, cssRuleNamespace).nsPrefix), nil
+	})
 
 	lb := c.defineClass("CSSLayerBlockRule", grouping, nil)
-	lb.getter("name", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).name), nil })
+	lb.getter("name", func(this js.Value) (js.Value, error) {
+		return js.Str(c.cssThisAtRule(this, cssRuleLayerBlock).name), nil
+	})
 	ls := c.defineClass("CSSLayerStatementRule", rule, nil)
 	ls.getter("nameList", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleLayerStatement)
 		items := make([]any, len(r.layerNames))
 		for i, n := range r.layerNames {
 			items[i] = n
@@ -946,14 +971,14 @@ func (c *Context) cssInstall() {
 	})
 	scope := c.defineClass("CSSScopeRule", grouping, nil)
 	scope.getter("start", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleScope)
 		if r.scopeStart == nil {
 			return js.Null, nil
 		}
 		return js.Str(r.scopeStartText), nil
 	})
 	scope.getter("end", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleScope)
 		if r.scopeEnd == nil {
 			return js.Null, nil
 		}
@@ -961,11 +986,13 @@ func (c *Context) cssInstall() {
 	})
 	c.defineClass("CSSStartingStyleRule", grouping, nil)
 	cs := c.defineClass("CSSCounterStyleRule", rule, nil)
-	cs.accessor("name", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).name), nil },
+	cs.accessor("name", func(this js.Value) (js.Value, error) {
+		return js.Str(c.cssThisAtRule(this, cssRuleCounterStyle).name), nil
+	},
 		func(this js.Value, v js.Value) error {
 			// a <counter-style-name> other than the names @counter-style may
 			// not redefine; anything else leaves the rule unchanged
-			r := c.cssThisRule(this)
+			r := c.cssThisAtRule(this, cssRuleCounterStyle)
 			s := strings.TrimSpace(toStr(v))
 			if !cssValidIdentStart(s) || strings.ContainsAny(s, " \t\n;{}()") {
 				return nil
@@ -982,14 +1009,14 @@ func (c *Context) cssInstall() {
 	for _, d := range []string{"system", "symbols", "additiveSymbols", "negative", "prefix", "suffix", "range", "pad", "speakAs", "fallback"} {
 		desc := cssPropName(d)
 		cs.accessor(d, func(this js.Value) (js.Value, error) {
-			r := c.cssThisRule(this)
+			r := c.cssThisAtRule(this, cssRuleCounterStyle)
 			if r.decls == nil {
 				return js.Str(""), nil
 			}
 			return js.Str(cssExposedValue(desc, r.decls.get(desc))), nil
 		}, func(this js.Value, v js.Value) error {
 			// one declaration of this descriptor; anything else is ignored
-			r := c.cssThisRule(this)
+			r := c.cssThisAtRule(this, cssRuleCounterStyle)
 			ds := cssParseDeclList(desc + ":" + toStr(v))
 			if len(ds) != 1 || ds[0].name != desc || ds[0].important {
 				return nil
@@ -1005,36 +1032,40 @@ func (c *Context) cssInstall() {
 	}
 	c.cssInstallFunctionRules(rule, grouping)
 	prop := c.defineClass("CSSPropertyRule", rule, nil)
-	prop.getter("name", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).name), nil })
+	prop.getter("name", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisAtRule(this, cssRuleProperty).name), nil })
 	prop.getter("syntax", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleProperty)
 		s := r.decls.get("syntax")
 		return js.Str(strings.Trim(s, "\"")), nil
 	})
 	prop.getter("inherits", func(this js.Value) (js.Value, error) {
-		return js.Bool(c.cssThisRule(this).decls.get("inherits") == "true"), nil
+		return js.Bool(c.cssThisAtRule(this, cssRuleProperty).decls.get("inherits") == "true"), nil
 	})
 	prop.getter("initialValue", func(this js.Value) (js.Value, error) {
-		r := c.cssThisRule(this)
+		r := c.cssThisAtRule(this, cssRuleProperty)
 		if r.decls.find("initial-value") < 0 {
 			return js.Null, nil
 		}
 		return js.Str(cssExposedValue("initial-value", r.decls.get("initial-value"))), nil
 	})
 	ffv := c.defineClass("CSSFontFeatureValuesRule", rule, nil)
-	ffv.accessor("fontFamily", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).prelude), nil },
+	ffv.accessor("fontFamily", func(this js.Value) (js.Value, error) {
+		return js.Str(c.cssThisAtRule(this, cssRuleFontFeatureValues).prelude), nil
+	},
 		func(this js.Value, v js.Value) error {
 			if s := strings.TrimSpace(toStr(v)); s != "" && !strings.ContainsAny(s, ";{}") {
-				c.cssThisRule(this).prelude = s
+				c.cssThisAtRule(this, cssRuleFontFeatureValues).prelude = s
 				c.cssChanged()
 			}
 			return nil
 		})
 	fpv := c.defineClass("CSSFontPaletteValuesRule", rule, nil)
-	fpv.getter("name", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).name), nil })
+	fpv.getter("name", func(this js.Value) (js.Value, error) {
+		return js.Str(c.cssThisAtRule(this, cssRuleFontPaletteValues).name), nil
+	})
 	c.defineClass("CSSViewTransitionRule", rule, nil)
 	c.defineClass("CSSPositionTryRule", rule, nil).accessor("style", styleGetter, styleSetter).getter("name", func(this js.Value) (js.Value, error) {
-		return js.Str(c.cssThisRule(this).name), nil
+		return js.Str(c.cssThisAtRule(this, cssRulePositionTry).name), nil
 	})
 
 	c.cssInstallStyleDecl()
@@ -1072,6 +1103,15 @@ func (c *Context) cssFreeze(o *js.Object) {
 
 // ---------------------------------------------------------------------------
 // Element sheets
+
+// A script can keep the old sheet long after the element has been
+// removed or has a different sheet. Only reflect to a live owner.
+func (s *cssSheet) reflectMedia() {
+	if s.ownerNode != nil {
+		s.srcMedia = s.media.text()
+		setAttrRaw(s.ownerNode, "media", s.srcMedia)
+	}
+}
 
 // cssStyleSheetFor returns the sheet of a connected <style> element,
 // creating or re-creating it when its text or media changed. It may be in
@@ -1117,7 +1157,7 @@ func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 	}
 	s = &cssSheet{c: c, ownerNode: n, srcText: text, srcMedia: media, title: title, loaded: true, quirks: c.cssQuirksMode(n)}
 	s.media = cssParseMediaListText(media)
-	s.media.onChange = func() { setAttrRaw(n, "media", s.media.text()); s.srcMedia = s.media.text() }
+	s.media.onChange = s.reflectMedia
 	c.cssSetText(s, text)
 	st.elemSheets[n] = s
 	st.version++
@@ -1144,15 +1184,15 @@ func (c *Context) cssStyleLoaded(n *html.Node) {
 	if p == nil {
 		return
 	}
-	p.requestStarted()
+	requests := p.requestStarted()
 	c.cssDelayLoad()
 	c.post(func() {
 		if c.disposed {
-			p.requestFinished()
+			requests.finished()
 			return
 		}
 		c.cssWhenImported(c.cssState().elemSheets[n], func(ok bool) {
-			defer p.requestFinished()
+			defer requests.finished()
 			defer c.cssUndelayLoad()
 			c.fire(n, map[bool]string{true: "load", false: "error"}[ok], false, false)
 			c.microtaskCheckpoint()

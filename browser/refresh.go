@@ -12,9 +12,10 @@ import (
 // HTTP Refresh and <meta http-equiv=refresh> share one redirect per
 // document. Resolve it at insertion, but count the delay from load.
 type documentRefresh struct {
-	url   *url.URL
-	delay time.Duration
-	timer int
+	url           *url.URL
+	delay         time.Duration
+	timer         int
+	emptyFragment bool
 }
 
 func (c *Context) metaConnected(n *html.Node) {
@@ -37,18 +38,18 @@ func (c *Context) setRefresh(value string) {
 	if !ok {
 		return
 	}
-	u := c.url
+	u, empty := c.url, c.emptyFragment
 	if target != "" {
 		w := c.parseURLW(target)
 		if w == nil {
 			return
 		}
-		u = w.toNetURL()
+		u, empty = w.toNetURL(), w.hasFrag && w.frag == ""
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return
 	}
-	c.refresh = &documentRefresh{url: u, delay: delay}
+	c.refresh = &documentRefresh{url: u, delay: delay, emptyFragment: empty}
 	if c.readyState == "complete" {
 		c.startRefresh()
 	}
@@ -63,8 +64,11 @@ func (c *Context) startRefresh() {
 	}
 	r.timer = c.queueTask(r.delay, func() {
 		if c.fullyActive() {
-			c.requestNavigation(&navRequest{url: r.url, replace: true, histIndex: -1,
-				initiator: c, referrer: c.navigationReferrer(nil)})
+			// Refreshing the current URL revalidates it and fires a
+			// reload navigation. A fragment still navigates in place.
+			reload := !r.emptyFragment && r.url.Fragment == "" && sameDocumentURL(c.url, r.url)
+			c.requestNavigation(&navRequest{url: r.url, replace: true, reload: reload, histIndex: -1,
+				emptyFragment: r.emptyFragment, initiator: c, referrer: c.navigationReferrer(nil)})
 		}
 	})
 }

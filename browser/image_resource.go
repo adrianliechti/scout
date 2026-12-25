@@ -2,7 +2,6 @@ package browser
 
 import (
 	"context"
-	"errors"
 	"image"
 	"net/url"
 	"weak"
@@ -16,10 +15,12 @@ import (
 // shows the same image has it at once (HTML's list of available images; as
 // Chrome's memory cache).
 type imageLoad struct {
-	done chan struct{} // closed once the rest is there
-	res  *resourceResponse
-	err  error
-	ok   bool // it is an image
+	policies  int
+	integrity string        // preload hints only
+	done      chan struct{} // closed once the rest is there
+	res       *resourceResponse
+	err       error
+	ok        bool // it is an image
 	// tainted: of another origin that doesn't let the document's read it
 	tainted bool
 	w, h    int // its size
@@ -31,7 +32,10 @@ type imageLoad struct {
 // startImageLoad downloads image u, for element n or a style (nil).
 func (c *Context) startImageLoad(u *url.URL, n *html.Node) *imageLoad {
 	p := c.page
-	l := &imageLoad{done: make(chan struct{})}
+	l := &imageLoad{done: make(chan struct{}), policies: len(c.cspList())}
+	if isHTMLTag(n, "link") {
+		l.integrity = attr(n, "integrity")
+	}
 	if c.imgLoads == nil {
 		c.imgLoads = map[string]weak.Pointer[imageLoad]{}
 	}
@@ -44,33 +48,16 @@ func (c *Context) startImageLoad(u *url.URL, n *html.Node) *imageLoad {
 		c.imgLoadsMax = 2*len(c.imgLoads) + 64
 	}
 	c.imgLoads[preloadKey(u, n)] = weak.Make(l)
-	p.requestStarted()
+	requests := c.resourceStarted()
 	req := c.imgRequest(u, n)
 	origin := c.origin()
-	if req.mode == "cors" {
-		req.cors = &corsState{origin: origin, credentials: !req.noCookie && req.ownCookies == ""}
-		req.onRedirect = c.corsRedirect(&req)
-	}
-	timeout := p.resourceTimeout()
+	ctx, cancel := context.WithTimeout(c.resourceContext(), p.resourceTimeout())
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		go func() {
-			select {
-			case <-p.closed:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		l.res, l.err = p.doRequest(ctx, req)
-		if l.err == nil && l.res.status != 0 && l.res.status < 400 {
-			if l.tainted, l.err = p.readableImage(l.res, req.cors, origin); l.err == nil {
-				l.w, l.h, l.ok = imageSize(l.res.body, l.res.headers.Get("Content-Type"))
-			}
-		}
+		l.fetch(ctx, p, req, origin)
 		close(l.done)
 		c.post(func() {
-			defer p.requestFinished()
+			defer requests.finished()
 			l.settled = true
 			for _, fn := range l.then {
 				fn()
@@ -81,15 +68,36 @@ func (c *Context) startImageLoad(u *url.URL, n *html.Node) *imageLoad {
 	return l
 }
 
+func (l *imageLoad) fetch(ctx context.Context, p *Page, req resourceRequest, origin string) {
+	defer p.b.recoverLoad("image", &l.err)
+	l.res, l.err = p.doRequest(ctx, req)
+	if l.err == nil && l.res.status != 0 {
+		if l.tainted, l.err = p.elementResponse(l.res, req.cors, origin); l.err == nil {
+			if l.err = checkIntegrity(l.integrity, l.res.url, l.res.body, l.tainted); l.err != nil {
+				return
+			}
+			l.w, l.h, l.ok = imageSize(l.res.body, l.res.headers.Get("Content-Type"))
+		}
+	}
+}
+
+// The scanner can cross a meta policy for images when that policy adds
+// no restrictions to network images. Reuse its request after insertion.
+func (l *imageLoad) matches(u *url.URL, p []*cspPolicy) bool {
+	return l.policies == len(p) || l.policies < len(p) &&
+		(u.Scheme == "https" || u.Scheme == "http") && unrestrictedWebImages(p[l.policies:])
+}
+
 // imageLoadOf returns the download of image u for element n (nil: for a
-// style), if the document has one that didn't fail.
+// style). A pending hint is consumed once even when it failed. Later
+// attempts may retry a failure.
 func (c *Context) imageLoadOf(u *url.URL, n *html.Node) *imageLoad {
 	k := preloadKey(u, n)
-	l := c.imgPreloads[k]
-	if l == nil {
-		l = c.imgLoads[k].Value()
+	if l := c.imgPreloads[k]; l != nil && l.matches(u, c.cspList()) {
+		return l
 	}
-	if l != nil && l.settled && !l.ok {
+	l := c.imgLoads[k].Value()
+	if l != nil && (!l.matches(u, c.cspList()) || l.settled && !l.ok) {
 		return nil
 	}
 	return l
@@ -106,25 +114,4 @@ func (l *imageLoad) image(ctx context.Context, u string) image.Image {
 		return nil
 	}
 	return decodePaintImage(u, l.res.body, l.res.headers.Get("Content-Type"))
-}
-
-// readableImage tells whether the response to a request for an image is
-// one that scripts of origin must not read, only show: one of another
-// origin, or that came by way of one. To a request in cors mode (cors is
-// not nil), such a response has to allow it.
-func (p *Page) readableImage(res *resourceResponse, cors *corsState, origin string) (tainted bool, err error) {
-	other := res.workerType == "opaque"
-	if res.workerType == "" {
-		other = responseCrossOrigin(origin, res)
-	}
-	if !other || p.b.corsDisabled() {
-		return false, nil
-	}
-	if cors == nil {
-		return true, nil
-	}
-	if res.workerType != "" {
-		return false, errors.New("an opaque response to a CORS request")
-	}
-	return false, cors.allowed(res.headers, redirectOrigin(res.urlList, origin))
 }

@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"net/url"
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
@@ -80,7 +79,7 @@ func (c *Context) expectWaits(n *html.Node) bool {
 	}
 	u, err := c.resolve(href)
 	// (net/url drops an empty fragment: the attribute tells "#" apart)
-	if err != nil || !strings.Contains(href, "#") || !sameDocURL(u, c.url) {
+	if err != nil || !strings.Contains(href, "#") || !sameDocumentURL(u, c.url) {
 		return false
 	}
 	frag := u.Fragment
@@ -107,16 +106,6 @@ func (c *Context) indicatedElement(frag string) *html.Node {
 		return found
 	}
 	return byName
-}
-
-// sameDocURL reports whether a and b differ at most in their fragment.
-func sameDocURL(a, b *url.URL) bool {
-	if b == nil {
-		return false
-	}
-	x, y := *a, *b
-	x.Fragment, x.RawFragment, y.Fragment, y.RawFragment = "", "", "", ""
-	return x.String() == y.String()
 }
 
 // hasToken reports whether the space-separated list s contains tok (ASCII

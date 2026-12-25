@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
@@ -69,7 +70,19 @@ func diffBox(ta, tb *Tree, a, b *Box, path string) string {
 	case a.styleMod != b.styleMod:
 		return f("style mod", a.styleMod, b.styleMod)
 	case !a.Style.Equal(b.Style):
-		return f("style", "", "")
+		if a.Style == nil || b.Style == nil {
+			return f("has style", a.Style != nil, b.Style != nil)
+		}
+		x, y := reflect.ValueOf(a.Style).Elem(), reflect.ValueOf(b.Style).Elem()
+		for i := range x.NumField() {
+			if !deepEqual(x.Field(i), y.Field(i)) {
+				name := "style." + x.Type().Field(i).Name
+				if x.Field(i).Type() == fontPtr {
+					return f(name, x.Field(i).Pointer(), y.Field(i).Pointer())
+				}
+				return f(name, x.Field(i), y.Field(i))
+			}
+		}
 	case a.Margin != b.Margin || a.Border != b.Border || a.Padding != b.Padding:
 		return f("edges (margin, border, padding)", [3][4]float64{a.Margin, a.Border, a.Padding}, [3][4]float64{b.Margin, b.Border, b.Padding})
 	case a.x != b.x || a.y != b.y || a.W != b.W || a.H != b.H:

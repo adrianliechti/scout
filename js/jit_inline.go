@@ -252,9 +252,15 @@ func (c *jitCompiler) inlineCall(pc int, in *instr, t *inlineTarget) bool {
 	if c.size+t.size > inlineTotal {
 		return false
 	}
-	mark, later, sites, size := c.a.Mark(), len(c.later), len(c.sites), c.size
+	mark, later, sites, size := c.a.Mark(), c.nlater, len(c.sites), c.size
 	was, pinF, pinP, resumes := c.jitFunc, c.pinF, c.pinP, c.resumes
-	was.stack, was.locals = slices.Clone(c.stack), slices.Clone(c.locals)
+	// These snapshots live only until the attempt succeeds or is undone.
+	// Nested calls append beyond them. Blocks emitted later keep their own
+	// copies of the few slots they actually need.
+	sp, lp := len(c.backStack), len(c.backLocals)
+	c.backStack = append(c.backStack, c.stack...)
+	c.backLocals = append(c.backLocals, c.locals...)
+	defer func() { c.backStack, c.backLocals = c.backStack[:sp], c.backLocals[:lp] }()
 	var mem inlineMem
 	if c.inl != nil {
 		mem = *c.inl.mem
@@ -264,14 +270,15 @@ func (c *jitCompiler) inlineCall(pc int, in *instr, t *inlineTarget) bool {
 			*c.inl.mem = mem
 		}
 		c.a.BackTo(mark)
-		clear(c.later[later:])
-		c.later, c.sites, c.size = c.later[:later], c.sites[:sites], size
+		c.trimLater(later)
+		c.sites, c.size = c.sites[:sites], size
 		c.jitFunc, c.pinF, c.pinP, c.resumes = was, pinF, pinP, resumes
-		c.stack, c.locals = slices.Clone(was.stack), slices.Clone(was.locals)
+		copy(c.stack, c.backStack[sp:])
+		copy(c.locals, c.backLocals[lp:])
 		c.fails = false
 	}
 	for {
-		results, ok := c.inlineBody(pc, in, t)
+		results, ok := c.inlineBody(pc, in, t, c.backStack[sp:])
 		if !ok {
 			back()
 			return false
@@ -293,7 +300,7 @@ func (c *jitCompiler) inlineCall(pc int, in *instr, t *inlineTarget) bool {
 	}
 }
 
-func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results resultKind, ok bool) {
+func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget, before []entry) (results resultKind, ok bool) {
 	a, argc := c.a, int(in.a)
 	base := len(c.stack) - argc - 2
 	inl := &inlined{target: t, end: a.NewLabel(), out: c.home(), outOff: c.slotOff(base)}
@@ -346,7 +353,7 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		return true
 	}
 	const mostF, mostP = masm.NumF - 6, 4
-	out := make([]entry, len(c.stack))
+	first, end := len(c.stack), 0
 	for n := range c.stack {
 		i := (base + n) % len(c.stack)
 		e := c.stack[i]
@@ -354,11 +361,22 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		case e.how == inFloat && !hold(&heldF, e.reg, mostF),
 			e.how == inMemory && t.stores, // (perhaps there)
 			e.usesP() && (i < base || !hold(&heldP, e.reg, masm.NumP-mostP)):
-			out[i] = e
+			first, end = min(first, i), max(end, i+1)
 			c.stack[i] = c.inSlot(e)
 		}
 	}
-	c.flushEntries(out)
+	// Spill just the slots moved to the frame. The guard needs the same
+	// stores with the original values even after the snapshot is reused.
+	var out []entry
+	if first < end {
+		out = c.reserveOperands(end - first)
+		for i, e := range c.stack[first:end] {
+			if e.how == inStack {
+				out[i] = before[first+i]
+			}
+		}
+		c.flushSlots(first, out, true)
+	}
 	value := func(i int) entry {
 		e := c.stack[i]
 		switch e.how {
@@ -433,7 +451,7 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 		c.sites = append(c.sites, site)
 		c.outOfLine(func() {
 			a.Bind(guard)
-			c.flushEntries(out)
+			c.flushSlots(first, out, true)
 			a.Bind(inl.bail)
 			if t.inside {
 				c.loadCaches()

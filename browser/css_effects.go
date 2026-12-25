@@ -1,6 +1,12 @@
 package browser
 
-import "strings"
+import (
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/adrianliechti/scout/internal/svgpath"
+)
 
 // filter, backdrop-filter (Filter Effects 1 §12) and clip-path (CSS
 // Masking 1 §6.1) values, validated and serialized as Chrome serializes
@@ -15,13 +21,21 @@ var cssFilterAmounts = map[string]bool{"invert": true, "grayscale": true, "sepia
 // cssFilterArgs returns the arguments of a filter function, without
 // whitespace.
 func cssFilterArgs(f *cssValue) []cssValue {
-	var args []cssValue
-	for _, a := range f.children {
-		if !a.isWS() {
-			args = append(args, a)
+	vals := cssTrimWS(f.children)
+	for i := range vals {
+		if !vals[i].isWS() {
+			continue
 		}
+		args := make([]cssValue, i, len(vals))
+		copy(args, vals[:i])
+		for j := i + 1; j < len(vals); j++ {
+			if !vals[j].isWS() {
+				args = append(args, vals[j])
+			}
+		}
+		return args
 	}
-	return args
+	return vals
 }
 
 // cssNormalizeFilter validates a filter value and returns its specified
@@ -264,34 +278,44 @@ func (c *Context) cssComputeFilter(es *cssElemStyle, spec string) string {
 	return strings.Join(out, " ")
 }
 
-// cssShapeBoxes are the clip-path reference boxes.
-var cssShapeBoxes = map[string]bool{"border-box": true, "padding-box": true, "content-box": true, "margin-box": true,
-	"fill-box": true, "stroke-box": true, "view-box": true}
+// cssShapeParser serializes the basic shapes shared by clip-path and
+// shape-outside. The zero value validates a specified value. When computing
+// a value use the element for relative lengths and convert positions.
+type cssShapeParser struct {
+	c  *Context
+	es *cssElemStyle
+}
 
-// cssNormalizeClipPath validates a clip-path value and returns its
-// specified (or computed) value as Chrome serializes it: the shape before
-// the box, zero lengths in px, default radii and fill rules left out,
-// inset() radii in their shortest form, positions of two values (computed:
-// as percentages or lengths), and computed xywh() and rect() as the
-// inset() they are.
-func cssNormalizeClipPath(vals []cssValue, computed bool) (string, bool) {
-	if len(vals) == 1 && vals[0].isIdent("none") {
-		return "none", true
+func (sh cssShapeParser) parse(vals []cssValue, outside bool) (string, bool) {
+	if len(vals) == 1 {
+		v := &vals[0]
+		if v.isIdent("none") {
+			return "none", true
+		}
+		if outside || v.isToken(tkURL) || v.fn && strings.EqualFold(v.tok.value, "url") {
+			if s, ok := cssNormalizeImage(v); ok {
+				return s, true
+			}
+		}
 	}
 	var shape, box string
 	for i := range vals {
 		v := &vals[i]
 		switch {
 		case v.isWS():
-		case v.isToken(tkURL) || v.fn && strings.EqualFold(v.tok.value, "url"):
-			if len(cssTrimWS(vals)) != 1 {
+		case v.isToken(tkIdent) && box == "":
+			box = strings.ToLower(v.tok.value)
+			switch box {
+			case "border-box", "padding-box", "content-box", "margin-box", "half-border-box":
+			case "fill-box", "stroke-box", "view-box":
+				if outside {
+					return "", false
+				}
+			default:
 				return "", false
 			}
-			return cssSerializeValues([]cssValue{*v}), true
-		case v.isToken(tkIdent) && box == "" && cssShapeBoxes[strings.ToLower(v.tok.value)]:
-			box = strings.ToLower(v.tok.value)
 		case v.fn && shape == "":
-			s, ok := cssNormalizeBasicShape(v, computed)
+			s, ok := sh.basic(v)
 			if !ok {
 				return "", false
 			}
@@ -300,17 +324,31 @@ func cssNormalizeClipPath(vals []cssValue, computed bool) (string, bool) {
 			return "", false
 		}
 	}
-	switch {
-	case shape == "":
+	if shape == "" {
 		return box, box != ""
-	case box == "":
+	}
+	if box == "" || outside && box == "margin-box" || !outside && box == "border-box" {
 		return shape, true
 	}
 	return shape + " " + box, true
 }
 
-// cssShapeLength serializes a length-percentage of a shape.
-func cssShapeLength(v *cssValue, nonNeg bool) (string, bool) {
+func (sh cssShapeParser) length(v *cssValue, nonNeg bool) (string, bool) {
+	if sh.c != nil && (v.isToken(tkDimension) || v.fn) {
+		fs := sh.c.cssFontSize(sh.es)
+		if px, ok := sh.c.cssLengthPx(sh.es, v, fs, -1); ok {
+			if nonNeg && px < 0 {
+				if !v.fn {
+					return "", false
+				}
+				px = 0
+			}
+			return cssPx(px), true
+		}
+		if s, ok := sh.c.cssComputeCalcPct(sh.es, v, fs); ok {
+			return s, true
+		}
+	}
 	if v.fn {
 		c, ok := cssParseCalc(v)
 		switch c.kindOr(ok) {
@@ -322,10 +360,41 @@ func cssShapeLength(v *cssValue, nonNeg bool) (string, bool) {
 	return cssLengthValue(v, true, nonNeg, false)
 }
 
-// cssNormalizeBasicShape serializes a basic shape function.
-func cssNormalizeBasicShape(f *cssValue, computed bool) (string, bool) {
+// cssPathArgs separates the optional fill rule and polygon radius
+// from the point pairs or path string. Leave the coordinates in place.
+func cssPathArgs(vals []cssValue) (args []cssValue, radius *cssValue, evenOdd, ok bool) {
+	vals = cssTrimWS(vals)
+	if len(vals) == 0 {
+		return nil, nil, false, false
+	}
+	if !vals[0].isToken(tkIdent) {
+		return vals, nil, false, true
+	}
+	if vals[0].isIdent("evenodd") || vals[0].isIdent("nonzero") {
+		evenOdd = vals[0].isIdent("evenodd")
+		vals = cssTrimWS(vals[1:])
+	}
+	if len(vals) > 0 && vals[0].isIdent("round") {
+		vals = cssTrimWS(vals[1:])
+		if len(vals) == 0 {
+			return nil, nil, false, false
+		}
+		radius = &vals[0]
+		vals = cssTrimWS(vals[1:])
+	}
+	if len(vals) < 2 || !vals[0].isToken(tkComma) {
+		return nil, nil, false, false
+	}
+	return cssTrimWS(vals[1:]), radius, evenOdd, true
+}
+
+func (sh cssShapeParser) basic(f *cssValue) (string, bool) {
 	name := strings.ToLower(f.tok.value)
-	args := cssFilterArgs(f)
+	var args []cssValue
+	switch name {
+	case "inset", "rect", "xywh", "circle", "ellipse":
+		args = cssFilterArgs(f)
+	}
 	cut := func(kw string) ([]cssValue, []cssValue, bool) {
 		for i := range args {
 			if args[i].isIdent(kw) {
@@ -333,17 +402,6 @@ func cssNormalizeBasicShape(f *cssValue, computed bool) (string, bool) {
 			}
 		}
 		return args, nil, false
-	}
-	lengths := func(vals []cssValue, nonNeg bool) ([]string, bool) {
-		var out []string
-		for i := range vals {
-			s, ok := cssShapeLength(&vals[i], nonNeg)
-			if !ok {
-				return nil, false
-			}
-			out = append(out, s)
-		}
-		return out, true
 	}
 	switch name {
 	case "circle", "ellipse":
@@ -370,7 +428,7 @@ func cssNormalizeBasicShape(f *cssValue, computed bool) (string, bool) {
 				parts = append(parts, k)
 				continue
 			}
-			s, ok := cssShapeLength(r, true)
+			s, ok := sh.length(r, true)
 			if !ok {
 				return "", false
 			}
@@ -381,7 +439,7 @@ func cssNormalizeBasicShape(f *cssValue, computed bool) (string, bool) {
 			parts = nil // closest-side, the default
 		}
 		if hasAt {
-			pos, ok := cssShapePosition(at, computed)
+			pos, ok := sh.position(at)
 			if !ok {
 				return "", false
 			}
@@ -396,7 +454,7 @@ func cssNormalizeBasicShape(f *cssValue, computed bool) (string, bool) {
 				l = append(l, "auto")
 				continue
 			}
-			s, ok := cssShapeLength(&vals[i], name == "xywh" && i >= 2)
+			s, ok := sh.length(&vals[i], name == "xywh" && i >= 2)
 			if !ok {
 				return "", false
 			}
@@ -408,27 +466,22 @@ func cssNormalizeBasicShape(f *cssValue, computed bool) (string, bool) {
 		}
 		r := ""
 		if hasRound {
-			s, ok := cssShapeRadii(round)
+			s, ok := sh.radii(round)
 			if !ok {
 				return "", false
 			}
-			r = " round " + s
+			if s != "0px" {
+				r = " round " + s
+			}
 		}
 		if name == "inset" {
 			return "inset(" + strings.Join(cssShortestSides(l), " ") + r + ")", true
 		}
-		if !computed {
+		if sh.c == nil {
 			return name + "(" + strings.Join(l, " ") + r + ")", true
 		}
 		// the inset() they compute to: the far sides from the boxes' far
 		// edges
-		sub := func(from string, xs ...string) string {
-			c, ok := cssParseCalc(&cssParseComponents("calc(" + from + " - " + strings.Join(xs, " - ") + ")")[0])
-			if !ok {
-				return from
-			}
-			return c.String()
-		}
 		edge := func(s, auto string) string {
 			if s == "auto" {
 				return auto
@@ -437,54 +490,84 @@ func cssNormalizeBasicShape(f *cssValue, computed bool) (string, bool) {
 		}
 		var in [4]string
 		if name == "xywh" {
-			in = [4]string{l[1], sub("100%", l[0], l[2]), sub("100%", l[1], l[3]), l[0]}
+			in = [4]string{l[1], cssShapeFarEdge(l[0], l[2]), cssShapeFarEdge(l[1], l[3]), l[0]}
 		} else {
-			in = [4]string{edge(l[0], "0%"), sub("100%", edge(l[1], "100%")), sub("100%", edge(l[2], "100%")), edge(l[3], "0%")}
-		}
-		for i, s := range in {
-			if v := cssParseComponents(s); len(v) == 1 && v[0].fn {
-				if c, ok := cssParseCalc(&v[0]); ok && c.opaque == "" && len(c.terms) == 1 {
-					for u, x := range c.terms {
-						in[i] = calcValueString(x, u)
-					}
-				}
-			}
+			in = [4]string{edge(l[0], "0%"), cssShapeFarEdge(edge(l[1], "100%")), cssShapeFarEdge(edge(l[2], "100%")), edge(l[3], "0%")}
 		}
 		return "inset(" + strings.Join(cssShortestSides(in[:]), " ") + r + ")", true
+	case "shape":
+		return sh.commands(f)
 	case "polygon", "path":
-		parts := cssSplitCommas(f.children)
-		if len(parts) == 0 {
+		points, r, evenOdd, ok := cssPathArgs(f.children)
+		if !ok {
 			return "", false
 		}
 		rule := ""
-		if p := cssTrimWS(parts[0]); len(p) == 1 && (p[0].isIdent("evenodd") || p[0].isIdent("nonzero")) {
-			if p[0].isIdent("evenodd") {
-				rule = "evenodd, "
-			}
-			parts = parts[1:]
+		if evenOdd {
+			rule = "evenodd"
 		}
-		if name == "path" {
-			p := cssTrimWS(parts[0])
-			if len(parts) != 1 || len(p) != 1 || !p[0].isToken(tkString) {
+		if r != nil {
+			if name != "polygon" || r.isToken(tkPercentage) {
 				return "", false
 			}
-			return "path(" + rule + cssQuoteString(cssPathData(p[0].tok.value)) + ")", true
-		}
-		var pts []string
-		for _, part := range parts {
-			var xy []cssValue
-			for _, v := range part {
-				if !v.isWS() {
-					xy = append(xy, v)
+			if r.fn {
+				if v, ok := cssParseCalc(r); v.kindOr(ok) != "length" {
+					return "", false
 				}
 			}
-			l, ok := lengths(xy, false)
-			if !ok || len(l) != 2 {
+			s, ok := sh.length(r, true)
+			if !ok {
 				return "", false
 			}
-			pts = append(pts, l[0]+" "+l[1])
+			if s != "0px" {
+				if rule != "" {
+					rule += " "
+				}
+				rule += "round " + s
+			}
 		}
-		return "polygon(" + rule + strings.Join(pts, ", ") + ")", true
+		if rule != "" {
+			rule += ", "
+		}
+		if name == "path" {
+			p := points
+			if len(p) != 1 || !p[0].isToken(tkString) {
+				return "", false
+			}
+			d, ok := cssPathData(p[0].tok.value, sh.c != nil)
+			if !ok {
+				return "", false
+			}
+			return "path(" + rule + cssQuoteString(d) + ")", true
+		}
+		var out strings.Builder
+		out.WriteString("polygon(")
+		out.WriteString(rule)
+		for i, part := range cssSplitCommas(points) {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			n := 0
+			for j := range part {
+				if part[j].isWS() {
+					continue
+				}
+				s, ok := sh.length(&part[j], false)
+				if !ok || n >= 2 {
+					return "", false
+				}
+				if n > 0 {
+					out.WriteByte(' ')
+				}
+				out.WriteString(s)
+				n++
+			}
+			if n != 2 {
+				return "", false
+			}
+		}
+		out.WriteByte(')')
+		return out.String(), true
 	}
 	return "", false
 }
@@ -511,8 +594,8 @@ func cssShortestSides(l []string) []string {
 	return l
 }
 
-// cssShapeRadii serializes the <border-radius> of an inset().
-func cssShapeRadii(vals []cssValue) (string, bool) {
+// radii serializes the <border-radius> of an inset().
+func (sh cssShapeParser) radii(vals []cssValue) (string, bool) {
 	var h, v []string
 	cur := &h
 	for i := range vals {
@@ -523,7 +606,7 @@ func cssShapeRadii(vals []cssValue) (string, bool) {
 			cur = &v
 			continue
 		}
-		s, ok := cssShapeLength(&vals[i], true)
+		s, ok := sh.length(&vals[i], true)
 		if !ok {
 			return "", false
 		}
@@ -542,160 +625,186 @@ func cssShapeRadii(vals []cssValue) (string, bool) {
 	return s, true
 }
 
-// cssShapePosition serializes a shape's <position>: two values (the
-// keywords kept, center center for center), or computed: percentages and
-// lengths (left top is 0% 0%).
-func cssShapePosition(vals []cssValue, computed bool) (string, bool) {
-	type part struct {
-		kw  string // left, right, top, bottom, center, or "" for a length
-		len string
+// position accepts one or two components, or two edge-offset pairs.
+// The three-value form is specific to background-position.
+func (sh cssShapeParser) position(vals []cssValue) (string, bool) {
+	type part struct{ kw, length string }
+	if n := len(vals); n != 1 && n != 2 && n != 4 {
+		return "", false
 	}
-	var ps []part
+	var ps [4]part
 	for i := range vals {
 		v := &vals[i]
 		if v.isToken(tkIdent) {
 			k := strings.ToLower(v.tok.value)
 			switch k {
 			case "left", "right", "top", "bottom", "center":
-				ps = append(ps, part{kw: k})
-				continue
-			}
-			return "", false
-		}
-		s, ok := cssShapeLength(v, false)
-		if !ok {
-			return "", false
-		}
-		ps = append(ps, part{len: s})
-	}
-	vert := func(p part) bool { return p.kw == "top" || p.kw == "bottom" }
-	horiz := func(p part) bool { return p.kw == "left" || p.kw == "right" }
-	var x, y []part // a keyword and its offset, or a value
-	switch len(ps) {
-	case 1:
-		if vert(ps[0]) {
-			x, y = []part{{kw: "center"}}, ps
-		} else {
-			x, y = ps, []part{{kw: "center"}}
-		}
-	case 2:
-		a, b := ps[0], ps[1]
-		if vert(a) || horiz(b) {
-			a, b = b, a
-		}
-		if vert(a) || horiz(b) {
-			return "", false
-		}
-		x, y = []part{a}, []part{b}
-	case 3, 4:
-		for i := 0; i < len(ps); {
-			p := ps[i]
-			if p.kw == "" {
-				return "", false
-			}
-			g := []part{p}
-			if i+1 < len(ps) && ps[i+1].kw == "" {
-				g = append(g, ps[i+1])
-				i++
-			}
-			i++
-			switch {
-			case vert(p) && y == nil:
-				y = g
-			case horiz(p) && x == nil:
-				x = g
-			case p.kw == "center" && x == nil && !(len(ps) > i && horiz(ps[i])):
-				x = g
-			case p.kw == "center" && y == nil:
-				y = g
+				ps[i].kw = k
 			default:
 				return "", false
 			}
+		} else {
+			s, ok := sh.length(v, false)
+			if !ok {
+				return "", false
+			}
+			ps[i].length = s
 		}
-		if x == nil || y == nil {
+	}
+	vertical := func(p part) bool { return p.kw == "top" || p.kw == "bottom" }
+	horizontal := func(p part) bool { return p.kw == "left" || p.kw == "right" }
+	x, y := ps[0], ps[1]
+	switch len(vals) {
+	case 1:
+		y.kw = "center"
+		if vertical(x) {
+			x, y = y, x
+		}
+	case 2:
+		if vertical(x) || horizontal(y) {
+			if x.kw == "" || y.kw == "" {
+				return "", false
+			}
+			x, y = y, x
+		}
+		if vertical(x) || horizontal(y) {
 			return "", false
 		}
-	default:
-		return "", false
+	case 4:
+		if ps[1].length == "" || ps[3].length == "" {
+			return "", false
+		}
+		y = ps[2]
+		x.length, y.length = ps[1].length, ps[3].length
+		if vertical(x) {
+			x, y = y, x
+		}
+		if !horizontal(x) || !vertical(y) {
+			return "", false
+		}
 	}
-	pct := map[string]string{"left": "0%", "top": "0%", "center": "50%", "right": "100%", "bottom": "100%"}
-	axis := func(g []part) string {
-		if !computed {
-			s := g[0].kw + g[0].len
-			if len(g) == 2 {
-				s += " " + g[1].len
+	axis := func(a part) string {
+		if a.kw == "" {
+			return a.length
+		}
+		if sh.c == nil {
+			if a.length == "" {
+				return a.kw
 			}
-			return s
+			return a.kw + " " + a.length
 		}
-		if g[0].kw == "" {
-			return g[0].len
+		switch a.kw {
+		case "center":
+			return "50%"
+		case "left", "top":
+			if a.length == "" {
+				return "0%"
+			}
+			return a.length
+		default:
+			if a.length == "" {
+				return "100%"
+			}
+			return cssShapeFarEdge(a.length)
 		}
-		if len(g) == 1 {
-			return pct[g[0].kw]
-		}
-		if g[0].kw == "left" || g[0].kw == "top" {
-			return g[1].len
-		}
-		c, ok := cssParseCalc(&cssParseComponents("calc(100% - " + g[1].len + ")")[0])
-		if !ok {
-			return g[1].len
-		}
-		return c.String()
 	}
 	return axis(x) + " " + axis(y), true
 }
 
-// cssPathData serializes SVG path data as Chrome does: commands and
-// numbers apart, by single spaces.
-func cssPathData(d string) string {
-	var out []string
-	for _, t := range pathTokensOf(d) {
-		out = append(out, t)
-	}
-	return strings.Join(out, " ")
-}
-
-// pathTokensOf splits SVG path data into its commands and numbers.
-func pathTokensOf(d string) []string {
-	var out []string
-	i := 0
-	for i < len(d) {
-		c := d[i]
+// A right or bottom offset is subtracted from 100%. A computed length
+// and percentage can be combined directly, even across nested calc()s.
+func cssShapeFarEdge(offsets ...string) string {
+	pct, px := 100.0, 0.0
+	for _, s := range offsets {
 		switch {
-		case c == ' ' || c == ',' || c == '\t' || c == '\n' || c == '\r' || c == '\f':
-			i++
-		case c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z':
-			out = append(out, string(c))
-			i++
+		case strings.HasSuffix(s, "%"):
+			n, _ := strconv.ParseFloat(s[:len(s)-1], 64)
+			pct -= n
+		case strings.HasSuffix(s, "px"):
+			n, _ := strconv.ParseFloat(s[:len(s)-2], 64)
+			px -= n
 		default:
-			j := i
-			if d[j] == '+' || d[j] == '-' {
-				j++
-			}
-			dot, exp := false, false
-			for j < len(d) {
-				ch := d[j]
-				switch {
-				case ch >= '0' && ch <= '9':
-				case ch == '.' && !dot && !exp:
-					dot = true
-				case (ch == 'e' || ch == 'E') && !exp && j+1 < len(d):
-					exp = true
-					if d[j+1] == '+' || d[j+1] == '-' {
-						j++
-					}
-				default:
-					goto done
+			vals := cssParseComponents(s)
+			if len(vals) == 1 && vals[0].fn {
+				if cl, ok := cssParseCalc(&vals[0]); ok && cl.opaque == "" {
+					pct -= cl.terms["%"]
+					px -= cl.terms["px"]
+					continue
 				}
-				j++
 			}
-		done:
-			if j == i {
-				j++ // (not a number: kept as is)
-			}
-			out = append(out, d[i:j])
-			i = j
+			return "calc(100% - " + strings.Join(offsets, " - ") + ")"
 		}
 	}
-	return out
+	return cssPctPx(pct, px)
+}
+
+// Computed path() commands use absolute coordinates. The scanner keeps
+// its original command so repeated relative segments stay relative.
+type cssPathPosition struct {
+	x, y, sx, sy float64
+}
+
+func (p *cssPathPosition) absolute(scan *svgpath.Scanner) byte {
+	cmd := scan.Cmd
+	args := scan.Args[:scan.N]
+	dx, dy := 0.0, 0.0
+	if cmd >= 'a' {
+		cmd -= 'a' - 'A'
+		dx, dy = p.x, p.y
+	}
+	switch cmd {
+	case 'Z':
+		p.x, p.y = p.sx, p.sy
+	case 'H':
+		args[0] += dx
+		p.x = args[0]
+	case 'V':
+		args[0] += dy
+		p.y = args[0]
+	default:
+		if cmd == 'A' {
+			args = args[5:]
+		}
+		for i := 0; i < len(args); i += 2 {
+			args[i] += dx
+			args[i+1] += dy
+		}
+		p.x, p.y = args[len(args)-2], args[len(args)-1]
+		if cmd == 'M' {
+			p.sx, p.sy = p.x, p.y
+		}
+	}
+	return cmd
+}
+
+// CSS path() must parse completely. Write explicit commands and a single
+// space between tokens, including for implicit line-tos and compact arcs.
+func cssPathData(d string, computed bool) (string, bool) {
+	var pos cssPathPosition
+	scan := svgpath.New(d)
+	var out strings.Builder
+	for scan.Next() {
+		cmd := scan.Cmd
+		if out.Len() == 0 {
+			if cmd|0x20 != 'm' {
+				return "", false
+			}
+		} else {
+			out.WriteByte(' ')
+		}
+		if computed {
+			cmd = pos.absolute(&scan)
+		} else if cmd == 'z' {
+			cmd = 'Z'
+		}
+		out.WriteByte(cmd)
+		for _, v := range scan.Args[:scan.N] {
+			if math.Abs(v) > math.MaxFloat32 {
+				return "", false
+			}
+			out.WriteByte(' ')
+			out.WriteString(cssNumberString(v))
+		}
+	}
+	return out.String(), scan.Complete()
 }

@@ -6,6 +6,7 @@ package browser
 import (
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
@@ -20,11 +21,17 @@ const (
 )
 
 type cssStyleDecl struct {
-	c      *Context
-	kind   cssDeclKind
-	n      *html.Node
-	pseudo string
+	c    *Context
+	kind cssDeclKind
+	n    *html.Node
+	data *cssDeclData
+}
+
+// The common getComputedStyle(element) result needs only the element
+// and context. Keep rule, pseudo and mutable state off that path.
+type cssDeclData struct {
 	rule   *cssRule
+	pseudo string
 	blk    *cssDeclBlock
 	// inline: the attribute text blk was parsed from
 	inlineText string
@@ -33,101 +40,115 @@ type cssStyleDecl struct {
 	extraKeys  []string
 }
 
+func (d *cssStyleDecl) mutable() *cssDeclData {
+	if d.data == nil {
+		d.data = &cssDeclData{}
+	}
+	return d.data
+}
+
 func (d *cssStyleDecl) block() *cssDeclBlock {
 	switch d.kind {
 	case sdInline:
+		data := d.mutable()
 		s := d.c.styleAttr(d.n)
-		if !d.parsed || s != d.inlineText {
-			d.blk = cssParseInlineStyle(s, d.c.cssQuirksMode(d.n))
-			d.inlineText = s
-			d.parsed = true
+		if !data.parsed || s != data.inlineText {
+			data.blk = cssParseInlineStyle(s, d.c.cssQuirksMode(d.n))
+			data.inlineText = s
+			data.parsed = true
 		}
-		return d.blk
+		return data.blk
 	case sdRule:
-		if d.rule.decls == nil {
-			d.rule.decls = &cssDeclBlock{rule: d.rule}
+		r := d.data.rule
+		if r.decls == nil {
+			r.decls = &cssDeclBlock{rule: r}
 		}
-		return d.rule.decls
+		return r.decls
 	}
-	if d.blk == nil {
-		d.blk = &cssDeclBlock{}
+	data := d.mutable()
+	if data.blk == nil {
+		data.blk = &cssDeclBlock{}
 	}
-	return d.blk
+	return data.blk
 }
 
 // changed propagates a mutation of the block.
 func (d *cssStyleDecl) changed() {
 	switch d.kind {
 	case sdInline:
+		data := d.mutable()
 		// The attribute gets the text a script reads, numbers rounded as
 		// in Chrome; the cascade takes a copy of this block, every digit
 		// of its numbers, for as long as the attribute has that text (a
 		// copy: the cascade's blocks are replaced, not changed, when the
 		// declarations change).
-		text := d.blk.cssText()
-		d.inlineText = text
-		d.c.cssState().inline.set(d.n, &cssInlineCache{text: text, block: d.blk.clone()})
+		text := data.blk.cssText()
+		data.inlineText = text
+		d.c.cssState().inline.set(d.n, &cssInlineCache{text: text, block: data.blk.clone()})
 		d.c.setStyleText(d.n, text)
-		d.inlineText = attr(d.n, "style")
+		data.inlineText = attr(d.n, "style")
 	case sdRule:
 		d.c.cssChanged()
 	}
 }
 
-// cssJSPropName maps a JS property key of a CSSStyleDeclaration to a CSS
-// property name.
+// CSS properties have a fixed set of JavaScript spellings. Build the
+// table on first use and share the strings with the property registry.
+// Probing a method like getPropertyValue must not build a new CSS name.
+var cssJSNames = sync.OnceValue(func() map[string]string {
+	names := make(map[string]string, 2*(len(cssProps)+len(cssAliases)))
+	names["cssFloat"] = "float"
+	add := func(name string) {
+		names[name] = name
+		if !strings.Contains(name, "-") {
+			return
+		}
+		var b strings.Builder
+		b.Grow(len(name))
+		upper := false
+		for i := 0; i < len(name); i++ {
+			ch := name[i]
+			if ch == '-' {
+				upper = true
+				continue
+			}
+			if upper && ch >= 'a' && ch <= 'z' {
+				ch -= 'a' - 'A'
+			}
+			upper = false
+			b.WriteByte(ch)
+		}
+		key := b.String()
+		if strings.HasPrefix(name, "-webkit-") {
+			names["w"+key[1:]] = name
+		} else if name[0] == '-' {
+			return
+		}
+		names[key] = name
+	}
+	for name := range cssProps {
+		add(name)
+	}
+	for name := range cssAliases {
+		add(name)
+	}
+	return names
+})
+
 func cssJSPropName(key string) (string, bool) {
-	if key == "" || len(key) > 64 {
-		return "", false
-	}
-	if key == "cssFloat" {
-		return "float", true
-	}
-	var name string
-	if strings.ContainsRune(key, '-') {
-		for _, r := range key {
-			if r >= 'A' && r <= 'Z' {
-				return "", false
-			}
-		}
-		name = key
-	} else {
-		var sb strings.Builder
-		for i, r := range key {
-			switch {
-			case r >= 'A' && r <= 'Z':
-				if i == 0 {
-					if !strings.HasPrefix(key, "Webkit") {
-						return "", false
-					}
-					sb.WriteByte('-')
-					sb.WriteRune(r + 32)
-					continue
-				}
-				sb.WriteByte('-')
-				sb.WriteRune(r + 32)
-			case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
-				sb.WriteRune(r)
-			default:
-				return "", false
-			}
-		}
-		name = sb.String()
-		if strings.HasPrefix(name, "webkit-") {
-			name = "-" + name
-		}
-	}
-	if strings.HasPrefix(name, "--") || !cssKnownProperty(name) {
-		return "", false
-	}
-	return name, true
+	name, ok := cssJSNames()[key]
+	return name, ok
 }
 
 // get returns a property's value (name lowercase, or a custom property) as
 // a script reads it.
 func (d *cssStyleDecl) get(name string) string {
 	if d.kind == sdComputed {
-		return cssExposedValue(name, d.c.cssComputedValue(d.n, d.pseudo, name))
+		var pseudo string
+		if d.data != nil {
+			pseudo = d.data.pseudo
+		}
+		return cssExposedValue(name, d.c.cssComputedValue(d.n, pseudo, name))
 	}
 	if d.block().isFace() {
 		return d.block().get(name)
@@ -214,36 +235,42 @@ func (d *cssStyleDecl) removeProperty(name string) string {
 }
 
 func (d *cssStyleDecl) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		ns := d.names()
-		if i >= 0 && i < len(ns) {
-			return js.Str(ns[i])
+	v, _ := d.lookup(key)
+	return v
+}
+
+func (d *cssStyleDecl) lookup(key string) (js.Value, bool) {
+	if i, ok := domIndex(key); ok {
+		if ns := d.names(); i < len(ns) {
+			return js.Str(ns[i]), true
 		}
-		return js.Undefined
+		return js.Undefined, false
 	}
-	if v, ok := d.extra[key]; ok {
-		return v
+	if d.data != nil {
+		if v, ok := d.data.extra[key]; ok {
+			return v, true
+		}
 	}
-	name, ok := cssJSPropName(key)
-	if !ok {
-		return js.Undefined
+	if name, ok := cssJSPropName(key); ok {
+		return js.Str(d.get(name)), true
 	}
-	return js.Str(d.get(name))
+	return js.Undefined, false
 }
 
 func (d *cssStyleDecl) Set(key string, val js.Value) bool {
-	if _, err := strconv.Atoi(key); err == nil {
+	if _, ok := domIndex(key); ok {
 		return true
 	}
 	name, ok := cssJSPropName(key)
 	if !ok {
-		if d.extra == nil {
-			d.extra = map[string]js.Value{}
+		data := d.mutable()
+		if data.extra == nil {
+			data.extra = map[string]js.Value{}
 		}
-		if _, had := d.extra[key]; !had {
-			d.extraKeys = append(d.extraKeys, key)
+		if _, had := data.extra[key]; !had {
+			data.extraKeys = append(data.extraKeys, key)
 		}
-		d.extra[key] = val
+		data.extra[key] = val
 		return true
 	}
 	v := ""
@@ -255,46 +282,49 @@ func (d *cssStyleDecl) Set(key string, val js.Value) bool {
 }
 
 func (d *cssStyleDecl) Has(key string) bool {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		return i >= 0 && i < len(d.names())
+	if i, ok := domIndex(key); ok {
+		return i < len(d.names())
 	}
-	if _, ok := d.extra[key]; ok {
-		return true
+	if d.data != nil {
+		if _, ok := d.data.extra[key]; ok {
+			return true
+		}
 	}
 	_, ok := cssJSPropName(key)
 	return ok
 }
 
 func (d *cssStyleDecl) Delete(key string) bool {
-	if _, ok := d.extra[key]; ok {
-		delete(d.extra, key)
-		for i, k := range d.extraKeys {
+	if _, ok := cssJSPropName(key); ok {
+		return false
+	}
+	if data := d.data; data != nil {
+		delete(data.extra, key)
+		for i, k := range data.extraKeys {
 			if k == key {
-				d.extraKeys = append(d.extraKeys[:i], d.extraKeys[i+1:]...)
+				data.extraKeys = append(data.extraKeys[:i], data.extraKeys[i+1:]...)
 				break
 			}
 		}
-		return true
-	}
-	if _, ok := cssJSPropName(key); ok {
-		return false
 	}
 	return true
 }
 
 func (d *cssStyleDecl) Keys() []string {
 	n := len(d.names())
-	keys := make([]string, 0, n+len(d.extraKeys))
+	var extra []string
+	if d.data != nil {
+		extra = d.data.extraKeys
+	}
+	keys := make([]string, 0, n+len(extra))
 	for i := 0; i < n; i++ {
 		keys = append(keys, strconv.Itoa(i))
 	}
-	return append(keys, d.extraKeys...)
+	return append(keys, extra...)
 }
 
 func (c *Context) cssDeclObject(d *cssStyleDecl) *js.Object {
-	o := c.newDynamic(dynKindDecl, d, c.classes()["CSSStyleDeclaration"].proto)
-	c.cssState().declObjs.Set(o, d)
-	return o
+	return c.newDynamic(dynKindDecl, d, c.classes()["CSSStyleDeclaration"].proto)
 }
 
 // cssInlineStyle returns element.style.
@@ -316,23 +346,27 @@ func (c *Context) cssRuleStyle(r *cssRule) js.Value {
 	if r.decls == nil {
 		r.decls = &cssDeclBlock{rule: r}
 	}
-	o := c.cssDeclObject(&cssStyleDecl{c: c, kind: sdRule, rule: r})
+	o := c.cssDeclObject(&cssStyleDecl{c: c, kind: sdRule, data: &cssDeclData{rule: r}})
 	r.styleObj = o
 	return o.Value()
 }
 
 // cssComputedStyle returns a new live computed style object.
 func (c *Context) cssComputedStyle(n *html.Node, pseudo string) js.Value {
-	return c.cssDeclObject(&cssStyleDecl{c: c, kind: sdComputed, n: n, pseudo: pseudo}).Value()
+	d := &cssStyleDecl{c: c, kind: sdComputed, n: n}
+	if pseudo != "" {
+		d.data = &cssDeclData{pseudo: pseudo}
+	}
+	return c.cssDeclObject(d).Value()
 }
 
 func (c *Context) cssInstallStyleDecl() {
-	st := c.cssState()
 	cl := c.defineClass("CSSStyleDeclaration", nil, nil)
 	get := func(this js.Value) *cssStyleDecl {
-		o, _ := asObj(this)
-		if d := st.declObjs.Get(o); d != nil {
-			return d
+		if o, ok := asObj(this); ok {
+			if d, ok := o.Host().(*cssStyleDecl); ok && d.c == c {
+				return d
+			}
 		}
 		c.throwType("Illegal invocation")
 		return nil
@@ -360,7 +394,7 @@ func (c *Context) cssInstallStyleDecl() {
 	cl.getter("parentRule", func(this js.Value) (js.Value, error) {
 		d := get(this)
 		if d.kind == sdRule {
-			return c.cssRuleObject(d.rule), nil
+			return c.cssRuleObject(d.data.rule), nil
 		}
 		return js.Null, nil
 	})

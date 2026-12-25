@@ -67,11 +67,27 @@ func (d *dirCache) Close() error                               { return d.root.C
 
 // WriteFile writes a temporary file next to name and renames it over name.
 func (d *dirCache) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	return d.writeParts(name, perm, data)
+}
+
+func (d *dirCache) writeParts(name string, perm fs.FileMode, parts ...[]byte) error {
 	if !fs.ValidPath(name) || strings.Contains(name, "/") {
 		return &fs.PathError{Op: "write", Path: name, Err: fs.ErrInvalid}
 	}
 	tmp := fmt.Sprintf(".%s.%016x.tmp", name, rand.Uint64())
-	if err := d.root.WriteFile(tmp, data, perm); err != nil {
+	f, err := d.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if err != nil {
+		return err
+	}
+	for _, part := range parts {
+		if _, err = f.Write(part); err != nil {
+			break
+		}
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		_ = d.root.Remove(tmp)
 		return err
 	}
@@ -144,10 +160,14 @@ func (m *memCache) entries() []fs.DirEntry {
 }
 
 func (m *memCache) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	return m.writeOwned(name, slices.Clone(data), perm)
+}
+
+func (m *memCache) writeOwned(name string, data []byte, perm fs.FileMode) error {
 	if !fs.ValidPath(name) || name == "." || strings.Contains(name, "/") {
 		return &fs.PathError{Op: "write", Path: name, Err: fs.ErrInvalid}
 	}
-	f := &memFile{name: name, data: slices.Clone(data), mode: perm, mod: time.Now()}
+	f := &memFile{name: name, data: data, mode: perm, mod: time.Now()}
 	m.mu.Lock()
 	m.files[name] = f
 	m.mu.Unlock()

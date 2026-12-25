@@ -164,8 +164,9 @@ func (c *Context) cvUpdate(tree *layout.Tree) bool {
 					changed = true
 				}
 			}
-			if !b.Skipped() && st.Contain&(layout.ContainSizeW|layout.ContainSizeH) == 0 && !full {
-				// its last remembered size: its content box's
+			if !b.Skipped() && !full {
+				// Preserve the actual content box in both directions. An
+				// inline-size container can still grow on its block axis.
 				cb := b.ContentBox()
 				rem, has := [2]float64{cb.W, cb.H}, [2]bool{st.IntrinsicW.Auto, st.IntrinsicH.Auto}
 				s.rem, s.hasRem = rem, has

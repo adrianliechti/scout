@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -19,9 +21,12 @@ import (
 const maxBodySize = 64 << 20
 
 type fetchedDocument struct {
+	documentHeaders
+	blob        *blobEntry
 	url         *url.URL
 	status      int
 	body        []byte
+	pdf         *pdfView
 	contentType string
 	timing      *navTiming // fetch timing for the navigation entry (perf.go)
 	// coop and coep report a Cross-Origin-Opener-Policy of same-origin and
@@ -32,19 +37,18 @@ type fetchedDocument struct {
 	loaderID   string     // the navigation, for documents of child frames and popups
 	referrer   string     // the referrer it was requested with: document.referrer
 	refresh    string     // HTTP Refresh, processed before the document's meta elements
-	hints      hintPolicy // where the document's client hints go (client_hints.go)
 	// Character encoding (encoding.go): the canonical name, whether the
 	// document declared none, and then its non-ASCII original bytes.
 	encoding   string
 	undeclared bool
 	raw        []byte
 	askedBy    string // the origin that asked for the document, of a frame's (samesite.go)
-	// policy is what the response says about security, from that of a
-	// document that comes from no server (makerPolicy). An opaque document,
-	// instead of a response that is refused, has no origin.
-	policy *responsePolicy
-	from   *securityPolicy
-	opaque bool
+	// from is the policy of a document that comes from no server
+	// (makerPolicy). An opaque document in place of a refused response
+	// has no origin.
+	from          *securityPolicy
+	opaque        bool
+	javascriptURL bool // string completion replacing a document without beforeunload
 }
 
 type resourceRequest struct {
@@ -96,10 +100,15 @@ type resourceRequest struct {
 	// (httpcache.go): "" (default), no-store, reload, no-cache,
 	// force-cache or only-if-cached
 	cache string
+	// A foreground request for the same entry can cancel this speculative load.
+	prefetch *prefetchTransfer
+	blob     *blobEntry // checked against the initiating realm before dispatch
 }
 
 type resourceResponse struct {
-	download   *Download // streamed instead of buffering body
+	document   *documentHeaders // set for a navigation with Link headers
+	download   *Download        // streamed instead of buffering body
+	pdfFile    *pdfFile         // seekable PDF navigation
 	url        *url.URL
 	status     int
 	statusText string
@@ -114,10 +123,43 @@ type resourceResponse struct {
 
 var requestSeq atomic.Int64
 
+// recoverLoad is deferred at the boundary of background work on a
+// resource. A panic in a transport or decoder must settle its waiters
+// just like any other failure. Keep diagnostics out of the page.
+func (b *Browser) recoverLoad(kind string, failure *error) {
+	if v := recover(); v != nil {
+		b.log.Error("scout: resource loader failed", "kind", kind, "panic", v, "stack", string(debug.Stack()))
+		if failure != nil {
+			*failure = fmt.Errorf("could not load %s", kind)
+		}
+	}
+}
+
+// These responses leave the previous document active. A successful file
+// handoff has its own result (ErrDownload) before we reach this point.
+var errNoDocument = fmt.Errorf("navigation returned no document: %w", context.Canceled)
+
+func (res *resourceResponse) noDocument() bool {
+	if res.status == http.StatusNoContent || res.status == http.StatusResetContent {
+		return true
+	}
+	// Keep HTTP error pages navigable even when their response happens
+	// to carry a filename.
+	if res.status < 200 || res.status >= 300 {
+		return false
+	}
+	if v := res.headers.Get("Content-Disposition"); v != "" {
+		disposition, _, _ := mime.ParseMediaType(v)
+		return disposition == "attachment"
+	}
+	return false
+}
+
 // fetchDocument fetches a navigation's document; dest is its fetch
 // destination (document, iframe, frame...) and initiator the URL of the
 // document that started it (nil for the user).
-func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument, error) {
+func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID string) (doc *fetchedDocument, failure error) {
+	defer p.b.recoverLoad("document", &failure)
 	method := req.method
 	if method == "" {
 		method = http.MethodGet
@@ -140,6 +182,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 		timing.typ = "back_forward"
 	}
 	fetch := resourceRequest{
+		blob:     req.blob,
 		download: req.download,
 		url:      req.url, method: method, headers: h, body: req.body,
 		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
@@ -172,13 +215,25 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 			return nil
 		},
 	}
-	res, err := p.loadNavigation(fetch)
+	load := func() (*resourceResponse, error) {
+		res, err := p.loadNavigation(ctx, fetch)
+		if err == nil && res.noDocument() {
+			err = errNoDocument
+		}
+		if err != nil && res != nil {
+			res.pdfFile.close()
+			return nil, err
+		}
+		return res, err
+	}
+	res, err := load()
 	if err == nil && fetch.dest == "document" {
 		sent := p.b.acceptedHints(urlOrigin(res.url))
 		p.b.acceptHints(res.url, res.headers)
 		if method == http.MethodGet && p.b.missesCriticalHints(res.url, res.headers, sent) && p.profile().Chromium {
 			fetch.url = res.url
-			res, err = p.loadNavigation(fetch)
+			res.pdfFile.close()
+			res, err = load()
 		}
 	}
 	if err != nil {
@@ -196,7 +251,16 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 		mediaType, _, _ = mime.ParseMediaType(mediaType)
 	}
 	var dec docDecoding
+	var pdf *pdfView
 	switch {
+	case res.pdfFile != nil || pdfType(mediaType) ||
+		(ct == "" || mediaType == "application/octet-stream") && hasPDFHeader(body):
+		pdf = readPDF(ctx, res)
+		if err := ctx.Err(); err != nil {
+			pdf.file.close()
+			return nil, err
+		}
+		mediaType, body = "application/pdf", nil
 	case isXMLMIME(mediaType): // an XML document (xml_nav.go)
 		dec = decodeXMLDocument(body, ct) // encoding.go
 		body = dec.body
@@ -204,12 +268,8 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 		dec = decodeHTMLDocument(body, ct) // encoding.go
 		body = dec.body
 	case strings.HasPrefix(mediaType, "text/") || strings.Contains(mediaType, "json") || strings.Contains(mediaType, "javascript") || strings.HasSuffix(mediaType, "+xml") || mediaType == "application/xml":
-		// Show textual documents the way browsers do: inside a <pre>.
-		var buf bytes.Buffer
-		buf.WriteString("<html><head></head><body><pre>")
-		buf.WriteString(htmlEscape(string(body)))
-		buf.WriteString("</pre></body></html>")
-		body = buf.Bytes()
+		dec = decodeTextDocument(body, ct)
+		body = dec.body
 	default:
 		body = []byte("<html><head></head><body></body></html>")
 	}
@@ -217,10 +277,13 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 		mediaType = "text/html"
 	}
 	coop, coep := isolationHeaders(res.headers)
-	return &fetchedDocument{url: res.url, status: res.status, body: body, contentType: mediaType, timing: timing,
+	d := res.document
+	if d == nil {
+		d = readDocumentHeaders(res)
+	}
+	return &fetchedDocument{documentHeaders: *d, blob: req.blob, url: res.url, status: res.status, body: body, pdf: pdf, contentType: mediaType, timing: timing,
 		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
-		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh"),
-		hints: parseHintPolicy(res.headers, urlOrigin(res.url)), policy: parseResponsePolicy(res.url, res.headers)}, nil
+		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh")}, nil
 }
 
 // doRequest performs a request on behalf of the page and reports it through
@@ -248,16 +311,22 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	if headers == nil {
 		headers = http.Header{}
 	}
-	_, _, extra := p.config()
-	for k, vs := range extra {
-		headers[k] = vs
+	if r.prefetch == nil || !r.noCookie {
+		_, _, extra := p.config()
+		for k, vs := range extra {
+			headers[k] = vs
+		}
 	}
 	p.setRequestHeaders(&r, headers)
 	setFetchMetadata(&r, headers)
 	if r.referrer != "" && headers.Get("Referer") == "" {
 		headers.Set("Referer", r.referrer)
 	}
-	p.emit(RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, PostData: string(r.body), Type: r.typ, Time: time.Now()})
+	event := RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, PostData: string(r.body), Type: r.typ, Time: time.Now()}
+	if r.nav != nil && r.nav.embedder != nil {
+		event.frameOwnerID = r.nav.embedder.loaderID
+	}
+	p.emit(event)
 
 	responded := false
 	arrived := func(res *resourceResponse) {
@@ -287,6 +356,12 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 		}}
 	} else {
 		ev := RequestFinishedEvent{ID: id, Size: len(res.body), Body: res.body, Time: time.Now()}
+		if res.pdfFile != nil {
+			ev.Size = int(res.pdfFile.size)
+		}
+		if r.prefetch != nil && r.prefetch.read != 0 {
+			ev.Size = int(r.prefetch.read)
+		}
 		if r.stream != nil && r.stream.started {
 			ev.Size, ev.Body = r.stream.size, r.stream.whole
 		}
@@ -333,11 +408,18 @@ func (r *resourceRequest) byWorker() bool {
 
 // roundTrip performs a request. arrived, if set, is called with a response
 // whose body is streamed, before it is.
-func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.Header, arrived func(*resourceResponse)) (*resourceResponse, error) {
+func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.Header, arrived func(*resourceResponse)) (_ *resourceResponse, failure error) {
+	defer p.b.recoverLoad("resource", &failure)
 	switch r.url.Scheme {
 	case "data":
 		return fetchDataURL(r.url)
 	case "blob":
+		if r.blob != nil {
+			return r.blob.response(r.url), nil
+		}
+		if r.typ == "Document" {
+			return nil, errBlobNotFound
+		}
 		return p.fetchBlobURL(r.url)
 	case "about":
 		return &resourceResponse{url: r.url, status: 200, statusText: "OK", headers: http.Header{"Content-Type": {"text/html"}}}, nil
@@ -349,11 +431,20 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		if !ok {
 			return nil, errors.New("invalid local file URL")
 		}
+		ct := mime.TypeByExtension(fileExt(r.url.Path))
+		if r.mode == "navigate" && possiblePDF(ct) {
+			f, err := localPDF(path, ct)
+			if err != nil {
+				return nil, err
+			}
+			if f != nil {
+				return &resourceResponse{url: r.url, status: 200, statusText: "OK", headers: http.Header{"Content-Type": {"application/pdf"}}, pdfFile: f}, nil
+			}
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		ct := mime.TypeByExtension(fileExt(r.url.Path))
 		if ct == "" {
 			ct = http.DetectContentType(b)
 		}
@@ -369,7 +460,13 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	}
 	ctx = r.cookies(ctx)
 	if p.b.cache != nil {
-		ctx = withCache(ctx, cacheRequest{partition: cachePartition(r), mode: r.cache, stream: r.stream != nil})
+		cr := cacheRequest{partition: cachePartition(r), mode: r.cache, stream: r.stream != nil || r.mode == "navigate" && r.dest == "document"}
+		if r.prefetch != nil {
+			cr.prefetch = r.prefetch.cancel
+		}
+		ctx = withCache(ctx, cr)
+	} else if r.cache == "only-if-cached" {
+		return nil, errCacheMiss
 	}
 	hreq, err := http.NewRequestWithContext(ctx, r.method, r.url.String(), body)
 	if err != nil {
@@ -423,6 +520,10 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	}
 	if (r.download != nil && !r.noWorker || r.stream != nil) && p.b.opts.HTTPClient == nil {
 		c.Timeout = 0 // loadNavigation (or the stream) owns the deadline until handoff
+	} else if deadline, ok := ctx.Deadline(); ok && p.b.opts.HTTPClient == nil && time.Until(deadline) <= c.Timeout {
+		// The resource already has a deadline. A second timer would
+		// also wrap the body, hiding an already buffered response.
+		c.Timeout = 0
 	}
 	resp, err := c.Do(hreq)
 	if err != nil {
@@ -448,9 +549,34 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		}
 	}
 	defer resp.Body.Close()
+	// Skip speculative Link requests, decompression and body buffering
+	// when no document can be committed. A worker forwarding a request
+	// must still be able to read and transform the original response.
+	if r.mode == "navigate" && !r.noWorker && res.noDocument() {
+		return res, nil
+	}
+	if hint := r.prefetch; hint != nil {
+		// The cache stores the response as it arrives. Never keep a
+		// second copy or interpret an unrequested response body.
+		if !storable(resp) {
+			return res, nil
+		}
+		if resp.ContentLength > hint.limit {
+			return nil, errPrefetchSize
+		}
+		hint.read, err = io.Copy(io.Discard, io.LimitReader(resp.Body, hint.limit+1))
+		if hint.read > hint.limit {
+			return nil, errPrefetchSize
+		}
+		return res, err
+	}
 	// a Content-Encoding the transport left in place (not the browser's
 	// own, or the request named its codings) is undone here
 	coding := contentCoding(resp.Header.Get("Content-Encoding"))
+	if r.mode == "navigate" && r.dest == "document" && !r.noWorker {
+		res.document = readDocumentHeaders(res)
+		p.startResponseLinks(r, res, resp, decoded || resp.Header.Get("Content-Encoding") == "")
+	}
 	res.decoded = true
 	if r.stream != nil && (decoded || coding == "") {
 		if arrived != nil {
@@ -458,9 +584,16 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		}
 		return res, r.stream.read(res, resp.Body)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
-	if err == nil && !decoded {
-		b, err = decodeContent(coding, b)
+	if decoded {
+		coding = ""
+	}
+	if r.mode == "navigate" && !r.noWorker && possiblePDF(mimeOf(res.headers.Get("Content-Type"))) {
+		err = res.readDocumentBody(ctx, resp, coding, pdfNetworkBudget)
+	} else {
+		res.body, err = readResponseBody(resp, maxBodySize)
+		if err == nil && coding != "" {
+			res.body, err = decodeContent(coding, res.body)
+		}
 	}
 	if err != nil {
 		if decoded || coding != "" {
@@ -468,8 +601,111 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		}
 		return nil, err
 	}
-	res.body = b
 	return res, nil
+}
+
+// A cache read or insertion has already produced a private body for
+// this response. Keep it readable by HTTP clients and let the page
+// take the bytes directly when it needs the entire body.
+type bufferedBody struct {
+	bytes.Reader
+	data []byte
+}
+
+func newBufferedBody(data []byte) *bufferedBody {
+	return &bufferedBody{Reader: *bytes.NewReader(data), data: data}
+}
+
+func (b *bufferedBody) Close() error { return nil }
+
+// take transfers an unread private response to its consumer.
+func (b *bufferedBody) take() []byte {
+	data := b.data
+	*b = bufferedBody{}
+	return data[:len(data):len(data)]
+}
+
+func readResponseBody(res *http.Response, limit int64) ([]byte, error) {
+	if b, ok := res.Body.(*bufferedBody); ok && b.Len() == len(b.data) && int64(b.Len()) <= limit {
+		return b.take(), nil
+	}
+	// A document needs its headers immediately to start preloads.
+	// If it then reads the whole response, store those same bytes
+	// before handing them to the parser. A capped read isn't EOF.
+	if s, ok := res.Body.(*storingBody); ok && s.end != nil && len(s.body) == 0 {
+		data, err := readLimitedBody(s.ReadCloser, res.ContentLength, limit)
+		s.body = data
+		s.finish(err == nil && int64(len(data)) < limit && int64(len(data)) <= s.limit)
+		return data, err
+	}
+	return readLimitedBody(res.Body, res.ContentLength, limit)
+}
+
+func readLimitedBody(body io.Reader, length, limit int64) ([]byte, error) {
+	r := io.LimitReader(body, limit)
+	// Content-Length is a hint, never a reason to trust a large
+	// allocation, truncate a response or ignore a read error.
+	if length >= 2048 && length <= min(limit, 2<<20) {
+		var buf bytes.Buffer
+		buf.Grow(int(length) + bytes.MinRead)
+		_, err := buf.ReadFrom(r)
+		if buf.Len() < buf.Cap()/2 {
+			return bytes.Clone(buf.Bytes()), err
+		}
+		return buf.Bytes(), err
+	}
+	if length >= 0 && length < 512 {
+		return io.ReadAll(r)
+	}
+	return readBodyChunks(r)
+}
+
+// The decoded length of a compressed response is usually unknown. Read
+// into reusable blocks, then make one right-sized allocation for the
+// parser or cache. Return only privately owned bytes, even on a short read.
+type bodyChunk [32 << 10]byte
+
+var bodyChunks = sync.Pool{New: func() any { return new(bodyChunk) }}
+
+func readBodyChunks(r io.Reader) ([]byte, error) {
+	var first [8]*bodyChunk
+	chunks := first[:0]
+	total := 0
+	var err error
+	for err == nil {
+		b := bodyChunks.Get().(*bodyChunk)
+		chunks = append(chunks, b)
+		used, empty := 0, 0
+		for used < len(b) && err == nil {
+			var n int
+			n, err = r.Read(b[used:])
+			used += n
+			if n == 0 && err == nil {
+				empty++
+				if empty == 100 {
+					err = io.ErrNoProgress
+				}
+			} else {
+				empty = 0
+			}
+		}
+		total += used
+	}
+	if err == io.EOF {
+		err = nil
+	}
+	out := make([]byte, total)
+	at := 0
+	for _, b := range chunks {
+		n := copy(out[at:], b[:])
+		at += n
+		// Limit what a single large response contributes to the pool.
+		if at <= 8<<20 {
+			clear(b[:])
+			bodyChunks.Put(b)
+		}
+	}
+	return out, err
 }
 
 func fetchDataURL(u *url.URL) (*resourceResponse, error) {
@@ -526,9 +762,4 @@ func fileExt(p string) string {
 		return p[i:]
 	}
 	return ""
-}
-
-func htmlEscape(s string) string {
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-	return r.Replace(s)
 }

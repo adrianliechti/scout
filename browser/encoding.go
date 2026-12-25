@@ -13,12 +13,10 @@ package browser
 import (
 	"bytes"
 	"mime"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
-	"golang.org/x/text/encoding/htmlindex"
 
 	"github.com/adrianliechti/scout/html"
 )
@@ -179,6 +177,40 @@ func decodeHTMLDocument(raw []byte, contentType string) docDecoding {
 		d.raw = raw
 	}
 	return d
+}
+
+// A text document uses the declared encoding without scanning for HTML
+// meta elements. Decode before escaping, including for UTF-16 input.
+// HTML consumes one initial newline after <pre>, so supply one of our own.
+func decodeTextDocument(raw []byte, contentType string) docDecoding {
+	enc, n := encBOM(raw)
+	if enc == "" {
+		enc = encGetEncoding(encContentTypeCharset(contentType))
+	}
+	if enc == "" {
+		enc = encUTF8
+	}
+	text := encDecode(enc, raw[n:])
+	const start = "<!doctype html><html><head></head><body><pre>\n"
+	const end = "</pre></body></html>"
+	body := make([]byte, 0, len(start)+len(text)+len(end))
+	body = append(body, start...)
+	for {
+		i := bytes.IndexAny(text, "&<")
+		if i < 0 {
+			break
+		}
+		body = append(body, text[:i]...)
+		if text[i] == '&' {
+			body = append(body, "&amp;"...)
+		} else {
+			body = append(body, "&lt;"...)
+		}
+		text = text[i+1:]
+	}
+	body = append(body, text...)
+	body = append(body, end...)
+	return docDecoding{body: body, encoding: enc}
 }
 
 // decodeXMLDocument decodes an XML document: a BOM, else the Content-Type
@@ -705,73 +737,16 @@ func (c *Context) externalScriptText(r *scriptRun) string {
 // of a query with a legacy encoding: unmappable code points become
 // percent-encoded numeric character references (%26%23NNN%3B).
 func encPctEncodeQuery(s, name string, set func(byte) bool) string {
-	e, err := htmlindex.Get(strings.ToLower(name))
-	if err != nil {
-		return pctEncodeString(s, set)
-	}
-	var sb strings.Builder
-	emit := func(b []byte) {
-		for _, c := range b {
-			if set(c) {
-				sb.WriteByte('%')
-				sb.WriteByte(upperHex[c>>4])
-				sb.WriteByte(upperHex[c&15])
-			} else {
-				sb.WriteByte(c)
-			}
-		}
-	}
-	if out, err := e.NewEncoder().String(s); err == nil {
-		emit([]byte(out))
-		return sb.String()
-	}
-	// Some code point can't be encoded: encode the runs between them.
-	runStart := 0
-	flush := func(end int) {
-		if end > runStart {
-			out, err := e.NewEncoder().String(s[runStart:end])
-			if err != nil {
-				out = s[runStart:end] // unreachable: each rune encoded alone
-			}
-			emit([]byte(out))
-		}
-	}
-	for i, r := range s {
-		if _, err := e.NewEncoder().String(string(r)); err == nil {
-			continue
-		}
-		flush(i)
-		sb.WriteString("%26%23" + strconv.Itoa(int(r)) + "%3B")
-		_, size := utf8.DecodeRuneInString(s[i:]) // (U+FFFD is 3 bytes, invalid UTF-8 1)
-		runStart = i + size
-	}
-	flush(len(s))
-	return sb.String()
+	return encLegacy(s, name, set)
 }
 
-// encEncodeNCR encodes s in a (legacy) encoding, code points it cannot
-// encode as decimal numeric character references (&#NNN;), as form
-// submission does.
+// encEncodeNCR encodes form fields, substituting decimal numeric
+// character references for unsupported code points.
 func encEncodeNCR(s, name string) []byte {
 	if name == "" || name == encUTF8 {
 		return []byte(s)
 	}
-	e, err := htmlindex.Get(strings.ToLower(name))
-	if err != nil {
-		return []byte(s)
-	}
-	if out, err := e.NewEncoder().String(s); err == nil {
-		return []byte(out)
-	}
-	var b []byte
-	for _, r := range s {
-		if out, err := e.NewEncoder().String(string(r)); err == nil {
-			b = append(b, out...)
-		} else {
-			b = append(b, "&#"+strconv.Itoa(int(r))+";"...)
-		}
-	}
-	return b
+	return []byte(encLegacy(s, name, nil))
 }
 
 // urlEncoding is the document's encoding as URL parsing uses it for

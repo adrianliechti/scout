@@ -312,7 +312,7 @@ func svgSigOf(h *sigHash, c *Context, n *html.Node, of *[]any) bool {
 					case "fill", "stroke", "clip-path", "mask-image", "filter", "marker-start", "marker-mid", "marker-end":
 						ex, _ := m.block.lookup(name)
 						v := ex.value
-						if ex.shorthand != "" || cssHasSubstText(v) {
+						if ex.pending != nil || cssHasSubstText(v) {
 							v, _, _ = c.cssSpecified(es, name)
 						}
 						if strings.Contains(v, "url(") {

@@ -12,20 +12,20 @@ import (
 	"github.com/adrianliechti/scout/browser"
 )
 
+type windowLog []shell.WindowOptions
+
+func (l *windowLog) open(opts shell.WindowOptions) (appWindow, error) {
+	*l = append(*l, opts)
+	return new(shell.Window), nil
+}
+
 // Each window gets its own renderer, which the app forgets once the window
 // closes or fails to open.
 func TestNewWindow(t *testing.T) {
 	first := new(shell.Renderer)
 	a := newApp(context.Background(), nil, openHistory(""), first)
-	var opened []shell.WindowOptions
-	fail := false
-	a.open = func(o shell.WindowOptions) error {
-		if fail {
-			return errors.New("shutting down")
-		}
-		opened = append(opened, o)
-		return nil
-	}
+	var opened windowLog
+	a.open = opened.open
 	if err := a.newWindow("https://go.dev/", false); err != nil {
 		t.Fatal(err)
 	}
@@ -44,14 +44,14 @@ func TestNewWindow(t *testing.T) {
 	if a.renderer("1") != nil || a.renderer("2") != r2 {
 		t.Fatal("a closed window kept its renderer")
 	}
-	fail = true
+	a.open = func(shell.WindowOptions) (appWindow, error) { return nil, errors.New("shutting down") }
 	if err := a.newWindow("", false); err == nil || a.renderer("3") != nil {
 		t.Fatal("a window that did not open kept its renderer")
 	}
 
 	// in canvas mode windows paint without one
 	canvas := newApp(context.Background(), nil, openHistory(""), nil)
-	canvas.open = func(o shell.WindowOptions) error { opened = append(opened, o); return nil }
+	canvas.open = opened.open
 	if err := canvas.newWindow("", false); err != nil || opened[len(opened)-1].Renderer != nil || canvas.renderer("1") != nil {
 		t.Fatal("a canvas window got a renderer")
 	}
@@ -63,8 +63,8 @@ func TestPrivateWindow(t *testing.T) {
 	profile := browser.New(browser.Options{})
 	defer profile.Close()
 	a := newApp(context.Background(), profile, openHistory(""), nil)
-	var opened []shell.WindowOptions
-	a.open = func(o shell.WindowOptions) error { opened = append(opened, o); return nil }
+	var opened windowLog
+	a.open = opened.open
 	for _, private := range []bool{true, false, true} {
 		if err := a.newWindow("", private); err != nil {
 			t.Fatal(err)

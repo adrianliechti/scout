@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/png"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 )
@@ -325,5 +326,26 @@ func TestRendererLive(t *testing.T) {
 	}
 	if f := live(); f.Changed() {
 		t.Errorf("an unchanged canvas repainted %v", f.Damage)
+	}
+}
+
+// The same signature can occur several times on each side of a change.
+// Match in paint order, accounting for the shift only on removed items.
+func TestDiffItemsDuplicates(t *testing.T) {
+	items := func(ids string) []itemSig {
+		var out []itemSig
+		for _, id := range ids {
+			x := int(id)
+			out = append(out, itemSig{sig: uint64(id), area: image.Rect(x, 0, x+1, 1)})
+		}
+		return out
+	}
+	old, cur := items("xaabay"), items("zabaac")
+	cur[2].drawn++ // the retained b changed its bitmap
+	shift := image.Pt(0, -5)
+	got := diffItems(old, cur, shift)
+	want := []image.Rectangle{old[0].area.Add(shift), cur[0].area, old[2].area.Add(shift), cur[2].area, old[5].area.Add(shift), cur[4].area, cur[5].area}
+	if !slices.Equal(got, want) {
+		t.Errorf("damage %v, want %v", got, want)
 	}
 }

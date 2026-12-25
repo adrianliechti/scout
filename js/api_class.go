@@ -70,6 +70,17 @@ func (r *Runtime) ScriptRealm() *Realm {
 	return r.scriptRealmBelow(len(r.frames))
 }
 
+// ScriptReferrer returns the base for import() of the innermost script
+// frame. A host compiling a string timer can carry that base into it.
+func (r *Runtime) ScriptReferrer() string {
+	for i := len(r.frames) - 1; i >= 0; i-- {
+		if fc := r.frames[i].code; fc != nil && fc.source != nil && !fc.source.builtin {
+			return fc.source.importReferrer()
+		}
+	}
+	return ""
+}
+
 // scriptRealmBelow returns the realm of the nearest script frame below
 // index top of the frame stack.
 func (r *Runtime) scriptRealmBelow(top int) *Realm {

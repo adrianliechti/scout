@@ -38,17 +38,17 @@ type liveParser struct {
 	slots   map[*html.Node]liveSlot // parser node replaced with its children: where they go
 	refGone bool                    // the reference node left the target: nothing more goes in
 
-	text        *liveText
+	text        liveText
 	scriptDepth int
 	sp          *parserState // receives the blocking and deferred scripts
 	blocking    *scriptRun   // the pending parsing-blocking script
 	stopped     bool
 
-	main    bool          // the parser of the document's source (scripts.go load)
-	pos     *srcPositions // its source positions of inline scripts and handlers
-	onDone  func()        // called once the input is parsed and nothing is pending
-	writing int           // >0 while document.write() feeds markup
-	waiting bool          // the pending parsing-blocking script is downloading
+	main    bool         // the parser of the document's source (scripts.go load)
+	pos     sourceCursor // its source positions of inline scripts and handlers
+	onDone  func()       // called once the input is parsed and nothing is pending
+	writing int          // >0 while document.write() feeds markup
+	waiting bool         // the pending parsing-blocking script is downloading
 	// sheetWait: the parser inserted a style sheet in the body, which it is
 	// to wait for (cssPauseParser)
 	sheetWait bool
@@ -70,17 +70,12 @@ type liveText struct {
 	n          *html.Node // the DOM Text node
 	parent     *html.Node // for a new node: where it goes
 	ref        *html.Node
-	data       string
-	isNew      bool
-	hadPrefix  bool // n is an existing Text node the parser's text was merged into
 	parserNode *html.Node
+	from       int // first byte of parserNode.Data still to commit
 }
 
 func newLiveParser(c *Context, doc *html.Node) *liveParser {
-	lp := &liveParser{c: c, doc: doc, real: map[*html.Node]*html.Node{}, content: map[*html.Node]*html.Node{},
-		merged: map[*html.Node]bool{}, seen: map[*html.Node]bool{}, seenDSD: map[*html.Node]bool{}, dropped: map[*html.Node]bool{},
-		slots: map[*html.Node]liveSlot{}, scripts: true, dsd: true, sp: &parserState{}}
-	return lp
+	return &liveParser{c: c, doc: doc, real: map[*html.Node]*html.Node{}, scripts: true, dsd: true, sp: &parserState{}}
 }
 
 func (lp *liveParser) hooks() *htmlparse.Hooks {
@@ -88,10 +83,12 @@ func (lp *liveParser) hooks() *htmlparse.Hooks {
 		Insert:     lp.onInsert,
 		Remove:     lp.onRemove,
 		AppendText: lp.onAppendText,
+		FlushText:  lp.flushText,
 		AddAttrs:   lp.onAddAttrs,
 		FormAssociate: func(n, form *html.Node) {
 			lp.c.parserAssociate(lp.node(n, nil), lp.node(form, nil))
 		},
+		ShouldYield: func() bool { return lp.c.page.tasks.hasInput.Load() },
 	}
 }
 
@@ -135,6 +132,9 @@ func (lp *liveParser) nodeFresh(n, into *html.Node) (*html.Node, bool) {
 		} else {
 			r = c.parserCreateElement(r)
 		}
+		if isTag(r, "details") && hasAttr(r, "open") {
+			c.detailsToggle(r, true)
+		}
 		if isTag(r, "template") && c.templateContent.get(r) == nil {
 			c.setTemplateContent(r, c.newTemplateContent(r))
 		}
@@ -148,14 +148,41 @@ func (lp *liveParser) nodeFresh(n, into *html.Node) (*html.Node, bool) {
 				c.startedScripts.set(r, true)
 			}
 		}
-		if lp.pos != nil && lp.writing == 0 {
-			if p, ok := lp.pos.handler(r); ok {
-				c.handlerPos.set(r, p)
-			}
+		if lp.main && lp.writing == 0 {
+			lp.noteSource(r)
 		}
 	}
 	lp.real[n] = r
 	return r, true
+}
+
+// Inline code starts just after its opening tag. Capture the position
+// as the real parser reaches it, including in malformed markup. Generated
+// elements and scripts produced by document.write have no source tag.
+func (lp *liveParser) noteSource(n *html.Node) {
+	inline := isTag(n, "script") && !hasAttr(n, "src")
+	handler := false
+	for i := range n.Attr {
+		a := &n.Attr[i]
+		if a.Namespace == "" && len(a.Key) > 2 && strings.HasPrefix(a.Key, "on") {
+			handler = true
+			break
+		}
+	}
+	if !inline && !handler {
+		return
+	}
+	end, ok := lp.ps.SourceTagEnd()
+	if !ok {
+		return
+	}
+	position := lp.pos.at(end)
+	if inline {
+		lp.c.scriptPos.set(n, position)
+	}
+	if handler {
+		lp.c.handlerPos.set(n, position)
+	}
 }
 
 // container returns the DOM node the children of parser node n go into.
@@ -233,13 +260,16 @@ func (lp *liveParser) onInsert(parent, n, ref *html.Node) {
 		if prev != nil && prev.Type == html.TextNode {
 			// Characters go into an adjacent Text node.
 			lp.real[n] = prev
+			if lp.merged == nil {
+				lp.merged = make(map[*html.Node]bool)
+			}
 			lp.merged[n] = true
-			lp.text = &liveText{n: prev, data: n.Data, parserNode: n}
+			lp.text = liveText{n: prev, parserNode: n}
 			return
 		}
 		t := lp.node(n, rp)
 		t.Data = ""
-		lp.text = &liveText{n: t, parent: rp, ref: rref, data: n.Data, isNew: true, parserNode: n}
+		lp.text = liveText{n: t, parent: rp, ref: rref, parserNode: n}
 		return
 	}
 	lp.flushText()
@@ -256,6 +286,11 @@ func (lp *liveParser) onInsert(parent, n, ref *html.Node) {
 		return
 	}
 	if lp.filter != nil && !lp.seen[n] && (r.Type == html.ElementNode || r.Type == html.CommentNode) {
+		if lp.seen == nil {
+			lp.seen = make(map[*html.Node]bool)
+			lp.dropped = make(map[*html.Node]bool)
+			lp.slots = make(map[*html.Node]liveSlot)
+		}
 		lp.seen[n] = true
 		switch lp.filter(r) {
 		case 1:
@@ -275,6 +310,9 @@ func (lp *liveParser) onInsert(parent, n, ref *html.Node) {
 		return
 	}
 	if lp.dsd && isTag(r, "template") && !lp.seenDSD[n] {
+		if lp.seenDSD == nil {
+			lp.seenDSD = make(map[*html.Node]bool)
+		}
 		lp.seenDSD[n] = true
 		if lp.attachDSD(parent, n, r) {
 			return
@@ -293,7 +331,7 @@ func (lp *liveParser) onInsert(parent, n, ref *html.Node) {
 		}
 		c.removeNode(r)
 	}
-	if c.hostIncludingContains(r, rp) {
+	if r.Parent != nil || rref != nil && rref.Parent != rp || c.hostIncludingContains(r, rp) {
 		return
 	}
 	c.ceScope(func() {
@@ -329,6 +367,9 @@ func (lp *liveParser) attachDSD(parent, n, r *html.Node) bool {
 	if msg != "" {
 		return false
 	}
+	if lp.content == nil {
+		lp.content = make(map[*html.Node]*html.Node)
+	}
 	lp.content[n] = root
 	return true
 }
@@ -354,8 +395,8 @@ func (lp *liveParser) onAppendText(n *html.Node, s string) {
 	if lp.stopped {
 		return
 	}
-	if t := lp.text; t != nil && t.parserNode == n {
-		t.data += s
+	// The parser already accumulated this run in n.Data.
+	if lp.text.parserNode == n {
 		return
 	}
 	lp.flushText()
@@ -363,7 +404,7 @@ func (lp *liveParser) onAppendText(n *html.Node, s string) {
 	if r == nil {
 		return
 	}
-	lp.text = &liveText{n: r, data: s, parserNode: n}
+	lp.text = liveText{n: r, from: len(n.Data) - len(s), parserNode: n}
 }
 
 func (lp *liveParser) onAddAttrs(n *html.Node, attrs []html.Attribute) {
@@ -384,26 +425,24 @@ func (lp *liveParser) onAddAttrs(n *html.Node, attrs []html.Attribute) {
 
 // flushText puts pending character data into the DOM.
 func (lp *liveParser) flushText() {
+	if lp.text.n == nil {
+		return
+	}
 	t := lp.text
-	if t == nil {
-		return
-	}
-	lp.text = nil
+	lp.text = liveText{}
 	c := lp.c
-	if !t.isNew {
-		if t.data != "" {
-			c.setData(t.n, t.n.Data+t.data)
-		}
-		return
-	}
+	data := t.parserNode.Data[t.from:]
 	if t.parent == nil {
+		if data != "" {
+			c.setData(t.n, t.n.Data+data)
+		}
 		return
 	}
 	if t.ref != nil && t.ref.Parent != t.parent {
 		lp.refLost()
 		return
 	}
-	t.n.Data = t.data
+	t.n.Data = data
 	c.ceScope(func() {
 		prev := t.parent.LastChild
 		if t.ref != nil {
@@ -411,7 +450,7 @@ func (lp *liveParser) flushText() {
 		}
 		t.parent.InsertBefore(t.n, t.ref)
 		if isTag(t.parent, "style") {
-			c.cssStyleImports(t.parent, t.data)
+			c.cssStyleImports(t.parent, data)
 		}
 		c.queueMutation(mutationRecord{typ: "childList", target: t.parent, added: []*html.Node{t.n}, prev: prev, next: t.ref})
 		c.afterInsert([]*html.Node{t.n})
@@ -462,6 +501,10 @@ func (lp *liveParser) run() {
 				lp.postResume()
 				return
 			}
+			if lp.main && lp.writing == 0 && c.page.yieldScripts() {
+				c.page.resumeScripts = lp.resume
+				return
+			}
 			continue
 		}
 		if lp.sheetWait {
@@ -486,6 +529,10 @@ func (lp *liveParser) run() {
 			continue
 		}
 		if paused && !lp.stopped {
+			if budget != 0 && c.page.tasks.hasInput.Load() && c.page.yieldScripts() {
+				c.page.resumeScripts = lp.resume
+				return
+			}
 			if lp.main {
 				// the preload scanner reads the rest of a long document
 				// ahead, as Chrome's does whatever the parser waits for
@@ -498,6 +545,10 @@ func (lp *liveParser) run() {
 			return
 		}
 		lp.runScript(s)
+		if budget != 0 && lp.blocking == nil && !lp.stopped && c.page.yieldScripts() {
+			c.page.resumeScripts = lp.resume
+			return
+		}
 	}
 }
 
@@ -616,11 +667,6 @@ func (lp *liveParser) runScript(s *html.Node) {
 	c.microtaskCheckpoint()
 	if lp.stopped || c.disposed {
 		return
-	}
-	if lp.pos != nil && lp.writing == 0 && isTag(r, "script") {
-		if p, ok := lp.pos.script(childText(r)); ok {
-			c.scriptPos.set(r, p)
-		}
 	}
 	lp.ps.EnterScript()
 	lp.scriptDepth++

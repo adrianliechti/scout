@@ -67,6 +67,8 @@ type cssSheet struct {
 	ua           bool
 	quirks       bool // owned by a quirks mode document
 	alternate    bool
+	// A sheet parsed before attachment records what its document must track.
+	animRules, transRules bool
 	// adopters are the documents/shadow roots whose adoptedStyleSheets hold it
 	obj      *js.Object
 	rulesObj *js.Object
@@ -93,9 +95,24 @@ type cssRule struct {
 	sel      *cssSelectorList // as written (relative to the parent when nested)
 	selText  string
 	decls    *cssDeclBlock
-	reg      *cssRegProp // of @property
-	fn       *cssFunction
 	children []*cssRule // grouping rules and nested rules
+	*cssAtRule
+
+	// resolved for the cascade
+	resolved    []*cssComplexSel
+	resolvedFor *cssSelectorList
+	resolvedIn  []*cssComplexSel // the parent selectors
+
+	obj      *js.Object
+	rulesObj *js.Object
+	styleObj *js.Object
+}
+
+// The many ordinary style rules need none of the fields of at-rules
+// and individual keyframes.
+type cssAtRule struct {
+	reg *cssRegProp // of @property
+	fn  *cssFunction
 
 	name                         string // at-rule name (unknown rules), layer name, keyframes name, keyText
 	prelude                      string // raw prelude text (unknown rules, @page selector, @container/@scope text)
@@ -111,16 +128,6 @@ type cssRule struct {
 	scopeStart                   *cssSelectorList
 	scopeEnd                     *cssSelectorList
 	scopeStartText, scopeEndText string
-
-	// resolved for the cascade
-	resolved    []*cssComplexSel
-	resolvedFor *cssSelectorList
-	resolvedIn  []*cssComplexSel // the parent selectors
-
-	obj            *js.Object
-	rulesObj       *js.Object
-	styleObj       *js.Object
-	keyframesNames bool
 }
 
 // cssDecl is one declaration of a block.
@@ -128,45 +135,45 @@ type cssDecl struct {
 	name      string
 	value     string
 	important bool
-	// a longhand set by a shorthand holding var(): the shorthand and its text
-	pendingFrom string
-	pendingText string
-	// value with url()s resolved against the sheet (computed lazily)
-	vals []cssValue
+	pending   *cssPending
+}
+
+// A shorthand with var() shares its text among its longhands until the
+// substitution at computed-value time.
+type cssPending struct {
+	name, text string
+}
+
+func (p *cssPending) equal(other *cssPending) bool {
+	return p == other || p != nil && other != nil && *p == *other
+}
+
+func (d *cssDecl) animates() bool {
+	return d.name == "animation" || d.name == "animation-name" || d.pending != nil && d.pending.name == "animation"
 }
 
 // cssDeclBlock is a CSSStyleDeclaration's declarations.
 type cssDeclBlock struct {
 	decls []cssDecl
 	rule  *cssRule // owner rule, nil for inline styles
+	// The cascade reuses decls unless there are shorthands left to
+	// expand. Only larger blocks need an index.
+	expandedList  []cssDecl
+	expandedIndex map[string]int
+	svg           []string // longhands that paint SVG (svgProps)
+	version       int
+	vars          []string // the custom properties it reads (varNames)
 	// a block of descriptors (@font-face...) keeps any declaration
 	descriptors bool
-	// cascade cache of expanded longhands
-	expanded     map[string]int
-	expandedList []cssExpanded
-	svg          []string // those of them that paint SVG (svgProps)
-	expandedVer  int
-	version      int
 	// quirks: parsed for a quirks mode document (the unitless length quirk)
-	quirks bool
-	// the custom properties it reads (varNames)
-	vars      []string
+	quirks    bool
 	varsKnown bool
 	elemDep   bool // see cssState.elemDep
 	// a custom property may pass on functions whose value depends on the
 	// element that reads it (cssIsLateFn)
-	passesLate bool
-	counts     bool // declares counters
-}
-
-type cssExpanded struct {
-	name      string
-	value     string
-	important bool
-	// a shorthand with var(): expanded once substituted
-	shorthand string
-	raw       string
-	base      *url.URL
+	passesLate   bool
+	counts       bool
+	sharedInline bool // parsed from an attribute and cached by its text // declares counters
 }
 
 // elemDep reports whether a value declared depends on the element itself
@@ -189,7 +196,10 @@ func (b *cssDeclBlock) clone() *cssDeclBlock {
 
 func (b *cssDeclBlock) touch() {
 	b.version++
-	b.expanded, b.varsKnown = nil, false
+	if b.expandedList != nil {
+		b.expandedList, b.expandedIndex, b.svg = nil, nil, nil
+		b.vars, b.varsKnown = nil, false
+	}
 }
 
 func (b *cssDeclBlock) find(name string) int {
@@ -205,22 +215,18 @@ func (b *cssDeclBlock) find(name string) int {
 // Building rules from the syntax tree
 
 type cssBuildCtx struct {
-	c        *Context
-	sheet    *cssSheet
-	baseURL  *url.URL
-	baseDone bool
+	sheet *cssSheet
 	// state for rules that must come first (@import, @namespace)
 	sawOther bool
 }
 
 // cssParseSheetText parses a stylesheet's text into rules.
-func cssParseSheetText(c *Context, sheet *cssSheet, text string) []*cssRule {
-	p := &cssParser{toks: cssTokenize(text)}
-	raws := p.consumeRuleList(true)
-	bc := &cssBuildCtx{c: c, sheet: sheet}
+func cssParseSheetText(sheet *cssSheet, text string) []*cssRule {
+	p := cssParser{t: cssTkz{s: cssPreprocess(text)}, borrow: true}
+	bc := &cssBuildCtx{sheet: sheet}
 	var out []*cssRule
-	for i := range raws {
-		r := bc.buildRule(&raws[i], nil, 0, true)
+	for raw, ok := p.nextRule(true); ok; raw, ok = p.nextRule(true) {
+		r := bc.buildRule(&raw, nil, 0, true)
 		if r == nil {
 			continue
 		}
@@ -246,6 +252,9 @@ func cssParseSheetText(c *Context, sheet *cssSheet, text string) []*cssRule {
 
 // buildRule turns a raw rule into a CSSOM rule; parent is the enclosing rule.
 func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, top bool) *cssRule {
+	if raw.group != nil {
+		defer raw.skipGroup() // if the rule is rejected before buildChildren
+	}
 	if depth > cssMaxNesting {
 		return nil
 	}
@@ -255,7 +264,7 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		return bc.buildStyleRule(raw, parent, depth, parent != nil && parent.relativeSelectors())
 	}
 	prelude := cssTrimWS(raw.prelude)
-	r := &cssRule{parent: parent, sheet: bc.sheet}
+	r := &cssRule{parent: parent, sheet: bc.sheet, cssAtRule: &cssAtRule{}}
 	switch raw.name {
 	case "media":
 		if !raw.hasBody {
@@ -353,7 +362,7 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 			return nil
 		}
 		r.prelude = raw.name
-		for _, kr := range (&cssParser{toks: nil}).splitRules(raw.srcBody) {
+		for _, kr := range cssSplitKeyframes(raw.srcBody) {
 			k := bc.buildKeyframe(kr, r)
 			if k != nil {
 				r.children = append(r.children, k)
@@ -503,23 +512,17 @@ func (r *cssRule) relativeSelectors() bool {
 	return false
 }
 
-// splitRules splits a block's contents into raw rules (for @keyframes).
-func (p *cssParser) splitRules(vals []cssValue) []cssRawRule {
+// cssSplitKeyframes splits a block's contents into raw rules (for @keyframes).
+func cssSplitKeyframes(vals []cssValue) []cssRawRule {
 	var out []cssRawRule
-	var cur cssRawRule
-	for _, v := range vals {
-		if v.block == '{' {
-			cur.hasBody = true
-			cur.srcBody = v.children
-			out = append(out, cur)
-			cur = cssRawRule{}
-			continue
+	start := 0
+	for i := range vals {
+		if vals[i].block == '{' {
+			out = append(out, cssRawRule{prelude: vals[start:i:i], hasBody: true, srcBody: vals[i].children})
+			start = i + 1
+		} else if vals[i].isToken(tkSemicolon) {
+			start = i + 1
 		}
-		if v.isToken(tkSemicolon) {
-			cur = cssRawRule{}
-			continue
-		}
-		cur.prelude = append(cur.prelude, v)
 	}
 	return out
 }
@@ -529,7 +532,7 @@ func (bc *cssBuildCtx) buildKeyframe(raw cssRawRule, parent *cssRule) *cssRule {
 	if !ok {
 		return nil
 	}
-	r := &cssRule{kind: cssRuleKeyframe, parent: parent, sheet: bc.sheet, name: keys}
+	r := &cssRule{kind: cssRuleKeyframe, parent: parent, sheet: bc.sheet, cssAtRule: &cssAtRule{name: keys}}
 	r.decls = bc.declBlock(raw.srcBody, r, false)
 	return r
 }
@@ -672,14 +675,16 @@ func cssParseLayerNames(vals []cssValue) ([]string, bool) {
 func (bc *cssBuildCtx) buildChildren(r *cssRule, raw *cssRawRule, depth int, inStyle bool) {
 	if inStyle {
 		// a group in a style rule: declarations and nested rules
-		blk := cssParseBlock(raw.srcBody, true)
-		bc.buildNestedContents(r, blk, depth)
+		bc.buildNestedContents(r, raw.srcBody, depth)
 		return
 	}
-	p := &cssParser{toks: nil}
-	_ = p
-	for _, cr := range cssRulesFromValues(raw.srcBody) {
-		cr := cr
+	p := raw.group
+	if p == nil {
+		p = &cssParser{vals: raw.srcBody, borrow: true}
+	} else {
+		raw.group = nil // the group is being consumed
+	}
+	for cr, ok := p.nextRule(false); ok; cr, ok = p.nextRule(false) {
 		child := bc.buildRule(&cr, r, depth+1, false)
 		if child != nil && cssAllowedChild(r, child.kind) {
 			r.children = append(r.children, child)
@@ -687,49 +692,23 @@ func (bc *cssBuildCtx) buildChildren(r *cssRule, raw *cssRawRule, depth int, inS
 	}
 }
 
-// cssRulesFromValues parses a block's contents as a rule list.
-func cssRulesFromValues(vals []cssValue) []cssRawRule {
-	// re-tokenize from the values: rebuild a token stream
-	toks := cssFlatten(vals)
-	p := &cssParser{toks: toks}
-	return p.consumeRuleList(false)
-}
-
-// cssFlatten turns component values back into tokens.
-func cssFlatten(vals []cssValue) []cssTk {
-	var out []cssTk
-	var walk func(vs []cssValue)
-	walk = func(vs []cssValue) {
-		for i := range vs {
-			v := &vs[i]
-			if v.fn {
-				out = append(out, v.tok)
-				walk(v.children)
-				out = append(out, cssTk{typ: tkRParen})
-				continue
-			}
-			switch v.block {
-			case '(':
-				out = append(out, cssTk{typ: tkLParen})
-				walk(v.children)
-				out = append(out, cssTk{typ: tkRParen})
-				continue
-			case '[':
-				out = append(out, cssTk{typ: tkLBracket})
-				walk(v.children)
-				out = append(out, cssTk{typ: tkRBracket})
-				continue
-			case '{':
-				out = append(out, cssTk{typ: tkLBrace})
-				walk(v.children)
-				out = append(out, cssTk{typ: tkRBrace})
-				continue
-			}
-			out = append(out, v.tok)
+// Estimate the declarations before the first nested rule. Blocks have
+// already been grouped so a colon in e.g. a function is not counted.
+// Cap the hint even for a long string of invalid declarations.
+func cssDeclStorage(vals []cssValue) []cssDecl {
+	n := 0
+	for i := 1; i < len(vals) && n < 32; i++ {
+		if vals[i].block == '{' {
+			break
+		}
+		if vals[i].isToken(tkColon) && vals[i-1].isToken(tkIdent) {
+			n += max(1, len(cssBlockExpansion(vals[i-1].tok.value)))
 		}
 	}
-	walk(vals)
-	return out
+	if n < 2 {
+		return nil
+	}
+	return make([]cssDecl, 0, min(n, 32))
 }
 
 func (bc *cssBuildCtx) buildStyleRule(raw *cssRawRule, parent *cssRule, depth int, nested bool) *cssRule {
@@ -741,30 +720,34 @@ func (bc *cssBuildCtx) buildStyleRule(raw *cssRawRule, parent *cssRule, depth in
 	if !ok {
 		return nil
 	}
-	r := &cssRule{kind: cssRuleStyle, parent: parent, sheet: bc.sheet, sel: sl, selText: sl.String()}
+	// A style rule and its declaration block own each other.
+	pair := new(struct {
+		rule  cssRule
+		block cssDeclBlock
+	})
+	r := &pair.rule
+	*r = cssRule{kind: cssRuleStyle, parent: parent, sheet: bc.sheet, sel: sl, selText: sl.String(), decls: &pair.block}
 	if nested && parent != nil && parent.inStyleNesting() {
 		r.selText = sl.nestedString()
 	}
-	blk := cssParseBlock(raw.srcBody, true)
-	r.decls = &cssDeclBlock{rule: r}
+	pair.block = cssDeclBlock{rule: r, decls: cssDeclStorage(raw.srcBody)}
 	// The declarations before the first nested rule are the rule's own;
 	// each run after a nested rule is a CSSNestedDeclarations rule, which
 	// the cascade orders after that rule (an invalid rule ends no run).
 	decls := r.decls
 	var nd *cssRule
-	for _, item := range blk.order {
-		if !item.rule {
+	for d, rr := range cssParseBlock(raw.srcBody, true) {
+		if rr == nil {
 			if decls == nil {
 				nd = &cssRule{kind: cssRuleNestedDecls, parent: r, sheet: bc.sheet}
 				nd.decls = &cssDeclBlock{rule: nd}
 				r.children = append(r.children, nd)
 				decls = nd.decls
 			}
-			cssBlockAppendRaw(decls, blk.decls[item.idx], bc.base())
+			cssBlockAppendRaw(decls, d)
 			continue
 		}
-		rr := blk.rules[item.idx]
-		child := bc.buildRule(&rr, r, depth+1, false)
+		child := bc.buildRule(rr, r, depth+1, false)
 		if child == nil {
 			continue
 		}
@@ -789,25 +772,24 @@ func (bc *cssBuildCtx) buildStyleRule(raw *cssRawRule, parent *cssRule, depth in
 
 // buildNestedContents fills a group rule nested in a style rule: runs of
 // declarations become CSSNestedDeclarations rules.
-func (bc *cssBuildCtx) buildNestedContents(r *cssRule, blk *cssBlock, depth int) {
+func (bc *cssBuildCtx) buildNestedContents(r *cssRule, body []cssValue, depth int) {
 	var cur *cssRule
 	kind := cssRuleNestedDecls
 	if r.inFunction() {
 		kind = cssRuleFunctionDecls
 	}
-	for _, item := range blk.order {
-		if !item.rule {
+	for d, rr := range cssParseBlock(body, true) {
+		if rr == nil {
 			if cur == nil {
 				cur = &cssRule{kind: kind, parent: r, sheet: bc.sheet}
 				cur.decls = &cssDeclBlock{rule: cur}
 				r.children = append(r.children, cur)
 			}
-			cssBlockAppendRaw(cur.decls, blk.decls[item.idx], bc.base())
+			cssBlockAppendRaw(cur.decls, d)
 			continue
 		}
 		cur = nil
-		rr := blk.rules[item.idx]
-		child := bc.buildRule(&rr, r, depth+1, false)
+		child := bc.buildRule(rr, r, depth+1, false)
 		if child == nil || !cssAllowedChild(r, child.kind) {
 			continue
 		}
@@ -856,30 +838,17 @@ func cssAllowedChild(parent *cssRule, k cssRuleKind) bool {
 	return false
 }
 
-func (bc *cssBuildCtx) base() *url.URL {
-	if bc.sheet != nil {
-		if !bc.baseDone {
-			// (once per parse: the document base URL is looked up in the tree)
-			bc.baseURL, bc.baseDone = bc.sheet.baseURL(), true
-		}
-		return bc.baseURL
-	}
-	return nil
-}
-
 func (bc *cssBuildCtx) declBlock(vals []cssValue, owner *cssRule, descriptors bool) *cssDeclBlock {
 	b := &cssDeclBlock{rule: owner, descriptors: descriptors}
-	blk := cssParseBlock(vals, false)
-	for _, d := range blk.decls {
-		cssBlockAppendRaw(b, d, bc.base())
+	for d := range cssParseBlock(vals, false) {
+		cssBlockAppendRaw(b, d)
 	}
 	return b
 }
 
 func (bc *cssBuildCtx) descriptorBlock(vals []cssValue, owner *cssRule) *cssDeclBlock {
 	b := &cssDeclBlock{rule: owner, descriptors: true}
-	blk := cssParseBlock(vals, false)
-	for _, d := range blk.decls {
+	for d := range cssParseBlock(vals, false) {
 		if b.isFace() {
 			cssBlockSet(b, d.name, d.value, d.important, true)
 			continue
@@ -1067,36 +1036,23 @@ func cssDescriptorText(head string, b *cssDeclBlock) string {
 
 // cssParseOneRule parses exactly one rule; nested is the parent rule (nil at
 // the sheet level). It returns a DOMException name on failure.
-func cssParseOneRule(c *Context, sheet *cssSheet, text string, parent *cssRule, depth int) (*cssRule, string) {
-	toks := cssTokenize(text)
-	p := &cssParser{toks: toks}
-	p.skipWS()
-	if p.peek().typ == tkEOF {
+func cssParseOneRule(sheet *cssSheet, text string, parent *cssRule, depth int) (*cssRule, string) {
+	p := cssParser{t: cssTkz{s: cssPreprocess(text)}}
+	first := p.next()
+	for first.isWS() {
+		first = p.next()
+	}
+	raw, ok := p.consumeRule(first, false)
+	if !ok {
 		return nil, "SyntaxError"
 	}
-	var raw cssRawRule
-	inStyle := parent != nil && parent.inStyleNesting()
-	if p.peek().typ == tkAtKeyword {
-		raw = p.consumeAtRule(false)
-	} else {
-		var ok bool
-		raw, ok = p.consumeQualifiedRule(false)
-		if !ok {
+	// Trailing whitespace and semicolons are tolerated.
+	for v := p.next(); !v.isToken(tkEOF); v = p.next() {
+		if !v.isWS() && !v.isToken(tkSemicolon) {
 			return nil, "SyntaxError"
 		}
 	}
-	// trailing whitespace and semicolons are tolerated
-	for {
-		t := p.peek()
-		if t.typ == tkWhitespace || t.typ == tkSemicolon {
-			p.pos++
-			continue
-		}
-		break
-	}
-	if p.peek().typ != tkEOF {
-		return nil, "SyntaxError"
-	}
+	inStyle := parent != nil && parent.inStyleNesting()
 	if raw.at {
 		switch raw.name {
 		case "charset":
@@ -1111,7 +1067,7 @@ func cssParseOneRule(c *Context, sheet *cssSheet, text string, parent *cssRule, 
 			}
 		}
 	}
-	bc := &cssBuildCtx{c: c, sheet: sheet}
+	bc := &cssBuildCtx{sheet: sheet}
 	r := bc.buildRule(&raw, parent, depth, parent == nil)
 	if r == nil {
 		if raw.at && raw.name == "import" && parent == nil {
@@ -1148,7 +1104,7 @@ func (r *cssRule) setSheet(s *cssSheet) {
 // cssBlockAppendRaw adds a parsed declaration to a block (stylesheet or
 // attribute parsing): invalid ones are dropped, a later one replaces an
 // earlier one unless that is !important and it isn't.
-func cssBlockAppendRaw(b *cssDeclBlock, d cssRawDecl, base *url.URL) {
+func cssBlockAppendRaw(b *cssDeclBlock, d cssRawDecl) {
 	cssBlockSet(b, d.name, d.value, d.important, true)
 }
 
@@ -1209,13 +1165,21 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 		if !cssSubstValid(vals, &b.elemDep) {
 			return false
 		}
-		if cssOnlyLate(vals) && !cssBlockSet(&cssDeclBlock{rule: b.rule, quirks: b.quirks}, name, cssLateSample(vals), important, true) {
-			return false
+		var text string
+		if cssOnlyLate(vals) {
+			if !cssBlockSet(&cssDeclBlock{rule: b.rule, quirks: b.quirks}, name, cssLateSample(vals), important, true) {
+				return false
+			}
+			text = strings.TrimSpace(cssSerializeValues(vals))
+		} else {
+			// The grammar of the property applies after substitution.
+			// Preserve the original tokens, even an empty fallback.
+			text = cssCustomValueText(vals)
 		}
-		text := strings.TrimSpace(cssSerializeValues(vals))
 		if longs := cssBlockExpansion(name); longs != nil {
+			pending := &cssPending{name: name, text: text}
 			for _, l := range longs {
-				cssBlockPut(b, cssDecl{name: l, value: "", important: important, pendingFrom: name, pendingText: text}, parsing)
+				cssBlockPut(b, cssDecl{name: l, important: important, pending: pending}, parsing)
 			}
 			return true
 		}
@@ -1280,12 +1244,22 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 func cssBlockPut(b *cssDeclBlock, d cssDecl, parsing bool) {
 	b.touch()
 	b.counts = b.counts || strings.HasPrefix(d.name, "counter-")
-	if (d.name == "animation" || d.name == "animation-name" || d.pendingFrom == "animation") &&
-		b.rule != nil && b.rule.sheet != nil && b.rule.sheet.c != nil {
-		b.rule.sheet.c.cssState().animRules = true // css_anim.go
-	}
-	if strings.HasPrefix(d.name, "transition") && b.rule != nil && b.rule.sheet != nil && b.rule.sheet.c != nil {
-		b.rule.sheet.c.cssState().transRules = true // css_anim.go
+	if r := b.rule; r != nil && r.sheet != nil {
+		s := r.sheet
+		if d.animates() {
+			if s.c != nil {
+				s.c.cssState().animRules = true // css_anim.go
+			} else {
+				s.animRules = true
+			}
+		}
+		if strings.HasPrefix(d.name, "transition") {
+			if s.c != nil {
+				s.c.cssState().transRules = true
+			} else {
+				s.transRules = true
+			}
+		}
 	}
 	if i := b.find(d.name); i >= 0 {
 		if parsing && b.decls[i].important && !d.important {
@@ -1331,8 +1305,8 @@ func (b *cssDeclBlock) get(name string) string {
 		}
 		return ""
 	}
-	if i := b.find(name); i >= 0 && (b.decls[i].pendingFrom != "" || cssWholeShorthands[name] != nil) {
-		if b.decls[i].pendingFrom != "" {
+	if i := b.find(name); i >= 0 && (b.decls[i].pending != nil || cssWholeShorthands[name] != nil) {
+		if b.decls[i].pending != nil {
 			return ""
 		}
 		return b.decls[i].value // a shorthand kept whole
@@ -1347,7 +1321,7 @@ func (b *cssDeclBlock) get(name string) string {
 	// a longhand: the last declaration of it, a shorthand kept whole
 	// (font: inherit after font-size: 100%) included; "" while it waits
 	// for var()
-	if e, ok := b.lookup(name); ok && e.shorthand == "" {
+	if e, ok := b.lookup(name); ok && e.pending == nil {
 		return e.value
 	}
 	return ""
@@ -1377,7 +1351,7 @@ func (b *cssDeclBlock) priority(name string) string {
 func (b *cssDeclBlock) shorthandValue(name string, longs []string) (string, bool, bool) {
 	vals := make([]string, len(longs))
 	imp := false
-	pending := ""
+	var pending *cssPending
 	for i, l := range longs {
 		k := b.find(l)
 		if k < 0 {
@@ -1386,22 +1360,22 @@ func (b *cssDeclBlock) shorthandValue(name string, longs []string) (string, bool
 		d := b.decls[k]
 		if i == 0 {
 			imp = d.important
-			if d.pendingFrom != "" {
-				if d.pendingFrom != name {
+			if d.pending != nil {
+				if d.pending.name != name {
 					return "", false, false
 				}
-				pending = d.pendingText
+				pending = d.pending
 			}
 		} else if d.important != imp {
 			return "", false, false
 		}
-		if (d.pendingFrom != "") != (pending != "") || d.pendingFrom != "" && (d.pendingFrom != name || d.pendingText != pending) {
+		if !pending.equal(d.pending) {
 			return "", false, false
 		}
 		vals[i] = d.value
 	}
-	if pending != "" {
-		return pending, imp, true
+	if pending != nil {
+		return pending.text, imp, true
 	}
 	v, ok := cssCombineShorthand(name, vals)
 	return v, imp, ok
@@ -1461,7 +1435,7 @@ func (b *cssDeclBlock) serialize(round bool) string {
 				}
 				continue
 			}
-			if d.pendingFrom != "" {
+			if d.pending != nil {
 				// a longhand of a var() shorthand no longer whole
 				continue
 			}

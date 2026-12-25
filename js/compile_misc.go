@@ -15,14 +15,14 @@ type evalContext struct {
 func (fs *funcState) capFor(v *variable) capture {
 	if v.sc.fn == fs {
 		if v.cloIdx >= 0 {
-			return capture{fromCell: false, idx: v.cloIdx}
+			return capture{fromCell: false, idx: int32(v.cloIdx)}
 		}
 		if !v.allocated {
 			fs.allocVar(v)
 		}
-		return capture{fromCell: true, idx: v.idx}
+		return capture{fromCell: true, idx: int32(v.idx)}
 	}
-	return capture{fromCell: false, idx: fs.captureIndex(v)}
+	return capture{fromCell: false, idx: int32(fs.captureIndex(v))}
 }
 
 // makeEvalScope snapshots the scope chain at a direct eval call site.
@@ -102,7 +102,7 @@ func (fs *funcState) makeEvalScope(sc *scope) int32 {
 // setupEvalScopes builds the synthetic outer scopes of direct eval code
 // and returns the innermost one.
 func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
-	outer := &funcState{c: c, dummy: true, completionReg: -1}
+	outer := c.dummyParent()
 	fs.parent = outer
 	if ev.scope == nil {
 		return fs.scope
@@ -123,10 +123,11 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 		scopes[d] = newScope(scEvalOuter, parent, outer)
 		parent = scopes[d]
 	}
+	fs.captures = make([]capture, len(ev.scope.vars))
 	for i, evv := range ev.scope.vars {
 		s := scopes[evv.scopeDepth]
-		v := &variable{name: evv.name, kind: evv.kind, tdz: evv.tdz, isConst: evv.isConst, sc: s, cloIdx: -1, modCell: -1,
-			allocated: true, isCell: true, captured: true, inVarScope: evv.inVarScope, used: true}
+		v := s.outerVariable(i, evv.name, evv.kind, evv.tdz, evv.isConst)
+		v.inVarScope = evv.inVarScope
 		switch {
 		case evv.withObj:
 			v.name = "<with>"
@@ -139,7 +140,7 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 				s.add(v)
 			}
 		}
-		fs.addCapture(v, capture{idx: i})
+		fs.captures[i] = capture{idx: int32(i)}
 	}
 	if len(scopes) > 0 {
 		fs.scope.parent = scopes[0]

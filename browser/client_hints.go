@@ -206,9 +206,14 @@ func (p *Page) requestHints(r *resourceRequest, u *url.URL) hintSet {
 	if r.mode == "navigate" && r.dest == "document" {
 		return p.b.acceptedHints(to)
 	}
-	p.cfgMu.Lock()
-	doc := p.hintDoc
-	p.cfgMu.Unlock()
+	var doc hintDocument
+	if r.client != nil && r.client.hintDoc != nil {
+		doc = *r.client.hintDoc
+	} else {
+		p.cfgMu.Lock()
+		doc = p.hintDoc
+		p.cfgMu.Unlock()
+	}
 	if doc.origin == "" {
 		return 0
 	}

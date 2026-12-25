@@ -154,10 +154,10 @@ func (fs *funcState) emitExprNamed(e parser.Expr, sc *scope, name string) {
 	case *parser.NumberLit:
 		fs.emitNumber(n.Value)
 	case *parser.StringLit:
-		fs.emit(OpConst, fs.constIdx(strVal(NewString(n.Value))), 0)
+		fs.emitString(n.Value)
 	case *parser.BigIntLit:
 		b, _ := new(big.Int).SetString(n.Digits, 10)
-		fs.emit(OpConst, fs.constIdx(bigVal(b)), 0)
+		fs.emit(OpConst, fs.addConst(bigVal(b)), 0)
 	case *parser.BoolLit:
 		if n.Value {
 			fs.op(OpTrue)
@@ -186,7 +186,8 @@ func (fs *funcState) emitExprNamed(e parser.Expr, sc *scope, name string) {
 		fs.emitTaggedTemplate(n, sc)
 	case *parser.RegExpLit:
 		fs.setPos(n)
-		pat := StringValue(n.Pattern)
+		index := fs.stringIdx(n.Pattern)
+		pat := fs.consts[index]
 		if re, _ := cachedRegExp(pat.str(), n.Flags); re == nil {
 			// early error (§13.2.7.2), with the messages V8's scanner and
 			// parser give literals
@@ -197,7 +198,7 @@ func (fs *funcState) emitExprNamed(e parser.Expr, sc *scope, name string) {
 			}
 			fs.c.syntaxErrorAt(n.Pos(), msg)
 		}
-		fs.emit(OpRegExp, fs.constIdx(pat), fs.constIdx(StringValue(n.Flags)))
+		fs.emit(OpRegExp, index, fs.stringIdx(n.Flags))
 	case *parser.ArrayLit:
 		fs.emitArrayLit(n, sc)
 	case *parser.ObjectLit:
@@ -425,10 +426,10 @@ func (fs *funcState) emitObjectLit(n *parser.ObjectLit, sc *scope) {
 
 // atomKey interns a property key string (WTF-8).
 func (fs *funcState) atomKey(s string) int32 {
-	if fs.c.r == nil {
-		return int32(fs.c.globalAtom(s))
+	if idx, ok := isArrayIndexString(s); ok && idx < uint32(atomIndexBit) {
+		return int32(indexAtom(idx))
 	}
-	return int32(fs.c.r.atoms.intern(NewString(s)))
+	return fs.atom(s)
 }
 
 func (fs *funcState) emitUnary(n *parser.UnaryExpr, sc *scope) {
@@ -491,7 +492,7 @@ func (fs *funcState) emitDelete(x parser.Expr, sc *scope) {
 			// delete super.x: evaluate this, then throw ReferenceError
 			fs.emitThis(sc)
 			fs.op(OpPop)
-			fs.emit(OpThrowError, errReference, fs.constIdx(StringValue("unsupported reference to 'super'")))
+			fs.emit(OpThrowError, errReference, fs.stringIdx("unsupported reference to 'super'"))
 			fs.op(OpTrue)
 			return
 		}
@@ -811,7 +812,7 @@ func (fs *funcState) calleeAtom(e parser.Expr) int32 {
 	if !ok || len(text) > 200 {
 		return 0
 	}
-	return -(fs.constIdx(StringValue(text)) + 1)
+	return -(fs.stringIdx(text) + 1)
 }
 
 // exprText renders an expression like V8's CallPrinter: identifiers,
@@ -972,7 +973,7 @@ func (fs *funcState) emitAssign(n *parser.AssignExpr, sc *scope, needValue bool)
 	case *parser.CallExpr:
 		fs.emitExpr(t, sc)
 		fs.op(OpPop)
-		fs.emit(OpThrowError, errReference, fs.constIdx(StringValue("invalid assignment target")))
+		fs.emit(OpThrowError, errReference, fs.stringIdx("invalid assignment target"))
 		if needValue {
 			fs.op(OpUndef)
 		}
@@ -1001,7 +1002,7 @@ func (fs *funcState) emitMemberRef(t *parser.MemberExpr, sc *scope, set bool) {
 				fs.op(OpToPropKey)
 			}
 		} else {
-			fs.emit(OpConst, fs.constIdx(StringValue(t.Name)), 0)
+			fs.emitString(t.Name)
 		}
 		return
 	}
@@ -1124,7 +1125,7 @@ func (fs *funcState) emitSimpleAssign(target, value parser.Expr, at int, sc *sco
 	case *parser.CallExpr:
 		fs.emitExpr(t, sc)
 		fs.op(OpPop)
-		fs.emit(OpThrowError, errReference, fs.constIdx(StringValue("invalid assignment target")))
+		fs.emit(OpThrowError, errReference, fs.stringIdx("invalid assignment target"))
 		if needValue {
 			fs.op(OpUndef)
 		}
@@ -1218,7 +1219,7 @@ func (fs *funcState) emitUpdate(n *parser.UpdateExpr, sc *scope, needValue bool)
 	case *parser.CallExpr:
 		fs.emitExpr(t, sc)
 		fs.op(OpPop)
-		fs.emit(OpThrowError, errReference, fs.constIdx(StringValue("invalid assignment target")))
+		fs.emit(OpThrowError, errReference, fs.stringIdx("invalid assignment target"))
 		if needValue {
 			fs.op(OpUndef)
 		}
@@ -1283,7 +1284,7 @@ func (fs *funcState) emitPattern(target parser.Expr, sc *scope, decl bool) {
 		fs.op(OpPop)
 		fs.emitExpr(t, sc)
 		fs.op(OpPop)
-		fs.emit(OpThrowError, errReference, fs.constIdx(StringValue("invalid assignment target")))
+		fs.emit(OpThrowError, errReference, fs.stringIdx("invalid assignment target"))
 	default:
 		fs.c.syntaxErrorAt(target.Pos(), "invalid destructuring target")
 	}
@@ -1320,7 +1321,7 @@ func (fs *funcState) emitObjectPattern(t *parser.ObjectPattern, sc *scope, decl 
 				fs.emit(OpGetLoc, int32(keyRegs[ki]), 0)
 				ki++
 			} else {
-				fs.emit(OpConst, fs.constIdx(StringValue(p.Key)), 0)
+				fs.emitString(p.Key)
 			}
 			n++
 		}

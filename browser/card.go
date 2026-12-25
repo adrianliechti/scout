@@ -99,7 +99,7 @@ func (c *Context) expiryRole(n *html.Node, texts [2]string) cardRole {
 	if !isTag(n, "select") {
 		return cardExpiry
 	}
-	if months := len(c.selectOptions(n)); months == 12 || months == 13 {
+	if months := selectOptionCount(n); months == 12 || months == 13 {
 		return cardMonth
 	}
 	return cardYear

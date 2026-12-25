@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/adrianliechti/scout/js/parser"
 )
@@ -83,7 +84,7 @@ func dropFrom(si *sourceInfo) func(*parser.Func) (*parser.Dropped, error) {
 func newDropper(si *sourceInfo) *dropper {
 	d := &dropper{c: newCompiler(nil, nil, si)}
 	d.rs.c, d.rs.free = d.c, &droppedInfo{}
-	d.outer = newScope(scEvalOuter, nil, &funcState{c: d.c, dummy: true, completionReg: -1})
+	d.outer = newScope(scEvalOuter, nil, d.c.dummyParent())
 	d.c.pool = &scopePool{}
 	return d
 }
@@ -129,7 +130,7 @@ func (c *compiler) forget() {
 	c.argReads = nil
 }
 
-// A scopePool has the memory for the analysis of one function after another.
+// A scopePool holds the temporary records of a compiler or a dropper.
 type scopePool struct {
 	states pool[funcState]
 	scopes pool[scope]
@@ -160,6 +161,37 @@ func (p *pool[T]) reset() {
 		}
 	}
 	p.n = 0
+}
+
+// A compiler owns these records only until it finishes emitting code.
+// Keep at most 512 of each (280 KiB in total on 64-bit systems).
+const keepScopeBlocks = 8
+
+var compilerScopes = sync.Pool{New: func() any { return new(scopePool) }}
+
+// Unlike reset between functions in the same parse, release must drop
+// every reference to the source, runtime, syntax tree and values.
+func (p *pool[T]) release() {
+	if len(p.blocks) > keepScopeBlocks {
+		p.blocks = slices.Clone(p.blocks[:keepScopeBlocks])
+	}
+	for i, block := range p.blocks {
+		n := p.n - i*poolBlock
+		if n <= 0 {
+			break
+		}
+		clear(block[:min(n, poolBlock)])
+	}
+	p.n = 0
+}
+
+func (c *compiler) releaseScopes() {
+	p := c.pool
+	c.pool, c.scopes, c.funcStates = nil, nil, nil
+	p.states.release()
+	p.scopes.release()
+	p.vars.release()
+	compilerScopes.Put(p)
 }
 
 // addFree notes a name that no scope of the function has.
@@ -273,25 +305,35 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 	}
 	c := newCompiler(cr, nil, fc.source)
 	c.module = l.module
-	outer := newScope(scEvalOuter, nil, &funcState{c: c, dummy: true, completionReg: -1})
+	c.pool = compilerScopes.Get().(*scopePool)
+	defer c.releaseScopes()
+	outer := newScope(scEvalOuter, nil, c.dummyParent())
 	rs := &resolver{c: c}
-	vars := make([]variable, len(l.vars))
-	for i, x := range l.vars {
-		vars[i] = variable{name: x.name, kind: x.kind, tdz: x.tdz, isConst: x.isConst, sc: outer, cloIdx: -1, modCell: -1,
-			allocated: true, isCell: true, captured: true, used: true}
-		outer.add(&vars[i])
+	vars := l.vars
+	if len(vars) > len(outer.first) {
+		outer.order = make([]*variable, 0, len(vars))
+		if len(vars) > linearScopeLimit {
+			outer.vars = make(map[string]*variable, len(vars))
+		}
+	}
+	for i, x := range vars {
+		v := outer.outerVariable(i, x.name, x.kind, x.tdz, x.isConst)
+		outer.add(v)
 	}
 	fs := rs.walkFunc(f, outer)
 	rs.resolve()
-	for i := range vars {
-		fs.addCapture(&vars[i], fc.captures[i])
-	}
-	captures := len(fc.captures)
 	fs.code = fc
 	fs.curPos = f.Pos()
+	// A first call creates its own compiler. Reuse the same temporary
+	// instruction and position buffers as functions compiled together.
+	c.bufs, r.lazyBufs = r.lazyBufs, nil
+	fs.takeBuffers()
 	fs.functionBody(f)
 	fs.finish(fc)
-	if len(fc.captures) != captures {
+	r.lazyBufs = keepLazyBuffers(c.bufs)
+	// The enclosing compiler fixed the captures. Resolving against
+	// that synthetic scope must never discover additional slots.
+	if len(fs.captures) != 0 || len(fc.captures) != len(vars) {
 		panic("js: a function captures other variables than when it was dropped")
 	}
 	fc.lazy = nil
@@ -304,4 +346,27 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 	if debugDisassemble {
 		fmt.Fprintln(os.Stderr, fc.disassemble())
 	}
+}
+
+// finish has copied the code and cleared the constants and map keys.
+// Reuse buffers for nested functions within the same budget as a single
+// first call. The outermost function finished last and is needed first.
+func keepLazyBuffers(bufs []codeBufs) []codeBufs {
+	if cap(bufs) > 8 {
+		return nil
+	}
+	insts, consts := 4096, 512
+	i := len(bufs)
+	for i > 0 {
+		buf := &bufs[i-1]
+		insts -= cap(buf.insts)
+		consts -= cap(buf.consts)
+		if insts < 0 || consts < 0 {
+			break
+		}
+		i--
+	}
+	n := copy(bufs, bufs[i:])
+	clear(bufs[n:cap(bufs)])
+	return bufs[:n]
 }

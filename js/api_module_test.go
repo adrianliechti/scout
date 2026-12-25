@@ -838,3 +838,100 @@ func TestAwaitUsingInModule(t *testing.T) {
 		}
 	}
 }
+
+// Fetching a graph may consume a prepared tree and find a JSON import.
+// Neither the source nor its dependencies run until evaluation.
+func TestPreparedModuleGraph(t *testing.T) {
+	rt := New()
+	re := rt.Realm()
+	var execute func()
+	rt.SetImportScheduler(func(_ *Realm, fn func()) { execute = fn })
+	var requests []string
+	rt.SetModuleSourceFetcher(func(_ *Realm, spec, ref, typ string, done func(ModuleSource, error)) {
+		requests = append(requests, ref+" "+spec+" "+typ)
+		if spec == "data" && typ == "json" {
+			done(ModuleSource{Name: "data", Source: `{"n":42}`}, nil)
+			return
+		}
+		if spec == "next" {
+			done(PrepareModule("next", `globalThis.ran++;export const a=9;`), nil)
+			return
+		}
+		done(ModuleSource{}, errors.New("unexpected import "+spec))
+	})
+	src := PrepareModule("main", `import value from "data" with {type:"json"}; globalThis.ran=value.n;`)
+	var graph *ModuleGraph
+	re.FetchModuleGraph(src, func(g *ModuleGraph, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		graph = g
+	})
+	if graph == nil || !reflect.DeepEqual(requests, []string{"main data json"}) {
+		t.Fatalf("graph %v requests %q", graph, requests)
+	}
+	if got := mustRun(t, re, "typeof ran").String(); got != "undefined" {
+		t.Fatalf("ran before evaluation: %v", got)
+	}
+	graph.Evaluate(func(_ *Object, err error) {
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	mustRun(t, re, `import("next").then(x=>globalThis.answer=x.a)`)
+	if len(requests) != 2 || execute == nil || mustRun(t, re, "ran").String() != "42" {
+		t.Fatalf("before task: %q, task=%t", requests, execute != nil)
+	}
+	execute()
+	if got := mustRun(t, re, `[ran,answer].join()`).String(); got != "43,9" {
+		t.Fatalf("after task: %q", got)
+	}
+}
+
+// A failure deeper in the first branch takes priority over a failure
+// which happened to arrive first. A cycle in the graph must terminate.
+func TestModuleGraphErrorOrder(t *testing.T) {
+	rt := New()
+	var slow func(ModuleSource, error)
+	early, late := errors.New("early"), errors.New("late")
+	rt.SetModuleSourceFetcher(func(_ *Realm, spec, ref, typ string, done func(ModuleSource, error)) {
+		switch spec {
+		case "b":
+			done(ModuleSource{Name: "b", Source: `import "a"; import "slow"`}, nil)
+		case "slow":
+			slow = done
+		default:
+			done(ModuleSource{}, early)
+		}
+	})
+	var failure error
+	rt.Realm().FetchModuleGraph(ModuleSource{Name: "a", Source: `import "b";import "fast"`}, func(_ *ModuleGraph, err error) { failure = err })
+	if slow == nil || failure != nil {
+		t.Fatalf("before slow response: %v", failure)
+	}
+	slow(ModuleSource{}, late)
+	if failure != late {
+		t.Errorf("got %v, want %v", failure, late)
+	}
+}
+
+func TestClassicImportBase(t *testing.T) {
+	rt := New()
+	re := rt.Realm()
+	var bases []string
+	rt.SetModuleFetcher(func(_ *Realm, spec, ref string, done func(string, string, error)) {
+		bases = append(bases, ref)
+		done(ref+"/dep", "", nil)
+	})
+	const file = "https://cdn.test/x.js"
+	text := `void import("./dep.js")` + strings.Repeat(" ", 2*codeCacheMin)
+	p := PrepareScript(file, text)
+	for _, base := range []string{"about:blank", "", "https://example.test/app/"} {
+		if _, err := re.RunScriptWithBase(file, text, base, 0, 0, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !reflect.DeepEqual(bases, []string{"about:blank", file, "https://example.test/app/"}) {
+		t.Errorf("import bases %q", bases)
+	}
+}

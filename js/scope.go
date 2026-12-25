@@ -43,22 +43,25 @@ const (
 	scCatch
 	scWith
 	scClass
-	scEvalOuter // synthetic: variables of the caller of a direct eval
+	scEvalOuter // synthetic outer variables of direct eval and first-call compilation
 )
 
 // variable is a binding in a scope.
 type variable struct {
-	name     string
+	name string
+	sc   *scope
+	// outer is the parameter (or arguments) that gives a variable of the
+	// body's own scope its first value.
+	outer *variable
+	idx   int // register index (or cell index when isCell)
+	// closure index for variables that live in the function's closure
+	// (eval outer variables, module imports); -1 otherwise.
+	cloIdx   int
 	kind     varKind
-	sc       *scope
 	captured bool
 	used     bool
 	isCell   bool
-	idx      int // register index (or cell index when isCell)
-	// closure index for variables that live in the function's closure
-	// (eval outer variables, module imports); -1 otherwise.
-	cloIdx int
-	tdz    bool
+	tdz      bool
 	// ready: its declaration has been compiled, so what is compiled after
 	// it in the same function (but not in the cases of a switch, which can
 	// be jumped to) runs once the variable has its value.
@@ -71,24 +74,20 @@ type variable struct {
 	inVarScope bool
 	// allocated reports whether storage has been assigned.
 	allocated bool
-	// outer is the parameter (or arguments) that gives a variable of the
-	// body's own scope its first value.
-	outer *variable
-	// module export cell index for module top-level variables (-1)
-	modCell int
 }
 
 // scope is a lexical environment known at compile time.
 type scope struct {
-	kind   scopeKind
-	parent *scope
-	fn     *funcState
-	order  []*variable
-	vars   map[string]*variable // the variables by name if they are many
+	kind scopeKind
 	// implicit is set in the scope of a function that has this, new.target
 	// and so on, and args if it has an arguments object: they are declared
 	// when something refers to them (get)
 	implicit, args bool
+	parent         *scope
+	fn             *funcState
+	order          []*variable
+	first          [1]*variable         // initial storage for order, often the only binding
+	vars           map[string]*variable // the variables by name if they are many
 	// withVar holds the with-object (scWith).
 	withVar *variable
 	// varObj is the eval variable object of a function scope whose function
@@ -126,7 +125,17 @@ func (s *scope) newVariable(name string, kind varKind) *variable {
 	} else {
 		v = new(variable)
 	}
-	*v = variable{name: name, kind: kind, sc: s, cloIdx: -1, modCell: -1}
+	*v = variable{name: name, kind: kind, sc: s, cloIdx: -1}
+	return v
+}
+
+// outerVariable is a binding whose closure slot was assigned earlier,
+// either by the enclosing compiler or at the call of eval.
+func (s *scope) outerVariable(idx int, name string, kind varKind, tdz, isConst bool) *variable {
+	v := s.newVariable(name, kind)
+	v.idx = idx
+	v.tdz, v.isConst = tdz, isConst
+	v.allocated, v.isCell, v.captured, v.used = true, true, true, true
 	return v
 }
 
@@ -154,11 +163,16 @@ func (s *scope) declare(name string, kind varKind) *variable {
 	return v
 }
 
+const linearScopeLimit = 8
+
 func (s *scope) add(v *variable) {
+	if s.order == nil {
+		s.order = s.first[:0]
+	}
 	s.order = append(s.order, v)
 	if s.vars != nil {
 		s.vars[v.name] = v
-	} else if len(s.order) > 8 {
+	} else if len(s.order) > linearScopeLimit {
 		s.vars = make(map[string]*variable, 16)
 		for _, v := range s.order {
 			s.vars[v.name] = v
@@ -374,7 +388,10 @@ func (rs *resolver) resolveArgReads() {
 // declaration of F, including the top level of stmts).
 func collectVarNames(stmts []parser.Stmt, fn func(id *parser.Identifier), annexB func(fd *parser.FuncDecl)) {
 	w := varWalker{fn: fn, annexB: annexB}
-	w.push(varFrame{top: stmts})
+	if annexB != nil {
+		w.varFrames = &varFrames{top: stmts}
+		w.push(varFrame{})
+	}
 	for _, s := range stmts {
 		w.walk(s, true)
 	}
@@ -383,32 +400,59 @@ func collectVarNames(stmts []parser.Stmt, fn func(id *parser.Identifier), annexB
 type varWalker struct {
 	fn     func(id *parser.Identifier)
 	annexB func(fd *parser.FuncDecl)
-	frames []varFrame // the blocks around the statement, if annexB is set
+	*varFrames
+}
+
+// Keep the stack separate from the callbacks so extending it doesn't
+// make the callbacks and their captures escape.
+type varFrames struct {
+	top   []parser.Stmt
+	depth int
+	local [4]varFrame
+	extra []varFrame
 }
 
 // A varFrame has the lexical names of a block, or of what else has some: a
 // loop's head, a catch parameter. They are collected when they are needed, for
 // a function declared in a block, which is rare.
 type varFrame struct {
-	top        []parser.Stmt // the statements all of it is about, or
 	node       parser.Node
 	lex, funcs map[string]bool // funcs are those of a block
 	collected  bool
 }
 
-func (w *varWalker) push(f varFrame) {
-	if w.annexB != nil {
-		w.frames = append(w.frames, f)
+// Most functions have only a few enclosing blocks. Keep those on
+// the stack and grow a separate slice for unusually deep nesting.
+func (w *varFrames) push(f varFrame) {
+	if w == nil {
+		return
+	}
+	if w.depth < len(w.local) {
+		w.local[w.depth] = f
+	} else {
+		w.extra = append(w.extra, f)
+	}
+	w.depth++
+}
+
+func (w *varFrames) pop() {
+	if w == nil {
+		return
+	}
+	w.depth--
+	if w.depth >= len(w.local) {
+		w.extra = w.extra[:len(w.extra)-1]
 	}
 }
 
-func (w *varWalker) pop() {
-	if w.annexB != nil {
-		w.frames = w.frames[:len(w.frames)-1]
+func (w *varFrames) frame(i int) *varFrame {
+	if i < len(w.local) {
+		return &w.local[i]
 	}
+	return &w.extra[i-len(w.local)]
 }
 
-func (f *varFrame) collect() {
+func (f *varFrame) collect(top []parser.Stmt) {
 	f.collected = true
 	f.lex, f.funcs = map[string]bool{}, map[string]bool{}
 	switch n := f.node.(type) {
@@ -427,7 +471,7 @@ func (f *varFrame) collect() {
 	case *parser.TryStmt:
 		f.addPattern(n.Param)
 	default:
-		for _, s := range f.top {
+		for _, s := range top {
 			f.addLex(s)
 		}
 		clear(f.funcs) // (functions are var-scoped there)
@@ -470,13 +514,13 @@ func (f *varFrame) addLex(s parser.Stmt) {
 
 // conflicts reports whether name is declared around the block that declares a
 // function of that name, or lexically in it.
-func (w *varWalker) conflicts(name string) bool {
-	for i := range w.frames {
-		f := &w.frames[i]
+func (w *varFrames) conflicts(name string) bool {
+	for i := range w.depth {
+		f := w.frame(i)
 		if !f.collected {
-			f.collect()
+			f.collect(w.top)
 		}
-		if f.lex[name] || i < len(w.frames)-1 && f.funcs[name] {
+		if f.lex[name] || i < w.depth-1 && f.funcs[name] {
 			return true
 		}
 	}
@@ -1064,17 +1108,20 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 			rs.addRef(name, sc)
 		}
 	}
-	collectVarNames(f.Body, func(id *parser.Identifier) {
-		declareVar(id.Name)
-	}, func(fd *parser.FuncDecl) {
-		if !fs.strict && !fd.F.IsAsync && !fd.F.IsGenerator {
+	var annexB func(*parser.FuncDecl)
+	if !fs.strict {
+		annexB = func(fd *parser.FuncDecl) {
+			if fd.F.IsAsync || fd.F.IsGenerator {
+				return
+			}
 			if v := sc.get(fd.F.Name.Name); v != nil && v.kind == vkParam {
 				return // B.3.2.1: F is not a parameter name
 			}
 			declareVar(fd.F.Name.Name)
 			rs.c.annexB[fd] = true
 		}
-	})
+	}
+	collectVarNames(f.Body, func(id *parser.Identifier) { declareVar(id.Name) }, annexB)
 	// top-level function declarations
 	for _, st := range f.Body {
 		st2 := st

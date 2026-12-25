@@ -400,14 +400,32 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 			}
 		}
 	}
+	// When a subtree becomes display:none, only its root needs a
+	// layout style to remove its boxes. The entries below it have
+	// already been removed by move. Layout will ask for them again
+	// when the subtree is shown. Follow only parents being restyled,
+	// remembering the result for their other children.
+	hidden := make(map[*html.Node]bool)
+	var skipped func(*html.Node) bool
+	skipped = func(n *html.Node) bool {
+		if _, ok := old[n]; !ok {
+			return false
+		}
+		if v, ok := hidden[n]; ok {
+			return v
+		}
+		v := skipped(c.lyFlatParent(n)) || s.Style(n) == nil
+		hidden[n] = v
+		return v
+	}
 	for n, e := range old {
-		if !c.isConnected(n) {
-			continue // (its entry goes)
+		if !c.isConnected(n) || skipped(c.lyFlatParent(n)) {
+			continue
 		}
 		classify(n, e.ls, s.Style(n))
 	}
 	for k, e := range oldPseudo {
-		if !c.isConnected(k.n) {
+		if !c.isConnected(k.n) || skipped(k.n) {
 			continue
 		}
 		if k.pseudo == "backdrop" { // (a box of the root's, not of its element's)

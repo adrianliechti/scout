@@ -20,6 +20,7 @@
   const AbortSignal_ = G.AbortSignal;
   const FormData_ = G.FormData;
   const Event_ = G.Event;
+  const queueMicrotask_ = G.queueMicrotask;
   const domErr = (msg, name) => new DOMException_(msg, name);
   const fire = (target, ev) => N.dispatchTrusted(target, ev);
   const handlers = (proto, names) => { if (typeof N.defineEventHandler === 'function') for (const n of names) N.defineEventHandler(proto, n); };
@@ -113,6 +114,7 @@
         hasUAVisualTransition: !!init.hasUAVisualTransition,
         sourceElement: init.sourceElement === undefined ? null : init.sourceElement,
         interception: 'none', handlers: [], dispatching: false, controller: null,
+        beforeCommit: null, afterCommit: null, redirected: false,
         focusReset: null, scroll: null,
       });
     }
@@ -130,12 +132,14 @@
     intercept(options = undefined) {
       const s = evOf(this, "execute 'intercept'");
       const what = "Failed to execute 'intercept' on 'NavigateEvent': ";
-      let handler, focusReset, scroll;
+      let handler, precommit, focusReset, scroll;
       if (options !== undefined && options !== null) {
         if (!isObject(options)) throw new TypeError(what + "The provided value is not of type 'NavigationInterceptOptions'.");
         focusReset = enumMember(options.focusReset, ['after-transition', 'manual'], 'focusReset', 'NavigationInterceptOptions');
         handler = options.handler;
         if (handler !== undefined && typeof handler !== 'function') throw new TypeError(what + "Failed to read the 'handler' property from 'NavigationInterceptOptions': The provided value is not a function.");
+        precommit = options.precommitHandler;
+        if (precommit !== undefined && typeof precommit !== 'function') throw new TypeError(what + "precommitHandler is not a function.");
         scroll = options.scroll;
         if (scroll !== undefined) {
           scroll = String(scroll);
@@ -145,7 +149,9 @@
       sharedChecks(this, s, 'intercept');
       if (!s.canIntercept) throw domErr(what + 'A navigation with URL \'' + s.destination.url + '\' cannot be intercepted by in a window with origin \'' + G.location.origin + '\'.', 'SecurityError');
       if (!s.dispatching) throw domErr('intercept() may only be called while the navigate event is being dispatched.', 'InvalidStateError');
+      if (precommit && !this.cancelable) throw domErr('A precommit handler requires a cancelable navigation.', 'InvalidStateError');
       s.interception = 'intercepted';
+      if (precommit) (s.beforeCommit ||= []).push(precommit);
       if (handler) s.handlers.push(handler);
       if (focusReset !== undefined) s.focusReset = focusReset;
       if (scroll !== undefined) s.scroll = scroll;
@@ -155,7 +161,7 @@
       sharedChecks(this, s, 'scroll');
       if (s.interception === 'none') throw domErr('intercept() must be called before scroll()', 'InvalidStateError');
       if (s.interception === 'intercepted') throw domErr('scroll() may only be called once the navigation has committed', 'InvalidStateError');
-      if (s.interception === 'scrolled') throw domErr('scroll() may only be called once', 'InvalidStateError');
+      if (s.interception === 'scrolled' || s.interception === 'finished') throw domErr('The navigation already finished scrolling.', 'InvalidStateError');
       processScroll(this, s);
     }
   }
@@ -164,6 +170,50 @@
     if (!ev.isTrusted) throw domErr(`Failed to execute '${what}' on 'NavigateEvent': The event is not trusted.`, 'SecurityError');
     if (ev.defaultPrevented) throw domErr(`Failed to execute '${what}' on 'NavigateEvent': The navigation was already canceled.`, 'InvalidStateError');
   }
+  const precommitEvents = new WeakMap();
+  function pendingEvent(controller, method) {
+    const event = precommitEvents.get(controller);
+    if (!event) throw new TypeError('Illegal invocation');
+    const s = evState.get(event);
+    sharedChecks(event, s, method);
+    if (s.interception !== 'intercepted') throw domErr('The navigation is no longer awaiting commit.', 'InvalidStateError');
+    return s;
+  }
+  class NavigationPrecommitController {
+    constructor(k, event) {
+      if (k !== KEY) illegal();
+      precommitEvents.set(this, event);
+    }
+    addHandler(handler) {
+      if (typeof handler !== 'function') throw new TypeError('A navigation handler must be a function.');
+      pendingEvent(this, 'addHandler').handlers.push(handler);
+    }
+    redirect(url, options = undefined) {
+      if (arguments.length < 1) throw new TypeError('A redirect URL is required.');
+      const raw = String(url);
+      options = optionsDict(options, 'redirect');
+      const history = enumMember(options.history, ['auto', 'push', 'replace'], 'history', 'NavigationNavigateOptions');
+      const info = options.info, state = options.state;
+      const s = pendingEvent(this, 'redirect');
+      if (s.navigationType !== 'push' && s.navigationType !== 'replace') throw domErr('Only push and replace navigations can redirect.', 'InvalidStateError');
+      const target = N.navRedirectURL(raw);
+      if (history === 'push' || history === 'replace') s.navigationType = history;
+      const dest = destOf(s.destination);
+      if (state !== undefined) {
+        dest.state = clone(state);
+        dest.hasState = true;
+        if (nav.ongoingTracker) {
+          nav.ongoingTracker.state = dest.state;
+          nav.ongoingTracker.hasState = true;
+        }
+      }
+      dest.url = target;
+      s.redirected = true;
+      if (info !== undefined) s.info = info;
+    }
+  }
+  tag(NavigationPrecommitController, 'NavigationPrecommitController');
+
   // "process scroll behavior": scroll to the fragment, or to the top.
   function processScroll(ev, s) {
     s.interception = 'scrolled';
@@ -180,6 +230,7 @@
     const s = evState.get(ev);
     if (s.interception === 'intercepted' || s.interception === 'none') return;
     if (s.interception === 'committed' && didFulfill && s.scroll !== 'manual') processScroll(ev, s);
+    s.interception = 'finished';
   }
   tag(NavigateEvent, 'NavigateEvent');
 
@@ -267,59 +318,106 @@
   }
 
   function errorEvent(error) {
-    const init = { error, message: '' };
-    if (isObject(error)) {
-      try { init.message = String(error.message === undefined ? error : error.message); } catch (_) { /* keep '' */ }
-    } else {
-      init.message = String(error);
-    }
-    return new ErrorEvent_('navigateerror', init);
+    let stack = '', message = '';
+    try { message = String(error); } catch (_) {}
+    try {
+      const value = isObject(error) && error.stack;
+      if (typeof value === 'string') stack = value;
+    } catch (_) {}
+    return new ErrorEvent_('navigateerror', { ...N.navErrorInit(stack), error, message });
+  }
+
+  // A History API call can be observed for the first time *after*
+  // pushState or replaceState returns. Preserve both reaction turns of
+  // Promise.all(...).then(...), without constructing the event graph.
+  let unobserved;
+  function startUnobserved(sameDocument) {
+    const token = unobserved = {};
+    if (sameDocument) queueMicrotask_(() => {
+      if (unobserved !== token) return;
+      queueMicrotask_(() => {
+        if (unobserved !== token) return;
+        unobserved = null;
+        if (N.navObserved && N.navActive()) fire(navigation, new Event_('navigatesuccess'));
+      });
+    });
   }
 
   // "abort the ongoing navigation"
   function abortOngoing(error) {
+    if (unobserved) {
+      unobserved = null;
+      if (N.navObserved) fire(navigation, errorEvent(domErr('Navigation was aborted', 'AbortError')));
+      return;
+    }
     const ev = nav.ongoingEvent;
     if (!ev) return;
     const s = evState.get(ev);
-    if (error === undefined) error = domErr('Navigation was aborted', 'AbortError');
+    // An explicitly rejected undefined is the rejection reason.
+    if (arguments.length === 0) error = domErr('Navigation was aborted', 'AbortError');
     if (s.dispatching) {
       s.abortedInDispatch = true;
       N.navCancelEvent(ev);
     }
+    const tracker = nav.ongoingTracker, transition = nav.transition;
+    nav.ongoingEvent = nav.ongoingTracker = null;
+    s.interception = 'finished';
+    s.beforeCommit = s.afterCommit = null;
     s.controller.abort(error);
-    nav.ongoingEvent = null;
     fire(navigation, errorEvent(error));
-    if (nav.ongoingTracker) rejectFinished(nav.ongoingTracker, error);
-    if (nav.transition) {
-      const t = transState.get(nav.transition);
+    if (tracker) rejectFinished(tracker, error);
+    if (transition) {
+      const t = transState.get(transition);
+      t.rejectCommitted(error);
       t.rejectFinished(error);
-      nav.transition = null;
+      if (transition === nav.transition) nav.transition = null;
     }
   }
 
-  function promote(destKey) {
+  // Reserve the incoming call before firing any abort handlers. A
+  // listener starting a different navigation must not claim its promises.
+  function takeTracker(destKey) {
     if (destKey !== null) {
       const t = nav.upcomingTraverse.get(destKey);
       if (t) {
         nav.upcomingTraverse.delete(destKey);
-        nav.ongoingTracker = t;
         t.key = null;
       }
-      return;
+      return t || null;
     }
-    nav.ongoingTracker = nav.upcomingNonTraverse;
+    const t = nav.upcomingNonTraverse;
     nav.upcomingNonTraverse = null;
+    return t;
+  }
+
+  // Invoke all callbacks now, even if an earlier one throws. Only
+  // commit waits for their results. A controller is passed solely to
+  // precommit handlers.
+  function invokeHandlers(handlers, controller) {
+    const promises = [];
+    for (const handler of handlers) {
+      try {
+        promises.push(Promise.resolve(controller ? handler(controller) : handler()));
+      } catch (e) {
+        promises.push(Promise.reject(e));
+      }
+    }
+    if (!promises.length) promises.push(Promise.resolve());
+    return Promise.all(promises);
   }
 
   // N.navFire(p) is the "inner navigate event firing algorithm". p comes
   // from navigation.go (fireNavigate). It returns whether the navigation
   // goes on as usual.
   N.navFire = function (p) {
-    if (nav.ongoingEvent) abortOngoing();
-    let destEntry = null;
-    if (p.type === 'traverse') destEntry = entryById(p.destId);
-    promote(destEntry ? destEntry.key : null);
-    const tracker = nav.ongoingTracker;
+    if (typeof p === 'boolean') {
+      startUnobserved(p);
+      return true;
+    }
+    const destEntry = p.type === 'traverse' ? entryById(p.destId) : null;
+    const tracker = takeTracker(destEntry ? destEntry.key : null);
+    while (unobserved || nav.ongoingEvent) abortOngoing();
+    nav.ongoingTracker = tracker;
     const destination = new NavigationDestination(KEY, {
       url: p.url, entry: destEntry, sameDocument: !!p.sameDocument, state: p.state, hasState: !!p.hasState,
     });
@@ -349,62 +447,89 @@
       return false;
     }
     const intercepted = s.interception !== 'none';
-    const endSameDoc = intercepted || !!p.sameDocument;
-    if (intercepted) {
-      s.interception = 'committed';
-      const t = { navigationType: p.type, from: currentEntry() };
-      t.finished = new Promise((res, rej) => { t.resolveFinished = res; t.rejectFinished = rej; });
-      t.finished.catch(() => {});
-      t.committed = Promise.resolve(undefined);
-      nav.transition = new NavigationTransition(KEY, t);
-      if (typeof p.commit === 'function') p.commit();
+    if (!intercepted && !p.sameDocument) {
+      if (tracker) cleanUp(tracker);
+      return true;
     }
-    if (endSameDoc) {
-      const promises = [];
-      for (const h of s.handlers) {
-        try {
-          promises.push(Promise.resolve(h.call(undefined)));
-        } catch (e) {
-          promises.push(Promise.reject(e));
-        }
-      }
-      if (promises.length === 0) promises.push(Promise.resolve(undefined));
-      Promise.all(promises).then(() => {
-        if (!N.navActive() || controller.signal.aborted) return;
-        if (nav.ongoingEvent === event) nav.ongoingEvent = null;
+
+    let transition, t;
+    function active() {
+      return nav.ongoingEvent === event && !controller.signal.aborted && N.navActive();
+    }
+    function fail(reason) {
+      if (!active()) return;
+      finishEvent(event, false);
+      abortOngoing(reason);
+    }
+    function afterCommit() {
+      s.afterCommit = null;
+      const handlers = s.handlers;
+      s.handlers = null;
+      invokeHandlers(handlers).then(() => {
+        if (!active()) return;
+        nav.ongoingEvent = null;
         finishEvent(event, true);
         if (tracker) resolveFinished(tracker);
         fire(navigation, new Event_('navigatesuccess'));
-        if (nav.transition) {
-          transState.get(nav.transition).resolveFinished(undefined);
-          nav.transition = null;
+        if (transition) {
+          t.resolveFinished();
+          if (nav.transition === transition) nav.transition = null;
         }
-      }, (reason) => {
-        if (!N.navActive() || controller.signal.aborted) return;
-        if (nav.ongoingEvent === event) nav.ongoingEvent = null;
-        finishEvent(event, false);
-        fire(navigation, errorEvent(reason));
-        if (tracker) rejectFinished(tracker, reason);
-        if (nav.transition) {
-          transState.get(nav.transition).rejectFinished(reason);
-          nav.transition = null;
-        }
-      });
-    } else if (tracker) {
-      cleanUp(tracker);
+      }, fail);
     }
-    if (p.type === 'traverse') return true;
-    return !intercepted;
+    if (!intercepted) {
+      afterCommit();
+      return true;
+    }
+
+    t = { navigationType: p.type, from: currentEntry() };
+    t.finished = new Promise((res, rej) => { t.resolveFinished = res; t.rejectFinished = rej; });
+    t.committed = new Promise((res, rej) => { t.resolveCommitted = res; t.rejectCommitted = rej; });
+    t.finished.catch(() => {});
+    t.committed.catch(() => {});
+    nav.transition = transition = new NavigationTransition(KEY, t);
+
+    function commit() {
+      if (!active()) return;
+      s.interception = 'committed';
+      // History notifies us after currententrychange, before popstate.
+      s.afterCommit = afterCommit;
+      const dest = destOf(destination);
+      const ok = s.redirected ? p.commit(dest.url, s.navigationType, dest.state, tracker && dest.hasState) : p.commit();
+      if (!ok) {
+        if (active()) abortOngoing();
+        return;
+      }
+      t.resolveCommitted();
+      if (s.afterCommit && active()) afterCommit();
+    }
+
+    if (s.beforeCommit) {
+      const handlers = s.beforeCommit;
+      s.beforeCommit = null;
+      invokeHandlers(handlers, new NavigationPrecommitController(KEY, event)).then(commit, fail);
+    } else {
+      commit();
+    }
+    return false;
   };
 
   // N.navEntriesChanged(type, fromInfo, disposedIds) is "update the
   // navigation API entries for a same-document navigation", after Go
   // changed the entry list.
   N.navEntriesChanged = function (type, fromInfo, disposedIds) {
-    const from = fromInfo ? entryFor(fromInfo) : null;
-    if (nav.ongoingTracker) notifyCommitted(nav.ongoingTracker, currentEntry());
-    if (from) {
-      fire(navigation, new NavigationCurrentEntryChangeEvent('currententrychange', { navigationType: type, from }));
+    const event = nav.ongoingEvent;
+    if (type === 'dispose') {
+      // A push in another frame can remove a destination while a
+      // traversal is waiting on its precommit handlers.
+      if (event && event.navigationType === 'traverse' && disposedIds.includes(event.destination.id)) abortOngoing();
+    } else {
+      const from = fromInfo ? entryFor(fromInfo) : null;
+      if (nav.ongoingTracker) notifyCommitted(nav.ongoingTracker, currentEntry());
+      if (from) {
+        fire(navigation, new NavigationCurrentEntryChangeEvent('currententrychange', { navigationType: type, from }));
+      }
+      if (event && event === nav.ongoingEvent) evState.get(event).afterCommit?.();
     }
     for (const id of disposedIds || []) {
       const e = nav.cache.get(id);
@@ -415,7 +540,16 @@
     }
   };
 
-  N.navAbortOngoing = function () { abortOngoing(); };
+  N.navAbortOngoing = function (onlyIntercepted, disposing) {
+    if (disposing) {
+      // The traversal task will be discarded along with its document.
+      // Reject both promises without firing an event that never started.
+      for (const tracker of nav.upcomingTraverse.values()) {
+        rejectFinished(tracker, domErr('Navigation was aborted', 'AbortError'));
+      }
+    }
+    if (!onlyIntercepted || (nav.ongoingEvent && evState.get(nav.ongoingEvent).interception !== 'none')) abortOngoing();
+  };
 
   const optionsDict = (options, method) => {
     if (options === undefined || options === null) return {};
@@ -463,8 +597,11 @@
       } catch (e) {
         return earlyError(domErr(`Failed to execute 'navigate' on 'Navigation': Invalid URL '${url}'.`, 'SyntaxError'));
       }
-      if (history === 'push' && (target.protocol === 'javascript:' || (G.document.URL === 'about:blank' && N.navEntries().length === 0))) {
-        return earlyError(domErr("Failed to execute 'navigate' on 'Navigation': A \"push\" navigation was explicitly requested, but only a \"replace\" navigation is possible when navigating to a javascript: URL or from the initial about:blank document.", 'NotSupportedError'));
+      if (target.protocol === 'javascript:') {
+        return earlyError(domErr("Navigation.navigate() does not support javascript: URLs.", 'NotSupportedError'));
+      }
+      if (history === 'push' && G.document.URL === 'about:blank' && N.navEntries().length === 0) {
+        return earlyError(domErr("The initial about:blank document only allows a replace navigation.", 'NotSupportedError'));
       }
       let state, hasState = false;
       if ('state' in options && options.state !== undefined) {
@@ -480,9 +617,10 @@
       nav.upcomingNonTraverse = tracker;
       let href = target.href;
       if (String(url).trim().endsWith('#') && !href.endsWith('#')) href += '#';
-      N.navNavigate(href, history, state, hasState);
+      const disabled = N.navNavigate(href, history, state, hasState);
       if (nav.upcomingNonTraverse === tracker) {
         nav.upcomingNonTraverse = null;
+        if (disabled) return result(tracker);
         return earlyError(domErr('Navigation was aborted', 'AbortError'));
       }
       return result(tracker);
@@ -542,7 +680,16 @@
     const tracker = makeTracker(info, undefined, false);
     tracker.key = key;
     nav.upcomingTraverse.set(key, tracker);
-    N.navTraverseTo(key);
+    N.navTraverseTo(key, () => {
+      if (nav.upcomingTraverse.get(key) !== tracker) return;
+      const entry = currentEntry();
+      if (entry && entry.key === key) {
+        notifyCommitted(tracker, entry);
+        resolveFinished(tracker);
+      } else {
+        rejectFinished(tracker, domErr('The entry is no longer in the history.', 'AbortError'));
+      }
+    });
     return result(tracker);
   }
   handlers(Navigation.prototype, ['navigate', 'navigatesuccess', 'navigateerror', 'currententrychange']);
@@ -551,12 +698,18 @@
   const loadType = N.navLoadType();
   const navigation = new Navigation(KEY);
   let replaced;
+  N.navObserved = false;
   Object.defineProperty(G, 'navigation', {
-    get: function navigation_() { return replaced === undefined ? navigation : replaced.v; },
+    get: function navigation_() {
+      if (replaced !== undefined) return replaced.v;
+      if (!N.navObserved) N.navObserved = true;
+      return navigation;
+    },
     set: function navigation_(v) { replaced = { v }; },
     configurable: true, enumerable: true,
   });
   for (const [name, cls] of [['Navigation', Navigation], ['NavigationHistoryEntry', NavigationHistoryEntry],
+    ['NavigationPrecommitController', NavigationPrecommitController],
     ['NavigationDestination', NavigationDestination], ['NavigateEvent', NavigateEvent],
     ['NavigationTransition', NavigationTransition], ['NavigationActivation', NavigationActivation],
     ['NavigationCurrentEntryChangeEvent', NavigationCurrentEntryChangeEvent]]) {

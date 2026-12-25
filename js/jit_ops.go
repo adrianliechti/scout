@@ -536,7 +536,7 @@ func (c *jitCompiler) closure(pc int, in *instr) {
 				own = true
 				a.Ld64(jT2, jFrame, offFrameCells)
 			}
-			a.BrMem64Imm(masm.EQ, jT2, int32(cp.idx)*ptrSize, 0, leave)
+			a.BrMem64Imm(masm.EQ, jT2, cp.idx*ptrSize, 0, leave)
 		}
 	}
 	p, q := c.allocP(), masm.R(0)
@@ -559,7 +559,7 @@ func (c *jitCompiler) closure(pc int, in *instr) {
 			if cp.fromCell {
 				from = jT2
 			}
-			a.Ld64(jT1, from, int32(cp.idx)*ptrSize)
+			a.Ld64(jT1, from, cp.idx*ptrSize)
 			a.St64(p, int32(i)*ptrSize, jT1)
 		}
 	}
@@ -1320,7 +1320,7 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 	c.outOfLine(func() {
 		a.Bind(l)
 		c.accessor(o, offAccessorGet, s)
-		n := len(s.stack)
+		n := s.sp
 		this, to, from := n-1, n-1, -1
 		if in := &c.fc.code[pc]; in.op == OpGetField2 { // (which leaves the object)
 			this, to, from = n, n, n-1
@@ -1359,7 +1359,7 @@ func (c *jitCompiler) accessor(o masm.R, off int32, s *slowPath) {
 	a.Ld16(jT1, jT0, offObjFlags)
 	a.BrBits(masm.EQ, jT1, uint32(objClosure), s.label())
 	a.St64(jState, offJitTarget, jT0)
-	c.flushAs(s.stack, s.locals)
+	c.flushSlots(s.first, s.stack, true)
 }
 
 // setter is getter for the OpPutField at pc on the object o, of whose
@@ -1384,7 +1384,7 @@ func (c *jitCompiler) setter(pc int, o masm.R, k int32, s *slowPath) masm.Label 
 		a.AddMul16(o, jT0, jT1)
 		c.kindAt(masm.NE, o, 0, kindAccessor, s.label())
 		c.accessor(o, offAccessorSet, s)
-		n := len(s.stack)
+		n := s.sp
 		// (the operands stay where they are, for Go)
 		for off := int32(0); off < valSize; off += 8 {
 			for _, x := range [][2]int{{n - 2, n}, {n - 1, n + 2}} {
@@ -2213,8 +2213,8 @@ func (c *jitCompiler) slowCall(pc int) *slowPath {
 // callAnyway emits the code of a slowCall.
 func (c *jitCompiler) callAnyway(s *slowPath) {
 	argc := int(c.fc.code[s.pc].a)
-	base := len(s.stack) - argc - 2
-	c.flushAs(s.stack, s.locals)
+	base := s.sp - argc - 2
+	c.flushSlots(s.first, s.stack, true)
 	if c.fc.code[s.pc].op == OpNew {
 		base++
 		c.jumpToConstruct(s.pc, base, argc, false)
@@ -2592,6 +2592,11 @@ func always(v bool) test { return func(_, _ masm.Label, _ bool) bool { return v 
 // target is where to jump to for the instruction at pc, with all values in
 // memory.
 func (c *jitCompiler) target(pc int32) masm.Label {
+	// An optimizer fragment compiles one instruction. Its caller handles
+	// both directions of the branch and joins the paths.
+	if c.flow == nil {
+		return c.labels[pc]
+	}
 	j := jump{to: pc, locals: slices.Clone(c.locals)}
 	if int(pc) >= c.pc {
 		c.jumps = append(c.jumps, j)

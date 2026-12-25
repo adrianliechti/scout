@@ -97,17 +97,24 @@ func downloadFilename(name string) string {
 
 // Keep navigation deadlines through redirects and headers. Once a file
 // takes over, the picker and transfer may outlive both the deadline and tab.
-func (p *Page) loadNavigation(r resourceRequest) (*resourceResponse, error) {
+func (p *Page) loadNavigation(parent context.Context, r resourceRequest) (*resourceResponse, error) {
 	b := p.b
 	if r.download == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), b.opts.NavigationTimeout)
+		ctx, cancel := context.WithTimeout(parent, b.opts.NavigationTimeout)
 		defer cancel()
 		return p.doRequest(ctx, r)
 	}
 	ctx, cancel := context.WithCancel(b.downloadCtx)
 	timer := time.AfterFunc(b.opts.NavigationTimeout, cancel)
+	stop := context.AfterFunc(parent, cancel)
 	res, err := p.doRequest(ctx, r)
 	timer.Stop()
+	if !stop() && err == nil {
+		if res.download != nil {
+			res.download.Body.Close()
+		}
+		err = parent.Err()
+	}
 	if err != nil || res.download == nil {
 		cancel()
 		return res, err
@@ -127,6 +134,7 @@ func (p *Page) loadNavigation(r resourceRequest) (*resourceResponse, error) {
 }
 
 func (b *Browser) saveDownload(ctx context.Context, d Download) {
+	defer b.recoverLoad("download", nil)
 	defer d.Body.Close()
 	if err := b.opts.Download(ctx, d); err != nil && ctx.Err() == nil {
 		b.log.Warn("download failed", "name", d.Name, "err", err)

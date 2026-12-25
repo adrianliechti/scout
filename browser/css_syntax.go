@@ -4,8 +4,10 @@ package browser
 // CSSOM, the cascade, media queries and @supports are built on.
 
 import (
+	"iter"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,23 +45,28 @@ const (
 )
 
 type cssTk struct {
-	typ    cssTT
-	value  string // ident/function name/at-keyword/hash/string/url text, delim char, unit
-	num    float64
-	isInt  bool
-	idHash bool   // hash token with type flag "id"
-	repr   string // original text of a number (without unit)
+	typ           cssTT
+	isInt, idHash bool // integer number, hash token with type flag "id"
+	num           float64
+	value         string // ident/function name/at-keyword/hash/string/url text, delim char, unit
+	repr          string // original text of a number (without unit)
 }
 
 type cssTkz struct {
-	s     []rune
+	s     string
 	pos   int
-	numAt int // where the last numeric token's number starts
+	numAt int        // byte offset of the last numeric token, for cssRoundNumbers
+	buf   []cssValue // components of the rule being read, outermost first
 }
 
-// cssPreprocess applies the input preprocessing of CSS Syntax §3.3.
-func cssPreprocess(s string) []rune {
-	out := make([]rune, 0, len(s))
+// cssPreprocess applies the input preprocessing of CSS Syntax §3.3. Most
+// input can be tokenized in place, with names and numbers slicing it.
+func cssPreprocess(s string) string {
+	if strings.IndexAny(s, "\r\f\x00") < 0 && utf8.ValidString(s) {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		i += size
@@ -68,33 +75,23 @@ func cssPreprocess(s string) []rune {
 			if i < len(s) && s[i] == '\n' {
 				i++
 			}
-			out = append(out, '\n')
+			r = '\n'
 		case '\f':
-			out = append(out, '\n')
+			r = '\n'
 		case 0:
-			out = append(out, 0xFFFD)
-		default:
-			out = append(out, r)
+			r = utf8.RuneError
 		}
+		out.WriteRune(r)
 	}
-	return out
+	return out.String()
 }
 
-func cssTokenize(s string) []cssTk {
-	t := &cssTkz{s: cssPreprocess(s)}
-	var out []cssTk
-	for {
-		tok := t.next()
-		if tok.typ == tkEOF {
-			return out
-		}
-		out = append(out, tok)
-	}
-}
-
+// All the token boundaries are ASCII. The bytes of a non-ASCII code
+// point are all name characters, copied together, even in lookahead.
+// Only an escape needs to consume a single code point.
 func (t *cssTkz) peek(k int) rune {
 	if t.pos+k < len(t.s) {
-		return t.s[t.pos+k]
+		return rune(t.s[t.pos+k])
 	}
 	return -1
 }
@@ -115,7 +112,8 @@ func cssIsHex(r rune) bool {
 
 func cssIsSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }
 
-func cssIsValidEscape(a, b rune) bool { return a == '\\' && b != '\n' && b != -1 }
+// At EOF a final backslash escapes the replacement character (CSS Syntax §4.3.8).
+func cssIsValidEscape(a, b rune) bool { return a == '\\' && b != '\n' }
 
 func (t *cssTkz) startsIdent(a, b, c rune) bool {
 	switch {
@@ -153,10 +151,10 @@ func (t *cssTkz) next() cssTk {
 	if t.pos >= len(t.s) {
 		return cssTk{typ: tkEOF}
 	}
-	r := t.s[t.pos]
+	r := rune(t.s[t.pos])
 	switch {
 	case cssIsSpace(r):
-		for t.pos < len(t.s) && cssIsSpace(t.s[t.pos]) {
+		for t.pos < len(t.s) && cssIsSpace(rune(t.s[t.pos])) {
 			t.pos++
 		}
 		return cssTk{typ: tkWhitespace, value: " "}
@@ -231,7 +229,7 @@ func (t *cssTkz) next() cssTk {
 		return t.consumeIdentLike()
 	}
 	t.pos++
-	return cssTk{typ: tkDelim, value: string(r)}
+	return cssTk{typ: tkDelim, value: t.s[t.pos-1 : t.pos]}
 }
 
 func (t *cssTkz) consumeEscape() rune {
@@ -239,17 +237,21 @@ func (t *cssTkz) consumeEscape() rune {
 	if t.pos >= len(t.s) {
 		return 0xFFFD
 	}
-	r := t.s[t.pos]
+	r := rune(t.s[t.pos])
 	if cssIsHex(r) {
 		v := 0
 		n := 0
-		for n < 6 && t.pos < len(t.s) && cssIsHex(t.s[t.pos]) {
-			d, _ := strconv.ParseInt(string(t.s[t.pos]), 16, 32)
-			v = v*16 + int(d)
+		for n < 6 && t.pos < len(t.s) && cssIsHex(rune(t.s[t.pos])) {
+			d := t.s[t.pos]
+			if d <= '9' {
+				v = v*16 + int(d-'0')
+			} else {
+				v = v*16 + int((d|0x20)-'a') + 10
+			}
 			t.pos++
 			n++
 		}
-		if t.pos < len(t.s) && cssIsSpace(t.s[t.pos]) {
+		if t.pos < len(t.s) && cssIsSpace(rune(t.s[t.pos])) {
 			t.pos++
 		}
 		if v == 0 || v > 0x10FFFF || v >= 0xD800 && v <= 0xDFFF {
@@ -257,56 +259,65 @@ func (t *cssTkz) consumeEscape() rune {
 		}
 		return rune(v)
 	}
-	t.pos++
+	r, n := utf8.DecodeRuneInString(t.s[t.pos:])
+	t.pos += n
 	return r
+}
+
+// text joins the unescaped tail to any escaped parts.
+func (t *cssTkz) text(sb *strings.Builder, start, end int) string {
+	if sb.Len() == 0 {
+		return t.s[start:end]
+	}
+	sb.WriteString(t.s[start:end])
+	return sb.String()
 }
 
 func (t *cssTkz) consumeName() string {
 	var sb strings.Builder
+	start := t.pos
 	for t.pos < len(t.s) {
-		r := t.s[t.pos]
+		r := rune(t.s[t.pos])
 		if cssIsNameChar(r) {
-			sb.WriteRune(r)
 			t.pos++
 			continue
 		}
-		if cssIsValidEscape(r, t.peek(1)) {
-			t.pos++
-			sb.WriteRune(t.consumeEscape())
-			continue
+		if !cssIsValidEscape(r, t.peek(1)) {
+			break
 		}
-		break
+		sb.WriteString(t.s[start:t.pos])
+		t.pos++
+		sb.WriteRune(t.consumeEscape())
+		start = t.pos
 	}
-	return sb.String()
+	return t.text(&sb, start, t.pos)
 }
 
 func (t *cssTkz) consumeString(quote rune) cssTk {
 	var sb strings.Builder
-	for {
-		if t.pos >= len(t.s) {
-			return cssTk{typ: tkString, value: sb.String()}
-		}
-		r := t.s[t.pos]
+	start := t.pos
+	for t.pos < len(t.s) {
+		r := rune(t.s[t.pos])
 		t.pos++
-		switch {
-		case r == quote:
-			return cssTk{typ: tkString, value: sb.String()}
-		case r == '\n':
+		switch r {
+		case quote:
+			return cssTk{typ: tkString, value: t.text(&sb, start, t.pos-1)}
+		case '\n':
 			t.pos--
 			return cssTk{typ: tkBadString}
-		case r == '\\':
-			if t.pos >= len(t.s) {
-				continue
+		case '\\':
+			sb.WriteString(t.s[start : t.pos-1])
+			if t.pos < len(t.s) {
+				if t.s[t.pos] == '\n' {
+					t.pos++
+				} else {
+					sb.WriteRune(t.consumeEscape())
+				}
 			}
-			if t.s[t.pos] == '\n' {
-				t.pos++
-				continue
-			}
-			sb.WriteRune(t.consumeEscape())
-		default:
-			sb.WriteRune(r)
+			start = t.pos
 		}
 	}
+	return cssTk{typ: tkString, value: t.text(&sb, start, t.pos)}
 }
 
 func (t *cssTkz) consumeNumber() (float64, bool, string) {
@@ -335,7 +346,7 @@ func (t *cssTkz) consumeNumber() (float64, bool, string) {
 			}
 		}
 	}
-	repr := string(t.s[start:t.pos])
+	repr := t.s[start:t.pos]
 	v, err := strconv.ParseFloat(repr, 64)
 	if err != nil {
 		// out of range: clamp like browsers do
@@ -391,47 +402,44 @@ func (t *cssTkz) consumeURL() cssTk {
 	for cssIsSpace(t.peek(0)) {
 		t.pos++
 	}
-	for {
-		if t.pos >= len(t.s) {
-			return cssTk{typ: tkURL, value: sb.String()}
-		}
-		r := t.s[t.pos]
+	start := t.pos
+	for t.pos < len(t.s) {
+		r := rune(t.s[t.pos])
 		t.pos++
 		switch {
 		case r == ')':
-			return cssTk{typ: tkURL, value: sb.String()}
+			return cssTk{typ: tkURL, value: t.text(&sb, start, t.pos-1)}
 		case cssIsSpace(r):
+			end := t.pos - 1
 			for cssIsSpace(t.peek(0)) {
 				t.pos++
 			}
 			if t.peek(0) == ')' {
 				t.pos++
-				return cssTk{typ: tkURL, value: sb.String()}
+			} else if t.pos < len(t.s) {
+				t.consumeBadURL()
+				return cssTk{typ: tkBadURL}
 			}
-			if t.peek(0) == -1 {
-				return cssTk{typ: tkURL, value: sb.String()}
-			}
-			t.consumeBadURL()
-			return cssTk{typ: tkBadURL}
+			return cssTk{typ: tkURL, value: t.text(&sb, start, end)}
 		case r == '"' || r == '\'' || r == '(' || r < 0x20 && r != '\t' || r == 0x7f:
 			t.consumeBadURL()
 			return cssTk{typ: tkBadURL}
 		case r == '\\':
-			if cssIsValidEscape(r, t.peek(0)) {
-				sb.WriteRune(t.consumeEscape())
-			} else {
+			if !cssIsValidEscape(r, t.peek(0)) {
 				t.consumeBadURL()
 				return cssTk{typ: tkBadURL}
 			}
-		default:
-			sb.WriteRune(r)
+			sb.WriteString(t.s[start : t.pos-1])
+			sb.WriteRune(t.consumeEscape())
+			start = t.pos
 		}
 	}
+	return cssTk{typ: tkURL, value: t.text(&sb, start, t.pos)}
 }
 
 func (t *cssTkz) consumeBadURL() {
 	for t.pos < len(t.s) {
-		r := t.s[t.pos]
+		r := rune(t.s[t.pos])
 		t.pos++
 		if r == ')' {
 			return
@@ -464,26 +472,6 @@ func (v *cssValue) isDelim(d string) bool { return v.isToken(tkDelim) && v.tok.v
 
 func (v *cssValue) isWS() bool { return v.isToken(tkWhitespace) }
 
-type cssParser struct {
-	toks []cssTk
-	pos  int
-}
-
-func (p *cssParser) peek() cssTk {
-	if p.pos < len(p.toks) {
-		return p.toks[p.pos]
-	}
-	return cssTk{typ: tkEOF}
-}
-
-func (p *cssParser) nextTok() cssTk {
-	t := p.peek()
-	if p.pos < len(p.toks) {
-		p.pos++
-	}
-	return t
-}
-
 func cssClosingFor(t cssTT) cssTT {
 	switch t {
 	case tkLParen, tkFunction:
@@ -504,36 +492,58 @@ func cssBlockRune(t cssTT) rune {
 	return '{'
 }
 
-// consumeComponent consumes one component value starting at the current token.
-func (p *cssParser) consumeComponent() cssValue {
-	t := p.nextTok()
-	switch t.typ {
+// component takes the rest of the component value starting with tok.
+// A sheet never needs a second copy of its tokens to build its blocks.
+func (t *cssTkz) component(tok cssTk) cssValue {
+	v := cssValue{tok: tok}
+	switch tok.typ {
 	case tkLParen, tkLBracket, tkLBrace:
-		v := cssValue{tok: t, block: cssBlockRune(t.typ)}
-		v.children = p.consumeUntil(cssClosingFor(t.typ))
-		return v
+		v.block = cssBlockRune(tok.typ)
+		v.children = t.consumeUntil(cssClosingFor(tok.typ))
 	case tkFunction:
-		v := cssValue{tok: t, fn: true}
-		v.children = p.consumeUntil(tkRParen)
-		return v
+		v.fn = true
+		v.children = t.consumeUntil(tkRParen)
 	}
-	return cssValue{tok: t}
+	return v
 }
 
-// consumeUntil consumes component values up to the closing token (consumed).
-func (p *cssParser) consumeUntil(end cssTT) []cssValue {
-	var out []cssValue
-	for {
-		t := p.peek()
-		if t.typ == tkEOF {
-			return out
-		}
-		if t.typ == end {
-			p.pos++
-			return out
-		}
-		out = append(out, p.consumeComponent())
+// take copies out a finished block or prelude. All nesting levels and all
+// rules of a sheet grow the same buffer, keeping just the values they need.
+func (t *cssTkz) take(start int) []cssValue {
+	if start == len(t.buf) {
+		return nil
 	}
+	out := slices.Clone(t.buf[start:])
+	clear(t.buf[start:])
+	t.buf = t.buf[:start]
+	return out
+}
+
+// borrow returns a view valid until the next write. A sheet immediately
+// builds each rule from its prelude and body. Functions and nested blocks
+// (e.g. selector arguments kept by the CSSOM) still own their children.
+func (t *cssTkz) borrow(start int) []cssValue {
+	out := t.buf[start:len(t.buf):len(t.buf)]
+	t.buf = t.buf[:start]
+	return out
+}
+
+// readUntil appends component values and consumes the closing token.
+func (t *cssTkz) readUntil(end cssTT) {
+	for {
+		tok := t.next()
+		if tok.typ == tkEOF || tok.typ == end {
+			return
+		}
+		v := t.component(tok)
+		t.buf = append(t.buf, v)
+	}
+}
+
+func (t *cssTkz) consumeUntil(end cssTT) []cssValue {
+	start := len(t.buf)
+	t.readUntil(end)
+	return t.take(start)
 }
 
 // cssParseComponents parses a whole string into component values. They are
@@ -593,15 +603,22 @@ func (c *cssParsedCache) put(s string, vals []cssValue) {
 	c.now[s] = vals
 }
 
-// cssParseOwned parses a whole string into component values of the
-// caller's own.
+var cssValueBuffers = sync.Pool{New: func() any { return new([]cssValue) }}
+
+// cssParseOwned gives the caller its own values at every nesting level.
+// In particular, a single rgb() token need not keep the whole buffer
+// that was grown to parse its arguments.
 func cssParseOwned(s string) []cssValue {
-	p := &cssParser{toks: cssTokenize(s)}
-	var out []cssValue
-	for p.peek().typ != tkEOF {
-		out = append(out, p.consumeComponent())
+	buf := cssValueBuffers.Get().(*[]cssValue)
+	t := cssTkz{s: cssPreprocess(s), buf: *buf}
+	t.readUntil(tkEOF)
+	if cap(t.buf) > 128 {
+		return t.buf // keep a large buffer out of the pool
 	}
-	return out
+	values := t.take(0) // clears the references in the scratch buffer
+	*buf = t.buf
+	cssValueBuffers.Put(buf)
+	return values
 }
 
 // ---------------------------------------------------------------------------
@@ -612,23 +629,29 @@ type cssRawRule struct {
 	at      bool
 	name    string     // at-rule name, lowercased
 	prelude []cssValue // prelude component values
-	block   *cssBlock  // nil for a statement at-rule
 	hasBody bool       // a {} block was present
 	srcBody []cssValue // raw block contents (for at-rules parsed later)
+	group   *cssParser // a sheet's unread group, just past the opening brace
 }
 
-// cssBlock is a block's contents: declarations interleaved with rules.
-type cssBlock struct {
-	decls []cssRawDecl
-	rules []cssRawRule
-	// items in order: decl runs and rules; a nested rule records the number of
-	// declarations before it, so the order can be rebuilt.
-	order []cssBlockItem
-}
-
-type cssBlockItem struct {
-	rule bool
-	idx  int
+// A rejected group still consumes its body. Use tokens so braces in
+// strings, comments and functions do not end the group.
+func (r *cssRawRule) skipGroup() {
+	if r.group == nil {
+		return
+	}
+	ends := []cssTT{tkRBrace}
+	for len(ends) != 0 {
+		t := r.group.t.next().typ
+		switch t {
+		case tkEOF:
+			return
+		case tkFunction, tkLParen, tkLBracket, tkLBrace:
+			ends = append(ends, cssClosingFor(t))
+		case ends[len(ends)-1]:
+			ends = ends[:len(ends)-1]
+		}
+	}
 }
 
 type cssRawDecl struct {
@@ -637,195 +660,162 @@ type cssRawDecl struct {
 	important bool
 }
 
-func (p *cssParser) skipWS() {
-	for p.peek().typ == tkWhitespace {
-		p.pos++
-	}
+// cssParser reads one rule at a time from a sheet or a grouping rule.
+// A group in a style rule can mix declarations and rules. It is parsed
+// from component values, with complete blocks already in vals.
+type cssParser struct {
+	t      cssTkz
+	vals   []cssValue
+	borrow bool // nextRule's result is consumed before asking for another
+	closed bool // a group ended in the middle of a prelude
 }
 
-// consumeRuleList consumes a stylesheet's (or a grouping rule's) rules.
-func (p *cssParser) consumeRuleList(top bool) []cssRawRule {
-	var out []cssRawRule
+func (p *cssParser) next() cssValue {
+	if len(p.vals) != 0 {
+		v := p.vals[0]
+		p.vals = p.vals[1:]
+		return v
+	}
+	tok := p.t.next()
+	if p.borrow && tok.typ == tkLBrace {
+		return cssValue{tok: tok, block: '{'} // consumeRule decides how to read it
+	}
+	return p.t.component(tok)
+}
+
+func (p *cssParser) nextRule(top bool) (cssRawRule, bool) {
 	for {
-		t := p.peek()
-		switch t.typ {
+		if p.closed {
+			p.closed = false
+			return cssRawRule{}, false
+		}
+		v := p.next()
+		switch v.tok.typ {
 		case tkEOF:
-			return out
+			return cssRawRule{}, false
 		case tkWhitespace:
-			p.pos++
+			continue
 		case tkRBrace:
 			if top {
-				p.pos++ // a stray } is a parse error, skipped
+				continue // a stray } is a parse error, skipped
+			}
+			return cssRawRule{}, false
+		case tkCDO, tkCDC:
+			if top {
 				continue
 			}
-			return out
-		case tkCDO, tkCDC:
-			p.pos++
-			if !top {
-				// in a nested list, <!-- starts a qualified rule
-				p.pos--
-				if r, ok := p.consumeQualifiedRule(false); ok {
-					out = append(out, r)
-				}
-			}
-		case tkAtKeyword:
-			out = append(out, p.consumeAtRule(false))
-		default:
-			if r, ok := p.consumeQualifiedRule(false); ok {
-				out = append(out, r)
-			}
 		}
-	}
-}
-
-func (p *cssParser) consumeAtRule(nested bool) cssRawRule {
-	t := p.nextTok()
-	r := cssRawRule{at: true, name: strings.ToLower(t.value)}
-	for {
-		t := p.peek()
-		switch t.typ {
-		case tkSemicolon:
-			p.pos++
-			return r
-		case tkEOF:
-			return r
-		case tkRBrace:
-			if nested {
-				return r
-			}
-			p.pos++ // a stray } in a prelude at the top level is skipped
-			r.prelude = append(r.prelude, cssValue{tok: t})
-			continue
-		case tkLBrace:
-			p.pos++
-			start := p.pos
-			body := p.consumeUntil(tkRBrace)
-			_ = start
-			r.hasBody = true
-			r.srcBody = body
-			return r
-		}
-		r.prelude = append(r.prelude, p.consumeComponent())
-	}
-}
-
-// consumeQualifiedRule consumes a style rule. ok is false when it's dropped.
-func (p *cssParser) consumeQualifiedRule(nested bool) (cssRawRule, bool) {
-	var r cssRawRule
-	for {
-		t := p.peek()
-		switch t.typ {
-		case tkEOF:
-			return r, false
-		case tkRBrace:
-			if nested {
-				return r, false
-			}
-			r.prelude = append(r.prelude, p.consumeComponent())
-			continue
-		case tkLBrace:
-			p.pos++
-			body := p.consumeUntil(tkRBrace)
-			r.hasBody = true
-			r.srcBody = body
-			// a custom-property-looking prelude makes the rule invalid
-			pre := cssTrimWS(r.prelude)
-			if len(pre) > 0 && pre[0].isToken(tkIdent) && strings.HasPrefix(pre[0].tok.value, "--") {
-				rest := cssTrimWS(pre[1:])
-				if len(rest) > 0 && rest[0].isToken(tkColon) {
-					return r, false
-				}
-			}
+		if r, ok := p.consumeRule(v, !top); ok {
 			return r, true
 		}
-		r.prelude = append(r.prelude, p.consumeComponent())
 	}
 }
 
-// cssParseBlock parses a block's contents (declarations and nested rules).
-func cssParseBlock(vals []cssValue, nestOK bool) *cssBlock {
-	b := &cssBlock{}
-	i := 0
-	for i < len(vals) {
-		v := vals[i]
-		switch {
-		case v.isWS() || v.isToken(tkSemicolon):
-			i++
-		case v.isToken(tkAtKeyword):
-			// an at-rule: up to ; or a {} block
-			j := i + 1
-			r := cssRawRule{at: true, name: strings.ToLower(v.tok.value)}
-			for j < len(vals) {
-				if vals[j].isToken(tkSemicolon) {
-					j++
-					break
-				}
-				if vals[j].block == '{' {
-					r.hasBody = true
-					r.srcBody = vals[j].children
-					j++
-					break
-				}
-				r.prelude = append(r.prelude, vals[j])
-				j++
-			}
-			i = j
-			if nestOK {
-				b.order = append(b.order, cssBlockItem{rule: true, idx: len(b.rules)})
-				b.rules = append(b.rules, r)
-			}
+// consumeRule reads an at-rule or a qualified rule beginning with v.
+func (p *cssParser) consumeRule(v cssValue, inGroup bool) (cssRawRule, bool) {
+	var r cssRawRule
+	if v.isToken(tkAtKeyword) {
+		r.at, r.name = true, strings.ToLower(v.tok.value)
+		v = p.next()
+	}
+	for v.block != '{' && !v.isToken(tkEOF) && !(r.at && v.isToken(tkSemicolon)) {
+		if inGroup && v.isToken(tkRBrace) {
+			p.closed = true
+			break
+		}
+		p.t.buf = append(p.t.buf, v)
+		v = p.next()
+	}
+	if v.block == '{' && p.borrow && p.t.s != "" {
+		switch r.name {
+		case "media", "supports", "container", "layer", "starting-style":
+			// The prelude is consumed before parsing any child. Reuse
+			// the token buffer even if one group contains the whole sheet.
+			r.group = p
 		default:
-			// a declaration if it parses as one, else a nested rule
-			end := i
-			for end < len(vals) && !vals[end].isToken(tkSemicolon) {
-				end++
-			}
-			if d, ok := cssParseDecl(vals[i:end]); ok && !cssDeclHasBraceBlock(vals[i:end]) {
-				b.order = append(b.order, cssBlockItem{idx: len(b.decls)})
-				b.decls = append(b.decls, d)
-				i = end
-				continue
-			}
-			if d, ok := cssParseDecl(vals[i:end]); ok && strings.HasPrefix(d.name, "--") {
-				// a custom property may hold {} blocks
-				b.order = append(b.order, cssBlockItem{idx: len(b.decls)})
-				b.decls = append(b.decls, d)
-				i = end
-				continue
-			}
-			if !nestOK {
-				i = end
-				continue
-			}
-			// a nested qualified rule: prelude up to a {} block
-			j := i
-			var r cssRawRule
-			found := false
-			for j < len(vals) {
-				if vals[j].block == '{' {
-					r.hasBody = true
-					r.srcBody = vals[j].children
-					j++
-					found = true
-					break
-				}
-				if vals[j].isToken(tkSemicolon) {
-					break
-				}
-				r.prelude = append(r.prelude, vals[j])
-				j++
-			}
-			if !found {
-				// an invalid declaration: skip to the next ;
-				i = end
-				continue
-			}
-			i = j
-			b.order = append(b.order, cssBlockItem{rule: true, idx: len(b.rules)})
-			b.rules = append(b.rules, r)
+			start := len(p.t.buf)
+			p.t.readUntil(tkRBrace)
+			v.children = p.t.borrow(start)
 		}
 	}
-	return b
+	if p.borrow {
+		r.prelude = p.t.borrow(0)
+	} else {
+		r.prelude = p.t.take(0)
+	}
+	if v.block != '{' {
+		return r, r.at
+	}
+	r.hasBody, r.srcBody = true, v.children
+	// A custom-property-looking prelude makes a qualified rule invalid.
+	if !r.at {
+		pre := cssTrimWS(r.prelude)
+		if len(pre) > 0 && pre[0].isToken(tkIdent) && strings.HasPrefix(pre[0].tok.value, "--") {
+			if rest := cssTrimWS(pre[1:]); len(rest) > 0 && rest[0].isToken(tkColon) {
+				return r, false
+			}
+		}
+	}
+	return r, true
+}
+
+// cssParseBlock yields a block's declarations and nested rules in source
+// order. A nil rule means a declaration. The caller builds the CSSOM as
+// it goes, without separate lists of declarations, rules and their order.
+func cssParseBlock(vals []cssValue, nestOK bool) iter.Seq2[cssRawDecl, *cssRawRule] {
+	return func(yield func(cssRawDecl, *cssRawRule) bool) {
+		for i := 0; i < len(vals); {
+			v := &vals[i]
+			if v.isWS() || v.isToken(tkSemicolon) {
+				i++
+				continue
+			}
+			j := i
+			for j < len(vals) && !vals[j].isToken(tkSemicolon) && vals[j].block != '{' {
+				j++
+			}
+			body := j < len(vals) && vals[j].block == '{'
+			at := v.isToken(tkAtKeyword)
+			if !at {
+				// Only custom properties can contain a brace block.
+				custom := v.isToken(tkIdent) && strings.HasPrefix(v.tok.value, "--")
+				if !body || custom || !nestOK {
+					end := j
+					for end < len(vals) && !vals[end].isToken(tkSemicolon) {
+						end++
+					}
+					if !body || custom {
+						if d, ok := cssParseDecl(vals[i:end]); ok {
+							if !yield(d, nil) {
+								return
+							}
+							i = end + 1
+							continue
+						}
+					}
+					if !body || !nestOK {
+						i = end + 1
+						continue
+					}
+				}
+			}
+			if nestOK {
+				r := cssRawRule{at: at, hasBody: body}
+				if at {
+					r.name = strings.ToLower(v.tok.value)
+					i++
+				}
+				r.prelude = vals[i:j:j]
+				if body {
+					r.srcBody = vals[j].children
+				}
+				if !yield(cssRawDecl{}, &r) {
+					return
+				}
+			}
+			i = j + 1
+		}
+	}
 }
 
 // cssParseDeclList parses a declaration list (a style attribute, cssText):
@@ -1033,14 +1023,14 @@ func cssRoundNumbers(s string) string {
 		if r == tok.repr {
 			continue
 		}
-		sb.WriteString(string(t.s[last:t.numAt]))
+		sb.WriteString(t.s[last:t.numAt])
 		sb.WriteString(r)
 		last = t.numAt + len(tok.repr)
 	}
 	if last == 0 {
 		return s
 	}
-	sb.WriteString(string(t.s[last:]))
+	sb.WriteString(t.s[last:])
 	return sb.String()
 }
 
@@ -1125,6 +1115,7 @@ func cssTokenString(t cssTk) string {
 
 func cssQuoteString(s string) string {
 	var sb strings.Builder
+	sb.Grow(len(s) + 2)
 	sb.WriteByte('"')
 	for _, r := range s {
 		switch {
@@ -1208,19 +1199,17 @@ func cssSplitCommas(vals []cssValue) [][]cssValue {
 // cssSplitSpaces splits component values at top-level whitespace.
 func cssSplitSpaces(vals []cssValue) [][]cssValue {
 	var out [][]cssValue
-	var cur []cssValue
-	for _, v := range vals {
-		if v.isWS() {
-			if len(cur) > 0 {
-				out = append(out, cur)
-				cur = nil
+	start := 0
+	for i := range vals {
+		if vals[i].isWS() {
+			if i > start {
+				out = append(out, vals[start:i:i])
 			}
-			continue
+			start = i + 1
 		}
-		cur = append(cur, v)
 	}
-	if len(cur) > 0 {
-		out = append(out, cur)
+	if start < len(vals) {
+		out = append(out, vals[start:len(vals):len(vals)])
 	}
 	return out
 }
