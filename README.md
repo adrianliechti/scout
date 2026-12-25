@@ -532,6 +532,16 @@ cd /path/to/wpt
 ./wpt serve --config /path/to/scout/test/wpttest/serve-config.json --no-websocket-h3
 ```
 
+Use `-all` to run all browser `testharness.js` directories, including
+internationalization, groups outside the basic set and the Test262
+pages served by WPT. The runner skips JS shell, ShadowRealm and
+WebSocket-over-HTTP/3 variants. Other WPT formats such as reference
+comparisons and manual tests use separate runners.
+
+`-list` prints the selected URLs in order. Split a large run into
+batches with `-offset` and `-n`. For example, `-all -offset 1000 -n 500`
+runs URLs 1001 through 1500 from `-all -list`.
+
 `-json` writes a `wptreport.json`, and `-summary` merges several of them
 into one table.
 

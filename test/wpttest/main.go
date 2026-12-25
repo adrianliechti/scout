@@ -132,6 +132,7 @@ type testCase struct {
 func main() {
 	dir := flag.String("dir", os.Getenv("WPT_DIR"), "WPT checkout with MANIFEST.json (or set WPT_DIR)")
 	dirs := flag.String("dirs", strings.Join(defaultDirs, ","), "comma-separated test directories to run")
+	all := flag.Bool("all", false, "run all browser testharness and Test262 pages, including intl (overrides -dirs)")
 	filter := flag.String("run", "", "only run tests whose URL matches this regexp")
 	skip := flag.String("skip", "", "skip tests whose URL matches this regexp")
 	withIntl := flag.Bool("intl", false, "include internationalization and RTL tests")
@@ -140,6 +141,7 @@ func main() {
 	jsonOut := flag.String("json", "", "write a wptreport.json to this file")
 	list := flag.Bool("list", false, "list the selected tests and exit")
 	verbose := flag.Bool("v", false, "print every test and failing subtest")
+	offset := flag.Int("offset", 0, "skip this many selected URLs before applying -n")
 	limit := flag.Int("n", 0, "run at most this many tests (0: all)")
 	host := flag.String("host", "web-platform.test", "the WPT server's browser_host")
 	summary := flag.Bool("summary", false, "print the summary of the wptreport.json files given as arguments and exit")
@@ -148,6 +150,10 @@ func main() {
 	memProfile := flag.String("memprofile", "", "debug: write a heap profile (after a GC) at the end of the run to this file")
 	useWebDriver := flag.Bool("webdriver", true, "run tests that use testdriver.js in WebDriver sessions, which perform its commands")
 	flag.Parse()
+	if *offset < 0 || *limit < 0 || *jobs < 1 {
+		fmt.Fprintln(os.Stderr, "wpttest: -offset and -n must be non-negative and -j must be positive")
+		os.Exit(2)
+	}
 	// Sixteen browsers make a lot of garbage between collections: a soft
 	// limit keeps the runner's heap from growing to twice its live size.
 	if os.Getenv("GOMEMLIMIT") == "" {
@@ -162,7 +168,7 @@ func main() {
 		fatal(err)
 	}
 
-	tests, err := loadManifest(filepath.Join(root, "MANIFEST.json"))
+	tests, err := loadManifest(filepath.Join(root, "MANIFEST.json"), *all || *summary)
 	if err != nil {
 		fatal(err)
 	}
@@ -188,16 +194,18 @@ func main() {
 	var selected []testCase
 	nIntl, nScope := 0, 0
 	for _, t := range tests {
-		if !hasAnyPrefix(t.path, inc) {
-			continue
-		}
-		if hasAnyPrefix(t.path, outOfScope) {
-			nScope++
-			continue
-		}
-		if !*withIntl && isIntl(t.url) {
-			nIntl++
-			continue
+		if !*all {
+			if !hasAnyPrefix(t.path, inc) {
+				continue
+			}
+			if hasAnyPrefix(t.path, outOfScope) {
+				nScope++
+				continue
+			}
+			if !*withIntl && isIntl(t.url) {
+				nIntl++
+				continue
+			}
 		}
 		if runRE != nil && !runRE.MatchString(t.url) || skipRE != nil && skipRE.MatchString(t.url) {
 			continue
@@ -216,6 +224,7 @@ func main() {
 			selected = append(selected, testCase{path: p, url: u, testdrive: bytes.Contains(src, []byte("/resources/testdriver.js"))})
 		}
 	}
+	selected = selected[min(*offset, len(selected)):]
 	if *limit > 0 && len(selected) > *limit {
 		selected = selected[:*limit]
 	}
@@ -330,7 +339,7 @@ func main() {
 // minus the jsshell and ShadowRealm scopes, which browsers do not run, and
 // the WebSocket-over-HTTP/3 variants, which need wpt serve's optional QUIC
 // server.
-func loadManifest(path string) ([]testCase, error) {
+func loadManifest(path string, includeTest262 bool) ([]testCase, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%w (generate it with ./wpt manifest)", err)
@@ -389,9 +398,17 @@ func loadManifest(path string) ([]testCase, error) {
 		}
 		return nil
 	}
-	if raw, ok := m.Items["testharness"]; ok {
-		if err := walk("", raw); err != nil {
-			return nil, err
+	// WPT serves Test262 as generated testharness pages. Use the manifest
+	// URL for each one, not the path of its JavaScript source.
+	kinds := []string{"testharness"}
+	if includeTest262 {
+		kinds = append(kinds, "test262")
+	}
+	for _, kind := range kinds {
+		if raw, ok := m.Items[kind]; ok {
+			if err := walk("", raw); err != nil {
+				return nil, err
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].url < out[j].url })
