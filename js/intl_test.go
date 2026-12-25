@@ -555,3 +555,20 @@ func TestIntlLegacyFormatters(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestIntlContextualCase(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`"I\u0323\u0307".toLocaleLowerCase("az")`, "i\u0323"},
+		{`"I\u0301\u0307".toLocaleLowerCase("tr")`, "\u0131\u0301\u0307"},
+		{`"J\u0323\u0301".toLocaleLowerCase("lt-LT")`, "j\u0307\u0323\u0301"},
+		{`"i\u{101fd}\u0307".toLocaleUpperCase("lt")`, "I\U000101fd"},
+		{`"I\ud800\u0307".toLocaleLowerCase("tr")==="\u0131\ud800\u0307"`, "true"},
+		{`"I\udfffI".toLocaleLowerCase("az")==="\u0131\udfff\u0131"`, "true"},
+		{`"Istanbul".toLocaleLowerCase("tr-TR")`, "ıstanbul"},
+		{`"i\u0307".toLocaleUpperCase("en-US")`, "I\u0307"},
+	} {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}

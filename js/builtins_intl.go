@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/adrianliechti/scout/internal/uni"
 	"github.com/adrianliechti/scout/js/internal/intl"
 )
 
@@ -350,36 +351,42 @@ func (r *Runtime) boundFormat(cache **Object, length int, fn func(r *Runtime, v 
 	return objVal(*cache)
 }
 
-// localeCase implements TransformCase: Turkish and Azerbaijani map the
-// dotted and dotless i apart; every other language as the root does.
+// localeCase implements TransformCase. Share the context-dependent
+// mappings with CSS, including combining marks around a dotted i.
 func (r *Runtime) localeCase(s *String, locales Value, upper bool) *String {
 	loc := r.defaultLocale()
 	if req := r.canonicalizeLocaleList(locales); len(req) > 0 {
 		loc = req[0]
 	}
 	lang, _, _ := strings.Cut(loc, "-")
-	if lang != "tr" && lang != "az" {
+	if lang != "tr" && lang != "az" && lang != "lt" {
 		return r.caseConvert(s, upper)
 	}
-	u := s.U16()
-	out := make([]uint16, 0, len(u))
-	for i := 0; i < len(u); i++ {
-		c := u[i]
-		switch {
-		case upper && c == 'i':
-			out = append(out, 0x130)
-		case !upper && c == 0x130:
-			out = append(out, 'i')
-		case !upper && c == 'I':
-			if i+1 < len(u) && u[i+1] == 0x307 {
-				out = append(out, 'i')
-				i++
-			} else {
-				out = append(out, 0x131)
-			}
-		default:
-			out = append(out, c)
-		}
+	t := uni.Transform{Lang: lang, Case: uni.Lowercase}
+	special := byte('I')
+	if upper {
+		t.Case = uni.Uppercase
+		special = 'i'
 	}
-	return r.caseConvert(newStringU16(out), upper)
+	if s.isASCII() && (lang == "lt" || strings.IndexByte(s.ascii(), special) < 0) {
+		return r.caseConvert(s, upper)
+	}
+	text := s.WTF8()
+	b := stringBuilder{wide: true, u: make([]uint16, 0, s.Len())}
+	var scratch [4]rune
+	for i := 0; i < len(text); {
+		// Surrogate code units are preserved by ECMAScript. They form
+		// boundaries for the Unicode context rules on either side.
+		if text[i] == 0xed && i+2 < len(text) && text[i+1] >= 0xa0 {
+			b.writeGo(text[i : i+3])
+			i += 3
+			continue
+		}
+		mapped, n := t.Next(text, i, scratch[:0])
+		for _, c := range mapped {
+			b.writeRune(c)
+		}
+		i += n
+	}
+	return b.take()
 }
