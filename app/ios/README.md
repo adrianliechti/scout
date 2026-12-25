@@ -15,6 +15,11 @@ startup and stays on it. Encrypted HLS and DRM are unsupported.
 Scout suspends delivery of samples for silent videos far outside the
 viewport. Their clocks keep running and audible videos continue to play.
 
+Use the site's fullscreen button or the one on Scout's video controls.
+Tap the video to show the close button in the top left. You can also
+press Escape on a hardware keyboard. Fullscreen fills the app window,
+including when you use Scout alongside another app on iPad.
+
 WebCodecs can decode video frames and audio buffers for custom players.
 VP9 and AV1 require device hardware support. Audio from media elements
 plays through AVFoundation. Web Audio graphs are still silent.

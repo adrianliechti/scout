@@ -175,6 +175,8 @@ static bool canScroll(double delta, double pos, double max) {
     _document.sublayers = ordered;
 }
 
+- (BOOL)fullscreen { return _metrics.fullscreen; }
+
 - (void)presentFrame:(ScoutFrame *)frame {
     ScoutMetrics m = frame.metrics;
     [CATransaction begin];

@@ -5,7 +5,7 @@
 typedef struct {
     double width, height, scale, x, y, shift;
     uint64_t seq;
-    int reset, layersChanged, scrollersChanged, userX, userY, pageScrolled, canceled;
+    int reset, layersChanged, scrollersChanged, userX, userY, pageScrolled, canceled, fullscreen;
     unsigned char red, green, blue, alpha;
 } ScoutMetrics;
 

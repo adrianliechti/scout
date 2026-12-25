@@ -7,6 +7,7 @@
 // while the tab is running a script or painting new tiles.
 @interface PageView : UIScrollView <UIKeyInput, UIScrollViewDelegate>
 @property(nonatomic) uintptr_t session;
+@property(nonatomic, readonly) BOOL fullscreen;
 @property(nonatomic) UIKeyboardType keyboardType;
 @property(nonatomic) UIReturnKeyType returnKeyType;
 @property(nonatomic) UITextAutocorrectionType autocorrectionType;

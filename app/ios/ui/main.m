@@ -5,15 +5,15 @@
 @interface BrowserController : UIViewController <UITextFieldDelegate>
 @property(nonatomic, strong) PageView *page;
 @property(nonatomic, strong) UITextField *address;
-@property(nonatomic, strong) UIButton *back, *forward, *reload, *share;
+@property(nonatomic, strong) UIButton *back, *forward, *reload, *share, *exitButton;
 @property(nonatomic, strong) UIStackView *nav, *actions;
 @property(nonatomic, strong) UIControl *field;
 @property(nonatomic, strong) UIImageView *icon;
 @property(nonatomic, strong) UIActivityIndicatorView *spinner;
 @property(nonatomic, strong) NSLayoutConstraint *addressEnd;
-@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *wide, *compact, *activeLayout;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *wide, *compact, *expanded, *activeLayout;
 @property(nonatomic, copy) NSString *url;
-@property(nonatomic) BOOL loading, dark;
+@property(nonatomic) BOOL loading, dark, fullscreen;
 @property(nonatomic) CGSize viewport;
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) CGPoint touch, velocity;
@@ -79,6 +79,14 @@ static __weak BrowserController *front;
     }
 
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    self.exitButton = [self button:@"xmark" label:@"Exit fullscreen" action:@selector(exitFullscreen)];
+    self.exitButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.exitButton.tintColor = UIColor.whiteColor;
+    self.exitButton.backgroundColor = [UIColor colorWithWhite:0 alpha:0.65];
+    self.exitButton.layer.cornerRadius = 22;
+    self.exitButton.hidden = YES;
+    [self.view addSubview:self.exitButton];
+
     self.addressEnd = [self.address.trailingAnchor constraintEqualToAnchor:self.field.trailingAnchor];
     [NSLayoutConstraint activateConstraints:@[
         [self.field.topAnchor constraintEqualToAnchor:safe.topAnchor constant:6],
@@ -100,36 +108,49 @@ static __weak BrowserController *front;
         [self.reload.centerYAnchor constraintEqualToAnchor:self.field.centerYAnchor],
         [self.reload.widthAnchor constraintEqualToConstant:44],
         [self.reload.heightAnchor constraintEqualToConstant:44],
+        [self.exitButton.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
+        [self.exitButton.topAnchor constraintEqualToAnchor:safe.topAnchor constant:10],
+        [self.exitButton.widthAnchor constraintEqualToConstant:44],
+        [self.exitButton.heightAnchor constraintEqualToConstant:44],
+    ]];
+    self.expanded = @[
+        [self.page.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.page.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.page.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.page.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ];
+    NSArray *inlinePage = @[
         [self.page.topAnchor constraintEqualToAnchor:self.field.bottomAnchor constant:6],
         [self.page.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [self.page.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
         [self.page.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
-    ]];
+    ];
     NSLayoutConstraint *fill = [self.field.leadingAnchor constraintEqualToAnchor:self.nav.trailingAnchor constant:12];
     fill.priority = UILayoutPriorityDefaultHigh + 1;
     NSLayoutConstraint *bottom = [self.page.bottomAnchor constraintEqualToAnchor:self.nav.topAnchor constant:-2];
     bottom.priority = UILayoutPriorityDefaultHigh + 1;
-    self.wide = @[
+    self.wide = [inlinePage arrayByAddingObjectsFromArray:@[
         [self.nav.centerYAnchor constraintEqualToAnchor:self.field.centerYAnchor],
         [self.actions.centerYAnchor constraintEqualToAnchor:self.field.centerYAnchor],
         [self.nav.widthAnchor constraintEqualToConstant:96],
         [self.actions.widthAnchor constraintEqualToConstant:96],
         [self.field.widthAnchor constraintLessThanOrEqualToConstant:800], fill,
         [self.page.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
-    ];
-    self.compact = @[
+    ]];
+    self.compact = [inlinePage arrayByAddingObjectsFromArray:@[
         [self.field.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
         [self.nav.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
         [self.actions.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
         [self.nav.trailingAnchor constraintEqualToAnchor:safe.centerXAnchor],
         [self.actions.leadingAnchor constraintEqualToAnchor:safe.centerXAnchor], bottom,
-    ];
+    ]];
     [self layoutToolbar];
     [self styleToolbar];
 }
 
 - (void)layoutToolbar {
     NSArray *layout = self.view.safeAreaLayoutGuide.layoutFrame.size.width < 570 ? self.compact : self.wide;
+    if (self.fullscreen) layout = self.expanded;
     if (self.activeLayout == layout) return;
     if (self.activeLayout) [NSLayoutConstraint deactivateConstraints:self.activeLayout];
     [NSLayoutConstraint activateConstraints:layout];
@@ -146,7 +167,7 @@ static __weak BrowserController *front;
     BOOL editing = self.address.isFirstResponder;
     UIColor *accent = dark ? [UIColor colorWithRed:0.64 green:0.81 blue:0.57 alpha:1]
                            : [UIColor colorWithRed:0.24 green:0.43 blue:0.22 alpha:1];
-    self.view.backgroundColor = dark ? [UIColor colorWithRed:0.102 green:0.11 blue:0.125 alpha:1]
+    self.view.backgroundColor = self.fullscreen ? UIColor.blackColor : dark ? [UIColor colorWithRed:0.102 green:0.11 blue:0.125 alpha:1]
                                      : [UIColor colorWithRed:0.98 green:0.976 blue:0.965 alpha:1];
     self.view.tintColor = UIColor.labelColor;
     self.address.tintColor = accent;
@@ -237,6 +258,41 @@ static __weak BrowserController *front;
     [self dismissKeyboard];
     if (self.page.session) ScoutInput(self.page.session, command, NULL);
 }
+- (BOOL)prefersStatusBarHidden { return self.fullscreen; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return self.fullscreen; }
+
+- (void)hideExitButton {
+    [UIView animateWithDuration:0.2 animations:^{ self.exitButton.alpha = 0; }];
+}
+- (void)showExitButton {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(hideExitButton) object:nil];
+    [self.exitButton.layer removeAllAnimations];
+    self.exitButton.alpha = 1;
+    if (!UIAccessibilityIsVoiceOverRunning()) {
+        [self performSelector:@selector(hideExitButton) withObject:nil afterDelay:3.0];
+    }
+}
+- (void)setFullscreen:(BOOL)fullscreen {
+    if (_fullscreen == fullscreen) return;
+    _fullscreen = fullscreen;
+    [self stopMomentum];
+    self.field.hidden = self.nav.hidden = self.actions.hidden = fullscreen;
+    self.exitButton.hidden = !fullscreen;
+    if (fullscreen) {
+        [self dismissKeyboard];
+        [self showExitButton];
+    }
+    [self layoutToolbar];
+    [self styleToolbar];
+    [self setNeedsStatusBarAppearanceUpdate];
+    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
+    [self.view setNeedsLayout];
+}
+- (void)exitFullscreen { [self command:"exit-fullscreen"]; }
+- (void)escape {
+    if (self.fullscreen) [self exitFullscreen];
+    else [self dismissKeyboard];
+}
 - (void)goBack { [self command:"back"]; }
 - (void)goForward { [self command:"forward"]; }
 - (void)home { [self command:"home"]; }
@@ -256,12 +312,14 @@ static __weak BrowserController *front;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 - (NSArray<UIKeyCommand *> *)keyCommands {
+    UIKeyCommand *escape = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(escape)];
+    if (self.fullscreen) return @[escape];
     return @[
         [UIKeyCommand keyCommandWithInput:@"l" modifierFlags:UIKeyModifierCommand action:@selector(focusAddress)],
         [UIKeyCommand keyCommandWithInput:@"r" modifierFlags:UIKeyModifierCommand action:@selector(refresh)],
         [UIKeyCommand keyCommandWithInput:@"[" modifierFlags:UIKeyModifierCommand action:@selector(goBack)],
         [UIKeyCommand keyCommandWithInput:@"]" modifierFlags:UIKeyModifierCommand action:@selector(goForward)],
-        [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(dismissKeyboard)],
+        escape,
     ];
 }
 - (void)textFieldDidBeginEditing:(UITextField *)field {
@@ -283,6 +341,7 @@ static __weak BrowserController *front;
 - (void)tap:(UITapGestureRecognizer *)tap {
     if (self.momentum) { [self stopMomentum]; return; }
     if (self.address.isFirstResponder) { [self dismissKeyboard]; return; }
+    if (self.fullscreen) [self showExitButton];
     CGPoint p = [self.page pointInViewport:tap];
     if (self.page.session) ScoutTap(self.page.session, p.x, p.y);
 }
@@ -335,7 +394,10 @@ void endFrame(void *raw, uintptr_t session) {
         ScoutFrame *frame = (__bridge_transfer ScoutFrame *)raw;
         void (^apply)(void) = ^{
             PageView *page = front.page;
-            if (page.session == session) [page presentFrame:frame];
+            if (page.session == session) {
+                [page presentFrame:frame];
+                front.fullscreen = page.fullscreen;
+            }
         };
         if (NSThread.isMainThread) apply();
         else dispatch_sync(dispatch_get_main_queue(), apply);

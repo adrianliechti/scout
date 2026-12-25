@@ -95,6 +95,8 @@ func (v *view) input(action, text string) {
 	switch action {
 	case "navigate":
 		t.Navigate(text)
+	case "exit-fullscreen":
+		t.ExitFullscreen()
 	case "home":
 		t.Home()
 	case "back":

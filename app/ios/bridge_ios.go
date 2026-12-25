@@ -42,7 +42,7 @@ func (w window) draw(f browser.CompositorFrame, scroll engine.ScrollState) {
 		x: C.double(scroll.X), y: C.double(scroll.Y), shift: C.double(scroll.Shift), seq: C.uint64_t(scroll.UserSeq),
 		reset: flag(f.Reset), layersChanged: flag(f.LayersChanged), scrollersChanged: flag(f.ScrollersChanged),
 		userX: flag(f.UserScrollX), userY: flag(f.UserScrollY),
-		pageScrolled: flag(scroll.PageScrolled), canceled: flag(scroll.WheelCanceled),
+		fullscreen: flag(f.Fullscreen), pageScrolled: flag(scroll.PageScrolled), canceled: flag(scroll.WheelCanceled),
 		red: C.uchar(bg.R), green: C.uchar(bg.G), blue: C.uchar(bg.B), alpha: C.uchar(bg.A),
 	})
 	for _, l := range f.Layers {
