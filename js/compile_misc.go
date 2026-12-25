@@ -203,13 +203,31 @@ func (c *compiler) declareEvalVars(fs *funcState, ev *evalContext, rs *resolver)
 		c.annexB[fd] = -1
 	})
 	for _, st := range c.prog.Body {
-		if fd, ok := st.(*parser.FuncDecl); ok {
+		if fd, ok := unlabelledStatement(st).(*parser.FuncDecl); ok {
 			check(fd.F.Name)
 			add(fd.F.Name.Name)
 			top.funcDecls = append(top.funcDecls, fd)
 		}
 	}
 	rs.declareLexical(c.prog.Body, top, true)
+}
+
+// Function declarations in sloppy eval write to the caller's variable
+// environment, bypassing any with object. Keep resolving reads normally.
+func (fs *funcState) emitEvalFunctionBinding(name string) {
+	for s := fs.scope.parent; s != nil; s = s.parent {
+		if v := s.get(name); v != nil && v.inVarScope {
+			fs.emitPutVar(v)
+			return
+		}
+		if s.varObj != nil {
+			fs.emitGetVarRaw(s.varObj)
+			fs.op(OpSwap)
+			fs.emit(OpPutField, fs.atom(name), fs.newCache())
+			return
+		}
+	}
+	fs.emit(OpPutGlobal, fs.atom(name), 0)
 }
 
 // emitEvalVarDefs defines eval var names on the caller's variable object.

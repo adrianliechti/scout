@@ -483,14 +483,19 @@ func (f *varFrame) addPattern(e parser.Expr) {
 	parser.WalkPatternNames(e, func(id *parser.Identifier) { f.lex[id.Name] = true })
 }
 
-func (f *varFrame) addLex(s parser.Stmt) {
+// unlabelledStatement follows a chain of labels to its declaration or statement.
+func unlabelledStatement(s parser.Stmt) parser.Stmt {
 	for {
 		ls, ok := s.(*parser.LabeledStmt)
 		if !ok {
-			break
+			return s
 		}
 		s = ls.Body
 	}
+}
+
+func (f *varFrame) addLex(s parser.Stmt) {
+	s = unlabelledStatement(s)
 	if ex, ok := s.(*parser.ExportDecl); ok {
 		if _, ok := ex.Decl.(*parser.FuncDecl); ok {
 			return
@@ -697,7 +702,7 @@ func (rs *resolver) blockScope(node any, stmts []parser.Stmt, parent *scope) *sc
 		case *parser.ClassDecl, *parser.FuncDecl:
 			needs = true
 		case *parser.LabeledStmt:
-			if _, ok := n.Body.(*parser.FuncDecl); ok {
+			if _, ok := unlabelledStatement(n.Body).(*parser.FuncDecl); ok {
 				needs = true
 			}
 		}
@@ -1142,14 +1147,7 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	collectVarNames(f.Body, func(id *parser.Identifier) { declareVar(id.Name) }, annexB)
 	// top-level function declarations
 	for _, st := range f.Body {
-		st2 := st
-		for {
-			if ls, ok := st2.(*parser.LabeledStmt); ok {
-				st2 = ls.Body
-				continue
-			}
-			break
-		}
+		st2 := unlabelledStatement(st)
 		if fd, ok := st2.(*parser.FuncDecl); ok {
 			v := body.declare(fd.F.Name.Name, vkFunc)
 			// (a simple parameter stays one: arguments[i] is the function)

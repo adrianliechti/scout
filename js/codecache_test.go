@@ -251,3 +251,28 @@ func TestGlobalDeclarationChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestEvalFunctionBindings(t *testing.T) {
+	for _, tt := range []struct{ src, want string }{
+		{`(function(){ return eval("g(); a: b: function g() {return 12}") })()`, "12"},
+		{`(function(){ return eval("{ g(); a: b: function g() {return 13} }") })()`, "13"},
+		{`(function(){ var o={f:()=>1};function f(){return 2}
+            with(o) {eval("{function f(){return 3}}")}
+            return [f(),o.f()].join()
+        })()`, "3,1"},
+		{`(function(){ var o={f:()=>1};
+            with(o) {eval("function f(){return 4}")}
+            return [f(),o.f(),typeof globalThis.f].join()
+        })()`, "4,1,undefined"},
+		{`(function(){ eval("delete f; {function f(){return 5}}")
+            return [f(),typeof globalThis.f].join()
+        })()`, "5,undefined"},
+		{`(function(){ var o={f:()=>1}; with(o){eval("var f=7")}
+            return [typeof f,o.f].join()
+        })()`, "undefined,7"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %s, want %s", tt.src, got, tt.want)
+		}
+	}
+}

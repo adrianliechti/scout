@@ -1236,13 +1236,7 @@ func (c *compiler) checkRedeclarations(body []parser.Stmt) {
 	}
 	collectVarNames(body, func(id *parser.Identifier) { ds = append(ds, bodyDecl{id.Pos(), id.Name, false}) }, nil)
 	for _, st := range body {
-		for {
-			ls, ok := st.(*parser.LabeledStmt)
-			if !ok {
-				break
-			}
-			st = ls.Body
-		}
+		st = unlabelledStatement(st)
 		if n, ok := st.(*parser.FuncDecl); ok {
 			ds = append(ds, bodyDecl{n.Pos(), n.F.Name.Name, false})
 		}
@@ -1300,13 +1294,7 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 	declareStrictLocal := func() {
 		collectVarNames(prog.Body, func(id *parser.Identifier) { top.declare(id.Name, vkVar) }, nil)
 		for _, st := range prog.Body {
-			for {
-				if ls, ok := st.(*parser.LabeledStmt); ok {
-					st = ls.Body
-					continue
-				}
-				break
-			}
+			st = unlabelledStatement(st)
 			if fd, ok := st.(*parser.FuncDecl); ok {
 				top.declare(fd.F.Name.Name, vkFunc)
 				top.funcDecls = append(top.funcDecls, fd)
@@ -1341,13 +1329,7 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 			}
 		})
 		for _, st := range prog.Body {
-			for {
-				if ls, ok := st.(*parser.LabeledStmt); ok {
-					st = ls.Body
-					continue
-				}
-				break
-			}
+			st = unlabelledStatement(st)
 			if fd, ok := st.(*parser.FuncDecl); ok {
 				gd.funcs = append(gd.funcs, Atom(fs.atom(fd.F.Name.Name)))
 				top.funcDecls = append(top.funcDecls, fd)
@@ -1574,7 +1556,11 @@ func (fs *funcState) hoistFunctions(sc *scope) {
 		}
 		fs.emitFunction(fd.F, "")
 		if fs.program && sc == fs.scope && !fs.isEvalLocal(fd.F.Name.Name) {
-			fs.emitPutName(fd.F.Name.Name, sc)
+			if fs.isEval {
+				fs.emitEvalFunctionBinding(fd.F.Name.Name)
+			} else {
+				fs.emitPutName(fd.F.Name.Name, sc)
+			}
 		} else {
 			fs.emitInitName(fd.F.Name.Name, sc)
 		}
@@ -2085,7 +2071,11 @@ func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 				fs.bind(skip)
 			} else {
 				fs.emitGetName(name, sc, false)
-				fs.emitPutName(name, fs.annexBVarScope(n, sc))
+				if fs.program && fs.isEval {
+					fs.emitEvalFunctionBinding(name)
+				} else {
+					fs.emitPutName(name, fs.annexBVarScope(n, sc))
+				}
 			}
 		}
 	case *parser.ClassDecl:
