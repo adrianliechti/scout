@@ -218,6 +218,13 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   make a hundred objects: it looks by itself, with naps as long as the shelves
   last. Shelves that aren't used are cleared away after 10 ms.
   `SCOUT_JS_MAKER=never` turns it off, to measure what it does.
+- **Strings that nobody reads**: joining two strings only notes the two
+  (`stringRope`) if the result has 33 characters or more, and puts the
+  characters together when they are read. Strings are of all sizes, but such a
+  note is not, so it comes from a shelf. From 17 characters on it is only better
+  if the string is not read, as with what is in between in `a + b + c`: the
+  runtime marks one of 16, counts how many of these are read, and makes the
+  strings at once for a while if it is more than half (`ropes`).
   Generators and async functions are left to the first compiler.
   `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
   code gives up, `graphs` the graphs too, with `:name` those of a function.

@@ -243,6 +243,7 @@ type Runtime struct {
 	optim          optimState // of the optimizer (opt.go)
 	maker          maker
 	kinds          kinds
+	ropes          ropes
 	// recompiled has the builtin scripts the runtime compiled for itself
 	// (scriptInst)
 	recompiled map[*Script]*funcCode

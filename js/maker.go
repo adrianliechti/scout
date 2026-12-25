@@ -378,4 +378,5 @@ type kinds struct {
 	extended    kind[extObject]
 	promise     kind[promiseObject]
 	iter        kind[iterRecord]
+	rope        kind[String]
 }
