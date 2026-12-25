@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 )
 
@@ -17,6 +18,12 @@ type arrayBuffer struct {
 	maxLen    int
 	shared    bool
 	immutable bool
+}
+
+func (ab *arrayBuffer) requireWritable(r *Runtime) {
+	if ab.immutable {
+		panic(r.newTypeError("ArrayBuffer is immutable"))
+	}
 }
 
 type taKind uint8
@@ -254,6 +261,9 @@ func (r *Runtime) typedArrayGetNumeric(o *Object, n float64) (Value, bool) {
 // typedArraySetNumeric is the fast path for ta[number] = v.
 func (r *Runtime) typedArraySetNumeric(o *Object, n float64, v Value) bool {
 	ta := o.internal().(*typedArray)
+	if ta.store.immutable {
+		return false // let [[Set]] report the failed write before coercing v
+	}
 	i := int(n)
 	if float64(i) != n || i < 0 {
 		return false
@@ -288,7 +298,11 @@ func (typedArrayExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (Propert
 		if !r.isValidIntegerIndex(ta, idx) {
 			return PropertyDescriptor{}, false
 		}
-		return dataDesc(r.taRawGet(ta, int(idx)), propDefault), true
+		flags := propFlags(propDefault)
+		if ta.store.immutable {
+			flags = propEnumerable
+		}
+		return dataDesc(r.taRawGet(ta, int(idx)), flags), true
 	}
 	return r.ordinaryGetOwnProperty(o, key)
 }
@@ -305,6 +319,10 @@ func (typedArrayExotic) defineOwnProperty(r *Runtime, o *Object, key Atom, d *Pr
 		ta := o.internal().(*typedArray)
 		if !r.isValidIntegerIndex(ta, idx) {
 			return false
+		}
+		if ta.store.immutable {
+			cur := dataDesc(r.taRawGet(ta, int(idx)), propEnumerable)
+			return r.validateAndApplyPropertyDescriptor(nil, key, false, d, cur, true)
 		}
 		if d.HasConfigurable && !d.Configurable || d.HasEnumerable && !d.Enumerable || d.isAccessor() || d.HasWritable && !d.Writable {
 			return false
@@ -334,6 +352,9 @@ func (typedArrayExotic) get(r *Runtime, o *Object, key Atom, receiver Value) Val
 func (typedArrayExotic) set(r *Runtime, o *Object, key Atom, v, receiver Value) bool {
 	if idx, ok := r.taIndex(o, key); ok {
 		ta := o.internal().(*typedArray)
+		if ta.store.immutable {
+			return false
+		}
 		if receiver.IsObject() && receiver.obj() == o {
 			num := r.toNumericForKind(ta.kind, v)
 			if r.isValidIntegerIndex(ta, idx) {
@@ -507,6 +528,7 @@ func (r *Runtime) initTypedArrays() {
 			if !ok || nab.shared != shared {
 				panic(r.newTypeError("species constructor did not return an ArrayBuffer"))
 			}
+			nab.requireWritable(r)
 			if nab.detached {
 				panic(r.newTypeError("ArrayBuffer is detached"))
 			}
@@ -530,7 +552,7 @@ func (r *Runtime) initTypedArrays() {
 		}
 	}
 	r.defineFunc(abp, "slice", 2, slice(false))
-	transfer := func(name string, fixed bool) {
+	transfer := func(name string, fixed, immutable bool) {
 		r.defineFunc(abp, name, 0, func(r *Runtime, this Value, args []Value) Value {
 			_, ab := r.thisArrayBuffer(this, name, false)
 			var n int64
@@ -542,9 +564,7 @@ func (r *Runtime) initTypedArrays() {
 			if ab.detached {
 				panic(r.newTypeError("ArrayBuffer is detached"))
 			}
-			if ab.immutable {
-				panic(r.newTypeError("ArrayBuffer is immutable"))
-			}
+			ab.requireWritable(r)
 			var maxLen int64 = -1
 			if ab.resizable && !fixed {
 				maxLen = int64(ab.maxLen)
@@ -554,14 +574,22 @@ func (r *Runtime) initTypedArrays() {
 			}
 			no := r.allocateArrayBuffer(r.arrayBufferCtor, 0, maxLen, false)
 			nab := no.internal().(*arrayBuffer)
-			nab.data = resizeBytes(ab.data, int(n))
+			if immutable {
+				// The host may still hold a writable slice of the old bytes.
+				nab.data = make([]byte, int(n))
+				copy(nab.data, ab.data)
+				nab.immutable = true
+			} else {
+				nab.data = resizeBytes(ab.data, int(n))
+			}
 			ab.data = nil
 			ab.detached = true
 			return objVal(no)
 		})
 	}
-	transfer("transfer", false)
-	transfer("transferToFixedLength", true)
+	transfer("transfer", false, false)
+	transfer("transferToFixedLength", true, false)
+	transfer("transferToImmutable", true, true)
 	r.defineFunc(abp, "sliceToImmutable", 2, func(r *Runtime, this Value, args []Value) Value {
 		_, ab := r.thisArrayBuffer(this, "sliceToImmutable", false)
 		if ab.detached {
@@ -573,12 +601,10 @@ func (r *Runtime) initTypedArrays() {
 		if ab.detached {
 			panic(r.newTypeError("ArrayBuffer is detached"))
 		}
-		var data []byte
-		if final > first {
-			data = append([]byte(nil), ab.data[first:min(final, int64(len(ab.data)))]...)
-		} else {
-			data = []byte{}
+		if final > int64(len(ab.data)) {
+			panic(r.newRangeError("ArrayBuffer was resized below the end of the slice"))
 		}
+		data := slices.Clone(ab.data[min(first, final):final])
 		no := r.newArrayBuffer(data)
 		no.internal().(*arrayBuffer).immutable = true
 		return objVal(no)
@@ -692,9 +718,12 @@ func (r *Runtime) allocateTypedArray(kind taKind, nt *Object, n int64) *Object {
 }
 
 // typedArrayCreate implements §23.2.4.2 TypedArrayCreateFromConstructor.
-func (r *Runtime) typedArrayCreate(ctor *Object, args []Value) (*Object, *typedArray) {
+func (r *Runtime) typedArrayCreate(ctor *Object, args []Value, write bool) (*Object, *typedArray) {
 	nv := r.construct(ctor, args, nil)
 	o, ta, n := r.validateTA(nv, "constructor")
+	if write {
+		ta.store.requireWritable(r)
+	}
 	if len(args) == 1 && args[0].IsNumber() {
 		if float64(n) < args[0].num() {
 			panic(r.newTypeError("TypedArray species constructor returned a too short array"))
@@ -708,7 +737,7 @@ func (r *Runtime) typedArraySpeciesCreate(exemplar *Object, args []Value) (*Obje
 	ta := exemplar.internal().(*typedArray)
 	def := r.typedArrayCtors[ta.kind]
 	c := r.speciesConstructor(exemplar, def)
-	o, nta := r.typedArrayCreate(c, args)
+	o, nta := r.typedArrayCreate(c, args, true)
 	if nta.kind.isBigInt() != ta.kind.isBigInt() {
 		panic(r.newTypeError("TypedArray species constructor returned an incompatible array"))
 	}
@@ -734,23 +763,30 @@ func (r *Runtime) initTypedArrayCtors() {
 		if mapping && !mapFn.isCallable() {
 			panic(r.newTypeError("TypedArray.from: mapFn is not a function"))
 		}
+		// Iterators are exhausted before construction. Array-like inputs
+		// are read lazily, after verifying that the destination is writable.
 		var vals []Value
+		var from *Object
+		var n int64
 		if using := r.getMethod(src, symIterator); !using.IsUndefined() {
 			r.forEachIter(r.getIteratorFromMethod(src, using), func(v Value) { vals = append(vals, v) })
+			n = int64(len(vals))
 		} else {
-			so := r.toObject(src)
-			n := r.lengthOf(so)
-			vals = make([]Value, n)
-			for i := int64(0); i < n; i++ {
-				vals[i] = r.getIdx(so, i)
-			}
+			from = r.toObject(src)
+			n = r.lengthOf(from)
 		}
-		o, _ := r.typedArrayCreate(this.obj(), []Value{Number(float64(len(vals)))})
-		for i, v := range vals {
+		o, _ := r.typedArrayCreate(this.obj(), []Value{Number(float64(n))}, true)
+		for i := int64(0); i < n; i++ {
+			var v Value
+			if from != nil {
+				v = r.getIdx(from, i)
+			} else {
+				v = vals[i]
+			}
 			if mapping {
 				v = r.call(mapFn, thisArg, v, Number(float64(i)))
 			}
-			r.setIdx(o, int64(i), v)
+			r.setIdx(o, i, v)
 		}
 		return objVal(o)
 	})
@@ -758,7 +794,7 @@ func (r *Runtime) initTypedArrayCtors() {
 		if !this.isConstructor() {
 			panic(r.newTypeError("TypedArray.of: this is not a constructor"))
 		}
-		o, _ := r.typedArrayCreate(this.obj(), []Value{Number(float64(len(args)))})
+		o, _ := r.typedArrayCreate(this.obj(), []Value{Number(float64(len(args)))}, true)
 		for i, v := range args {
 			r.setIdx(o, int64(i), v)
 		}
@@ -948,6 +984,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 		return get(ta, int(k))
 	})
 	def("copyWithin", 2, func(o *Object, ta *typedArray, n int, args []Value) Value {
+		ta.store.requireWritable(r)
 		ln := int64(n)
 		to := relIndex(r, arg(args, 0), ln, 0)
 		from := relIndex(r, arg(args, 1), ln, 0)
@@ -970,7 +1007,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 			if toB+cnt > bufLimit {
 				cnt = bufLimit - toB
 			}
-			if cnt > 0 && !ta.ab().immutable {
+			if cnt > 0 {
 				d := ta.ab().data
 				copy(d[toB:toB+cnt], d[fromB:fromB+cnt])
 			}
@@ -1064,6 +1101,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 	findFn("findLast", true, false)
 	findFn("findLastIndex", true, true)
 	def("fill", 1, func(o *Object, ta *typedArray, n int, args []Value) Value {
+		ta.store.requireWritable(r)
 		v := r.toNumericForKind(ta.kind, arg(args, 0))
 		ln := int64(n)
 		k := relIndex(r, arg(args, 1), ln, 0)
@@ -1168,6 +1206,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 	reduce("reduce", false)
 	reduce("reduceRight", true)
 	def("reverse", 0, func(o *Object, ta *typedArray, n int, args []Value) Value {
+		ta.store.requireWritable(r)
 		for i, j := 0, n-1; i < j; i, j = i+1, j-1 {
 			a, b := r.taRawGet(ta, i), r.taRawGet(ta, j)
 			r.taSet(ta, i, b)
@@ -1185,6 +1224,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 	})
 	r.defineFunc(tap, "set", 1, func(r *Runtime, this Value, args []Value) Value {
 		_, ta := r.thisTA(this, "set")
+		ta.store.requireWritable(r)
 		off := r.toIntegerOrInfinity(arg(args, 1))
 		if off < 0 {
 			panic(r.newRangeError("offset is out of bounds"))
@@ -1258,15 +1298,13 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 				srcB := int64(ta.offset) + k*sz
 				dstB := int64(ata.offset)
 				limit := min(int64(ta.offset)+final*sz, int64(len(src)))
-				if !ata.ab().immutable {
-					if ata.ab() != ta.ab() && srcB < limit { // no bytes that it copies are copied again
-						srcB += int64(copy(dst[dstB:], src[srcB:limit]))
-					}
-					for srcB < limit {
-						dst[dstB] = src[srcB]
-						srcB++
-						dstB++
-					}
+				if ata.ab() != ta.ab() && srcB < limit { // no bytes that it copies are copied again
+					srcB += int64(copy(dst[dstB:], src[srcB:limit]))
+				}
+				for srcB < limit {
+					dst[dstB] = src[srcB]
+					srcB++
+					dstB++
 				}
 			} else {
 				i := 0
@@ -1312,6 +1350,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 			panic(r.newTypeError("The comparison function must be either a function or undefined: %s", r.noSideEffectsToString(cmp)))
 		}
 		o, ta, n := r.validateTA(this, "sort")
+		ta.store.requireWritable(r)
 		vals := sortTA(ta, n, cmp)
 		m := min(n, ta.length(r))
 		for i := 0; i < m; i++ {
@@ -1349,7 +1388,7 @@ func (r *Runtime) initTypedArrayMethods(tap *Object) {
 			cargs = []Value{objVal(ta.buf), Number(float64(beginByte)), Number(float64(newLen))}
 		}
 		c := r.speciesConstructor(o, r.typedArrayCtors[ta.kind])
-		res, nta := r.typedArrayCreate(c, cargs)
+		res, nta := r.typedArrayCreate(c, cargs, false)
 		if nta.kind.isBigInt() != ta.kind.isBigInt() {
 			panic(r.newTypeError("TypedArray species constructor returned an incompatible array"))
 		}
@@ -1519,6 +1558,7 @@ func (r *Runtime) initDataView() {
 		})
 		r.defineFunc(dvp, "set"+t.name, 2, func(r *Runtime, this Value, args []Value) Value {
 			dv := thisDV(this, "set")
+			dv.ab().requireWritable(r)
 			idx := r.toIndex(arg(args, 0))
 			num := r.toNumericForKind(kind, arg(args, 1))
 			little := toBoolean(arg(args, 2))
@@ -1527,9 +1567,6 @@ func (r *Runtime) initDataView() {
 			}
 			if idx+int64(size) > int64(dv.viewLen()) {
 				panic(r.newRangeError("offset is outside the bounds of the DataView"))
-			}
-			if dv.ab().immutable {
-				panic(r.newTypeError("ArrayBuffer is immutable"))
 			}
 			off := dv.offset + int(idx)
 			numericToRawBytes(dv.ab().data[off:off+size], kind, num, little)

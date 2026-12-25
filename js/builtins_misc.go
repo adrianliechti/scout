@@ -463,6 +463,7 @@ func (r *Runtime) initUint8Base64() {
 	}
 	r.defineFunc(proto, "setFromBase64", 1, func(r *Runtime, this Value, args []Value) Value {
 		ta := thisU8(this)
+		ta.store.requireWritable(r)
 		s := arg(args, 0)
 		if !s.IsString() {
 			panic(r.newTypeError("setFromBase64 requires a string"))
@@ -478,6 +479,7 @@ func (r *Runtime) initUint8Base64() {
 	})
 	r.defineFunc(proto, "setFromHex", 1, func(r *Runtime, this Value, args []Value) Value {
 		ta := thisU8(this)
+		ta.store.requireWritable(r)
 		s := arg(args, 0)
 		if !s.IsString() {
 			panic(r.newTypeError("setFromHex requires a string"))

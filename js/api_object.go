@@ -350,11 +350,10 @@ func (o *Object) IsDetached() bool {
 
 // Detach detaches an ArrayBuffer (DetachArrayBuffer, §25.1.3.5): its views
 // become out of bounds and its bytes are released. It is used for
-// transfers (postMessage). SharedArrayBuffers and other objects give a
-// TypeError.
+// transfers (postMessage). Shared and immutable buffers reject detachment.
 func (o *Object) Detach() error {
 	ab, ok := o.internal().(*arrayBuffer)
-	if !ok || ab.shared {
+	if !ok || ab.shared || ab.immutable {
 		return TypeError("not a detachable ArrayBuffer")
 	}
 	ab.data = nil
@@ -379,10 +378,10 @@ func (o *Object) TypedArrayName() string {
 
 // Float32Bits returns the elements of a Float32Array as their bits, in its
 // own memory. ok is false for anything else, and for one that has no memory
-// or whose memory isn't aligned.
+// or whose memory is immutable or isn't aligned.
 func (o *Object) Float32Bits() (bits []uint32, ok bool) {
 	ta, ok := o.internal().(*typedArray)
-	if !ok || ta.kind != taFloat32 {
+	if !ok || ta.kind != taFloat32 || ta.store.immutable {
 		return nil, false
 	}
 	n := ta.length(o.shape.rt)
@@ -394,6 +393,13 @@ func (o *Object) Float32Bits() (bits []uint32, ok bool) {
 		return nil, false
 	}
 	return unsafe.Slice((*uint32)(p), n), true
+}
+
+func (ab *arrayBuffer) exposedBytes(data []byte) []byte {
+	if ab.immutable {
+		return slices.Clone(data)
+	}
+	return data
 }
 
 // IsDataView reports whether o is a DataView.
@@ -530,19 +536,20 @@ func (o *Object) MarkHandled() {
 }
 
 // Bytes returns the bytes viewed by an ArrayBuffer, SharedArrayBuffer,
-// typed array or DataView (aliasing the buffer; nil when detached or out
-// of bounds). ok is false for other objects.
+// typed array or DataView. Mutable buffers alias the original memory.
+// Immutable buffers return a copy. Detached and out-of-bounds views return
+// nil. ok is false for other objects.
 func (o *Object) Bytes() (b []byte, ok bool) {
 	r := o.shape.rt
 	switch d := o.internal().(type) {
 	case *arrayBuffer:
-		return d.data, true
+		return d.exposedBytes(d.data), true
 	case *typedArray:
 		ab := d.ab()
 		if ab.detached || d.isOutOfBounds(r) {
 			return nil, true
 		}
-		return ab.data[d.offset : d.offset+d.byteLength(r)], true
+		return ab.exposedBytes(ab.data[d.offset : d.offset+d.byteLength(r)]), true
 	case *dataView:
 		ab := d.ab()
 		if ab.detached {
@@ -555,7 +562,7 @@ func (o *Object) Bytes() (b []byte, ok bool) {
 		if d.offset+n > len(ab.data) || n < 0 {
 			return nil, true
 		}
-		return ab.data[d.offset : d.offset+n], true
+		return ab.exposedBytes(ab.data[d.offset : d.offset+n]), true
 	}
 	return nil, false
 }
