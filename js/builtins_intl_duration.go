@@ -26,7 +26,7 @@ type intlDurationFormat struct {
 	sep               string
 	listPattern       []intl.Part
 	listLength        int
-	numeric           bool
+	firstNumeric      int // index of first clock or fractional field, or len(durationUnits)
 }
 
 func (r *Runtime) newDurationFormat(locales, options Value) *intlDurationFormat {
@@ -41,65 +41,48 @@ func (r *Runtime) newDurationFormat(locales, options Value) *intlDurationFormat 
 		df.ns = intl.DefaultNumberingSystem(res.Data)
 	}
 	df.style = r.getStringOption(opts, "style", svc, []string{"long", "short", "narrow", "digital"}, "short")
-	prev := ""
+	df.firstNumeric = len(durationUnits)
 	for i, u := range durationUnits {
 		var values []string
-		def := df.style
 		switch {
 		case i < 4:
 			values = []string{"long", "short", "narrow"}
-			if def == "digital" {
-				def = "short"
-			}
 		case i < 7:
 			values = []string{"long", "short", "narrow", "numeric", "2-digit"}
-			if def == "digital" {
-				def = "numeric"
-			}
 		default:
 			values = []string{"long", "short", "narrow", "numeric"}
-			if def == "digital" {
-				def = "numeric"
-			}
 		}
 		st := r.getStringOption(opts, u.name, svc, values, "")
-		display := "auto"
+		display := "always"
+		prevNumeric := df.firstNumeric < i
 		if st == "" {
-			if prev == "numeric" || prev == "2-digit" {
+			switch {
+			case i >= 4 && (df.style == "digital" || prevNumeric):
 				st = "numeric"
-				if i == 5 || i == 6 {
-					st = "2-digit"
-				}
-			} else {
-				st = def
+			case df.style == "digital":
+				st, display = "short", "auto"
+			default:
+				st, display = df.style, "auto"
 			}
-			if df.style != "digital" || i < 4 {
-				display = "auto"
-			} else if i > 6 {
-				display = "auto"
-			} else {
-				display = "always"
-				if i == 4 {
-					display = "auto"
-				}
-			}
-			if (prev == "numeric" || prev == "2-digit") && (i == 5 || i == 6) {
-				display = "always"
-			}
-		} else {
-			display = "always"
 		}
-		if (prev == "numeric" || prev == "2-digit") && i >= 5 && i <= 6 && st == "numeric" {
-			st = "2-digit"
+		// A numeric subsecond is a fraction of the preceding field,
+		// never a separately displayed number.
+		fraction := i > 6 && st == "numeric"
+		if fraction {
+			display = "auto"
 		}
 		display = r.getStringOption(opts, u.name+"Display", svc, []string{"auto", "always"}, display)
+		numeric := st == "numeric" || st == "2-digit"
+		if fraction && display == "always" || prevNumeric && !numeric {
+			panic(r.newRangeError("Incompatible style or display for %s", u.name))
+		}
+		if prevNumeric && (i == 5 || i == 6) {
+			st = "2-digit"
+		}
+		if numeric && !prevNumeric {
+			df.firstNumeric = i
+		}
 		df.styles[i], df.displays[i] = st, display
-		if st == "numeric" || st == "2-digit" {
-			df.numeric = true
-		}
-		if i >= 4 {
-			prev = st
-		}
 	}
 	df.fracDigits = r.defaultNumberOption(r.optGet(opts, "fractionalDigits"), 0, 9, -1, "fractionalDigits")
 	return df
@@ -137,7 +120,7 @@ func (r *Runtime) initDurationFormat(ns *Object) {
 	r.defineFunc(p, "formatToParts", 1, func(r *Runtime, this Value, args []Value) Value {
 		df := thisIntl[intlDurationFormat](r, this, "Intl.DurationFormat.prototype.formatToParts")
 		return r.partsArray(df.format(r.toDuration(arg(args, 0))), func(o *Object, p intl.Part) {
-			if p.Source != "" && p.Type != "literal" {
+			if p.Source != "" {
 				r.setData(o, "unit", StringValue(p.Source))
 			}
 		})
@@ -193,7 +176,7 @@ func (df *intlDurationFormat) unit(i int) *intl.DurationUnit {
 // Textual styles can write the units into the result buffer in list
 // order. The digital style has a separate group of clock components.
 func (df *intlDurationFormat) formatString(d temporalDurationFields) Value {
-	if df.numeric {
+	if df.firstNumeric < len(durationUnits) {
 		return StringValue(joinIntlParts(df.format(d)))
 	}
 	var fields [10]int
@@ -243,31 +226,41 @@ func (df *intlDurationFormat) fieldValue(d temporalDurationFields, i int, o *int
 	return intl.FromInt(string(digits)).Shift(3 * (i - 9))
 }
 
-// format implements PartitionDurationFormatPattern.
-func (df *intlDurationFormat) format(d temporalDurationFields) []intl.Part {
-	neg := d.sign() < 0
-	var storage [10][]intl.Part
-	groups := storage[:0]
-	numericFrom := -1
-	for i := 4; i < 7; i++ {
-		if df.styles[i] == "numeric" || df.styles[i] == "2-digit" {
-			numericFrom = i
-			break
-		}
-	}
-	if numericFrom >= 0 && df.sep == "" {
+// clockFields decides which fields to show before rounding. When hours
+// and seconds are both visible, keep the minutes between them even if zero.
+func (df *intlDurationFormat) clockFields(d temporalDurationFields) [3]bool {
+	hours := df.firstNumeric == 4 && (d[4] != 0 || df.displays[4] == "always")
+	seconds := d[6] != 0 || d[7] != 0 || d[8] != 0 || d[9] != 0 || df.displays[6] == "always"
+	minutes := df.firstNumeric <= 5 && (hours && seconds || d[5] != 0 || df.displays[5] == "always")
+	return [3]bool{hours, minutes, seconds}
+}
+
+func (df *intlDurationFormat) separator() string {
+	if df.sep == "" {
 		df.sep = df.data.SymbolOf(df.ns, "timeSeparator")
 		if df.sep == "" {
 			df.sep = ":"
 		}
 	}
+	return df.sep
+}
+
+// format implements PartitionDurationFormatPattern.
+func (df *intlDurationFormat) format(d temporalDurationFields) []intl.Part {
+	neg := d.sign() < 0
+	var storage [10][]intl.Part
+	groups := storage[:0]
 	for i := 0; i < len(durationUnits); i++ {
 		v := d[i]
 		st := df.styles[i]
-		if numericFrom >= 0 && i >= numericFrom && i <= 6 {
+		if i == df.firstNumeric && i <= 6 {
 			// the digital group: hours:minutes:seconds(.fraction)
 			var part []intl.Part
-			for j := numericFrom; j <= 6; j++ {
+			for k, show := range df.clockFields(d) {
+				if !show {
+					continue
+				}
+				j := 4 + k
 				o := intl.NumberOptions{Style: "decimal", UseGrouping: "false"}
 				if df.styles[j] == "2-digit" {
 					o.MinInt = 2
@@ -275,19 +268,17 @@ func (df *intlDurationFormat) format(d temporalDurationFields) []intl.Part {
 				frac := df.fieldValue(d, j, &o)
 				frac.Neg = neg && len(groups) == 0 && len(part) == 0
 				if len(part) > 0 {
-					part = append(part, intl.Part{Type: "literal", Value: df.sep})
+					part = append(part, intl.Part{Type: "literal", Value: df.separator()})
 				}
 				for _, p := range df.numberFormatter(j, o).Format(frac) {
 					p.Source = durationUnits[j].unit
 					part = append(part, p)
 				}
 			}
-			groups = append(groups, part)
-			i = 6
-			if df.styles[7] == "numeric" {
-				i = 9
+			if len(part) > 0 {
+				groups = append(groups, part)
 			}
-			continue
+			break
 		}
 		fraction := i >= 6 && i < 9 && df.styles[i+1] == "numeric"
 		if !fraction && v == 0 && df.displays[i] == "auto" {
@@ -301,9 +292,7 @@ func (df *intlDurationFormat) format(d temporalDurationFields) []intl.Part {
 		val.Neg = neg && len(groups) == 0
 		part := df.numberFormatter(i, o).Format(val)
 		for j := range part {
-			if part[j].Type != "literal" {
-				part[j].Source = durationUnits[i].unit
-			}
+			part[j].Source = durationUnits[i].unit
 		}
 		groups = append(groups, part)
 		if fraction {

@@ -330,11 +330,10 @@ func (r *Runtime) partsArray(parts []intl.Part, extra func(o *Object, p intl.Par
 		o := r.newPlainObject()
 		r.setData(o, "type", StringValue(p.Type))
 		r.setData(o, "value", StringValue(p.Value))
-		if p.Source != "" {
-			r.setData(o, "source", StringValue(p.Source))
-		}
 		if extra != nil {
 			extra(o, p)
+		} else if p.Source != "" {
+			r.setData(o, "source", StringValue(p.Source))
 		}
 		vals[i] = objVal(o)
 	}

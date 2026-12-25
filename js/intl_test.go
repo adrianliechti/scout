@@ -572,3 +572,22 @@ func TestIntlContextualCase(t *testing.T) {
 		}
 	}
 }
+
+func TestDurationFormatFields(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`new Intl.DurationFormat("en",{style:"digital"}).resolvedOptions().hoursDisplay`, "always"},
+		{`new Intl.DurationFormat("en",{style:"digital",hoursDisplay:"auto"}).format({seconds:2})`, "00:02"},
+		{`new Intl.DurationFormat("en",{hours:"numeric",minutesDisplay:"auto",secondsDisplay:"auto",fractionalDigits:0}).format({hours:1,milliseconds:1})`, "1:00:00"},
+		{`new Intl.DurationFormat("en",{hours:"numeric",minutesDisplay:"auto",secondsDisplay:"auto"}).format({seconds:0})`, "0"},
+		{`new Intl.DurationFormat("en",{style:"digital",minutesDisplay:"auto",secondsDisplay:"auto",hoursDisplay:"auto"}).format({seconds:0})`, ""},
+		{`new Intl.DurationFormat("en",{style:"digital"}).format({minutes:-1,nanoseconds:-1})`, "-0:01:00.000000001"},
+		{`new Intl.DurationFormat("en",{style:"digital"}).format({seconds:10000000,nanoseconds:1})`, "0:00:10000000.000000001"},
+		{`new Intl.DurationFormat("en").formatToParts({hours:3,minutes:2}).map(p=>"source" in p?"wrong":p.unit||"-").join()`, "hour,hour,hour,-,minute,minute,minute"},
+		{`new Intl.DurationFormat("en",{style:"digital"}).formatToParts({hours:3,minutes:2}).map(p=>"source" in p?"wrong":p.unit||"-").join()`, "hour,-,minute,-,second"},
+		{`[{hours:"numeric",minutes:"long"},{minutes:"2-digit",milliseconds:"short"},{milliseconds:"numeric",millisecondsDisplay:"always"}].every(o=>{try{new Intl.DurationFormat("en",o);return false}catch(e){return e instanceof RangeError}})`, "true"},
+	} {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
