@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/adrianliechti/scout/html"
 )
@@ -24,22 +23,24 @@ type cssLinkState struct {
 	preload bool // a hint has no sheet and doesn't block scripts or rendering
 	// a synthetic (fetching disabled) load is pending
 	synthetic bool
-	connected bool
 }
 
 // cssFetch is a style sheet download.
 type cssFetch struct {
-	url     *url.URL
-	done    chan struct{}
-	text    string
-	err     bool
-	final   *url.URL
-	applied bool
-	parser  bool // parser-inserted: blocks scripts
-	renders bool // rendering waits for it
-	media   string
-	raw     []byte // the body, until it is applied
-	opaque  bool   // from another origin, without CORS
+	access     hintAccess
+	integrity  string
+	received   bool // a preload succeeds even for a non-OK HTTP response
+	quirksOnly bool // same-origin sheet served with the wrong MIME type
+	url        *url.URL
+	done       chan struct{}
+	text       string
+	prepared   *cssSheet
+	err        bool
+	final      *url.URL
+	applied    bool
+	parser     bool // parser-inserted: blocks scripts
+	renders    bool // rendering waits for it
+	media      string
 }
 
 // refusedSheet is the download of a style sheet that is not made.
@@ -54,12 +55,40 @@ func cssSubject(n *html.Node) cspSubject {
 	return cspSubject{directive: "style-src-elem", nonce: nonceOf(n), node: n}
 }
 
-func cssRelTokens(n *html.Node) map[string]bool {
-	m := map[string]bool{}
-	for _, t := range strings.Fields(strings.ToLower(attr(n, "rel"))) {
-		m[t] = true
+func (f *cssFetch) releaseText() {
+	f.prepared = nil
+	f.text = ""
+}
+
+func linkKey(key string, n *html.Node) string {
+	if integrity := attr(n, "integrity"); integrity != "" {
+		key += "\x00" + integrity
 	}
-	return m
+	return key
+}
+
+type linkRelations struct {
+	preload, modulepreload, prefetch, stylesheet, alternate bool
+}
+
+// Both the scanner and the DOM process these relations. Ignore other
+// tokens without allocating a map or normalizing the entire attribute.
+func linkRel(n *html.Node) (rel linkRelations) {
+	for word := range strings.FieldsSeq(attr(n, "rel")) {
+		switch strings.ToLower(word) {
+		case "preload":
+			rel.preload = true
+		case "modulepreload":
+			rel.modulepreload = true
+		case "prefetch":
+			rel.prefetch = true
+		case "stylesheet":
+			rel.stylesheet = true
+		case "alternate":
+			rel.alternate = true
+		}
+	}
+	return
 }
 
 // cssLinkSheet returns the loaded sheet of a connected stylesheet link.
@@ -72,6 +101,9 @@ func (c *Context) cssLinkSheet(n *html.Node) *cssSheet {
 		return nil
 	}
 	s := ls.sheet
+	if s.constructed {
+		return s
+	}
 	media, _ := getAttr(n, "media")
 	if s.srcMedia != media {
 		s.srcMedia = media
@@ -90,39 +122,51 @@ func (c *Context) cssSkipStylesheets() bool {
 	return c.page != nil && c.page.b != nil && c.page.b.opts.SkipStylesheets
 }
 
-// cssLinkInserted starts loading a link that was connected: a link that was
-// removed and inserted again loads anew.
-func (c *Context) cssLinkInserted(n *html.Node) {
-	st := c.cssState()
-	if ls := st.links[n]; ls != nil && !ls.connected {
-		if ls.sheet != nil {
-			ls.sheet.ownerNode = nil
-			c.cssSheetChanged(ls.sheet)
-		}
-		delete(st.links, n)
-	}
-	c.cssLinkUpdate(n)
-}
-
-// cssRemoved runs after a connected node was removed: links that left the
-// document load anew when inserted again, and style elements that left it
-// lose their sheet (a new one is made when they are inserted again).
-func (c *Context) cssRemoved(_ *html.Node) {
-	if c.css == nil {
+// cssRemoved runs before disconnection callbacks can reinsert the nodes.
+// Look only in the removed subtrees. Walking all the document's links for
+// each removal was particularly expensive with many preload hints.
+func (c *Context) cssRemoved(nodes ...*html.Node) {
+	st := c.css
+	if st == nil {
 		return
 	}
 	c.cssAnimSchedule()
-	for n, ls := range c.css.links {
-		if ls.connected && !c.isConnected(n) {
-			ls.connected = false
-		}
+	if len(st.links) == 0 && len(st.elemSheets) == 0 {
+		return
 	}
-	for n, s := range c.css.elemSheets {
-		if !c.inAnyDocument(n) {
-			s.ownerNode = nil
-			delete(c.css.elemSheets, n)
+	for _, node := range nodes {
+		if node.Type != html.ElementNode {
+			continue
 		}
+		c.walkShadowIncluding(node, func(n *html.Node) {
+			if n.Type != html.ElementNode {
+				return
+			}
+			switch n.Data {
+			case "link":
+				c.cssForgetLink(n)
+			case "style":
+				if s := st.elemSheets[n]; s != nil {
+					s.ownerNode = nil
+					delete(st.elemSheets, n)
+				}
+			}
+		})
 	}
+}
+
+func (c *Context) cssForgetLink(n *html.Node) *cssSheet {
+	ls := c.css.links[n]
+	if ls == nil {
+		return nil
+	}
+	delete(c.css.links, n)
+	if ls.sheet != nil {
+		ls.sheet.ownerNode = nil
+	} else if ls.preload && c.prefetchQueue != nil {
+		c.prefetchQueue.forget(ls)
+	}
+	return ls.sheet
 }
 
 // cssLinkUpdate (re)starts loading a link after it was connected or one of
@@ -131,31 +175,132 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 	st := c.cssState()
 	ls := st.links[n]
 	drop := func() {
-		if ls != nil {
-			if ls.sheet != nil {
-				ls.sheet.ownerNode = nil
-				c.cssSheetChanged(ls.sheet)
-			}
-			delete(st.links, n)
+		if s := c.cssForgetLink(n); s != nil {
+			c.cssSheetChanged(s)
 		}
 	}
 	if !c.isConnected(n) {
 		drop()
 		return
 	}
-	rel := cssRelTokens(n)
+	rel := linkRel(n)
+	if spec, ok := getAttr(n, "import"); rel.stylesheet && ok {
+		if hasAttr(n, "disabled") || c.cssSkipStylesheets() {
+			drop()
+			return
+		}
+		key := linkKey("\x00module-sheet\x00"+spec, n)
+		if ls != nil && ls.key == key {
+			return
+		}
+		drop()
+		c.connectModuleSheet(n, spec, key)
+		return
+	}
+	as := strings.TrimSpace(attr(n, "as"))
+	hint := rel.preload && !rel.stylesheet && !rel.modulepreload
+	if hint && strings.EqualFold(as, "image") {
+		// imagesrcset may supply the URL without an href.
+		u := c.imgHintURL(n, nil)
+		if u == nil {
+			drop()
+			return
+		}
+		key := linkKey("image\x00"+preloadKey(u, n), n)
+		if ls != nil && ls.key == key {
+			return
+		}
+		drop()
+		ls = &cssLinkState{key: key, preload: true}
+		st.links[n] = ls
+		c.imgHintEvent(n, u, ls)
+		return
+	}
 	href := strings.TrimSpace(attr(n, "href"))
 	if href == "" {
 		drop()
 		return
 	}
 	u, err := c.resolve(href)
-	as := strings.TrimSpace(attr(n, "as"))
-	preload := rel["preload"] && !rel["stylesheet"] && !rel["modulepreload"] && strings.EqualFold(as, "style")
-	if !rel["stylesheet"] && !preload {
+	if hint && strings.EqualFold(as, "font") {
+		if !c.fontHintMatches(n) {
+			drop()
+			return
+		}
+		if err == nil && c.preloadFonts() && scriptCORS(n) == "anonymous" {
+			key := "font\x00" + u.String()
+			if ls != nil && ls.key == key {
+				return
+			}
+			drop()
+			ls = &cssLinkState{key: key, preload: true}
+			st.links[n] = ls
+			c.fontPreload(u, n, func(ld *fontLoad) {
+				typ := "load"
+				if !ld.ok {
+					typ = "error"
+				}
+				c.cssQueueEvent(n, typ, func() bool { return st.links[n] == ls && c.isConnected(n) })
+			})
+			return
+		}
+	}
+	if !rel.stylesheet && (rel.modulepreload || hint && strings.EqualFold(as, "script")) {
+		r, matches := c.scriptHintRequest(n, rel.modulepreload)
+		if !matches || err != nil {
+			drop()
+			return
+		}
+		key := linkKey(r.key(u), n)
+		if r.kind == scriptModule {
+			key = "module\x00" + key
+		} else {
+			key = "script\x00" + key
+		}
+		if ls != nil && ls.key == key {
+			return
+		}
 		drop()
-		scriptHint := rel["modulepreload"] || (rel["preload"] && strings.EqualFold(as, "script"))
-		if err == nil && !scriptHint && (rel["preload"] || rel["prefetch"]) { // script hints: linkConnected (scripts.go)
+		ls = &cssLinkState{key: key, preload: true}
+		st.links[n] = ls
+		current := func() bool { return st.links[n] == ls && c.isConnected(n) }
+		if r.dest == "" {
+			c.cssQueueEvent(n, "error", current)
+			return
+		}
+		// Only a consuming script delays the document's load event.
+		var f *scriptFetch
+		if r.kind == scriptModule {
+			f = c.moduleSource(u, r)
+		} else {
+			f = c.preload(u, r, true)
+		}
+		c.afterScript(f, func() {
+			if c.disposed || !current() {
+				return
+			}
+			typ := "load"
+			if !f.received || r.kind == scriptModule && (f.err != nil || !r.acceptsType(f.ctype)) {
+				typ = "error"
+			}
+			c.fire(n, typ, false, false)
+			c.microtaskCheckpoint()
+		})
+		return
+	}
+	if rel.prefetch && !rel.stylesheet && !hint && err == nil && c.page != nil && c.page.b.cache != nil {
+		if ls != nil && !strings.HasPrefix(ls.key, "prefetch\x00") {
+			drop()
+		}
+		if !c.prefetch(n, u, false) {
+			drop()
+		}
+		return
+	}
+	preload := hint && strings.EqualFold(as, "style")
+	if !rel.stylesheet && !preload {
+		drop()
+		if err == nil && (rel.preload || rel.prefetch) {
 			want := u.String()
 			c.cssQueueEvent(n, "load", func() bool { return st.links[n] == nil && c.isConnected(n) && c.cssLinkURL(n) == want })
 		}
@@ -169,7 +314,7 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		drop()
 		return
 	}
-	if rel["alternate"] && strings.TrimSpace(attr(n, "title")) == "" {
+	if rel.alternate && strings.TrimSpace(attr(n, "title")) == "" {
 		drop()
 		return
 	}
@@ -178,8 +323,8 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		c.cssQueueEvent(n, "error", nil)
 		return
 	}
-	cors := scriptCORS(n)
-	key := scriptKey(u, cors)
+	fetchKey := scriptKey(u, scriptCORS(n))
+	key := linkKey(fetchKey, n)
 	if ls != nil && ls.key == key && ls.preload == preload &&
 		(preload || ls.fetch != nil || ls.sheet != nil || ls.synthetic) {
 		return // same resource: nothing to do (media, title... are read live)
@@ -187,12 +332,16 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 	// The current sheet stays until the new resource is processed, which
 	// then reuses the sheet object.
 	var prev *cssSheet
-	if preload {
+	if preload || ls != nil && ls.preload {
 		drop()
 	} else if ls != nil {
-		prev = ls.sheet
+		if ls.sheet != nil && ls.sheet.constructed {
+			drop()
+		} else {
+			prev = ls.sheet
+		}
 	}
-	ls = &cssLinkState{key: key, connected: true, sheet: prev, preload: preload}
+	ls = &cssLinkState{key: key, sheet: prev, preload: preload}
 	st.links[n] = ls
 	if c.cssSkipStylesheets() {
 		// fetching disabled: the load event still fires
@@ -206,21 +355,22 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		c.noteFetched(u.String())
 	}
 	if preload {
-		c.cssPreloadEvent(n, ls, c.cssPreload(u, cors, by))
+		c.cssPreloadEvent(n, ls, c.cssPreload(u, n))
 		return
 	}
 	// Only a sheet the parser inserted blocks scripts (the replay of an XML
 	// document has no parser that marks its links).
 	parser := c.parsing && (c.mainParser == nil || c.parserLinks.get(n))
-	f := c.cssPreloads[key]
-	delete(c.cssPreloads, key)
+	f := c.cssPreloads[fetchKey]
 	if !allowed {
 		f = refusedSheet(u)
-	} else if f == nil {
-		f = c.cssStartFetch(u, cors, nil, parser, by)
+	} else if f != nil && f.access == c.hintAccess(by.nonce, false) && integrityCompatible(f.integrity, attr(n, "integrity")) {
+		delete(c.cssPreloads, fetchKey)
+	} else {
+		f = c.cssStartFetch(u, n, nil, parser, by)
 	}
 	f.media = attr(n, "media")
-	f.parser = parser && !rel["alternate"]
+	f.parser = parser && !rel.alternate
 	ls.fetch = f
 	if f.media == "" || c.cssMediaTextMatches(f.media) {
 		switch head := docBody(c.doc) == nil; {
@@ -254,19 +404,20 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 
 // cssPreload shares a download between the preload scanner, style hints
 // and the first stylesheet link with the same URL and CORS setting.
-func (c *Context) cssPreload(u *url.URL, cors string, by cspSubject) *cssFetch {
+func (c *Context) cssPreload(u *url.URL, n *html.Node) *cssFetch {
 	if c.cssSkipStylesheets() || c.page == nil {
 		return nil
 	}
+	by := cssSubject(n)
 	if !c.cspAllows(by, c.upgraded(u), false) {
 		return refusedSheet(u)
 	}
 	if c.cssPreloads == nil {
 		c.cssPreloads = map[string]*cssFetch{}
 	}
-	key := scriptKey(u, cors)
-	if c.cssPreloads[key] == nil {
-		c.cssPreloads[key] = c.cssStartFetch(u, cors, nil, true, by)
+	key := scriptKey(u, scriptCORS(n))
+	if f := c.cssPreloads[key]; f == nil || f.access != c.hintAccess(by.nonce, false) || !integrityCompatible(f.integrity, attr(n, "integrity")) {
+		c.cssPreloads[key] = c.cssStartFetch(u, n, nil, true, by)
 	}
 	return c.cssPreloads[key]
 }
@@ -285,7 +436,7 @@ func (c *Context) cssPreloadEvent(n *html.Node, ls *cssLinkState, f *cssFetch) {
 				return
 			}
 			typ := "load"
-			if f.err {
+			if !f.received {
 				typ = "error"
 			}
 			c.fire(n, typ, false, false)
@@ -301,56 +452,92 @@ func (c *Context) cssLinkURL(n *html.Node) string {
 	return u.String()
 }
 
-// cssStartFetch downloads a style sheet in the background, with CORS
-// setting cors (a link's crossorigin attribute, see scriptCORS). importer
-// is the sheet that imports it, if one does: the referrer. The caller has
-// asked the document's policy about by.
-func (c *Context) cssStartFetch(u *url.URL, cors string, importer *url.URL, parser bool, by cspSubject) *cssFetch {
-	f := &cssFetch{url: u, done: make(chan struct{}), parser: parser}
+// Bound concurrent parses of large external sheets. A speculative link
+// that only preloads bytes need not create a rule tree.
+var cssParseSlots = make(chan struct{}, 2)
+
+func prepareCSS(text string, base *url.URL) *cssSheet {
+	if len(text) < 32<<10 {
+		return nil
+	}
+	select {
+	case cssParseSlots <- struct{}{}:
+		defer func() { <-cssParseSlots }()
+	default:
+		return nil
+	}
+	s := &cssSheet{base: base}
+	s.rules = cssParseSheetText(s, text)
+	return s
+}
+
+// cssStartFetch downloads a style sheet using the link's fetch options.
+// For @import the importer is the referrer.
+func (c *Context) cssStartFetch(u *url.URL, n *html.Node, importer *url.URL, parser bool, by cspSubject) *cssFetch {
+	f := &cssFetch{url: u, done: make(chan struct{}), parser: parser, integrity: attr(n, "integrity"), access: c.hintAccess(by.nonce, false)}
 	p := c.page
 	if p == nil {
 		f.err = true
 		close(f.done)
 		return f
 	}
-	p.requestStarted()
-	req := resourceRequest{url: u, typ: "Stylesheet", loaderID: c.loaderID, referrer: c.referrerTo(u),
+	requests := c.resourceStarted()
+	ref := c.navigationReferrer(n)
+	req := resourceRequest{url: u, typ: "Stylesheet", loaderID: c.loaderID, referrer: referrerFor(ref.policy, ref.source, u),
 		dest: "style", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"text/css,*/*;q=0.1"}}, client: c, csp: by}
 	if importer != nil {
 		req.referrer = referrerFor(c.referrerPolicy(), importer, u)
 	}
-	if cors != "" {
+	if cors := scriptCORS(n); cors != "" {
 		c.corsRequest(&req, cors)
+		c.elementCORS(&req)
 	}
-	timeout := p.b.opts.NavigationTimeout
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
+	c.bindBlob(&req)
+	parse := importer != nil || n != nil && linkRel(n).stylesheet
 	origin := c.origin()
+	ctx, cancel := context.WithTimeout(c.resourceContext(), p.resourceTimeout())
 	go func() {
 		defer close(f.done)
-		defer c.post(p.requestFinished)
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer c.post(requests.finished)
 		defer cancel()
-		go func() {
-			select {
-			case <-p.closed:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
+		defer p.b.recoverLoad("stylesheet", nil)
+		f.err = true
 		res, err := p.doRequest(ctx, req)
-		if err != nil || res.status >= 400 || res.status == 0 {
-			f.err = true
+		if err != nil || res.status == 0 {
+			return
+		}
+		opaque, err := p.elementResponse(res, req.cors, origin)
+		if err != nil {
 			return
 		}
 		body, bad := decodeBody(res)
 		if bad || len(body) > cssMaxSheetSize {
-			f.err = true
 			return
 		}
-		f.final, f.raw, f.opaque = res.url, body, cors == "" && responseCrossOrigin(origin, res)
+		if err := checkIntegrity(f.integrity, res.url, body, opaque); err != nil {
+			c.post(func() { c.consoleError(err.Error()) })
+			return
+		}
+		mime := extractedMIME(res.headers)
+		if mime != "text/css" && headerNosniff(res.headers) {
+			return
+		}
+		f.received = true
+		if res.status < 200 || res.status >= 300 {
+			return
+		}
+		if mime != "" && mime != "text/css" {
+			if opaque {
+				return
+			}
+			f.quirksOnly = true
+		}
+		f.final = res.url
 		f.text = cssDecodeSheet(body, res.headers.Get("Content-Type"))
+		if parse && !f.quirksOnly && ctx.Err() == nil {
+			f.prepared = prepareCSS(f.text, f.final)
+		}
+		f.err = false
 	}()
 	return f
 }
@@ -362,16 +549,13 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 	current := st.links[n] == ls && ls.fetch == f && c.isConnected(n)
 	if !f.applied {
 		f.applied = true
+		defer f.releaseText()
+		if f.quirksOnly && !c.cssQuirksMode(n) {
+			f.err = true
+		}
 		if st.inflight > 0 {
 			st.inflight--
 		}
-		if want := attr(n, "integrity"); current && !f.err && want != "" {
-			if err := checkIntegrity(want, f.final, f.raw, f.opaque); err != nil {
-				c.consoleError(err.Error())
-				f.err = true
-			}
-		}
-		f.raw = nil
 		if current && f.err && ls.sheet != nil {
 			s := ls.sheet
 			s.ownerNode, ls.sheet = nil, nil
@@ -391,10 +575,10 @@ func (c *Context) cssLinkFetched(n *html.Node, ls *cssLinkState, f *cssFetch, ev
 			media, _ := getAttr(n, "media")
 			s.srcMedia = media
 			s.media = cssParseMediaListText(media)
-			s.media.onChange = func() { setAttrRaw(n, "media", s.media.text()); s.srcMedia = s.media.text() }
-			s.disabled = cssRelTokens(n)["alternate"]
+			s.media.onChange = s.reflectMedia
+			s.disabled = linkRel(n).alternate
 			s.quirks = c.cssQuirksMode(n)
-			c.cssSetText(s, f.text)
+			c.cssInstallText(s, f.text, f.prepared)
 			ls.sheet = s
 			c.cssLoadImports(s)
 			c.cssSheetChanged(s)
@@ -697,7 +881,7 @@ func (c *Context) cssLoadImport(s *cssSheet, r *cssRule) {
 	by := cspSubject{directive: "style-src-elem", node: root.ownerNode}
 	imp := &cssImportFetch{root: root, r: r, child: child}
 	if c.cspAllows(by, c.upgraded(u), true) {
-		imp.f = c.cssStartFetch(u, "", base, false, by)
+		imp.f = c.cssStartFetch(u, nil, base, false, by)
 	} else {
 		imp.f = refusedSheet(u)
 	}
@@ -745,12 +929,16 @@ func (c *Context) cssImportFetched(imp *cssImportFetch) {
 		return
 	}
 	f.applied = true
+	defer f.releaseText()
 	st := c.cssState()
 	if st.inflight > 0 {
 		st.inflight--
 	}
 	if i := slices.Index(st.imports, imp); i >= 0 {
 		st.imports = slices.Delete(st.imports, i, i+1)
+	}
+	if f.quirksOnly && !imp.child.quirks {
+		f.err = true
 	}
 	if f.err {
 		imp.root.importFailed = true
@@ -761,7 +949,7 @@ func (c *Context) cssImportFetched(imp *cssImportFetch) {
 	if f.final != nil {
 		imp.child.base = f.final
 	}
-	c.cssSetText(imp.child, f.text)
+	c.cssInstallText(imp.child, f.text, f.prepared)
 	imp.child.loaded = true
 	c.cssLoadImports(imp.child)
 	c.cssSheetChanged(imp.child)

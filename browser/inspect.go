@@ -233,7 +233,7 @@ func blockDeclarations(b *cssDeclBlock) []StyleDeclaration {
 				}
 				continue
 			}
-			if d.pendingFrom != "" {
+			if d.pending != nil {
 				continue
 			}
 		}
@@ -285,7 +285,7 @@ func (c *Context) declarationWins(es *cssElemStyle, m *cssMatched, d StyleDeclar
 // inherit, for one of props.
 func (c *Context) setsAny(es *cssElemStyle, props []string) bool {
 	for _, l := range props {
-		var ex cssExpanded
+		var ex cssDecl
 		var ok bool
 		if strings.HasPrefix(l, "--") {
 			ex, _, _, ok = es.cascaded(l, nil, false)

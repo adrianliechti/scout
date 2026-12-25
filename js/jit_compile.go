@@ -3,8 +3,10 @@
 package js
 
 import (
+	"log"
 	"math"
 	"math/bits"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -105,16 +107,20 @@ type local struct {
 // jitCompiler compiles a function to machine code, in one pass over its
 // instructions.
 type jitCompiler struct {
-	a *masm.Asm
+	saved      *savedOperands // snapshots used by out-of-line blocks
+	emitLocals []local        // scratch for the block being emitted
+	backStack  []entry        // operands saved across nested attempts to inline
+	backLocals []local        // their local registers
+	a          *masm.Asm
 	jitFunc
 	pinF uint32 // the registers that the instruction uses
 	pinP uint32
 
 	// resumes says that stepOp may perform the instruction before this one.
 	resumes bool
-	as      *instr   // what is performed in place of the instruction (value.as)
-	done    bool     // all instructions are compiled, except for what is in later
-	later   []func() // code out of the way
+	as      *instr      // what is performed in place of the instruction (value.as)
+	done    bool        // all instructions are compiled, except for what is in later
+	later   []lateBlock // code out of the way
 	interp  masm.Label
 	out     masm.Label // leaves with the jitExit in T0
 	ret     masm.Label
@@ -136,6 +142,8 @@ type jitCompiler struct {
 // A jitFunc is the state of a function that is being compiled: of the one
 // that the code is for, or of one compiled in place of its call.
 type jitFunc struct {
+	late *jitFunc // the parts shared by its out-of-line code
+
 	fc     *funcCode
 	seen   []uint8
 	calls  map[int]*inlineTarget
@@ -150,7 +158,7 @@ type jitFunc struct {
 
 	// flow has what is known where code paths meet (jit_flow.go), and jumps
 	// are those of the instruction so far.
-	flow  []flow
+	flow  []*flow // only leaders have flow data
 	jumps []jump
 
 	inl          *inlined // it is compiled in place
@@ -181,7 +189,7 @@ func (r *Runtime) jitCompile(fr *frame) bool {
 		compileAside(j)
 		return false
 	}
-	return j.compile()
+	return j.compile(false)
 }
 
 // seenIn returns a copy of ci.seen that says which global variables are
@@ -241,7 +249,7 @@ func compileAside(j jitJob) {
 			q.list[0] = jitJob{}
 			q.list = q.list[1:]
 			q.Unlock()
-			j.compile()
+			j.compile(true)
 		}
 	}()
 }
@@ -249,10 +257,28 @@ func compileAside(j jitJob) {
 // jitAsms are assemblers with the buffers of earlier code.
 var jitAsms = sync.Pool{New: func() any { return &masm.Asm{} }}
 
+// Background compilers have no page task to catch a panic. Retire the
+// failed compilation before publishing its completion. Interpreted or
+// previously installed code stays available to every realm.
+func recoverCompilation(fc *funcCode, job *optJob) {
+	if err := recover(); err != nil {
+		if job == nil {
+			fc.jitTries.Store(-1)
+		} else {
+			job.code = nil
+			job.why = "background compilation failed"
+		}
+		log.Printf("scout: background compilation failed (%T)\n%s", err, debug.Stack())
+	}
+}
+
 // compile reports whether there is new code for the function.
-func (j jitJob) compile() bool {
+func (j jitJob) compile(background bool) bool {
 	fc := j.fc
 	defer fc.jitBusy.Store(false)
+	if background {
+		defer recoverCompilation(fc, nil)
+	}
 	a := jitAsms.Get().(*masm.Asm)
 	defer jitAsms.Put(a)
 	var c *jitCompiler
@@ -288,7 +314,7 @@ func (j jitJob) compile() bool {
 		if l >= 0 {
 			jc.entry[pc] = int32(c.a.Offset(l))
 		}
-		if pc < len(c.flow) && len(c.flow[pc].guess) > 0 {
+		if f := c.flow[pc]; f != nil && len(f.guess) > 0 {
 			jc.guessed = append(jc.guessed, int32(pc))
 		}
 	}
@@ -393,11 +419,17 @@ func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
 // analyze finds the leaders and the height of the operand stack at every
 // instruction. It reports whether the function can be compiled.
 func (c *jitCompiler) analyze() bool {
+	c.flow = make([]*flow, len(c.fc.code))
+	return c.analyzeStack()
+}
+
+// The optimizing compiler needs the stack depths and leaders too, but
+// computes its own flow information.
+func (c *jitCompiler) analyzeStack() bool {
 	code := c.fc.code
 	n := len(code)
 	c.leader = make([]bool, n)
 	c.depth = make([]int32, n)
-	c.flow = make([]flow, n)
 	for i := range c.depth {
 		c.depth[i] = -1
 	}
@@ -412,7 +444,13 @@ func (c *jitCompiler) analyze() bool {
 		}
 		if jump {
 			c.leader[pc] = true
-			f := &c.flow[pc]
+		}
+		if jump && c.flow != nil {
+			f := c.flow[pc]
+			if f == nil {
+				f = new(flow)
+				c.flow[pc] = f
+			}
 			f.wild = f.wild || !own
 			if pc <= from {
 				f.end = max(f.end, from)
@@ -423,7 +461,10 @@ func (c *jitCompiler) analyze() bool {
 			todo = append(todo, pc)
 		}
 	}
-	c.depth[0], c.leader[0], c.flow[0].wild = 0, true, true
+	c.depth[0], c.leader[0] = 0, true
+	if c.flow != nil {
+		c.flow[0] = &flow{wild: true}
+	}
 	for len(todo) > 0 && ok {
 		pc := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
@@ -542,6 +583,15 @@ func (c *jitCompiler) compile() {
 		} else if c.resumes {
 			c.resume(pc)
 		}
+		// A long argument list would save and restore all earlier
+		// arguments on each call or exit. Commit them to their slots
+		// in batches. Forget their types too, so resuming doesn't have
+		// to recheck them all. Keep the working end in registers.
+		if n := len(c.stack); n >= 32 && n%16 == 0 {
+			older := c.stack[:n-16]
+			c.flushEntries(older, false)
+			clear(older)
+		}
 		c.resumes, c.pinF, c.pinP = false, 0, 0
 		c.mark(pc, false)
 		c.pc++
@@ -562,30 +612,101 @@ func (c *jitCompiler) compile() {
 	c.genReturn()
 }
 
-// emitLater emits the code of outOfLine.
+// lateBlock records where to emit a block without wrapping each instruction's
+// emitter in a second closure.
+type lateBlock struct {
+	fn     *jitFunc
+	pc     int
+	locals []local
+	emit   func()
+}
+
+var lateBlocks sync.Pool
+
+// A snapshot lives through emitLater, including blocks added while
+// emitting another one. Pack short snapshots together and recycle
+// their storage once the last block has finished.
+const operandsPerBuffer = 127 // a page with the link and count
+
+type savedOperands struct {
+	next  *savedOperands
+	used  int
+	slots [operandsPerBuffer]entry
+}
+
+var operandBuffers = sync.Pool{New: func() any { return new(savedOperands) }}
+
+func (c *jitCompiler) reserveOperands(n int) []entry {
+	if n == 0 {
+		return nil
+	}
+	if n > operandsPerBuffer {
+		return make([]entry, n)
+	}
+	p := c.saved
+	if p == nil || len(p.slots)-p.used < n {
+		p = operandBuffers.Get().(*savedOperands)
+		p.next, c.saved = c.saved, p
+	}
+	p.used += n
+	return p.slots[p.used-n : p.used : p.used]
+}
+
+func (c *jitCompiler) saveOperands(st []entry) []entry {
+	dst := c.reserveOperands(len(st))
+	copy(dst, st)
+	return dst
+}
+
+// emitLater emits the code of outOfLine. A block can add further blocks
+// at the end of the queue.
 func (c *jitCompiler) emitLater() {
-	for len(c.later) > 0 {
-		l := c.later
-		c.later = nil
-		for _, f := range l {
-			f()
-		}
+	now := c.jitFunc
+	for i := 0; i < len(c.later); i++ {
+		b := c.later[i]
+		c.jitFunc = *b.fn
+		c.emitLocals = append(c.emitLocals[:0], b.locals...)
+		c.pc, c.locals = b.pc, c.emitLocals
+		c.mark(max(b.pc-1, 0), true)
+		b.emit()
+	}
+	c.jitFunc = now
+	if c.later != nil && cap(c.later) <= 8192 {
+		clear(c.later)
+		spare := c.later[:0]
+		lateBlocks.Put(&spare)
+	}
+	c.later = nil
+	for p := c.saved; p != nil; p = c.saved {
+		c.saved, p.next = p.next, nil
+		clear(p.slots[:p.used]) // entries may refer to constants
+		p.used = 0
+		operandBuffers.Put(p)
 	}
 }
 
 // outOfLine has f emit code later, behind the function's, with what the
 // compiler knows of the function and its locals now.
 func (c *jitCompiler) outOfLine(f func()) {
-	then := c.jitFunc
-	then.locals, then.stack = append([]local(nil), c.locals...), nil
-	at := max(c.pc-1, 0)
-	c.later = append(c.later, func() {
-		now := c.jitFunc
-		c.jitFunc = then
-		c.mark(at, true)
-		f()
-		c.jitFunc = now
-	})
+	// All blocks of a function share its code, labels and flow data.
+	// Only the position and local registers vary by instruction. Stack
+	// entries are saved as needed by the instruction itself.
+	if c.late == nil {
+		c.late = new(jitFunc)
+		*c.late = c.jitFunc
+		c.late.stack, c.late.locals, c.late.jumps = nil, nil, nil
+	}
+	// Adjacent instructions usually have the same locals. Save one
+	// immutable copy and restore into scratch when each block runs.
+	if !slices.Equal(c.late.locals, c.locals) {
+		c.late.locals = slices.Clone(c.locals)
+	}
+	if c.later == nil {
+		if spare, ok := lateBlocks.Get().(*[]lateBlock); ok {
+			c.later = *spare
+		}
+	}
+	c.later = append(c.later, lateBlock{c.late, c.pc, c.late.locals, f})
 }
 
 // resume makes an entry at pc for after stepOp has performed the
@@ -599,7 +720,26 @@ func (c *jitCompiler) resume(pc int) {
 		c.entry[pc] = a.NewLabel()
 	}
 	from := c.entry[pc]
-	stack := append([]entry(nil), c.stack...)
+	// Constants and local aliases need no loads. Keep just the part
+	// of the stack with a register to restore or a type to check.
+	needed := func(e entry) bool {
+		switch e.how {
+		case isConst, inLocal:
+			return false
+		case inStack, inFrame, isShared:
+			return e.num
+		default:
+			return true
+		}
+	}
+	start, end := 0, len(c.stack)
+	for start < end && !needed(c.stack[start]) {
+		start++
+	}
+	for end > start && !needed(c.stack[end-1]) {
+		end--
+	}
+	stack := c.saveOperands(c.stack[start:end])
 	c.outOfLine(func() {
 		a.Bind(from)
 		for i, l := range c.locals {
@@ -615,7 +755,7 @@ func (c *jitCompiler) resume(pc int) {
 			}
 		}
 		for i, e := range stack {
-			off := c.slotOff(i)
+			off := c.slotOff(start + i)
 			if e.num && e.how != isConst && e.how != inLocal {
 				c.kindAt(masm.NE, jBase, off, KindNumber, c.interp)
 				if e.whole == checkedWhole && e.how != inInt {
@@ -835,30 +975,46 @@ func (c *jitCompiler) settle(n int) {
 
 // flush stores all entries to their slots.
 func (c *jitCompiler) flush() {
-	c.flushEntries(c.stack)
+	c.flushEntries(c.stack, false)
 	for i := range c.stack {
 		c.stack[i] = c.inSlot(c.stack[i])
 	}
 }
 
 // flushEntries emits the code that stores the entries of a stack. It uses
-// T0, T1 and F0 (and T2 and T3).
-func (c *jitCompiler) flushEntries(st []entry) {
-	n := 0
-	for _, e := range st {
-		if e.how != inStack {
-			n++
-		}
+// T0, T1 and F0 (and T2 and T3). A saved stack stays unchanged until
+// the code for the write barrier is emitted.
+func (c *jitCompiler) flushEntries(st []entry, saved bool) {
+	first, dirty := pendingSlots(st)
+	c.flushSlots(first, dirty, saved)
+}
+
+// pendingSlots returns the range containing all operands that aren't
+// already stored in their own slot. Slot numbers stay relative to the
+// full stack even if no entries need storing.
+func pendingSlots(st []entry) (first int, dirty []entry) {
+	for first < len(st) && st[first].how == inStack {
+		first++
 	}
-	if n == 0 {
+	end := len(st)
+	for end > first && st[end-1].how == inStack {
+		end--
+	}
+	return first, st[first:end]
+}
+
+func (c *jitCompiler) flushSlots(start int, st []entry, saved bool) {
+	if len(st) == 0 {
 		return
 	}
 	a := c.a
-	st = append([]entry(nil), st...)
+	if c.inl == nil && !saved {
+		st = c.saveOperands(st)
+	}
 	each := func(b barrierMode) {
 		for i, e := range st {
 			if e.how != inStack {
-				c.storeMode(c.home(), c.slotOff(i), e, false, b)
+				c.storeMode(c.home(), c.slotOff(start+i), e, false, b)
 			}
 		}
 	}
@@ -1193,8 +1349,9 @@ func (c *jitCompiler) load(e entry) {
 type slowPath struct {
 	c       *jitCompiler
 	pc      int
-	stack   []entry
-	locals  []local
+	stack   []entry // pending slots only
+	first   int     // index of stack[0] in the full stack
+	sp      int     // height before the instruction
 	l       masm.Label
 	used    bool
 	generic bool // the instruction is known not to get numbers always
@@ -1206,8 +1363,14 @@ type slowPath struct {
 }
 
 func (c *jitCompiler) slow(pc int) *slowPath {
-	return &slowPath{c: c, pc: pc, stack: append([]entry(nil), c.stack...), locals: append([]local(nil), c.locals...),
-		generic: c.noted(pc), inl: c.inl, changed: c.inl != nil && c.inl.mem.changed}
+	s := &slowPath{c: c, pc: pc, sp: len(c.stack), generic: c.noted(pc), inl: c.inl}
+	if c.inl != nil { // an inlined function bails to its caller instead
+		s.changed = c.inl.mem.changed
+	} else {
+		first, pending := pendingSlots(c.stack)
+		s.first, s.stack = first, c.saveOperands(pending)
+	}
+	return s
 }
 
 // slowNum is slow for an instruction that converts its operands to numbers.
@@ -1233,32 +1396,21 @@ func (s *slowPath) label() masm.Label {
 				s.c.callAnyway(s)
 				return
 			}
-			s.c.leave(s.pc, s.stack, s.locals)
+			s.c.flushSlots(s.first, s.stack, true)
+			s.c.leave(s.pc, s.sp)
 		})
 	}
 	return s.l
 }
 
-// flushAs is flushEntries with what was known of the locals.
-func (c *jitCompiler) flushAs(stack []entry, locals []local) {
-	now := c.locals
-	c.locals = locals
-	for i := range locals {
-		locals[i].freg = noReg // (it may have been reused since)
-	}
-	c.flushEntries(stack)
-	c.locals = now
-}
-
-// leave has stepOp perform the instruction at pc.
-func (c *jitCompiler) leave(pc int, stack []entry, locals []local) {
+// leave has stepOp perform the instruction at pc with the flushed stack.
+func (c *jitCompiler) leave(pc, sp int) {
 	a := c.a
-	c.flushAs(stack, locals)
 	at := a.NewLabel()
 	a.LeaLabel(jT0, at)
 	a.Jmp(c.out)
 	a.Bind(at)
-	c.exitData(pc, len(stack))
+	c.exitData(pc, sp)
 }
 
 // exitData puts the jitExit for the instruction at pc here, with the stack
@@ -1294,7 +1446,8 @@ func (c *jitCompiler) exitDataOf(in *instr, pc, sp int) {
 
 // step has stepOp perform the instruction at pc always.
 func (c *jitCompiler) step(pc int, in *instr) bool {
-	c.leave(pc, c.stack, append([]local(nil), c.locals...))
+	c.flushEntries(c.stack, false)
+	c.leave(pc, len(c.stack))
 	pops, height, _, _ := stackEffect(in, c.depth[pc])
 	if _, _, next := jumps(in); !next {
 		return false

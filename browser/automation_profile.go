@@ -299,9 +299,9 @@ func (p *Page) viewportSize() (w, h int) {
 
 // profile returns the page's current profile.
 func (p *Page) profile() Profile {
-	w, h := p.viewportSize()
 	p.cfgMu.Lock()
 	defer p.cfgMu.Unlock()
+	w, h := p.viewportSize()
 	from := profileFrom{p.userAgent, w, h, p.deviceScale, p.window}
 	if from.ua == "" {
 		from.ua = p.b.opts.UserAgent

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"fmt"
+	"iter"
 	"net/http"
 	"net/url"
 	"strings"
@@ -122,9 +123,8 @@ func (c *Context) controlValue(n *html.Node) string {
 		}
 		return normalizeNewlines(childTextContent(n))
 	case isTag(n, "select"):
-		opts := c.selectOptions(n)
-		if i := c.selectedIndex(n); i >= 0 && i < len(opts) {
-			return c.optionValue(opts[i])
+		if _, o := c.firstSelectedOption(n); o != nil {
+			return c.optionValue(o)
 		}
 		return ""
 	case isTag(n, "button", "option", "output", "data", "li", "param"):
@@ -188,15 +188,18 @@ func (c *Context) setControlValue(n *html.Node, v string) {
 		c.lyStateChanged(n)
 	case isTag(n, "select"):
 		c.syncSelect(n)
-		found := false
+		var found *html.Node
 		hs := c.hstate()
-		for _, o := range c.selectOptions(n) {
-			sel := !found && c.optionValue(o) == v
+		for _, o := range selectOptionNodes(n) {
+			sel := found == nil && c.optionValue(o) == v
 			if sel {
-				found = true
+				found = o
 				hs.optDirty.set(o, true)
 			}
 			c.selectedState.set(o, sel)
+		}
+		if !hasAttr(n, "multiple") {
+			hs.selInit.set(n, found)
 		}
 		c.lyStateChanged(n)
 	}
@@ -302,36 +305,71 @@ func (c *Context) parserFormRemoved(removed *html.Node) {
 	})
 }
 
-// selectOptions returns sel's list of options: its option descendants in
-// tree order, except those below an option, hr, datalist or nested select,
-// or below a second optgroup.
-func (c *Context) selectOptions(sel *html.Node) []*html.Node {
-	var out []*html.Node
-	var walk func(p *html.Node, inGroup bool)
-	walk = func(p *html.Node, inGroup bool) {
-		for ch := p.FirstChild; ch != nil; ch = ch.NextSibling {
-			if ch.Type != html.ElementNode {
-				continue
-			}
-			if ch.Namespace == "" {
-				switch ch.Data {
-				case "option":
-					out = append(out, ch)
-					continue
-				case "select", "hr", "datalist":
-					continue
-				case "optgroup":
-					if !inGroup {
-						walk(ch, true)
-					}
+// selectOptionNodes visits the select's options in tree order. Skip
+// nested selects, datalists, rules, options and second-level optgroups.
+// Callers that mutate the tree must take a snapshot with selectOptions.
+func selectOptionNodes(sel *html.Node) iter.Seq2[int, *html.Node] {
+	return func(yield func(int, *html.Node) bool) {
+		index := 0
+		var walk func(*html.Node, bool) bool
+		walk = func(p *html.Node, inGroup bool) bool {
+			for ch := p.FirstChild; ch != nil; ch = ch.NextSibling {
+				if ch.Type != html.ElementNode {
 					continue
 				}
+				group := inGroup
+				if ch.Namespace == "" {
+					switch ch.Data {
+					case "option":
+						if !yield(index, ch) {
+							return false
+						}
+						index++
+						continue
+					case "select", "hr", "datalist":
+						continue
+					case "optgroup":
+						if inGroup {
+							continue
+						}
+						group = true
+					}
+				}
+				if ch.FirstChild != nil && !walk(ch, group) {
+					return false
+				}
 			}
-			walk(ch, inGroup)
+			return true
+		}
+		walk(sel, false)
+	}
+}
+
+func (c *Context) selectOptions(sel *html.Node) []*html.Node {
+	var out []*html.Node
+	for _, o := range selectOptionNodes(sel) {
+		out = append(out, o)
+	}
+	return out
+}
+
+func selectOptionCount(sel *html.Node) int {
+	count := 0
+	for range selectOptionNodes(sel) {
+		count++
+	}
+	return count
+}
+
+func selectOptionAt(sel *html.Node, index int) *html.Node {
+	if index >= 0 {
+		for i, o := range selectOptionNodes(sel) {
+			if i == index {
+				return o
+			}
 		}
 	}
-	walk(sel, false)
-	return out
+	return nil
 }
 
 // optionSelectedRaw is an option's selectedness.
@@ -376,35 +414,30 @@ func (c *Context) syncSelect(sel *html.Node) {
 // selectednessSetting is the select's selectedness setting algorithm.
 func (c *Context) selectednessSetting(sel *html.Node) {
 	hs := c.hstate()
-	hs.selInit.set(sel, nil)
 	if hasAttr(sel, "multiple") {
+		hs.selInit.set(sel, nil)
 		return
 	}
-	opts := c.selectOptions(sel)
-	var selected []*html.Node
-	for _, o := range opts {
+	// A single-select keeps only the last selected option. Remember the
+	// first enabled option in case the display size requires a default.
+	var last, first *html.Node
+	for _, o := range selectOptionNodes(sel) {
 		if c.optionSelectedRaw(o) {
-			selected = append(selected, o)
-		}
-	}
-	if len(selected) == 0 {
-		if selectDisplaySize(sel) == 1 {
-			for _, o := range opts {
-				if !c.isDisabled(o) {
-					c.selectedState.set(o, true)
-					hs.selInit.set(sel, o)
-					c.lyStateChanged(o)
-					break
-				}
+			if last != nil {
+				c.selectedState.set(last, false)
+				c.lyStateChanged(last)
 			}
+			last = o
+		} else if last == nil && first == nil && !c.isDisabled(o) {
+			first = o
 		}
-		return
 	}
-	hs.selInit.set(sel, selected[len(selected)-1])
-	for _, o := range selected[:len(selected)-1] {
-		c.selectedState.set(o, false)
-		c.lyStateChanged(o)
+	if last == nil && first != nil && selectDisplaySize(sel) == 1 {
+		last = first
+		c.selectedState.set(last, true)
+		c.lyStateChanged(last)
 	}
+	hs.selInit.set(sel, last)
 }
 
 // optionSelectedAttrChanged runs when an option's selected attribute is
@@ -422,7 +455,7 @@ func (c *Context) optionSelectedAttrChanged(o *html.Node) {
 		return
 	}
 	if on && !hasAttr(sel, "multiple") {
-		for _, x := range c.selectOptions(sel) {
+		for _, x := range selectOptionNodes(sel) {
 			if x != o {
 				c.selectedState.set(x, false)
 			}
@@ -431,24 +464,34 @@ func (c *Context) optionSelectedAttrChanged(o *html.Node) {
 	c.selectednessSetting(sel)
 }
 
-func (c *Context) selectedIndex(sel *html.Node) int {
+func (c *Context) firstSelectedOption(sel *html.Node) (int, *html.Node) {
 	c.syncSelect(sel)
-	for i, o := range c.selectOptions(sel) {
+	for i, o := range selectOptionNodes(sel) {
 		if c.optionSelectedRaw(o) {
-			return i
+			return i, o
 		}
 	}
-	return -1
+	return -1, nil
+}
+
+func (c *Context) selectedIndex(sel *html.Node) int {
+	i, _ := c.firstSelectedOption(sel)
+	return i
 }
 
 func (c *Context) setSelectedIndex(sel *html.Node, i int) {
 	c.syncSelect(sel)
 	hs := c.hstate()
-	for j, o := range c.selectOptions(sel) {
+	var selected *html.Node
+	for j, o := range selectOptionNodes(sel) {
 		c.selectedState.set(o, j == i)
 		if j == i {
+			selected = o
 			hs.optDirty.set(o, true)
 		}
+	}
+	if !hasAttr(sel, "multiple") {
+		hs.selInit.set(sel, selected)
 	}
 	c.lyStateChanged(sel)
 }
@@ -470,7 +513,7 @@ func (c *Context) setOptionSelected(o *html.Node, v bool) {
 		return
 	}
 	if v && !hasAttr(sel, "multiple") {
-		for _, x := range c.selectOptions(sel) {
+		for _, x := range selectOptionNodes(sel) {
 			if x != o {
 				c.selectedState.set(x, false)
 			}
@@ -597,11 +640,10 @@ func (c *Context) validityOf(n *html.Node) validity {
 		}
 	case isTag(n, "select"):
 		if hasAttr(n, "required") {
-			i := c.selectedIndex(n)
-			opts := c.selectOptions(n)
+			i, o := c.firstSelectedOption(n)
 			if i < 0 {
 				v.valueMissing = true
-			} else if i == 0 && c.optionValue(opts[0]) == "" && !hasAttr(n, "multiple") && opts[0].Parent == n {
+			} else if i == 0 && c.optionValue(o) == "" && !hasAttr(n, "multiple") && o.Parent == n {
 				v.valueMissing = true
 			}
 		}
@@ -781,8 +823,9 @@ func (c *Context) formEntryList(form, submitter *html.Node, charset string) []fo
 			}
 			switch {
 			case isTag(n, "select"):
-				for _, o := range c.selectOptions(n) {
-					if c.optionSelected(o) && !c.isDisabled(o) {
+				c.syncSelect(n)
+				for _, o := range selectOptionNodes(n) {
+					if c.optionSelectedRaw(o) && !c.isDisabled(o) {
 						out = append(out, formEntry{name: name, value: c.optionValue(o)})
 					}
 				}
@@ -1332,7 +1375,7 @@ func (c *Context) resetForm(form *html.Node) {
 		c.customValidity.del(n)
 		c.userValidity.del(n)
 		if isTag(n, "select") {
-			for _, o := range c.selectOptions(n) {
+			for _, o := range selectOptionNodes(n) {
 				c.selectedState.del(o)
 				c.hstate().optDirty.del(o)
 			}
@@ -1564,8 +1607,9 @@ func (c *Context) installFormElements() {
 		}
 		v := c.liveCollection(func() []*html.Node {
 			var out []*html.Node
-			for _, o := range c.selectOptions(n) {
-				if c.optionSelected(o) {
+			c.syncSelect(n)
+			for _, o := range selectOptionNodes(n) {
+				if c.optionSelectedRaw(o) {
 					out = append(out, o)
 				}
 			}
@@ -1575,7 +1619,7 @@ func (c *Context) installFormElements() {
 		return v, nil
 	})
 	sel.accessor("length", func(this js.Value) (js.Value, error) {
-		return js.Int(int64(len(c.selectOptions(c.thisElement(this))))), nil
+		return js.Int(int64(selectOptionCount(c.thisElement(this)))), nil
 	},
 		func(this js.Value, v js.Value) error {
 			c.setOptionsLength(c.thisElement(this), v)
@@ -1586,16 +1630,12 @@ func (c *Context) installFormElements() {
 	c.reflectULong(sel, "size", "size", 0, false)
 	c.reflectAutofill(sel)
 	sel.method("item", func(call *js.Call) (js.Value, error) {
-		opts := c.selectOptions(c.thisElement(call.This()))
-		i := int64(toUint32(call.Arg(0)))
-		if i >= int64(len(opts)) {
-			return js.Null, nil
-		}
-		return c.wrap(opts[i]), nil
+		sel := c.thisElement(call.This())
+		return c.wrap(selectOptionAt(sel, int(toUint32(call.Arg(0))))), nil
 	})
 	sel.method("namedItem", func(call *js.Call) (js.Value, error) {
 		name := call.String(0)
-		for _, o := range c.selectOptions(c.thisElement(call.This())) {
+		for _, o := range selectOptionNodes(c.thisElement(call.This())) {
 			if attr(o, "id") == name || attr(o, "name") == name {
 				return c.wrap(o), nil
 			}
@@ -1636,7 +1676,7 @@ func (c *Context) installFormElements() {
 		c.removeOptionAt(ownerOf(call.This()), call.Arg(0))
 		return js.Undefined, nil
 	})
-	oc.accessor("length", func(this js.Value) (js.Value, error) { return js.Int(int64(len(c.selectOptions(ownerOf(this))))), nil },
+	oc.accessor("length", func(this js.Value) (js.Value, error) { return js.Int(int64(selectOptionCount(ownerOf(this)))), nil },
 		func(this js.Value, v js.Value) error {
 			c.setOptionsLength(ownerOf(this), v)
 			return nil
@@ -1679,7 +1719,7 @@ func (c *Context) installFormElements() {
 	opt.getter("index", func(this js.Value) (js.Value, error) {
 		n := c.thisElement(this)
 		if s := c.selectOf(n); s != nil {
-			for i, o := range c.selectOptions(s) {
+			for i, o := range selectOptionNodes(s) {
 				if o == n {
 					return js.Int(int64(i)), nil
 				}

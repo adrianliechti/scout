@@ -28,24 +28,25 @@ import (
 // forward to the frame's current Window.
 
 type frame struct {
-	page      *Page
-	ctx       *Context   // current document
-	parent    *frame     // nil for top-level browsing contexts
-	owner     *Context   // document holding element
-	element   *html.Node // iframe/frame element (child frames)
-	name      string
-	opener    *frame
-	popup     bool
-	discarded bool
-	navSeq    int
-	delaying  *Context     // document whose load event this frame delays
-	creating  bool         // building the initial about:blank document
-	group     int          // browsing context group of a top-level frame (noopener popups get their own)
-	fetching  int          // navigations whose document is being fetched or about to commit (Frame.Loading)
-	remote    *Context     // the document shown, when its viewport is the size below (frameViewport)
-	size      [2]float64   // of a cross-origin document's viewport, kept by sizeFrames
-	drag      *dragState   // the drag of pointer input entering this browsing context (dnd.go)
-	sandbox   sandboxFlags // that a popup has from the document that opened it (sandbox.go)
+	page       *Page
+	ctx        *Context   // current document
+	parent     *frame     // nil for top-level browsing contexts
+	owner      *Context   // document holding element
+	element    *html.Node // iframe/frame element (child frames)
+	name       string
+	opener     *frame
+	popup      bool
+	discarding bool // unload handlers still see the window, but cannot navigate it
+	discarded  bool
+	navSeq     int
+	delaying   *Context     // document whose load event this frame delays
+	creating   bool         // building the initial about:blank document
+	group      int          // browsing context group of a top-level frame (noopener popups get their own)
+	fetching   int          // navigations whose document is being fetched or about to commit (Frame.Loading)
+	remote     *Context     // the document shown, when its viewport is the size below (frameViewport)
+	size       [2]float64   // of a cross-origin document's viewport, kept by sizeFrames
+	drag       *dragState   // the drag of pointer input entering this browsing context (dnd.go)
+	sandbox    sandboxFlags // that a popup has from the document that opened it (sandbox.go)
 
 	// proxies has the WindowProxy objects of the frame, by the realm that
 	// uses it (its winFrames has the frame, until that is discarded).
@@ -202,6 +203,7 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 		loaderID = newLoaderID()
 	}
 	nc := newContext(f.page, u, res.body, res.contentType, loaderID)
+	nc.headerReferrer = res.headerReferrer
 	nc.isolated, f.page.nextIsolated = f.page.nextIsolated, false
 	nc.swController, f.page.nextController = f.page.nextController, nil
 	r := nc.fx()
@@ -209,7 +211,7 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 	if creator != nil && u.Scheme == "about" {
 		r.origin = creator.origin()
 		r.originKey = creator.originKey()
-		r.base = creator.baseURL().String()
+		r.base = creator.baseURLText()
 	}
 	nc.sandbox = f.sandboxFor() // sandbox.go
 	var in *Context
@@ -227,13 +229,19 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 		nc.swController = f.page.b.swControllerOf(creator) // inherits its creator's worker
 		nc.swControllerSeen = nc.swController
 	}
+	old := f.ctx
+	if old != nil {
+		// contentDocument and the WindowProxy still point at old until
+		// its unload handlers finish. They may remove this very iframe.
+		old.beforeUnload()
+		old.dispose()
+		if f.discarded || f.ctx != old {
+			return nil
+		}
+	}
 	nc.joinSite(f, nil)
 	nc.lane.set(f.laneFor(nc.origin()))
-	old := f.ctx
 	f.ctx = nc
-	if old != nil {
-		old.dispose()
-	}
 	if nc.rt = f.page.jsRuntime(); nc.wantsRealm() {
 		nc.install()
 	} else {
@@ -290,7 +298,7 @@ func (c *Context) adoptWindowListeners(old *Context) {
 // fragment ones complete asynchronously; a later navigation cancels an
 // earlier one still in flight.
 func (f *frame) navigate(req *navRequest, initiator *Context) {
-	if f.discarded {
+	if f.discarded || f.discarding || f.ctx != nil && (f.ctx.disposing || f.ctx.inBeforeUnload) {
 		return
 	}
 	p := f.page
@@ -360,7 +368,7 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	if req.method == "" {
 		req.method = http.MethodGet
 	}
-	p.requestStarted()
+	requests := p.requestStarted()
 	if f.owner != nil {
 		frameLoadOwners.Store(loaderID, f.owner) // an iframe resource of its container (perf_nav.go)
 	}
@@ -395,11 +403,11 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	}
 	l := f.laneFor(urlOrigin(req.url))
 	go func() {
-		res, err := p.fetchDocument(req, loaderID)
+		res, err := p.fetchDocument(p.lifetime, req, loaderID)
 		p.tasks.push(l, func() {
 			f.fetching--
 			frameLoadOwners.Delete(loaderID)
-			p.requestFinished()
+			requests.finished()
 			if superseded() {
 				return
 			}
@@ -435,17 +443,22 @@ func (f *frame) commit(res *fetchedDocument, initiator *Context) {
 	f.page.nextIsolated = res.coep && f.parent != nil && f.parent.ctx != nil && f.parent.ctx.isolated
 	f.page.nextController = res.controller // serviceworker.go: taken by newDocument
 	nc := f.newDocument(res, initiator)
+	if nc == nil {
+		f.page.nextNavTiming = nil
+		return
+	}
 	nc.referrer, nc.askedBy = res.referrer, res.askedBy
 	f.page.nextNavTiming = nil
 	nc.charset = res.encoding
 	nc.setRefresh(res.refresh)
+	nc.loadResponseLinks(res.links)
 	nc.load()
 }
 
 // requestNavigation navigates f on behalf of initiator: the page's top-level
 // browsing context goes through the page's navigation, others load in place.
 func (f *frame) requestNavigation(req *navRequest, initiator *Context) {
-	if f.discarded || initiator != nil && !initiator.mayNavigate(f) {
+	if f.discarded || f.discarding || initiator != nil && !initiator.mayNavigate(f) {
 		return
 	}
 	if f.parent == nil && !f.popup {
@@ -629,18 +642,17 @@ func (c *Context) isChildBrowsingContext() bool {
 // ---------------------------------------------------------------------------
 // Load event
 
-// finishLoad runs the rest of the load steps (complete) once no child frame
-// delays the load event anymore, then reports the load to the container.
+// finishLoad runs the rest of the load steps once the load event can fire,
+// then reports the load to the container.
 func (c *Context) finishLoad(complete func()) {
-	run := func() {
-		complete()
-		c.afterLoadEvent()
-	}
 	if c.fr != nil && c.fr.delayCount > 0 {
-		c.fr.loadWaiter = run
+		// Recheck when the task runs. A microtask can add another
+		// load blocker after the last one releases the delay.
+		c.fr.loadWaiter = func() { c.finishLoad(complete) }
 		return
 	}
-	run()
+	complete()
+	c.afterLoadEvent()
 }
 
 // afterLoadEvent fires the container's load event once a frame's document
@@ -683,19 +695,7 @@ func (f *frame) stopDelay() {
 		return
 	}
 	f.delaying = nil
-	r := o.fx()
-	if r.delayCount > 0 {
-		r.delayCount--
-	}
-	if r.delayCount == 0 && r.loadWaiter != nil {
-		w := r.loadWaiter
-		r.loadWaiter = nil
-		o.post(func() {
-			if !o.disposed {
-				w()
-			}
-		})
-	}
+	o.undelayLoad()
 }
 
 // ---------------------------------------------------------------------------
@@ -757,8 +757,14 @@ func (c *Context) framesConnected(n *html.Node) {
 			els = append(els, e)
 		}
 	})
+nextFrame:
 	for _, e := range els {
-		if c.frameOf(e) == nil && c.isConnected(e) {
+		for _, root := range c.fr.unloading {
+			if c.hostIncludingContains(root, e) {
+				continue nextFrame
+			}
+		}
+		if f := c.frameOf(e); (f == nil || f.discarding) && c.isConnected(e) {
 			c.createChildFrame(e)
 		}
 	}
@@ -780,7 +786,7 @@ func (c *Context) createChildFrame(el *html.Node) {
 // processAttributes navigates a frame to its srcdoc or src.
 func (f *frame) processAttributes(initial bool) {
 	el, c := f.element, f.owner
-	if f.discarded || c == nil || c.disposed {
+	if f.discarded || f.discarding || c == nil || c.disposed {
 		return
 	}
 	if sd, ok := getAttr(el, "srcdoc"); ok && el.Data == "iframe" {
@@ -828,33 +834,64 @@ func (c *Context) frameAttrChanged(n *html.Node, name string) {
 	f.processAttributes(false)
 }
 
-// framesDisconnected discards the browsing contexts of the frame elements
-// of a subtree removed from the document.
-func (c *Context) framesDisconnected(n *html.Node) {
+// disconnectFrames runs before detaching the subtree. Unload handlers
+// may move another frame out of it or try to create new frames within it.
+// Collect first, recheck each owner and suppress loads under this root
+// until the last callback returns.
+func (c *Context) disconnectFrames(n *html.Node, childrenOnly bool) {
 	if c.fr == nil || len(c.fr.children) == 0 {
 		return
 	}
+	r := c.fr
 	var fs []*frame
-	c.walkShadowIncluding(n, func(e *html.Node) {
-		if f := c.fr.children[e]; f != nil {
+	collect := func(e *html.Node) {
+		if f := r.children[e]; f != nil && !f.discarding {
 			fs = append(fs, f)
 		}
-	})
+	}
+	if childrenOnly {
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			c.walkShadowIncluding(child, collect)
+		}
+	} else {
+		c.walkShadowIncluding(n, collect)
+	}
+	if len(fs) == 0 {
+		return
+	}
+	r.unloading = append(r.unloading, n)
+	defer func() {
+		last := len(r.unloading) - 1
+		r.unloading[last] = nil
+		r.unloading = r.unloading[:last]
+	}()
 	for _, f := range fs {
-		f.discard()
+		if r.children[f.element] == f && c.hostIncludingContains(n, f.element) {
+			f.discard()
+		}
 	}
 }
 
 // discard destroys a browsing context and its descendants.
 func (f *frame) discard() {
-	if f.discarded {
+	if f.discarded || f.discarding {
 		return
 	}
-	f.discarded = true
+	// Keep contentWindow and contentDocument reachable during pagehide
+	// and unload. The callbacks may move or even reattach the element,
+	// in which case the new frame owns its slot by the time we return.
+	f.discarding = true
 	f.navSeq++
+	f.stopDelay()
+	if f.ctx != nil {
+		f.ctx.dispose()
+	}
+	f.discarded = true
+	f.discarding = false
 	if o := f.owner; o != nil && o.fr != nil && f.element != nil && o.fr.children[f.element] == f {
 		delete(o.fr.children, f.element)
 		o.fr.listVersion = -1
+		o.fr.list = nil
 	}
 	if f.popup {
 		pf := f.page.pf()
@@ -864,10 +901,6 @@ func (f *frame) discard() {
 				break
 			}
 		}
-	}
-	f.stopDelay()
-	if f.ctx != nil {
-		f.ctx.dispose()
 	}
 	for r := range f.proxies {
 		delete(r.winFrames, f)

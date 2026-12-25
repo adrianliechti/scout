@@ -7,7 +7,6 @@ import (
 	"image/color"
 	"math"
 	"runtime"
-	"sort"
 	"time"
 
 	"github.com/adrianliechti/scout/html"
@@ -182,7 +181,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	}
 
 	var items []itemSig
-	canvas := canvasSig(tree) ^ canvasImages(c.lyState(), tree)
+	canvas := canvasSig(c.lyState(), tree)
 	if !full && !changed && !r.sticky {
 		// the same layout, scrolled: the same items, moved along
 		items = make([]itemSig, len(r.items))
@@ -407,6 +406,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 	}()
 	ly := c.lyState()
 	loaded := ly.signImage
+	canvas := paint.CanvasSource(t)
 	if cap(buf.sigs) < len(areas) {
 		buf.sigs = make([]itemSig, len(areas)+len(areas)/16)
 	}
@@ -516,6 +516,9 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 			}
 			switch it.Kind {
 			case layout.ItemBox:
+				// The body can gain or lose its own background just
+				// because the root's changed.
+				h.bool(b == canvas)
 				if part, whole, ok := b.Piece(it.Frag); ok {
 					rect(&h, part)
 					rect(&h, whole)
@@ -716,18 +719,20 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 	}
 }
 
-// canvasSig is the signature of the canvas background: the root's or the
-// body's.
-func canvasSig(t *layout.Tree) uint64 {
+// canvasSig signs what paints the canvas. Only a background image
+// depends on the size and position of its source box.
+func canvasSig(ly *lyState, t *layout.Tree) uint64 {
 	h := sigHash{h: 14695981039346656037}
-	for _, b := range []*layout.Box{t.Root} {
-		h.ptr(b.Style)
-		h.rect(b.BorderBox())
-		for _, ch := range b.Children {
-			if ch.Node != nil && ch.Node.Data == "body" {
-				h.ptr(ch.Style)
-				h.rect(ch.BorderBox())
-				break
+	h.color(paint.CanvasColor(t))
+	if b := paint.CanvasSource(t); b != nil {
+		h.color(b.Style.BgColor)
+		if len(b.Style.BgLayers) > 0 {
+			h.ptr(b.Style)
+			h.rect(b.BorderBox())
+			h.f64s(b.Border[:])
+			h.f64s(b.Padding[:])
+			for _, l := range b.Style.BgLayers {
+				ly.signImage(&h, l.URL)
 			}
 		}
 	}
@@ -752,21 +757,41 @@ func diffItems(old, cur []itemSig, shift image.Point) []image.Rectangle {
 	if len(old) == 0 && len(cur) == 0 {
 		return nil
 	}
-	index := func(items []itemSig) map[uint64][]int32 {
-		m := make(map[uint64][]int32, len(items))
-		for i, it := range items {
-			m[it.sig] = append(m[it.sig], int32(i))
-		}
-		return m
+	// Index the first occurrence of each signature, linking duplicates
+	// in paint order instead of allocating a slice for every item. The
+	// positions are one-based, so a missing key ends the chain.
+	type positions struct {
+		first map[uint64]int32
+		more  []int32
 	}
-	// next returns the first index of sig at or after i, -1 if none.
-	next := func(m map[uint64][]int32, sig uint64, i int) int {
-		l := m[sig]
-		k := sort.Search(len(l), func(k int) bool { return int(l[k]) >= i })
-		if k == len(l) {
-			return -1
+	index := func(items []itemSig) positions {
+		p := positions{first: make(map[uint64]int32, len(items))}
+		for i := len(items) - 1; i >= 0; i-- {
+			sig := items[i].sig
+			if k := p.first[sig]; k != 0 {
+				if p.more == nil {
+					p.more = make([]int32, len(items))
+				}
+				p.more[i] = k
+			}
+			p.first[sig] = int32(i + 1)
 		}
-		return int(l[k])
+		return p
+	}
+	// The two cursors only advance. An occurrence passed once won't
+	// be looked up again.
+	next := func(p positions, sig uint64, i int) int {
+		k := p.first[sig]
+		if k != 0 && int(k) <= i {
+			for k != 0 && int(k) <= i {
+				if p.more == nil {
+					return -1
+				}
+				k = p.more[k-1]
+			}
+			p.first[sig] = k
+		}
+		return int(k) - 1
 	}
 	oldAt, curAt := index(old), index(cur)
 	var out []image.Rectangle

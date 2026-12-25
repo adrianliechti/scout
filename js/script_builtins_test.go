@@ -2,6 +2,18 @@ package js
 
 import "testing"
 
+func TestRandomStatePerRealm(t *testing.T) {
+	r := New()
+	r.randState = 7
+	other := r.NewRealm()
+	if _, err := other.RunScript("r.js", "Math.random()"); err != nil {
+		t.Fatal(err)
+	}
+	if r.randState != 7 || other.randState == 0 {
+		t.Fatal("Math.random did not use the other realm's own sequence")
+	}
+}
+
 // TestArraysOfRealms has two realms use the same builtin written in
 // JavaScript: each makes arrays of its own.
 func TestArraysOfRealms(t *testing.T) {

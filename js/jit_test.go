@@ -320,7 +320,7 @@ func TestCodeReplacedAnyTime(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				jobs[i%len(jobs)].compile()
+				jobs[i%len(jobs)].compile(false)
 			}
 		}
 	}()
@@ -947,4 +947,21 @@ for (const C of [P, Q, D]) {
 	lines.push(JSON.stringify(seen));
 }
 lines.join('\n');`)
+}
+
+func TestBackgroundCompilerFailure(t *testing.T) {
+	fc := new(funcCode)
+	fail := func(j *optJob) {
+		defer recoverCompilation(fc, j)
+		panic("compiler panic")
+	}
+	j := &optJob{fc: fc, code: new(optCode)}
+	fail(j)
+	if j.code != nil || j.why == "" || fc.jitTries.Load() != 0 {
+		t.Fatal("failed optimization should discard only the new optimized code")
+	}
+	fail(nil)
+	if fc.jitTries.Load() != -1 {
+		t.Fatal("failed compilation should stop retries")
+	}
 }

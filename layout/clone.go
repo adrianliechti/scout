@@ -25,17 +25,25 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 		t.Root.Walk(func(*Box) bool { n++; return true })
 	}
 	var slab []Box
-	if reuse != nil && cap(reuse.slab) >= n {
-		slab, reuse.slab, reuse.Root = reuse.slab[:n], nil, nil
-	} else {
-		slab = make([]Box, n)
-	}
 	var copies map[*Box]*Box
-	if reuse != nil && reuse.copies != nil {
-		copies, reuse.copies = reuse.copies, nil
-		clear(copies)
+	if reuse != nil {
+		slab, copies = reuse.slab, reuse.copies
+		reuse.slab, reuse.copies, reuse.Root = nil, nil, nil
+	}
+	if cap(slab) < n {
+		// A growing list may add just a few boxes per frame. Leave
+		// room for the next rows without preallocating on first paint.
+		slab = make([]Box, n, max(n, cap(slab)+cap(slab)/4))
 	} else {
+		if len(slab) > n {
+			clear(slab[n:]) // release the removed nodes, fragments and styles
+		}
+		slab = slab[:n]
+	}
+	if copies == nil {
 		copies = make(map[*Box]*Box, n)
+	} else {
+		clear(copies)
 	}
 	i := 0
 	if t.Root != nil {
@@ -88,17 +96,24 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 			c := *s
 			b.stick = &c
 		}
-		if s := b.text; s != nil {
-			c := *s
-			b.text = &c
+		// Painting has the shaped fragments. Only generated text
+		// lacks a source node of its own and needs its string here.
+		s := b.text
+		b.text = nil
+		if s != nil && s.generated != "" {
+			b.text = &textData{generated: s.generated}
 		}
 		b.gridCols, b.gridRows = slices.Clone(b.gridCols), slices.Clone(b.gridRows)
 		b.tb = b.tb.clone(box)
 		// (what only layout reads)
-		b.sub, b.earlier = nil, nil
+		b.sub, b.cur, b.earlier = nil, nil, nil
 	}
 	c = &Tree{Root: box(t.Root), Viewport: t.Viewport, Width: t.Width, Height: t.Height, Left: t.Left,
 		vertical: t.vertical, annot: t.annot, principal: t.principal, slab: slab, copies: copies}
+	if reuse != nil {
+		c.takeDisplayBuffer(reuse)
+	}
+	c.painted = t.painted
 	return c, box
 }
 

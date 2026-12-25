@@ -67,6 +67,101 @@ func openStream(t *testing.T, opts Options, url string) *Page {
 	return p
 }
 
+func TestKeepaliveBodyQuota(t *testing.T) {
+	srv, _, gone := newStreamSite(t)
+	p := openStream(t, Options{}, srv.URL)
+	got := evalAsync(t, p, `
+		const post = body => ({keepalive:true, method:"POST", body});
+		const controller = new AbortController();
+		const first = fetch("/stream", {...post("x".repeat(65536)), signal:controller.signal});
+		const full = navigator.sendBeacon("/", "1");
+		const over = await fetch("/", post("1")).then(()=>"sent", e=>e.name);
+		await first;
+		controller.abort();
+		const free = navigator.sendBeacon("/", "2");
+		const shared = await fetch("/", post("x".repeat(65536))).then(()=>"sent", e=>e.name);
+		const out = [full, over, free, shared]; out.join()`)
+	if got != "false,TypeError,true,TypeError" {
+		t.Errorf("keepalive budget = %s", got)
+	}
+	select {
+	case <-gone:
+	case <-time.After(3 * time.Second):
+		t.Error("aborting keepalive did not close the stream")
+	}
+}
+
+func TestCrossFrameRequest(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<iframe></iframe>`)
+	got := evalAsync(t, p, `
+		const child = frames[0];
+		const fields = new FormData();
+		fields.append("label", "value");
+		const controller = new AbortController();
+		const request = new child.Request("https://shop.test/", {
+			method: "POST", body: fields, keepalive: true, signal: controller.signal
+		});
+		const content = await request.text();
+		controller.abort("stop");
+		const out = [request.headers.get("content-type").startsWith("multipart/form-data; boundary="),
+			content.includes('name="label"\r\n\r\nvalue'), request.signal.aborted, request.signal.reason]; out.join()`)
+	if got != "true,true,true,stop" {
+		t.Errorf("cross-frame form and signal = %s", got)
+	}
+}
+
+func TestKeepaliveAfterNavigation(t *testing.T) {
+	started, release, closed := make(chan string, 2), make(chan struct{}), make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			io.WriteString(w, "<!doctype html><body>")
+			return
+		}
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			return
+		}
+		started <- r.URL.Path
+		select {
+		case <-release:
+			w.(http.Flusher).Flush()
+		case <-r.Context().Done():
+		case <-t.Context().Done():
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			closed <- r.URL.Path
+		case <-t.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	p := openStream(t, Options{}, srv.URL)
+	wait := func(ch chan string) string {
+		t.Helper()
+		select {
+		case path := <-ch:
+			return path
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for request")
+			return ""
+		}
+	}
+	eval(t, p, `fetch("/normal"); fetch("/keep", {method:"POST", body:"data", keepalive:true}); 0`)
+	wait(started)
+	wait(started)
+	if err := p.Navigate(t.Context(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	if path := wait(closed); path != "/normal" {
+		t.Errorf("first request canceled = %s", path)
+	}
+	close(release)
+	if path := wait(closed); path != "/keep" {
+		t.Errorf("second request canceled = %s", path)
+	}
+}
+
 // fetch() resolves with the response's head, and its body is read as it
 // arrives.
 func TestFetchStream(t *testing.T) {
@@ -114,6 +209,34 @@ func TestFetchStream(t *testing.T) {
 	next <- "part"
 	next <- ""
 	step(`res.text().catch((e) => e.name + ': ' + e.message)`, "TypeError: network error")
+}
+
+func TestXHRDocumentTypeFromFrame(t *testing.T) {
+	site := siteFunc(func(r *http.Request) *http.Response {
+		if r.URL.Path == "/echo" {
+			return siteResponse(r, 200, "text/plain", []byte(r.Header.Get("Content-Type")))
+		}
+		return siteResponse(r, 200, "text/html", []byte(`<!doctype html><iframe srcdoc="<p>ok"></iframe>`))
+	})
+	p := openStream(t, Options{Transport: site}, "https://shop.test/")
+	got := eval(t, p, `(() => {
+		const frame = document.querySelector("iframe").contentWindow;
+		function send(body, type) {
+			const req = new XMLHttpRequest();
+			req.open("POST", "/echo", false);
+			if (type) req.setRequestHeader("Content-Type", type);
+			req.send(body);
+			return req.responseText;
+		}
+		return [
+			send(frame.document),
+			send(new frame.DOMParser().parseFromString("<xml/>", "application/xml")),
+			send(new frame.URLSearchParams("a=b"), "text/plain;charset=latin1")
+		].join();
+	})()`)
+	if got != "text/html;charset=UTF-8,application/xml;charset=UTF-8,text/plain;charset=UTF-8" {
+		t.Fatal(got)
+	}
 }
 
 // XMLHttpRequest reports a response as it arrives.
@@ -173,6 +296,34 @@ func TestFetchStreamLarge(t *testing.T) {
 	for range 2 {
 		if got := <-sizes; got != "2000000 2000000" {
 			t.Errorf("event: %s", got)
+		}
+	}
+}
+
+func BenchmarkCachedFetchStream(b *testing.B) {
+	data := make([]byte, 2<<20)
+	b.ReportAllocs()
+	for b.Loop() {
+		s := &responseStream{arrived: func() {}, ready: func() {}}
+		if err := s.read(&resourceResponse{}, newBufferedBody(data)); err != nil {
+			b.Fatal(err)
+		}
+		if head, rest := s.rest(); head == nil || len(rest) != len(data) {
+			b.Fatal("incomplete response")
+		}
+	}
+}
+
+func TestReportedStreamLimit(t *testing.T) {
+	data := make([]byte, maxReportedBody+1)
+	for _, body := range []io.Reader{newBufferedBody(data), bytes.NewReader(data)} {
+		s := &responseStream{arrived: func() {}, ready: func() {}}
+		if err := s.read(&resourceResponse{}, body); err != nil {
+			t.Fatal(err)
+		}
+		head, rest := s.rest()
+		if head == nil || s.size != len(data) || len(rest) != len(data) || s.whole != nil {
+			t.Errorf("%T: received %d, retained %d for listeners", body, len(rest), len(s.whole))
 		}
 	}
 }

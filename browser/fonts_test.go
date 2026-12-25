@@ -474,3 +474,54 @@ document.fonts.ready.then(() => {
 		}
 	}
 }
+
+// A font download changes lengths computed with its metrics, including
+// those inherited from a style that has already computed the length.
+func TestWebFontUnitsKept(t *testing.T) {
+	site := newFontSite(t, `<!doctype html>
+<style id=face>@font-face { font-family: Web; src: url(mono.ttf); }</style>
+<style>
+body { font: 20px Arial }
+#parent { font-family: Web, Arial; width: 10ch }
+#child { width: inherit }
+#mixed { width: calc(10ch + 10vw) }
+#fixed { width: 200px }
+#view { width: 20vw }
+</style>
+<div id=parent><div id=child>x</div><div id=mixed>x</div></div>
+<div id=fixed></div><div id=view></div>`)
+	p := fontNavigate(t, Options{ViewportWidth: 800}, site)
+	var fixed, view *cssElemStyle
+	measure := func(want string) {
+		t.Helper()
+		const sizes = `["parent", "child", "mixed", "fixed", "view"].map(id => document.getElementById(id).offsetWidth).join()`
+		if got := eval(t, p, sizes); got != want {
+			t.Errorf("widths %s, want %s", got, want)
+		}
+		if err := p.Do(func(c *Context) {
+			f := c.cssStyleOf(findByID(c.doc, "fixed"), "")
+			v := c.cssStyleOf(findByID(c.doc, "view"), "")
+			if fixed != nil && fixed != f {
+				t.Error("an unrelated style was discarded")
+			}
+			if view != nil && view != v {
+				t.Error("a viewport-dependent style was discarded after a font change")
+			}
+			fixed, view = f, v
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	measure("111,111,191,200,160")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := p.ScreenshotImage(ctx, ScreenshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	measure("120,120,200,200,160")
+	view = nil
+	p.SetViewport(900, 600)
+	measure("120,120,210,200,180")
+	eval(t, p, `document.getElementById("face").remove()`)
+	measure("111,111,201,200,180")
+}

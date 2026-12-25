@@ -370,9 +370,9 @@ func (c *Context) mediaFetch(m *mediaState, cands []mediaCandidate, children boo
 			reqs[i] = c.mediaRequest(m.n, cd.url)
 		}
 		timeout := p.resourceTimeout()
-		p.requestStarted()
+		requests := p.requestStarted()
 		go func() {
-			defer c.post(p.requestFinished)
+			defer c.post(requests.finished)
 			loaded := false
 			defer func() {
 				if !loaded {

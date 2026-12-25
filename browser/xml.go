@@ -1226,7 +1226,7 @@ func (c *Context) parseXMLDocument(src, contentType string) *html.Node {
 		return d
 	}
 	c.extractTemplates(d)
-	c.markScriptsStarted(d)
+	c.finishParsedNodes([]*html.Node{d})
 	return d
 }
 
@@ -1395,8 +1395,8 @@ func (c *Context) xmlFragmentHook(markup string, ctx *html.Node) (nodes []*html.
 	}
 	for _, n := range nodes {
 		c.extractTemplates(n)
-		c.markScriptsStarted(n)
 	}
+	c.finishParsedNodes(nodes)
 	return nodes, true
 }
 

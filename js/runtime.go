@@ -3,6 +3,7 @@ package js
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -175,6 +176,8 @@ type Runtime struct {
 	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
+	// lazyBufs holds one cleared code buffer for the next first call.
+	lazyBufs []codeBufs
 	// spreadArgs is where spreadNative has the arguments.
 	spreadArgs []Value
 	// spareIter are the records of loops that have ended, for the next ones.
@@ -205,22 +208,22 @@ type Runtime struct {
 	interrupted atomic.Bool
 	canBlock    bool // [[CanBlock]]: Atomics.wait may block (SetCanBlock)
 	interruptV  atomic.Value
-	randState   uint64
 	startTime   time.Time
 	apiDepth    int // nesting of embedder calls into JavaScript
 	protoEpoch  uint32
 	shared      atomic.Pointer[sharedCache]
 
 	// host hooks
-	moduleLoader     ModuleLoader
-	moduleFetcher    ModuleFetcher
-	rejectionTracker func(p *Object, op int)
-	importMeta       func(m *moduleRecord, meta *Object)
-	codeGeneration   func(re *Realm, src string) error // SetCodeGeneration
-	importScheduler  func(re *Realm, cont func())
-	errorReporter    func(err error)
-	noAutoJobs       bool
-	filling          *LazyGroup // being built (lazy_group.go)
+	moduleLoader        ModuleLoader
+	moduleFetcher       ModuleFetcher
+	moduleSourceFetcher ModuleSourceFetcher
+	rejectionTracker    func(p *Object, op int)
+	importMeta          func(m *moduleRecord, meta *Object)
+	codeGeneration      func(re *Realm, src string) error // SetCodeGeneration
+	importScheduler     func(re *Realm, cont func())
+	errorReporter       func(err error)
+	noAutoJobs          bool
+	filling             *LazyGroup // being built (lazy_group.go)
 
 	// misc state
 	inPrepareStack bool
@@ -276,6 +279,7 @@ type realm struct {
 	global    *Object
 	thisValue *Object // [[GlobalThisValue]] (nil: the global object)
 	globalLex map[Atom]*globalLexBinding
+	randState uint64 // Math.random has a distinct sequence in each realm
 	// globalSites is where recent globals were found (lookupGlobal)
 	globalSites [256]globalSite
 	// made are objects for the literals of compiled code (jit_ahead.go)
@@ -286,7 +290,8 @@ type realm struct {
 	jobsDisabled bool
 	// callbacksDisabled drops promise reactions and microtasks whose
 	// callback is a script function of the realm (SetCallbacksEnabled)
-	callbacksDisabled bool
+	callbacksDisabled     bool
+	dynamicImportDisabled bool
 	// legacyRE holds the legacy RegExp static properties (RegExp.$1, …)
 	legacyRE       legacyRegExp
 	regexpLiterals [64]regexpLiteral
@@ -2018,8 +2023,10 @@ var (
 
 // random returns a pseudo-random float64 in [0, 1) (xorshift64*).
 func (r *Runtime) random() float64 {
-	if r.randState == 0 {
-		r.randState = uint64(time.Now().UnixNano()) | 1
+	// Simultaneously created pages can share the same wall clock tick.
+	// xorshift64* requires a nonzero seed.
+	for r.randState == 0 {
+		r.randState = rand.Uint64()
 	}
 	x := r.randState
 	x ^= x >> 12

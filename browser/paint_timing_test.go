@@ -41,3 +41,35 @@ func TestPaintTiming(t *testing.T) {
 		t.Errorf("observed: %s, want %s", got, want)
 	}
 }
+
+// A short skip link counts for the web's Paint Timing API. The frame
+// scheduler should still favor the window while the header is arriving.
+func TestInitialFramePacing(t *testing.T) {
+	for _, complete := range []bool{false, true} {
+		_, p := newTestPage(t)
+		loadHTML(t, p, "<!doctype html><title>test</title>")
+		eval(t, p, `document.open();document.write('<!doctype html><a href="#main">Skip to content</a>')`)
+		comp := p.NewCompositor(nil)
+		check := func(want bool) {
+			t.Helper()
+			if _, err := comp.Frame(CompositeOptions{Live: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Do(func(c *Context) {
+				if len(c.paintMarks) != 2 || c.awaitingPaint() != want {
+					t.Errorf("ready %s, paint entries %d, awaiting %t, want %t",
+						c.readyState, len(c.paintMarks), c.awaitingPaint(), want)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check(true)
+		if complete {
+			eval(t, p, "document.close()")
+		} else {
+			eval(t, p, `document.write("<main>An article with enough text to read while loading</main>")`)
+		}
+		check(false)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/adrianliechti/scout/js"
@@ -37,6 +38,16 @@ type netRequests struct {
 	seq      int
 	inflight map[int]context.CancelFunc
 	onStop   map[int]func() // window.stop(): ends a request as aborted (navigation.go)
+}
+
+// Fetch limits the combined body size of outstanding keepalive requests
+// in a fetch group to 64 KiB. Account on the owning event loop.
+func (c *Context) reserveKeepalive(size int) bool {
+	if size > (64<<10)-c.keepaliveBytes {
+		return false
+	}
+	c.keepaliveBytes += size
+	return true
 }
 
 // redirectChain lists the URLs a response went through, first to last.
@@ -104,6 +115,10 @@ func (c *Context) requestResult(res *resourceResponse, err error) js.Value {
 		return o.Value()
 	}
 	body, bodyErr := decodeBody(res)
+	if res.url.Scheme == "blob" {
+		// A mutable ArrayBuffer cannot share the URL store's bytes.
+		body = slices.Clone(body)
+	}
 	_ = o.Set("status", js.Int(int64(res.status)))
 	_ = o.Set("statusText", js.Str(res.statusText))
 	_ = o.Set("url", js.Str(res.url.String()))
@@ -179,7 +194,8 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	if b := jsGet(spec, "body"); !isNullish(b) {
 		body = bytesOf(b)
 	}
-	cross := urlOrigin(u) != c.origin()
+	origin := c.origin()
+	cross := urlOrigin(u) != origin
 	creds := str("credentials", "same-origin")
 	source := c.referrerSource() // the document URL (a srcdoc's container's)
 	policy := c.referrerPolicy()
@@ -217,7 +233,7 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 		url: u, method: str("method", "GET"), headers: headers, body: body,
 		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c, initiator: initiator,
 		noCookie: creds == "omit",
-		redirect: str("redirect", "follow"), cors: cors,
+		redirect: str("redirect", "follow"), cors: cors, mode: mode,
 		cache: strings.TrimPrefix(str("cache", "default"), "default"),
 	}
 	if creds == "same-origin" {
@@ -240,12 +256,12 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 		if len(via) > 0 && (req.URL.Scheme == "http" || req.URL.Scheme == "https") {
 			prev := via[len(via)-1].URL
 			switch {
-			case urlOrigin(prev) != urlOrigin(req.URL) && urlOrigin(prev) != c.origin():
+			case urlOrigin(prev) != urlOrigin(req.URL) && urlOrigin(prev) != origin:
 				if req.Header.Get("Origin") != "" || mode == "cors" {
 					req.Header.Set("Origin", "null")
 				}
-			case mode == "cors" && urlOrigin(req.URL) != c.origin() && req.Header.Get("Origin") == "":
-				req.Header.Set("Origin", c.origin())
+			case mode == "cors" && urlOrigin(req.URL) != origin && req.Header.Get("Origin") == "":
+				req.Header.Set("Origin", origin)
 			}
 		}
 		if !explicitRef {
@@ -271,6 +287,7 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 		}
 		return nil
 	}
+	c.bindBlob(&request)
 	timeout := c.page.b.opts.NavigationTimeout
 	if t := jsGet(spec, "timeout"); !isNullish(t) && toInt(t) > 0 {
 		timeout = time.Duration(toInt(t)) * time.Millisecond
@@ -359,13 +376,6 @@ func (c *Context) installNetRequest(n *js.Object) {
 			cancel()
 		}
 	})
-	start := func(timeout time.Duration) (int, context.Context) {
-		reqs.seq++
-		id := reqs.seq
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		reqs.inflight[id] = cancel
-		return id, ctx
-	}
 	// finish reports whether id was still live (not aborted).
 	finish := func(id int) bool {
 		delete(reqs.onStop, id)
@@ -414,16 +424,35 @@ func (c *Context) installNetRequest(n *js.Object) {
 			cancel()
 			return c.requestResult(res, err), nil
 		}
+		keepalive := jsGet(spec, "keepalive").Truthy()
+		if keepalive && !c.reserveKeepalive(len(req.body)) {
+			return js.Undefined, js.TypeError("Failed to fetch")
+		}
+		reqs.seq++
+		id := reqs.seq
 		onHead, _ := assertFunction(fc.Arg(2))
 		onData, _ := assertFunction(fc.Arg(3))
 		if onHead == nil || onData == nil {
-			id, ctx := start(timeout)
+			// Integrity needs all bytes before exposing a response.
+			// A detached keepalive upload keeps its original deadline.
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			reqs.inflight[id] = cancel
+			if keepalive {
+				size := len(req.body)
+				reqs.inflight[id] = func() {
+					c.keepaliveBytes -= size
+					if !c.disposed {
+						cancel()
+					}
+				}
+			}
 			reqs.onStop[id] = func() { call(cb, c.requestResult(nil, context.Canceled)) }
-			p.requestStarted()
+			requests := p.requestStarted()
 			go func() {
+				defer cancel()
 				res, err := do(ctx)
 				c.post(func() {
-					p.requestFinished()
+					requests.finished()
 					if finish(id) {
 						call(cb, c.requestResult(res, err))
 					}
@@ -431,23 +460,41 @@ func (c *Context) installNetRequest(n *js.Object) {
 			}()
 			return js.Int(int64(id)), nil
 		}
-		reqs.seq++
-		id := reqs.seq
 		ctx, cancel := context.WithCancelCause(context.Background())
-		reqs.inflight[id] = func() { cancel(nil) }
 		reqs.onStop[id] = func() { call(cb, c.requestResult(nil, context.Canceled)) }
 		live := func() bool { _, ok := reqs.inflight[id]; return ok && !c.disposed }
-		p.requestStarted()
+		requests := p.requestStarted()
 		counted := true // (on the loop) the page waits for the request
 		uncount := func() {
 			if counted {
 				counted = false
-				p.requestFinished()
+				requests.finished()
 			}
 		}
 		// The deadline is for the response; its body may take longer.
 		deadline := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
 		s := &responseStream{arrived: func() { deadline.Stop() }}
+		if keepalive {
+			// Disposal and the response headers race. Once both have
+			// happened there is no consumer for the body. Until then a
+			// detached upload still has the original network deadline.
+			var detachedOrArrived atomic.Bool
+			s.arrived = func() {
+				deadline.Stop()
+				if detachedOrArrived.Swap(true) {
+					cancel(nil)
+				}
+			}
+			size := len(req.body)
+			reqs.inflight[id] = func() {
+				c.keepaliveBytes -= size
+				if !c.disposed || detachedOrArrived.Swap(true) {
+					cancel(nil)
+				}
+			}
+		} else {
+			reqs.inflight[id] = func() { cancel(nil) }
+		}
 		s.ready = func() {
 			c.post(func() {
 				head, data := s.take()

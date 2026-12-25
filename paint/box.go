@@ -877,19 +877,34 @@ func (p *painter) fillRounded(dst *image.RGBA, r frect, rad radii, c color.NRGBA
 		fillRect(dst, r.snap(), c)
 		return
 	}
-	var pa path
+	pa := path{ops: p.roundOps}
 	pa.roundRect(r, rad, false)
 	cs, rest, ok := roundParts(r, rad, dst.Bounds())
 	if !ok {
 		p.fillPath(dst, &pa, c)
 		return
 	}
-	for _, a := range rest {
-		fillRect(dst, a, c)
+	p.fillRoundParts(dst, &pa, c, cs, rest[:])
+}
+
+// All parts already lie within dst. Share one color and rasterize the
+// corners directly into their destination rectangles.
+func (p *painter) fillRoundParts(dst *image.RGBA, pa *path, c color.NRGBA, corners [4]image.Rectangle, edges []image.Rectangle) {
+	src := image.NewUniform(c)
+	op := draw.Over
+	if c.A == 255 {
+		op = draw.Src
 	}
-	for _, a := range cs {
+	for _, a := range edges {
 		if !a.Empty() {
-			p.fillPath(dst.SubImage(a).(*image.RGBA), &pa, c)
+			draw.Draw(dst, a, src, image.Point{}, op)
+		}
+	}
+	for _, a := range corners {
+		if !a.Empty() {
+			p.rasterize(a, pa)
+			p.rz.DrawOp = draw.Over
+			p.rz.Draw(dst, a, src, image.Point{})
 		}
 	}
 }
@@ -930,7 +945,7 @@ func roundParts(r frect, rad radii, clip image.Rectangle) (corners [4]image.Rect
 // roundedMask rasterizes a rounded rectangle into an alpha mask covering
 // bounds.
 func (p *painter) roundedMask(bounds image.Rectangle, r frect, rad radii) *image.Alpha {
-	var pa path
+	pa := path{ops: p.roundOps}
 	pa.roundRect(r, rad, false)
 	cs, rest, ok := roundParts(r, rad, bounds)
 	if !ok {
@@ -957,6 +972,39 @@ func (p *painter) roundedMask(bounds image.Rectangle, r frect, rad radii) *image
 		}
 	}
 	return m
+}
+
+// roundBorder paints a solid rounded border. The inner and outer
+// curves end at the same point along each straight edge, unless the
+// border is wider than the radius. Include that width in the corners.
+// This keeps the rasterizer off the transparent interior of large cards.
+func (p *painter) roundBorder(dst *image.RGBA, o, in frect, rad, inRad radii, c color.NRGBA) {
+	if c.A == 0 {
+		return
+	}
+	extent := rad
+	left, right := in.x0-o.x0, o.x1-in.x1
+	top, bottom := in.y0-o.y0, o.y1-in.y1
+	for i := range extent {
+		extent[i][0] = max(extent[i][0], [4]float64{left, right, right, left}[i])
+		extent[i][1] = max(extent[i][1], [4]float64{top, top, bottom, bottom}[i])
+	}
+	pa := path{ops: p.roundOps}
+	pa.roundRect(o, rad, false)
+	pa.roundRect(in, inRad, true)
+	corners, rest, ok := roundParts(o, extent, dst.Bounds())
+	if !ok || in.empty() || o.w()*o.h() < 4096 {
+		p.fillPath(dst, &pa, c)
+		return
+	}
+	// Both the outer and inner edges are snapped to device pixels.
+	edge := in.snap()
+	rest[0].Max.Y = min(rest[0].Max.Y, edge.Min.Y)
+	rest[2].Min.Y = max(rest[2].Min.Y, edge.Max.Y)
+	l, r := rest[1], rest[1]
+	l.Max.X = min(l.Max.X, edge.Min.X)
+	r.Min.X = max(r.Min.X, edge.Max.X)
+	p.fillRoundParts(dst, &pa, c, corners, []image.Rectangle{rest[0], rest[2], l, r})
 }
 
 // borders paints the border of a box.
@@ -1015,10 +1063,7 @@ func (p *painter) borders(dst *image.RGBA, b *layout.Box, o frect, rad radii, bw
 				break
 			}
 		}
-		var pa path
-		pa.roundRect(o, rad, false)
-		pa.roundRect(in, inRad, true)
-		p.fillPath(dst, &pa, c)
+		p.roundBorder(dst, o, in, rad, inRad, c)
 		return
 	}
 	if rad.zero() && plain {

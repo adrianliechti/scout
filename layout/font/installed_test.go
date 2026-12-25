@@ -7,9 +7,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf16"
+
+	"golang.org/x/image/font/sfnt"
+	"golang.org/x/image/math/fixed"
 )
 
 func embeddedData(t *testing.T, name string) []byte {
@@ -48,6 +54,33 @@ func collection(fonts ...[]byte) []byte {
 		}
 	}
 	return out
+}
+
+func TestReadCollectionTables(t *testing.T) {
+	regular := embeddedData(t, "LiberationSans-Regular")
+	bold := embeddedData(t, "LiberationSans-Bold")
+	file := fontFile{bytes.NewReader(collection(regular, bold))}
+	base := file.fonts()[1]
+	data, name, err := file.sfnt(u32(bold, 0), file.tables(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSFNT(t, data)
+	if !bytes.Equal(data, sfntFromTables(u32(bold, 0), tableDir(bold))) {
+		t.Fatal("packing the second face from disk and from memory differs")
+	}
+	if len(name) == 0 || &name[0] != &tableDir(data)["name"][0] {
+		t.Fatal("name is not the packed name table")
+	}
+	for _, tables := range [][]tableAt{
+		{{"test", 0, maxFontData}},
+		{{"test", 1 << 32, 12}},
+		{{"name", 4, 20}, {"name", 24, 20}},
+	} {
+		if _, _, err := file.sfnt(0x10000, tables); err == nil {
+			t.Errorf("accepted invalid table directory %v", tables)
+		}
+	}
 }
 
 // renamed changes a name in a font's name table to one of the same length.
@@ -115,5 +148,56 @@ func TestInstalled(t *testing.T) {
 		if name[0] == '.' {
 			t.Errorf("%s is not hidden", name)
 		}
+	}
+}
+
+// Padding the outline table puts the second face on the same path as
+// large system fonts without depending on the machine's installed faces.
+func TestLargeInstalledFace(t *testing.T) {
+	bold := embeddedData(t, "LiberationSans-Bold")
+	tables := tableDir(bold)
+	outlines := make([]byte, 2<<20)
+	copy(outlines, tables["glyf"])
+	tables["glyf"] = outlines
+	large := sfntFromTables(u32(bold, 0), tables)
+	path := filepath.Join(t.TempDir(), "large.ttc")
+	data := collection(embeddedData(t, "LiberationSans-Regular"), large)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := Parse(bold, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(outlineFiles)
+	func() {
+		f := loadInstalled(path, int64(u32(data, 16)))
+		if f == nil || len(f.data) >= len(bold) || len(outlineFiles) != before+1 {
+			t.Fatal("the second face should leave its outlines on disk")
+		}
+		var wg sync.WaitGroup
+		for i := range 5 {
+			wg.Go(func() {
+				var a, b sfnt.Buffer
+				for _, r := range "Wé!fMЖλ" {
+					g := f.Glyph(r)
+					size := fixed.I(13 + i)
+					got, err := f.SFNT().LoadGlyph(&a, g, size, nil)
+					expected, e := want.SFNT().LoadGlyph(&b, want.Glyph(r), size, nil)
+					if err != nil || e != nil || g != want.Glyph(r) || !slices.Equal(got, expected) || f.Advance(r, 16) != want.Advance(r, 16) {
+						t.Errorf("glyph %q differs (%v, %v)", r, err, e)
+					}
+				}
+			})
+		}
+		runtime.GC()
+		wg.Wait()
+	}()
+	for end := time.Now().Add(5 * time.Second); len(outlineFiles) > before; {
+		if time.Now().After(end) {
+			t.Fatal("the file remained open after dropping the face")
+		}
+		runtime.GC()
+		time.Sleep(time.Millisecond)
 	}
 }

@@ -43,6 +43,19 @@ func getAttr(n *html.Node, name string) (string, bool) {
 	return "", false
 }
 
+// An SVG href, even an empty one, takes precedence over xlink:href.
+func getSVGHref(n *html.Node) (string, bool) {
+	if href, ok := getAttr(n, "href"); ok {
+		return href, true
+	}
+	for _, a := range n.Attr {
+		if a.Key == "href" && a.Namespace == "xlink" {
+			return a.Val, true
+		}
+	}
+	return "", false
+}
+
 func attr(n *html.Node, name string) string {
 	v, _ := getAttr(n, name)
 	return v
@@ -221,62 +234,79 @@ func (c *Context) idIndexOf(root *html.Node) *idIndex {
 	return x
 }
 
-// indexIDs keeps the document's index up to date with a change.
+// indexIDs keeps the document's ID and Window named property indexes
+// current in a single walk of the added and removed subtrees.
 func (c *Context) indexIDs(rec *mutationRecord) {
 	x := &c.ids
-	if x.m == nil {
+	names := c.windowNames
+	if x.m == nil && names == nil {
 		return
 	}
 	in := 0 // whether the target is in the document: 1 yes, -1 no
-	add := func(n *html.Node, id string, added bool) {
-		if id == "" {
+	change := func(n *html.Node, key string, isID, added bool) {
+		if key == "" {
 			return
 		}
 		if in == 0 {
-			if in = -1; rootOf(rec.target) == x.root {
+			if in = -1; rootOf(rec.target) == c.doc {
 				in = 1
 			}
 		}
 		if in < 0 {
 			return
 		}
-		switch old, ok := x.m[id]; {
-		case !added && old == n && !x.dup[id]:
-			delete(x.m, id)
+		if names != nil {
+			// One element can expose the same key by both attributes.
+			keep := !added && rec.typ == "attributes" &&
+				(isID && namedAccessByName(n) && attr(n, "name") == key || !isID && attr(n, "id") == key)
+			if !keep {
+				names.change(n, key, added)
+			}
+		}
+		if !isID || x.m == nil {
+			return
+		}
+		switch old, ok := x.m[key]; {
+		case !added && old == n && !x.dup[key]:
+			delete(x.m, key)
 		case !added && ok && old == n:
-			x.m[id] = nil
+			x.m[key] = nil
 		case added && !ok:
-			x.m[id] = n
+			x.m[key] = n
 		case added && old != n:
-			x.m[id], x.dup[id] = nil, true
+			x.m[key], x.dup[key] = nil, true
 		}
 	}
 	switch rec.typ {
 	case "childList":
 		each := func(nodes []*html.Node, added bool) {
-			for _, n := range nodes {
-				if n.Type != html.ElementNode {
-					continue
-				}
-				add(n, attr(n, "id"), added)
-				walkDescendants(n, func(d *html.Node) bool {
-					if d.Type == html.ElementNode {
-						add(d, attr(d, "id"), added)
+			visit := func(n *html.Node) bool {
+				if isElement(n) {
+					change(n, attr(n, "id"), true, added)
+					if names != nil && namedAccessByName(n) {
+						change(n, attr(n, "name"), false, added)
 					}
-					return true
-				})
+				}
+				return true
+			}
+			for _, n := range nodes {
+				if isElement(n) {
+					visit(n)
+					walkDescendants(n, visit)
+				}
 			}
 		}
 		each(rec.removed, false)
 		each(rec.added, true)
 	case "attributes":
-		if rec.attrName != "id" {
+		isID := rec.attrName == "id"
+		if !isID && (names == nil || rec.attrName != "name" || !namedAccessByName(rec.target)) {
 			return
 		}
 		if rec.oldValue != nil {
-			add(rec.target, *rec.oldValue, false)
+			change(rec.target, *rec.oldValue, isID, false)
 		}
-		add(rec.target, attr(rec.target, "id"), true)
+		change(rec.target, attr(rec.target, rec.attrName), isID, true)
 	}
 }
 

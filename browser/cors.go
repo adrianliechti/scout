@@ -48,6 +48,34 @@ func (s *corsState) redirected(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// elementCORS sets up the redirect checks for elements in CORS mode.
+// Also check the final response with elementResponse before using it.
+func (c *Context) elementCORS(req *resourceRequest) {
+	if req.mode == "cors" {
+		req.cors = &corsState{origin: c.origin(), credentials: !req.noCookie && req.ownCookies == ""}
+		req.onRedirect = c.corsRedirect(req)
+	}
+}
+
+// elementResponse reports whether a no-cors response is opaque. A CORS
+// response must allow the requesting document, including after redirects.
+func (p *Page) elementResponse(res *resourceResponse, cors *corsState, origin string) (tainted bool, err error) {
+	other := res.workerType == "opaque"
+	if res.workerType == "" {
+		other = responseCrossOrigin(origin, res)
+	}
+	if !other || p.b.corsDisabled() {
+		return false, nil
+	}
+	if cors == nil {
+		return true, nil
+	}
+	if res.workerType != "" {
+		return false, errors.New("an opaque response to a CORS request")
+	}
+	return false, cors.allowed(res.headers, redirectOrigin(res.urlList, origin))
+}
+
 // corsRedirect is the resourceRequest.onRedirect of a CORS request the
 // browser makes for an element (r.cors is set).
 func (c *Context) corsRedirect(r *resourceRequest) func(req *http.Request, via []*http.Request) error {

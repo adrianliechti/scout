@@ -414,12 +414,12 @@ func lyAlign(v string, def layout.Align) layout.Align {
 // to a layout style.
 func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layout.Style {
 	c := s.c
-	reads, zoom := c.viewReads, s.zoom
+	reads, zoom := c.unitReads, s.zoom
 	s.zoom = c.cssZoom(es)
 	defer func() {
 		s.zoom = zoom
-		if c.viewReads != reads {
-			es.ofView("")
+		if c.unitReads != reads {
+			es.ofUnits("", c.unitReads.since(reads))
 		}
 	}()
 	get := func(p string) string {
@@ -431,14 +431,16 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 		return v
 	}
-	st := layout.NewStyle()
-	st.Display = lyDisplay(get("display"))
+	display := lyDisplay(get("display"))
 	if pseudo == layout.PickerIndicator && !isDateInput(n) && !s.overruled(es, "display") {
-		st.Display = layout.DisplayListItem
+		display = layout.DisplayListItem
 	}
-	if st.Display == layout.DisplayNone {
+	if display == layout.DisplayNone {
 		return nil
 	}
+	es.computedVals().forLayout(es.matched)
+	st := layout.NewStyle()
+	st.Display = display
 	if st.Display == layout.DisplayFlowRoot || st.Display == layout.DisplayInlineBlock {
 		if spec, _, _ := c.cssSpecified(es, "display"); spec != "" {
 			st.LineClamp = c.cssLineClamp(es, strings.ToLower(spec))
@@ -580,6 +582,11 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.AspectRatio = lyRatio(ar)
 		st.AspectRatioAuto = strings.HasPrefix(ar, "auto ")
 	}
+	st.WritingMode = lyWritingModes[get("writing-mode")]
+	inlineSize := layout.ContainSizeW
+	if st.WritingMode.Vertical() {
+		inlineSize = layout.ContainSizeH
+	}
 	for _, v := range strings.Fields(get("contain")) {
 		switch v {
 		case "layout":
@@ -593,12 +600,17 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		case "size":
 			st.Contain |= layout.ContainSizeW | layout.ContainSizeH
 		case "inline-size":
-			st.Contain |= layout.ContainSizeW
+			st.Contain |= inlineSize
 		}
 	}
+	// Query units depend on the container. Keep the contents from
+	// feeding back into the size of the very axis they query.
 	for _, v := range strings.Fields(get("container-type")) {
-		if v == "size" || v == "inline-size" {
-			st.Contain |= layout.ContainSizeQuery
+		switch v {
+		case "size":
+			st.Contain |= layout.ContainSizeQuery | layout.ContainSizeW | layout.ContainSizeH
+		case "inline-size":
+			st.Contain |= layout.ContainSizeQuery | inlineSize
 		}
 	}
 	st.RubyUnder = get("ruby-position") == "under"
@@ -785,7 +797,6 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.TextOverflow = 1
 	}
 	st.Color = lyColor(get("color"))
-	st.WritingMode = lyWritingModes[get("writing-mode")]
 	switch get("text-orientation") {
 	case "upright":
 		st.TextOrientation = layout.OrientUpright
@@ -1476,9 +1487,8 @@ func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 		}
 		st.ControlText = v
 	case "select":
-		opts := c.selectOptions(n)
-		if i := c.selectedIndex(n); i >= 0 && i < len(opts) {
-			st.ControlText = strings.Join(strings.Fields(textContent(opts[i])), " ")
+		if _, o := c.firstSelectedOption(n); o != nil {
+			st.ControlText = strings.Join(strings.Fields(textContent(o)), " ")
 		}
 	}
 }

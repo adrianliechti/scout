@@ -87,7 +87,7 @@ func (si *sourceInfo) evalOrigin() string {
 
 // importReferrer is the name import() resolves against.
 func (si *sourceInfo) importReferrer() string {
-	if si.eval {
+	if si.eval || si.referrer != "" {
 		return si.referrer
 	}
 	return si.file
@@ -137,6 +137,7 @@ type globalDecl struct {
 
 // funcCode is a compiled function template (QuickJS "function bytecode").
 type funcCode struct {
+	codeHead
 	codeBody
 	// lazy is how to compile it, if that waits until it is called: until then
 	// there is no code (lazy_code.go).
@@ -144,6 +145,19 @@ type funcCode struct {
 	// img is its image for other runtimes, if there is to be one (code_image.go).
 	img    *codeImage
 	jitted // (jit.go)
+}
+
+// codeHead is fixed before the enclosing function runs. Its compiler may
+// read the captures and generator flag of an OpClosure in the background
+// while the first call of this function compiles or installs its body.
+type codeHead struct {
+	captures []capture
+	source   *sourceInfo
+	kind     parser.FuncKind
+	strict   bool
+	isArrow  bool
+	isAsync  bool
+	isGen    bool
 }
 
 // codeBody is what the compiler makes of a function. Pages have tens of
@@ -156,8 +170,6 @@ type codeBody struct {
 	pos      []int32
 	consts   []Value
 	funcs    []*funcCode
-	captures []capture
-	source   *sourceInfo
 	nameStr  *String
 	extra    *codeExtra
 
@@ -170,13 +182,8 @@ type codeBody struct {
 	maxStack   int32
 	ncache     int32
 
-	kind       parser.FuncKind
-	strict     bool
-	isArrow    bool
-	isAsync    bool
 	awaits     bool // it is async and has an await
 	readsArgs  bool // it can see arguments beyond its parameters
-	isGen      bool
 	isProgram  bool
 	isModule   bool
 	isEvalCode bool // direct or indirect eval code
@@ -1341,7 +1348,7 @@ func (fs *funcState) takeBuffers() {
 // newCode creates the funcCode for fs.
 func (fs *funcState) newCode() *funcCode {
 	fs.takeBuffers()
-	fc := &funcCode{codeBody: codeBody{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}}
+	fc := &funcCode{codeHead: codeHead{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}}
 	fs.code = fc
 	if fs.f != nil {
 		fc.start, fc.end = int32(fs.f.Start), int32(fs.f.End)
@@ -1385,7 +1392,9 @@ func (fs *funcState) finish(fc *funcCode) {
 	fc.frameSize = fc.nlocals + fc.maxStack
 	fc.bindThis = !fc.strict && !fc.isArrow
 	fc.special = fc.bindThis || fc.isClassCtor
-	fc.captures = fs.captures
+	if fc.lazy == nil {
+		fc.captures = fs.captures
+	}
 	fc.ncache = int32(fs.ncache)
 	if fs.litKeys != nil {
 		fc.more().litKeys = fs.litKeys

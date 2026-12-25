@@ -1,12 +1,16 @@
 package paint
 
 import (
+	"bytes"
 	"fmt"
 	"hash/maphash"
 	"image"
 	"image/color"
 	"math"
+	"runtime"
+	"sync/atomic"
 
+	"github.com/adrianliechti/scout/internal/parallel"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -455,7 +459,7 @@ func (p *painter) borderShape(it *layout.DisplayItem) (*path, image.Rectangle) {
 // painted (and Options.Below) in r, for a backdrop.
 func (p *painter) paintBelow(i int, r image.Rectangle) *image.RGBA {
 	img := image.NewRGBA(r)
-	sub := &painter{dst: img, full: p.full, opt: p.opt, s: p.s, ox: p.ox, oy: p.oy, tree: p.tree, alpha: 1, sh: p.sh, rz: p.rz,
+	sub := &painter{dst: img, full: p.full, opt: p.opt, s: p.s, ox: p.ox, oy: p.oy, tree: p.tree, alpha: 1, sh: p.sh, rz: p.rz, roundOps: p.roundOps,
 		canvasBox: p.canvasBox}
 	sub.opt.NoCanvas = p.opt.NoCanvas && len(p.opt.Below) == 0
 	sub.opt.Below = nil
@@ -1146,6 +1150,25 @@ func blurRGBA(img *image.RGBA, sigma float64, mirror bool) {
 // blurPlane blurs w×h samples of ch channels (rows stride bytes apart)
 // in place: the rows, then the columns, in strips of columns.
 func blurPlane(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) {
+	// Fixed layers such as a frosted header can cover the entire
+	// viewport width in a single compositor job. The row and column
+	// passes each split independently, with a barrier between them.
+	if w*h >= 200_000 && ch == 4 && w >= 128 && h >= 8 {
+		if workers := min(4, runtime.GOMAXPROCS(0)); workers > 1 {
+			var row, col atomic.Int32
+			parallel.Run(workers, func() {
+				i := int(row.Add(1)) - 1
+				y0, y1 := i*h/workers, (i+1)*h/workers
+				blurRows(pix[y0*stride:], stride, w, y1-y0, ch, sigma, mirror)
+			})
+			parallel.Run(workers, func() {
+				i := int(col.Add(1)) - 1
+				x0, x1 := i*w/workers, (i+1)*w/workers
+				blurColumns(pix[x0*ch:], stride, x1-x0, h, ch, sigma, mirror)
+			})
+			return
+		}
+	}
 	blurRows(pix, stride, w, h, ch, sigma, mirror)
 	blurColumns(pix, stride, w, h, ch, sigma, mirror)
 }
@@ -1156,31 +1179,51 @@ func blurRows(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) {
 		return
 	}
 	pad := blurReach(sigma)
-	buf := make([]float32, (w+2*pad)*ch)
-	tmp := make([]float32, len(buf))
-	for y := 0; y < h; y++ {
+	fb := floatBufs.Get().(*floatBuf)
+	defer floatBufs.Put(fb)
+	buf := fb.take(&fb.buf, (w+2*pad)*ch)
+	tmp := fb.take(&fb.tmp, len(buf))
+	for y := 0; y < h; {
 		row := pix[y*stride:][:ch*w]
-		clear(buf)
-		for x := -pad; x < w+pad; x++ {
-			sx := x
-			if sx < 0 || sx >= w {
-				if !mirror {
-					continue
-				}
-				sx = mirrorIndex(sx, w)
-			}
-			src := row[ch*sx : ch*sx+ch]
-			dst := buf[ch*(x+pad) : ch*(x+pad)+ch]
-			for c, v := range src {
-				dst[c] = float32(v)
-			}
+		// Adjacent identical rows need only one horizontal pass.
+		last := y + 1
+		for last < h && bytes.Equal(row, pix[last*stride:][:ch*w]) {
+			last++
 		}
+		center := buf[ch*pad:][:ch*w]
+		for i, v := range row {
+			center[i] = float32(v)
+		}
+		blurPadding(buf, w, ch, pad, mirror)
 		out := boxPasses(buf, tmp, ch, size, off)[ch*pad:][:ch*w]
 		for i, v := range out {
 			row[i] = round8(v)
 		}
+		y++
+		for ; y < last; y++ {
+			copy(pix[y*stride:], row)
+		}
 	}
 }
+
+// blurPadding extends a row or strip with the reflected edge pixels or
+// zeroes. The buffers come from the same scratch pool as box shadows.
+func blurPadding(buf []float32, n, ch, pad int, mirror bool) {
+	if !mirror {
+		clear(buf[:pad*ch])
+		clear(buf[(pad+n)*ch:])
+		return
+	}
+	for i := range pad {
+		j := mirrorIndex(i, n)
+		copy(buf[(pad-1-i)*ch:][:ch], buf[(pad+j)*ch:][:ch])
+		copy(buf[(pad+n+i)*ch:][:ch], buf[(pad+n-1-j)*ch:][:ch])
+	}
+}
+
+// Each channel is independent, so the final strip can leave its
+// unused channels alone.
+const blurStrip = 32
 
 func blurColumns(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) {
 	n, size, off := blurBoxes(sigma)
@@ -1188,36 +1231,73 @@ func blurColumns(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) 
 		return
 	}
 	pad := blurReach(sigma)
-	strip := 128 / ch
-	sc := strip * ch
-	buf := make([]float32, (h+2*pad)*sc)
-	tmp := make([]float32, len(buf))
-	for x0 := 0; x0 < w; x0 += strip {
-		sw := min(strip, w-x0) * ch
-		clear(buf)
-		for y := -pad; y < h+pad; y++ {
-			sy := y
-			if sy < 0 || sy >= h {
-				if !mirror {
-					continue
-				}
-				sy = mirrorIndex(sy, h)
-			}
-			src := pix[sy*stride+x0*ch:][:sw]
+	const sc = blurStrip
+	fb := floatBufs.Get().(*floatBuf)
+	defer floatBufs.Put(fb)
+	buf := fb.take(&fb.buf, (h+2*pad)*sc)
+	tmp := fb.take(&fb.tmp, len(buf))
+	for x0 := 0; x0 < w*ch; x0 += sc {
+		sw := min(sc, w*ch-x0)
+		for y := 0; y < h; y++ {
+			src := pix[y*stride+x0:][:sw]
 			dst := buf[(y+pad)*sc:][:sw]
 			for i, v := range src {
 				dst[i] = float32(v)
 			}
 		}
-		out := boxPasses(buf, tmp, sc, size, off)
+		blurPadding(buf, h, sc, pad, mirror)
+		out := boxStrip(buf, tmp, size, off, pad, h)
 		for y := 0; y < h; y++ {
-			row := pix[y*stride+x0*ch:][:sw]
+			row := pix[y*stride+x0:][:sw]
 			o := out[(y+pad)*sc:][:sw]
 			for i := range row {
 				row[i] = round8(o[i])
 			}
 		}
 	}
+}
+
+// boxStrip is boxPasses for a strip of columns. Walk the fixed-size
+// sums once for both edges of the window, preserving the order of the
+// floating point additions and subtractions. Each pass stops at the
+// last sample needed by the next. The padding covers the extra row
+// read by the last slide.
+func boxStrip(buf, tmp []float32, size, off [3]int, pad, h int) []float32 {
+	const sc = blurStrip
+	type strip = [sc]float32
+	in, out := buf, tmp
+	var zero strip
+	end := h + pad
+	var ends [3]int
+	for i := 2; i >= 0; i-- {
+		ends[i] = end
+		end += size[i] - 1 - off[i]
+	}
+	for pass, d := range size {
+		o := off[pass]
+		inv := 1 / float32(d)
+		var sums strip
+		for j := range d - o {
+			row := (*strip)(in[j*sc:])
+			for c, v := range row {
+				sums[c] += v
+			}
+		}
+		for i := range ends[pass] {
+			dst := (*strip)(out[i*sc:])
+			add := (*strip)(in[(i-o+d)*sc:])
+			sub := &zero
+			if i >= o {
+				sub = (*strip)(in[(i-o)*sc:])
+			}
+			for c, v := range &sums {
+				dst[c] = v * inv
+				sums[c] = v + add[c] - sub[c]
+			}
+		}
+		in, out = out, in
+	}
+	return in
 }
 
 // mirrorIndex reflects an index outside [0, n) back into it (edge pixels

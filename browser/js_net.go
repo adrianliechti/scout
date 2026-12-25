@@ -92,7 +92,7 @@ func (c *Context) installNetwork() {
 	c.installVideoFrame(n)     // videoframe.go
 	c.installWebCodecs(n)      // webcodecs.go
 	c.installBlobURLNatives(n) // blob_urls.go
-	_ = n.Set("documentURL", newFn(vm, "documentURL", func(*js.Call) (js.Value, error) { return js.Str(c.baseURL().String()), nil }))
+	_ = n.Set("documentURL", newFn(vm, "documentURL", func(*js.Call) (js.Value, error) { return js.Str(c.baseURLText()), nil }))
 	_ = n.Set("utf8Encode", newFn(vm, "utf8Encode", func(call *js.Call) (js.Value, error) {
 		return vm.NewArrayBuffer([]byte(call.String(0))).Value(), nil
 	}))
@@ -184,7 +184,7 @@ func (c *Context) installNetwork() {
 			return js.Null, nil
 		}
 		c.extractTemplates(d)
-		c.markScriptsStarted(d)
+		c.finishParsedNodes([]*html.Node{d})
 		c.setDocURL(d, call.Arg(1))
 		return c.wrap(d), nil
 	}))
@@ -247,6 +247,22 @@ func (c *Context) installNetwork() {
 		return js.Undefined, nil
 	}))
 	_ = n.Set("isNode", newFn(vm, "isNode", func(call *js.Call) (js.Value, error) { return js.Bool(c.nodeArg(call.Arg(0)) != nil), nil }))
+	// The request body can be a document from another frame, whose
+	// HTMLDocument constructor and XML document table are its own.
+	_ = n.Set("xhrDocumentType", newFn(vm, "xhrDocumentType", func(call *js.Call) (js.Value, error) {
+		doc := c.nodeArg(call.Arg(0))
+		if doc == nil || doc.Type != html.DocumentNode {
+			return js.Null, nil
+		}
+		owner := c.wrappers.get(doc).c
+		if owner == nil || owner.fragments.get(doc) {
+			return js.Null, nil
+		}
+		if owner.xmlDocs.get(doc) {
+			return js.Str("application/xml;charset=UTF-8"), nil
+		}
+		return js.Str("text/html;charset=UTF-8"), nil
+	}))
 	// hiddenSymbol keys the polyfills' internal hooks (structured clone,
 	// transfer) on platform prototypes without pages seeing them.
 	_ = n.Set("hiddenSymbol", newFn(vm, "hiddenSymbol", func(call *js.Call) (js.Value, error) {
@@ -372,9 +388,7 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 	if headers.Get("Accept") == "" {
 		headers.Set("Accept", "*/*")
 	}
-	promise, resolve, reject := vm.NewPromise()
 	p := c.page
-	p.requestStarted()
 	req := resourceRequest{url: u, method: method, headers: headers, body: body,
 		typ: typ, loaderID: c.loaderID, referrer: c.referrerTo(u), redirect: redirect, client: c,
 		dest: "empty", mode: "no-cors", initiator: c.siteURL()}
@@ -386,12 +400,21 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 	if o := requestOrigin(c.origin(), c.referrerPolicy(), u, req.mode == "cors" && urlOrigin(u) != c.origin(), method); o != "" {
 		headers.Set("Origin", o)
 	}
+	c.bindBlob(&req)
+	if typ == "Ping" && (c.policy().secure && insecureURL(c.upgraded(u)) || !c.reserveKeepalive(len(body))) {
+		return js.Bool(false), nil
+	}
+	promise, resolve, reject := vm.NewPromise()
+	requests := p.requestStarted()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), p.b.opts.NavigationTimeout)
 		defer cancel()
 		res, err := p.doRequest(ctx, req)
 		c.post(func() {
-			p.requestFinished()
+			if typ == "Ping" {
+				c.keepaliveBytes -= len(body)
+			}
+			requests.finished()
 			if c.disposed {
 				return
 			}

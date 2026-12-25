@@ -7,8 +7,8 @@
 //	./wpt serve --config test/wpttest/serve-config.json --no-websocket-h3
 //
 // That config binds to 127.0.0.1 and skips the server's subdomain check, so
-// no hosts file is needed: this runner dials every *.web-platform.test host
-// on 127.0.0.1 itself and trusts WPT's test CA for HTTPS.
+// no hosts file is needed. This runner dials the valid WPT hosts on
+// 127.0.0.1 itself and trusts WPT's test CA for HTTPS.
 //
 // Results are collected the way wptrunner does it: the runner serves its own
 // /resources/testharnessreport.js, which turns off testharness's output and
@@ -254,6 +254,7 @@ func main() {
 		ViewportWidth:     800,
 		ViewportHeight:    600,
 		LoadImages:        true,
+		LoadFonts:         true,
 	}})
 	defer wd.Close()
 
@@ -438,6 +439,9 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 		}
 	}()
 	b := browser.New(browser.Options{
+		// Each test gets a fresh private cache, including its workers and
+		// frames. Cache modes and resource reuse need the HTTP cache.
+		Cache:             browser.MemoryCache(),
 		NavigationTimeout: timeout + 5*time.Second,
 		ScriptTimeout:     timeout,
 		Transport:         transport,
@@ -445,6 +449,7 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 		ViewportWidth:     800,
 		ViewportHeight:    600,
 		LoadImages:        true,
+		LoadFonts:         true,
 	})
 	defer b.Close()
 	p := b.NewPage()
@@ -568,7 +573,7 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 	}
 }
 
-// newTransport dials every WPT host on 127.0.0.1, trusts WPT's CA and
+// newTransport dials valid WPT hosts on 127.0.0.1, trusts WPT's CA and
 // serves the runner's testharnessreport.js. Other hosts do not resolve, so
 // tests cannot reach the internet.
 func newTransport(root, host string) (http.RoundTripper, error) {
@@ -594,8 +599,12 @@ func newTransport(root, host string) (http.RoundTripper, error) {
 			}
 			return dialer.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
 		},
-		TLSClientConfig:     &tls.Config{RootCAs: pool},
-		ForceAttemptHTTP2:   true,
+		TLSClientConfig:   &tls.Config{RootCAs: pool},
+		ForceAttemptHTTP2: true,
+		// This transport is shared across tests. Bound simultaneous sockets
+		// as well as idle ones so pages issuing hundreds of fetches at once
+		// do not overflow the local server's listen queue.
+		MaxConnsPerHost:     64,
 		MaxIdleConnsPerHost: 64,
 		IdleConnTimeout:     30 * time.Second,
 	}
@@ -603,6 +612,11 @@ func newTransport(root, host string) (http.RoundTripper, error) {
 }
 
 func isWPTHost(h, host string) bool {
+	// WPT's serve.py explicitly puts these subdomains in not_subdomains.
+	// Tests rely on a DNS failure even when the parent domain is valid.
+	if strings.HasPrefix(h, "nonexistent.") || strings.Contains(h, ".nonexistent.") {
+		return false
+	}
 	return h == "localhost" || h == "127.0.0.1" || h == host || strings.HasSuffix(h, "."+host) ||
 		h == "not-"+host || strings.HasSuffix(h, ".not-"+host)
 }

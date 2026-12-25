@@ -328,10 +328,12 @@ func (f *Font) parse() error {
 
 // parseData reads the tables of an OpenType font.
 func (f *Font) parseData(data []byte) error {
-	var err error
 	f.data = data
-	if f.sf, err = sfnt.Parse(f.data); err != nil {
-		return err
+	if f.sf == nil {
+		var err error
+		if f.sf, err = sfnt.Parse(f.data); err != nil {
+			return err
+		}
 	}
 	f.upem = float64(f.sf.UnitsPerEm())
 	f.advUpem = f.upem

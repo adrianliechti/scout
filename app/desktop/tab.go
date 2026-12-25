@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -307,6 +308,11 @@ type hover struct{ Cursor, Link string }
 // them before waiting on the socket.
 func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) {
 	defer v.cancel()
+	defer func() {
+		if v := recover(); v != nil {
+			log.Printf("scout: tab writer failed: %v\n%s", v, debug.Stack())
+		}
+	}()
 	if native != nil {
 		defer native.surface.Close()
 	}
@@ -326,26 +332,22 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 		select {
 		case <-v.ctx.Done():
 			return
+		case <-tab.Done():
+			return
 		case <-v.painted:
 			frames = v.frames
 		case req := <-frames:
-			f := req.frame
-			if waitReset && !f.Reset {
+			if waitReset && !req.frame.Reset {
 				close(req.done)
 				continue
 			}
 			waitReset = false
-			if native != nil {
-				native.apply(f, req.scroll)
-				if err := native.present(); err != nil {
-					close(req.done)
+			packet, err := req.encode(native)
+			if err != nil {
+				if native != nil {
 					fallback(err)
 					continue
 				}
-			}
-			packet, err := engine.EncodeFrame(f, req.scroll, native != nil)
-			close(req.done)
-			if err != nil {
 				return
 			}
 			ctx, cancel := context.WithTimeout(v.ctx, 10*time.Second)
@@ -382,6 +384,18 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 			}
 		}
 	}
+}
+
+// Always release the frame, even if uploading its pixels panics.
+func (req paintRequest) encode(native *nativePage) ([]byte, error) {
+	defer close(req.done)
+	if native != nil {
+		native.apply(req.frame, req.scroll)
+		if err := native.present(); err != nil {
+			return nil, err
+		}
+	}
+	return engine.EncodeFrame(req.frame, req.scroll, native != nil)
 }
 
 func (n *nativePage) event(msg event) bool {

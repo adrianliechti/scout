@@ -25,7 +25,7 @@ N makeRectList:wec
 file fetch.js
 reads AbortController AbortSignal Array ArrayBuffer Blob Boolean DOMException Event File HTMLElement HTMLFormElement JSON Map Math Number Object Promise RangeError ReadableStream Reflect Set String Symbol TextDecoder TextEncoder TransformStream TypeError URL URLSearchParams Uint8Array WeakMap WeakSet clearTimeout
 lazy xhr.js
-reads ArrayBuffer Blob Boolean DOMException Date Event EventTarget HTMLDocument JSON Map Math Number Object ProgressEvent Set String Symbol TextDecoder TextEncoder TypeError URL Uint8Array WeakMap clearTimeout setTimeout
+reads ArrayBuffer Blob Boolean DOMException Date Event EventTarget JSON Map Math Number Object ProgressEvent Set String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams Uint8Array WeakMap clearTimeout setTimeout
 window XMLHttpRequestEventTarget:wc XMLHttpRequestUpload:wc XMLHttpRequest:wc
 lazy net.js
 reads Array ArrayBuffer Blob CloseEvent DOMException Event EventTarget Math MessageEvent Number Object Set String Symbol TextDecoder TextEncoder TypeError URL Uint8Array WeakMap clearTimeout setTimeout

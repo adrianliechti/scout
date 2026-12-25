@@ -9,6 +9,8 @@ import (
 	"github.com/adrianliechti/scout/layout/layouttest"
 )
 
+func init() { layouttest.UseReferenceFonts() }
+
 // Emoji draw in Noto Color Emoji's colors, whatever the text color, at
 // its alpha; text shadows take their silhouette. Pixels are Chromium
 // 158's for the same text (its bitmap scaling differs by a few levels).

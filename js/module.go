@@ -26,26 +26,35 @@ func moduleRequestKey(specifier, typ string) string {
 // or an error for an unsupported type.
 func (r *Runtime) splitModuleRequest(req string) (spec, typ string, err error) {
 	spec, typ, _ = strings.Cut(req, "\x00")
-	if typ != "" && typ != "json" {
+	if typ != "" && typ != "json" && !(r.moduleSourceFetcher != nil && (typ == "css" || typ == "text")) {
 		return spec, typ, r.newTypeError("cannot load module '%s': unsupported module type '%s'", spec, typ)
 	}
 	return spec, typ, nil
 }
 
-// moduleFromSource creates the module record for a loaded source: a JSON
-// module (CreateDefaultExportSyntheticModule of the parsed JSON) or a
-// JavaScript module. key is the module map key.
-func (r *Runtime) moduleFromSource(name, src, typ string) (m *moduleRecord, key string, err error) {
-	if typ != "json" {
-		m, err = r.parseModule(name, src)
-		return m, name, err
-	}
-	key = name + "\x00json"
+// moduleFromSource creates a JavaScript module or a synthetic module
+// with a default export. The module map distinguishes module types.
+func (r *Runtime) moduleFromSource(source ModuleSource, typ string) (m *moduleRecord, key string, err error) {
+	name, src := source.Name, source.Source
+	key = moduleRequestKey(name, typ)
 	var v Value
-	if exc := r.tryCall(func() {
-		v = r.parseJSON(NewString(src))
-	}); exc != nil {
-		return nil, key, exc
+	switch typ {
+	case "":
+		m, err = r.parseModuleSource(source)
+		return m, name, err
+	case "json":
+		if exc := r.tryCall(func() {
+			v = r.parseJSON(NewString(src))
+		}); exc != nil {
+			return nil, key, exc
+		}
+	case "text":
+		v = Str(src)
+	default:
+		if source.Default == nil {
+			return nil, key, r.newTypeError("missing default export for '%s'", name)
+		}
+		v = *source.Default
 	}
 	m = &moduleRecord{name: name, synthetic: map[string]*Cell{"default": {v: v}}, status: modEvaluated}
 	return m, key, nil
@@ -89,7 +98,19 @@ func (r *Runtime) RegisterModule(name string, exports map[string]Value) {
 }
 
 func (r *Runtime) parseModule(name, src string) (*moduleRecord, error) {
-	sc, err := r.compileOnce(&sourceInfo{file: name, src: src}, true, false)
+	return r.parseModuleSource(ModuleSource{Name: name, Source: src})
+}
+
+func (r *Runtime) parseModuleSource(s ModuleSource) (*moduleRecord, error) {
+	name := s.Name
+	si := &sourceInfo{file: s.Name, src: s.Source}
+	var sc *scriptCode
+	var err error
+	if p := s.prepared; p != nil && p.name == name && p.src == s.Source {
+		sc, err = r.compileParsed(si, true, false, p.program.Swap(nil))
+	} else {
+		sc, err = r.compileOnce(si, true, false)
+	}
 	if err != nil {
 		return nil, r.syntaxErrorFrom(err)
 	}
@@ -136,7 +157,7 @@ func (r *Runtime) loadModule(specifier, referrer string) *moduleRecord {
 		r.moduleAliases[modKey{referrer, specifier}] = m
 		return m
 	}
-	m, key, err := r.moduleFromSource(name, src, typ)
+	m, key, err := r.moduleFromSource(ModuleSource{Name: name, Source: src}, typ)
 	if err != nil {
 		panic(err.(*Exception))
 	}
@@ -450,14 +471,21 @@ func (r *Runtime) dynamicImport(fr *frame, specifier, options Value) Value {
 	}
 	exc := r.tryCall(func() {
 		spec := moduleRequestKey(r.toString(specifier).String(), r.importType(options))
+		if r.realm.dynamicImportDisabled {
+			panic(r.newTypeError("Dynamic import is not allowed in this realm"))
+		}
 		if s := r.importScheduler; s != nil {
+			if r.moduleSourceFetcher != nil {
+				r.importAsync(spec, referrer, cap, s)
+				return
+			}
 			re := r.realm
 			s((*Realm)(re), func() {
-				r.enter(re, func() { r.importAsync(spec, referrer, cap) })
+				r.enter(re, func() { r.importAsync(spec, referrer, cap, nil) })
 			})
 			return
 		}
-		r.enqueueJob(func() { r.importAsync(spec, referrer, cap) })
+		r.enqueueJob(func() { r.importAsync(spec, referrer, cap, nil) })
 	})
 	if exc != nil {
 		cap.doReject(r, exc.val)

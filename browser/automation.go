@@ -40,7 +40,7 @@ func (c *Context) MutationVersion() uint64 { return uint64(c.mutationVersion) }
 // document has fired load, and how many requests are in flight.
 func (c *Context) LoadState() (navigating, loaded bool, inflight int) {
 	p := c.page
-	return p.pendingNav != nil, p.loaded, p.inflight
+	return p.navigating(), p.loaded, p.requests.inflight
 }
 
 // History returns what Page.HistoryEntries does: the URLs in the page's

@@ -50,7 +50,7 @@ func cssEnclosed(v *cssValue) (*cssMCond, bool) {
 
 // cssMediaGrammar reads the features of media queries.
 var cssMediaGrammar = cssCondGrammar{parens: func(children []cssValue) (*cssMCond, bool) {
-	f, text, ok := cssParseMFeature(children)
+	f, text, ok := cssParseMFeature(children, cssMRangeFeatures)
 	return &cssMCond{op: "feature", feat: f, text: text}, ok
 }, fn: cssEnclosed}
 
@@ -303,7 +303,7 @@ var cssMDiscreteFeatures = map[string]map[string]bool{
 }
 
 // cssParseMFeature parses the inside of a (media-feature).
-func cssParseMFeature(children []cssValue) (*cssMFeature, string, bool) {
+func cssParseMFeature(children []cssValue, ranges map[string]bool) (*cssMFeature, string, bool) {
 	vals := cssTrimWS(children)
 	if len(vals) == 0 {
 		return nil, "", false
@@ -311,7 +311,7 @@ func cssParseMFeature(children []cssValue) (*cssMFeature, string, bool) {
 	// boolean: (name)
 	if len(vals) == 1 && vals[0].isToken(tkIdent) {
 		name := strings.ToLower(vals[0].tok.value)
-		if !cssMRangeFeatures[name] && cssMDiscreteFeatures[name] == nil && !cssMHasDiscrete(name) {
+		if !ranges[name] && cssMDiscreteFeatures[name] == nil && !cssMHasDiscrete(name) {
 			return nil, "", false
 		}
 		return &cssMFeature{name: name, bool: true}, "(" + name + ")", true
@@ -333,14 +333,14 @@ func cssParseMFeature(children []cssValue) (*cssMFeature, string, bool) {
 				prefix, base = name[8:11], "-webkit-device-pixel-ratio"
 			} else if strings.HasPrefix(name, "min-") || strings.HasPrefix(name, "max-") {
 				prefix, base = name[:3], name[4:]
-				if !cssMRangeFeatures[base] {
+				if !ranges[base] {
 					return nil, "", false
 				}
 			}
-			if !cssMRangeFeatures[base] && !cssMHasDiscrete(base) {
+			if !ranges[base] && !cssMHasDiscrete(base) {
 				return nil, "", false
 			}
-			if !cssMValidValue(base, value) {
+			if !cssMValidValue(base, value, ranges) {
 				return nil, "", false
 			}
 			f := &cssMFeature{name: base, prefix: prefix, value: value}
@@ -348,7 +348,7 @@ func cssParseMFeature(children []cssValue) (*cssMFeature, string, bool) {
 		}
 	}
 	// range syntax
-	return cssParseMRange(vals)
+	return cssParseMRange(vals, ranges)
 }
 
 func cssMHasDiscrete(name string) bool {
@@ -356,8 +356,8 @@ func cssMHasDiscrete(name string) bool {
 	return ok
 }
 
-func cssMValidValue(name string, value []cssValue) bool {
-	if cssMRangeFeatures[name] {
+func cssMValidValue(name string, value []cssValue, ranges map[string]bool) bool {
+	if ranges[name] {
 		switch name {
 		case "aspect-ratio", "device-aspect-ratio":
 			_, ok := cssMRatio(value)
@@ -380,7 +380,7 @@ func cssMValidValue(name string, value []cssValue) bool {
 	return value[0].isToken(tkIdent) && allowed[strings.ToLower(value[0].tok.value)]
 }
 
-func cssParseMRange(vals []cssValue) (*cssMFeature, string, bool) {
+func cssParseMRange(vals []cssValue, ranges map[string]bool) (*cssMFeature, string, bool) {
 	parts, ops := cssSplitComparisons(vals)
 	if len(ops) == 0 || len(ops) > 2 {
 		return nil, "", false
@@ -391,7 +391,7 @@ func cssParseMRange(vals []cssValue) (*cssMFeature, string, bool) {
 		}
 	}
 	isName := func(p []cssValue) bool {
-		return len(p) == 1 && p[0].isToken(tkIdent) && cssMRangeFeatures[strings.ToLower(p[0].tok.value)]
+		return len(p) == 1 && p[0].isToken(tkIdent) && ranges[strings.ToLower(p[0].tok.value)]
 	}
 	flip := map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<=", "=": "="}
 	f := &cssMFeature{}
@@ -418,7 +418,7 @@ func cssParseMRange(vals []cssValue) (*cssMFeature, string, bool) {
 		text = "(" + cssSerializeValues(parts[0]) + " " + ops[0] + " " + f.name + " " + ops[1] + " " + cssSerializeValues(parts[2]) + ")"
 	}
 	for _, r := range f.ranges {
-		if !cssMValidValue(f.name, r.value) {
+		if !cssMValidValue(f.name, r.value, ranges) {
 			return nil, "", false
 		}
 	}
@@ -600,6 +600,11 @@ func (c *Context) cssMFeatureValue(name string) (float64, string) {
 			return size[0], ""
 		case "height":
 			return size[1], ""
+		case "inline-size", "block-size":
+			if (name == "inline-size") == c.cssVerticalWriting(q.es) {
+				return size[1], ""
+			}
+			return size[0], ""
 		case "aspect-ratio":
 			if size[1] == 0 {
 				return math.Inf(1), ""
@@ -710,7 +715,7 @@ func (c *Context) cssMFeatureValue(name string) (float64, string) {
 
 func (c *Context) cssMNumeric(name string, value []cssValue) (float64, bool) {
 	switch name {
-	case "width", "height", "device-width", "device-height":
+	case "width", "height", "inline-size", "block-size", "device-width", "device-height":
 		return c.cssMLength(value)
 	case "aspect-ratio", "device-aspect-ratio":
 		return cssMRatio(value)

@@ -87,15 +87,29 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 		return ""
 	}
 	c.cssAnimCatchUp(n, false)
-	if st := c.cssState(); !st.pinned {
+	st := c.cssState()
+	if !st.pinned {
 		// Container queries and scroll timelines read sizes from layout.
 		if len(st.cq.used) == 0 {
 			c.cssStyleOf(n, pseudo) // (the first may)
 		}
 		if len(st.cq.used) > 0 || st.anim != nil && len(st.anim.scroll) > 0 {
 			c.layoutTree()
+		} else {
+			// Lazy computation can discover the first container unit
+			// while resolving this very value. Lay out and read it
+			// again if it was based on a provisional size.
+			v := c.cssResolvedValue(n, pseudo, name)
+			if len(st.cq.used) == 0 {
+				return v
+			}
+			c.layoutTree()
 		}
 	}
+	return c.cssResolvedValue(n, pseudo, name)
+}
+
+func (c *Context) cssResolvedValue(n *html.Node, pseudo, name string) string {
 	if !strings.HasPrefix(name, "--") {
 		name = cssCanonicalProperty(name)
 		if name == "" {
@@ -531,7 +545,7 @@ func cssInitial(prop string) string {
 
 // cssDeclFor returns the cascaded declaration of a longhand, considering its
 // logical/physical twin.
-func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssExpanded, cssKey, *cssMatched, bool) {
+func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssDecl, cssKey, *cssMatched, bool) {
 	ex, k, m, ok := es.cascaded(prop, nil, false)
 	twin := cssPhysicalToLogical[prop]
 	if twin != "" {
@@ -550,34 +564,24 @@ func (c *Context) cssDeclFor(es *cssElemStyle, prop string) (cssExpanded, cssKey
 	return ex, k, m, ok
 }
 
-func (b *cssDeclBlock) index(prop string) int {
-	if b.expanded == nil {
-		b.expand()
-	}
-	if i, ok := b.expanded[prop]; ok {
-		return i
-	}
-	return -1
-}
-
 // cssGet returns the computed value of a longhand.
 func (c *Context) cssGet(es *cssElemStyle, prop string) string {
-	vals := es.values()
-	if v, ok := vals[prop]; ok {
-		if es.vals.view[prop] {
-			c.viewReads++
+	vals := es.computedVals()
+	if v, ok := vals.lookup(prop); ok {
+		if vals.uses != 0 {
+			c.unitReads.read(vals.units[prop])
 		}
 		return v
 	}
 	if !es.begin(prop) {
 		return cssInitial(prop)
 	}
-	reads := c.viewReads
+	reads := c.unitReads
 	v := c.cssCompute(es, prop)
 	es.end(prop)
-	vals[prop] = v
-	if c.viewReads != reads {
-		es.ofView(prop)
+	vals.store(prop, v)
+	if c.unitReads != reads {
+		es.ofUnits(prop, c.unitReads.since(reads))
 	}
 	return v
 }
@@ -603,6 +607,9 @@ func (c *Context) cssInherited(es *cssElemStyle, prop string) string {
 func (c *Context) cssSpecified(es *cssElemStyle, prop string) (val string, base *url.URL, inherit bool) {
 	info := cssProps[prop]
 	inheritedProp := info != nil && info.inherited
+	if v := es.vals; v != nil && v.props != nil && !v.props.mayDeclare(info) {
+		return "", nil, inheritedProp
+	}
 	ex, _, m, ok := c.cssDeclFor(es, prop)
 	for guard := 0; guard < 4; guard++ {
 		if !ok {
@@ -612,12 +619,12 @@ func (c *Context) cssSpecified(es *cssElemStyle, prop string) (val string, base 
 			base = m.base
 		}
 		v := ex.value
-		if ex.shorthand != "" {
-			sub, valid := c.cssSubstituteVars(es, ex.raw)
+		if ex.pending != nil {
+			sub, valid := c.cssSubstituteVars(es, ex.pending.text)
 			if !valid {
 				return "", nil, inheritedProp
 			}
-			v, valid = cssLonghandFromShorthand(ex.shorthand, sub, prop)
+			v, valid = c.cssLonghandFromShorthand(ex.pending.name, sub, prop)
 			if !valid {
 				return "", nil, inheritedProp
 			}
@@ -663,8 +670,8 @@ func (c *Context) cssSpecified(es *cssElemStyle, prop string) (val string, base 
 }
 
 // cssUADecl finds the user-agent declaration of a property.
-func (c *Context) cssUADecl(es *cssElemStyle, prop string) (cssExpanded, cssKey, *cssMatched, bool) {
-	var best cssExpanded
+func (c *Context) cssUADecl(es *cssElemStyle, prop string) (cssDecl, cssKey, *cssMatched, bool) {
+	var best cssDecl
 	var bestKey cssKey
 	var bestM *cssMatched
 	found := false
@@ -685,30 +692,51 @@ func (c *Context) cssUADecl(es *cssElemStyle, prop string) (cssExpanded, cssKey,
 	return best, bestKey, bestM, found
 }
 
-// cssLonghandFromShorthand expands a shorthand (after var() substitution)
-// and returns one longhand's value.
-func cssLonghandFromShorthand(shorthand, value, prop string) (string, bool) {
-	vals := cssTrimWS(cssParseComponents(value))
-	if len(vals) == 1 && vals[0].isToken(tkIdent) && cssIsWideKeyword(vals[0].tok.value) {
-		return strings.ToLower(vals[0].tok.value), true
-	}
-	if longs := cssBlockShorthands[shorthand]; longs != nil {
-		parts, ok := cssExpandShorthand(shorthand, vals)
+type cssShorthandExpansion struct {
+	value string
+	parts []string
+	whole [][2]string
+}
+
+// cssLonghandFromShorthand expands a shorthand after substitution. All its
+// longhands can use the same expansion. Cache only the result of parsing
+// the substituted text: each read still resolves the variables and records
+// dependencies on the element that reads them.
+func (c *Context) cssLonghandFromShorthand(shorthand, value, prop string) (string, bool) {
+	st := c.cssState()
+	expanded, hit := st.shorthands[shorthand]
+	longs := cssBlockShorthands[shorthand]
+	if !hit || expanded.value != value {
+		vals := cssTrimWS(cssParseComponents(value))
+		if len(vals) == 1 && vals[0].isToken(tkIdent) && cssIsWideKeyword(vals[0].tok.value) {
+			return strings.ToLower(vals[0].tok.value), true
+		}
+		expanded = cssShorthandExpansion{value: value}
+		var ok bool
+		if longs != nil {
+			expanded.parts, ok = cssExpandShorthand(shorthand, vals)
+		} else {
+			expanded.whole, ok = cssExpandWhole(shorthand, vals, nil)
+		}
 		if !ok {
 			return "", false
 		}
+		if len(value) <= cssParsedMaxLen {
+			if st.shorthands == nil {
+				st.shorthands = make(map[string]cssShorthandExpansion)
+			}
+			st.shorthands[shorthand] = expanded
+		}
+	}
+	if longs != nil {
 		for i, l := range longs {
 			if l == prop || cssLogicalToPhysical[l] == prop {
-				return parts[i], true
+				return expanded.parts[i], true
 			}
 		}
 		return "", false
 	}
-	exp, ok := cssExpandWhole(shorthand, vals, nil)
-	if !ok {
-		return "", false
-	}
-	for _, kv := range exp {
+	for _, kv := range expanded.whole {
 		if kv[0] == prop || cssLogicalToPhysical[kv[0]] == prop {
 			return kv[1], true
 		}
@@ -724,11 +752,11 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	key := name
 	v, ok := es.inherited[key]
 	if !ok {
-		v, ok = es.values()[key]
+		v, ok = es.computedVals().m[key]
 	}
 	if ok {
-		if es.vals != nil && es.vals.view[key] {
-			c.viewReads++
+		if es.vals != nil && es.vals.uses != 0 {
+			c.unitReads.read(es.vals.units[key])
 		}
 		if v == cssInvalidCustom {
 			return "", false
@@ -742,11 +770,11 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		es.cyclic = append(es.cyclic, es.inProgress[i:]...)
 		return "", false
 	}
-	reads := c.viewReads
+	reads := c.unitReads
 	defer func() {
 		es.end(key)
-		if c.viewReads != reads {
-			es.ofView(key)
+		if c.unitReads != reads {
+			es.ofUnits(key, c.unitReads.since(reads))
 		}
 	}()
 	reg := c.cssRegisteredProperty(name)
@@ -820,7 +848,7 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 	vals := es.inherited
 	switch {
 	case own:
-		vals = es.values()
+		vals = es.computedVals().extra()
 	case vals == nil:
 		vals = map[string]string{}
 		es.inherited = vals
@@ -937,10 +965,10 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	fams := lyFamilies(c.cssGet(es, "font-family"))
 	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
 	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size), fontFeatures{}); wf != nil {
-		// a web font's, computed again when its faces load (fontsMoved)
 		f = wf
-		c.webfonts.unitsUsed = true
 	}
+	// A face added to document.fonts can also replace the fallback.
+	c.unitReads.font++
 	switch unit {
 	case "ex":
 		return f.Metrics(size).XHeight
@@ -1031,7 +1059,7 @@ func (c *Context) cssOuterUnitPx(n float64, u string) (float64, bool) {
 	}
 	if len(u) > 1 && u[0] != 'c' && strings.IndexByte(u, 'v') >= 0 { // (vw, svh, dvmin...)
 		vw, vh := c.viewport()
-		c.viewReads++
+		c.unitReads.view++
 		switch strings.TrimLeft(u, "sld") {
 		case "vw", "vi":
 			return n * vw / 100, true
@@ -2491,7 +2519,7 @@ func (c *Context) cssDisplay(n *html.Node) string {
 // (layout walks look up thousands of elements).
 func (c *Context) cssDisplayIn(st *cssState, n *html.Node) string {
 	if es := st.styles[n]; es != nil {
-		if v, ok := es.values()["display"]; ok {
+		if v, ok := es.computedVals().lookup("display"); ok {
 			return v
 		}
 	}
@@ -2555,8 +2583,8 @@ func (c *Context) cssComputeContent(es *cssElemStyle, spec string, base *url.URL
 
 // cssRevertLayer finds the declaration revert-layer rolls back to: the
 // cascade without the layer of m and the layers after it.
-func (c *Context) cssRevertLayer(es *cssElemStyle, prop string, cur *cssMatched) (cssExpanded, cssKey, *cssMatched, bool) {
-	var best cssExpanded
+func (c *Context) cssRevertLayer(es *cssElemStyle, prop string, cur *cssMatched) (cssDecl, cssKey, *cssMatched, bool) {
+	var best cssDecl
 	var bestKey cssKey
 	var bestM *cssMatched
 	found := false

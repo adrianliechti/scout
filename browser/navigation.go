@@ -596,15 +596,12 @@ type navFire struct {
 	dest         *historyEntry // traverse: the destination entry
 	navState     js.Value      // destination's navigation API state, nil: undefined
 	navRealm     *Context
-	classic      bool // pushState/replaceState: never a hashChange
+	classic      *js.Value // pushState/replaceState: cloned state, never a hashChange
 	cancelable   bool
 	canIntercept bool
 	source       *html.Node
 	formEntries  []formEntry
 	hasForm      bool
-	// commit runs when a listener intercepted the navigation: it finishes
-	// it as a same-document one (the event's "URL and history update steps").
-	commit func()
 }
 
 // fireNavigate fires the navigate event at c's Navigation and reports
@@ -631,7 +628,7 @@ func (c *Context) fireNavigate(f navFire) bool {
 		_ = o.Set("hasState", js.Bool(true))
 	}
 	hash := false
-	if f.sameDocument && !f.classic && sameDocumentURL(f.url, c.url) {
+	if f.sameDocument && f.classic == nil && sameDocumentURL(f.url, c.url) {
 		a, ah := fragmentOf(f.url, f.emptyFrag)
 		b, bh := fragmentOf(c.url, c.emptyFragment)
 		hash = a != b || ah != bh
@@ -653,9 +650,10 @@ func (c *Context) fireNavigate(f navFire) bool {
 		}
 		_ = o.Set("formData", toValue(vm, list).Object().Value())
 	}
-	if f.commit != nil {
-		commit := f.commit
-		_ = o.Set("commit", newFn(vm, "commit", func(*js.Call) (js.Value, error) { commit(); return js.Undefined, nil }))
+	if f.canIntercept {
+		_ = o.Set("commit", newFn(vm, "commit", func(call *js.Call) (js.Value, error) {
+			return js.Bool(c.commitIntercepted(f, call)), nil
+		}))
 	}
 	v, err := fn(js.Undefined, o.Value())
 	if err != nil {
@@ -663,6 +661,51 @@ func (c *Context) fireNavigate(f navFire) bool {
 		return true
 	}
 	return v.Truthy()
+}
+
+// commitIntercepted runs only for a navigation the page intercepted.
+// The event may have waited for promises. Recheck that the document
+// and, for a traversal, the destination entry are still there.
+func (c *Context) commitIntercepted(f navFire, call *js.Call) bool {
+	if !c.fullyActive() {
+		return false
+	}
+	switch f.typ {
+	case "traverse":
+		h := c.histFor()
+		i := h.indexOf(f.dest)
+		if i < 0 || f.dest.ctx() != c || h.idx == i {
+			return false
+		}
+		if c.page.ctx == c {
+			c.page.abortFetch()
+		}
+		c.applyTraversal(h, i)
+	case "reload":
+		c.navEntriesChanged("reload", c.histFor().current(), nil)
+	default:
+		if !call.Arg(0).IsUndefined() {
+			// The controller resolved the redirect relative to the
+			// document's base when it was requested.
+			w := c.parseURLW(call.String(0))
+			if w == nil {
+				return false
+			}
+			f.url, f.emptyFrag = w.toNetURL(), w.hasFrag && w.frag == ""
+			if !canRewriteURL(c.url, f.url) {
+				return false
+			}
+			f.typ = call.String(1)
+			if call.Bool(3) {
+				f.navState, f.navRealm = call.Arg(2), c
+			}
+		}
+		if c.page.ctx == c {
+			c.page.abortFetch()
+		}
+		c.urlAndHistoryUpdate(f.url, f.emptyFrag, f.classic, f.typ == "replace", f.navState, f.navRealm)
+	}
+	return true
 }
 
 // navEntriesChanged is "update the navigation API entries for a
@@ -691,12 +734,12 @@ func (c *Context) navEntriesChanged(typ string, from *historyEntry, disposed []*
 
 // navAbortOngoing aborts the ongoing navigate event, if any ("inform the
 // navigation API about aborting navigation").
-func (c *Context) navAbortOngoing() {
+func (c *Context) navAbortOngoing(onlyIntercepted bool) {
 	if c.navDisabled() || c.nativeIfMade == nil {
 		return
 	}
 	if fn, ok := assertFunction(jsGet(c.native(), "navAbortOngoing")); ok {
-		if _, err := fn(js.Undefined); err != nil {
+		if _, err := fn(js.Undefined, js.Bool(onlyIntercepted)); err != nil {
 			c.reportException(err)
 		}
 	}
@@ -720,6 +763,9 @@ func (c *Context) navEntryInfo(e *historyEntry) js.Value {
 // cross-document load of req should go ahead. initiator is the document
 // that started it (nil: the incumbent realm's).
 func (c *Context) beginNavigation(req *navRequest, initiator *Context) bool {
+	if c.disposing || c.inBeforeUnload {
+		return false
+	}
 	u := req.url
 	if req.initiator == nil {
 		req.initiator = initiator
@@ -755,19 +801,10 @@ func (c *Context) beginNavigation(req *navRequest, initiator *Context) bool {
 	case req.replace:
 		typ = "replace"
 	}
-	replace := req.replace
-	navState, navRealm := req.navState, req.navRealm
-	f := navFire{typ: typ, url: u, emptyFrag: req.emptyFragment, navState: navState, navRealm: navRealm,
+	f := navFire{typ: typ, url: u, emptyFrag: req.emptyFragment, navState: req.navState, navRealm: req.navRealm,
 		cancelable: true, canIntercept: canRewriteURL(c.url, u), source: req.source}
 	if req.method == http.MethodPost {
 		f.hasForm, f.formEntries = true, req.formEntries
-	}
-	f.commit = func() {
-		if typ == "reload" {
-			c.navEntriesChanged("reload", c.histFor().current(), nil)
-			return
-		}
-		c.urlAndHistoryUpdate(u, req.emptyFragment, nil, replace, navState, navRealm)
 	}
 	if !c.fireNavigate(f) {
 		return false
@@ -866,10 +903,12 @@ func (c *Context) navigateFragment(req *navRequest) {
 		typ = "replace"
 	}
 	ok := c.fireNavigate(navFire{typ: typ, url: &u, emptyFrag: empty, sameDocument: true, navState: navState, navRealm: navRealm,
-		cancelable: true, canIntercept: true, source: req.source,
-		commit: func() { c.urlAndHistoryUpdate(&u, empty, nil, replace, navState, navRealm) }})
+		cancelable: true, canIntercept: true, source: req.source})
 	if !ok || !c.fullyActive() {
 		return
+	}
+	if c.page.ctx == c {
+		c.page.abortFetch()
 	}
 	cur = h.current()
 	oldHref := c.href()
@@ -932,6 +971,54 @@ func (c *Context) indicatedPart() (el *html.Node, top bool) {
 	return nil, strings.EqualFold(dec, "top")
 }
 
+// revealAncestors implements HTML's ancestor revealing algorithm. Snapshot
+// the path before dispatching events, since a beforematch listener can
+// reparent the target or remove one of the remaining ancestors.
+func (c *Context) revealAncestors(target *html.Node) {
+	type step struct {
+		n       *html.Node
+		details bool
+	}
+	var steps []step
+	untilFound := func(n *html.Node) bool {
+		return n.Type == html.ElementNode && n.Namespace == "" && strings.EqualFold(attr(n, "hidden"), "until-found")
+	}
+	for n := target; n != nil; {
+		p := c.lyFlatParent(n)
+		if p == nil {
+			break
+		}
+		if untilFound(n) {
+			steps = append(steps, step{n: n})
+		}
+		if isTag(p, "details") && !hasAttr(p, "open") && !isMainSummary(n) {
+			steps = append(steps, step{n: p, details: true})
+		}
+		n = p
+	}
+	for _, s := range steps {
+		n := s.n
+		if c.disposed || !c.isConnected(n) {
+			return
+		}
+		if s.details {
+			if hasAttr(n, "open") {
+				return
+			}
+			c.setAttribute(n, "open", "")
+			continue
+		}
+		if !untilFound(n) {
+			return
+		}
+		c.fire(n, "beforematch", true, false)
+		if c.disposed || !c.isConnected(n) || !untilFound(n) {
+			return
+		}
+		c.removeAttribute(n, "hidden")
+	}
+}
+
 // scrollToFragment is HTML "scroll to the fragment": the indicated element
 // becomes the target (:target) and scrolls to the start of the viewport;
 // the top of the document scrolls the viewport to its start. A URL
@@ -941,6 +1028,12 @@ func (c *Context) scrollToFragment() {
 	c.target = el
 	switch {
 	case el != nil:
+		nav := c.url
+		c.revealAncestors(el)
+		if c.disposed || c.url != nav || !c.isConnected(el) {
+			return
+		}
+		c.target = el // beforematch can remove the node and reinsert it
 		// (it gets the focus, or else Tab goes on from there)
 		if c.isFocusable(el) || c.delegatesFocus(el) {
 			c.Focus(el)
@@ -1032,6 +1125,9 @@ func (c *Context) traverseTo(h *sessionHistory, e *historyEntry, browserUI bool)
 		return
 	}
 	if sameDoc {
+		if c.page.ctx == c {
+			c.page.abortFetch()
+		}
 		c.applyTraversal(h, i)
 		return
 	}
@@ -1105,13 +1201,12 @@ func (c *Context) pushOrReplaceState(call *js.Call, replace bool) {
 	if replace {
 		typ = "replace"
 	}
-	commit := func() { c.urlAndHistoryUpdate(&nu, emptyFrag, &state, replace, js.Undefined, nil) }
-	if !c.fireNavigate(navFire{typ: typ, url: &nu, emptyFrag: emptyFrag, sameDocument: true, classic: true,
-		cancelable: true, canIntercept: true, commit: commit}) {
+	if !c.fireNavigate(navFire{typ: typ, url: &nu, emptyFrag: emptyFrag, sameDocument: true, classic: &state,
+		cancelable: true, canIntercept: true}) {
 		return
 	}
 	if c.fullyActive() {
-		commit()
+		c.urlAndHistoryUpdate(&nu, emptyFrag, &state, replace, js.Undefined, nil)
 	}
 }
 
@@ -1119,7 +1214,7 @@ func (c *Context) pushOrReplaceState(call *js.Call, replace bool) {
 // window.stop() cancels; untrack (called on the event loop) forgets it.
 func (c *Context) stoppableLoad() (context.Context, func()) {
 	p := c.page
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(c.resourceContext())
 	if p.loads == nil {
 		p.loads = map[*Context]map[int]context.CancelFunc{}
 	}
@@ -1138,6 +1233,9 @@ func (c *Context) stoppableLoad() (context.Context, func()) {
 	m[id] = cancel
 	return ctx, func() {
 		delete(m, id)
+		if len(m) == 0 {
+			delete(p.loads, c)
+		}
 		cancel()
 	}
 }
@@ -1154,10 +1252,14 @@ func (c *Context) stopLoading() {
 		c.refresh = nil
 	}
 	p := c.page
-	if c.isTopTraversable() && p.ctx == c && p.pendingNav != nil {
+	if c.isTopTraversable() && p.ctx == c && p.navigating() {
 		p.pendingNav = nil
-		c.navAbortOngoing()
+		p.abortFetch()
 	}
+	// An intercepted navigation can be waiting for a promise without
+	// any network request in flight.
+	c.navAbortOngoing(false)
+	c.stopPrefetch()
 	if loads := p.loads[c]; len(loads) > 0 {
 		ids := make([]int, 0, len(loads))
 		for id := range loads {
@@ -1254,6 +1356,17 @@ func (c *Context) installNavigationNatives(n *js.Object) {
 		}
 		return js.Str("push"), nil
 	}))
+	_ = n.Set("navRedirectURL", newFn(vm, "navRedirectURL", func(call *js.Call) (js.Value, error) {
+		w := c.parseURLW(call.String(0))
+		if w == nil {
+			return js.Undefined, js.DOMException("SyntaxError", "Invalid navigation redirect URL")
+		}
+		u := w.toNetURL()
+		if !canRewriteURL(c.url, u) {
+			return js.Undefined, js.DOMException("SecurityError", "The document cannot change its URL to the redirect destination")
+		}
+		return js.Str(hrefOf(u, w.hasFrag && w.frag == "")), nil
+	}))
 	// navNavigate(url, history, state, hasState): navigation.navigate().
 	_ = n.Set("navNavigate", newFn(vm, "navNavigate", func(call *js.Call) (js.Value, error) {
 		raw := call.String(0)
@@ -1268,8 +1381,9 @@ func (c *Context) installNavigationNatives(n *js.Object) {
 		if call.Bool(3) {
 			req.navState, req.navRealm = call.Arg(2), c
 		}
+		disabled := c.navDisabled()
 		c.requestNavigation(req)
-		return js.Undefined, nil
+		return js.Bool(disabled), nil
 	}))
 	// navReload(state, hasState): navigation.reload().
 	_ = n.Set("navReload", newFn(vm, "navReload", func(call *js.Call) (js.Value, error) {
@@ -1288,14 +1402,26 @@ func (c *Context) installNavigationNatives(n *js.Object) {
 	// be another entry of the list.
 	_ = n.Set("navTraverseTo", newFn(vm, "navTraverseTo", func(call *js.Call) (js.Value, error) {
 		key := call.String(0)
-		list, _ := c.navEntries()
-		for _, e := range list {
-			if e.key == key {
-				c.traverseTo(c.histFor(), e, false)
-				return js.Bool(true), nil
-			}
-		}
-		return js.Bool(false), nil
+		gone, _ := assertFunction(call.Arg(1))
+		// Look up the destination in the traversal task. Until then a
+		// second call for the same key shares the pending API tracker.
+		c.queueTask(0, func() {
+			// The navigate event and the history update are a single
+			// operation. Defer promise reactions until both have run.
+			c.queueMicrotask(func() {
+				list, _ := c.navEntries()
+				for _, e := range list {
+					if e.key == key && e != c.histFor().current() {
+						c.traverseTo(c.histFor(), e, false)
+						return
+					}
+				}
+				if _, err := gone(js.Undefined); err != nil {
+					c.reportException(err)
+				}
+			})
+		})
+		return js.Undefined, nil
 	}))
 	// navCancelEvent(event) sets an event's canceled flag ("abort the
 	// ongoing navigation" while it is dispatched).

@@ -110,3 +110,37 @@ func TestContentIntrinsicSizeCSSOM(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Containment on the inline axis still lets the content size the other
+// axis. Remember that geometry when hiding a previously visible section.
+func TestContentVisibilityContainerSizes(t *testing.T) {
+	p := cvPage(t, `<style>
+article{contain-intrinsic-size:auto 31px auto 42px;display:inline-block;vertical-align:top;}
+article div{width:66px;height:85px;}
+#i{container-type:inline-size}
+#b{container-type:size}
+#v{container-type:inline-size;writing-mode:vertical-lr}
+#c{contain:inline-size}
+</style>
+<article id=a><div></div></article>
+<article id=b><div></div></article>
+<article id=i><div></div></article>
+<article id=v><div></div></article>
+<article id=c><div></div></article>
+<article id=toggle><div></div></article>`)
+	const measure = `Array.from(document.querySelectorAll("article"), el => el.offsetWidth+"x"+el.offsetHeight).join()`
+	check := func(want string) {
+		t.Helper()
+		if got := eval(t, p, measure); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+	check("66x85,31x42,31x85,66x42,31x85,66x85")
+	eval(t, p, `document.getElementById("toggle").style.containerType="size"`)
+	const contained = "66x85,31x42,31x85,66x42,31x85,31x42"
+	check(contained)
+	eval(t, p, `for (const el of document.querySelectorAll("article")) el.style.contentVisibility="hidden"`)
+	check(contained)
+	eval(t, p, `for (const el of document.querySelectorAll("article")) el.style.containIntrinsicSize="auto 21px auto 22px"`)
+	check(contained)
+}

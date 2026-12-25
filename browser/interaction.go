@@ -115,10 +115,6 @@ func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 		} else {
 			c.setAttribute(d, "open", "")
 		}
-		dn := d
-		c.queueTask(0, func() {
-			c.fire(dn, "toggle", false, false)
-		})
 	}
 }
 

@@ -1230,8 +1230,8 @@ type Style struct {
 // an independent formatting context, a stacking context and the
 // containing block of its absolutely positioned descendants; paint
 // containment also clips its content to the padding box. A size container
-// (container-type: size or inline-size) is an independent formatting
-// context only (css-conditional-5).
+// (container-type: size or inline-size) establishes an independent
+// formatting context and contains size on its query axes (css-conditional-5).
 type Contain uint8
 
 const (

@@ -54,9 +54,10 @@ type Tree struct {
 	// the area then runs from Left to the viewport's right edge.
 	Left float64
 
-	boxes map[*html.Node]*Box
-	all   map[*html.Node][]*Box
-	paint *paintList
+	boxes      map[*html.Node]*Box
+	all        map[*html.Node][]*Box
+	paint      []DisplayItem
+	paintValid bool
 	// painted is how many items a display list of the tree, or of the one
 	// before it, had
 	painted int
@@ -130,7 +131,8 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	if prev != nil {
 		// the new tree takes over the map of the boxes: build overwrites
 		// the entries of the boxes it makes, cleanup drops the others'
-		t.boxes, prev.boxes, prev.all, prev.paint = prev.boxes, nil, nil, nil
+		t.boxes, prev.boxes, prev.all = prev.boxes, nil, nil
+		t.takeDisplayBuffer(prev)
 		t.painted = prev.painted
 		bd.prev, bd.dirty = prev, dirty
 		bd.reused, bd.pending, bd.replaced = map[*Box]bool{}, map[*html.Node]markerSrc{}, map[*html.Node]*Box{}
@@ -239,7 +241,7 @@ func (t *Tree) Scroll(x, y float64) bool {
 	if x != lc.sx || y != lc.sy {
 		lc.sx, lc.sy = x, y
 		lc.position()
-		t.paint = nil
+		t.paint, t.paintValid = nil, false
 	}
 	return true
 }
@@ -255,12 +257,17 @@ func (t *Tree) Box(n *html.Node) *Box {
 
 // Boxes returns all boxes of a node: an inline split by blocks has several.
 func (t *Tree) Boxes(n *html.Node) []*Box {
+	return t.appendBoxes(nil, n)
+}
+
+func (t *Tree) appendBoxes(dst []*Box, n *html.Node) []*Box {
 	b := t.Box(n)
 	if b == nil {
-		return nil
+		return dst
 	}
-	if b.kind != kInline {
-		return []*Box{b}
+	dst = append(dst, b)
+	if b.kind != kInline || !b.noEnd {
+		return dst // no continuations, so no need to index them
 	}
 	if t.all == nil {
 		t.all = map[*html.Node][]*Box{}
@@ -271,7 +278,7 @@ func (t *Tree) Boxes(n *html.Node) []*Box {
 			return true
 		})
 	}
-	return append([]*Box{b}, t.all[n]...)
+	return append(dst, t.all[n]...)
 }
 
 // PseudoBox returns the box of the pseudo-element name of n: "before",
@@ -322,7 +329,8 @@ func (t *Tree) Rects(n *html.Node) []Rect { return t.rects(n, (*Box).Xform) }
 
 // rects is Rects with the transforms xform gives boxes.
 func (t *Tree) rects(n *html.Node, xform func(*Box) Xform) []Rect {
-	boxes := t.Boxes(n)
+	var buf [1]*Box
+	boxes := t.appendBoxes(buf[:0], n)
 	switch len(boxes) {
 	case 0:
 		return nil
@@ -485,7 +493,8 @@ type lctx struct {
 	placed     map[*Box]bool
 	docW, docH float64
 	fm         map[*Style]*fmetrics
-	layouts    int // boxes laid out, not from the cache
+	layouts    int      // boxes laid out, not from the cache
+	results    []result // unused cache entries for this pass
 }
 
 // cons are the constraints a box is laid out under: besides its subtree,
@@ -493,12 +502,12 @@ type lctx struct {
 type cons struct {
 	cbW, cbH float64 // containing block content size (cbH < 0: indefinite)
 	w, h     float64 // forced border-box size (< 0: none)
-	shrink   bool    // auto width shrinks to fit
 	// the available width for shrink-to-fit (defaults to cbW)
 	availW float64
 	// the available height, for the inline size of an orthogonal flow
 	// (writing.go; 0: cbH, else the initial containing block's)
 	availH float64
+	shrink bool // auto width shrinks to fit
 	// ignoreH: lay out as if height were auto (content-based sizes)
 	ignoreH bool
 }
@@ -542,23 +551,23 @@ func (b *Box) passesHeight() bool {
 // result is what a layout under c made of a box itself, its subtree
 // aside.
 type result struct {
-	c                       cons
-	w, h                    float64
-	margin, padding         [4]float64
-	baseline, firstBL       float64
-	hasBaseline, hasFirstBL bool
-	hDef                    bool
-	endStrut                strut // the margins collapsing through its bottom edge
-	// a block in flow: the layout placed no float in its block formatting
-	// context (else laying it out places them again)
-	noFloats bool
+	c                 cons
+	w, h              float64
+	margin, padding   [4]float64
+	baseline, firstBL float64
+	endStrut          strut // the margins collapsing through its bottom edge
 	// a block in flow: the room for annotations above it, the room it
 	// left below its content and the lines it laid out (ruby.go)
 	// (annot: laid out in a tree with annotations, which computes them)
-	room     annotRoom
-	endSpace float64
-	lines    int
-	annot    bool
+	room                    annotRoom
+	endSpace                float64
+	lines                   int
+	hasBaseline, hasFirstBL bool
+	hDef                    bool
+	annot                   bool
+	// a block in flow: the layout placed no float in its block formatting
+	// context (else laying it out places them again)
+	noFloats bool
 }
 
 func (b *Box) result(c cons) result {
@@ -588,7 +597,6 @@ func (r *result) itemBaseline(last bool) float64 {
 
 type staticPos struct {
 	x, y float64 // relative to the box's container
-	set  bool
 	// in a flex or grid container, the box is aligned in the static
 	// position rectangle (x, y, w, h), at the fractions fx, fy of the free
 	// space
@@ -597,6 +605,7 @@ type staticPos struct {
 	// that the rectangle is the area between them, its containing block
 	lines absLines
 	area  bool
+	set   bool
 }
 
 // alignFrac returns the fraction of the free space before a box aligned
@@ -828,7 +837,8 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 	c = c.normalize(b)
 	// a block in flow where there are no floats
 	inFlow := !b.bfcRoot && b.kind == kBlock && f != nil && len(f.list) == 0
-	if (b.bfcRoot || inFlow && b.cur.noFloats && b.cur.room == f.room && b.cur.annot == lc.t.annot) && b.laidOut && b.cur.c == c && !noCache {
+	if b.cur != nil && b.cur.c == c && !noCache &&
+		(b.bfcRoot || inFlow && b.cur.noFloats && b.cur.room == f.room && b.cur.annot == lc.t.annot) {
 		// a measure since may have given b other values, and the parent
 		// other edges (flexBase, layoutGrid)
 		b.cur.apply(b)
@@ -857,19 +867,26 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 	if b.Style.Contain&ContainLayout != 0 && b.kind != kReplaced {
 		b.hasBaseline, b.hasFirstBL = false, false // (css-contain-2 §3.3)
 	}
-	switch {
-	case b.bfcRoot:
-		if b.laidOut {
-			b.keep(b.cur)
+	if !b.bfcRoot && !inFlow {
+		b.cur = nil
+		return
+	}
+	if b.cur == nil {
+		// A text or inline box never needs an entry. Group the
+		// pointer-free entries for blocks in small batches, so even
+		// a single surviving box retains at most a few kilobytes.
+		if len(lc.results) == 0 {
+			lc.results = make([]result, min(32, max(4, lc.layouts)))
 		}
-		b.cur, b.laidOut = b.result(c), true
-	case inFlow:
-		b.cur, b.laidOut = b.result(c), true
+		b.cur, lc.results = &lc.results[0], lc.results[1:]
+	} else if b.bfcRoot {
+		b.keep(*b.cur)
+	}
+	*b.cur = b.result(c)
+	if inFlow {
 		b.cur.noFloats = len(f.list) == 0
 		// (the room for annotations it had, and left: ruby.go)
 		b.cur.room, b.cur.endSpace, b.cur.lines, b.cur.annot = room, f.endSpace, f.lines-lines, lc.t.annot
-	default:
-		b.laidOut = false
 	}
 }
 
@@ -899,9 +916,9 @@ func (lc *lctx) dispatch(b *Box, c cons, f *floats, fx, fy float64) {
 // (a cell with a writing mode of its own, aligned in its row): b is no
 // longer in the layout of its constraints, and is laid out anew under them.
 func (b *Box) altered() {
-	if b.laidOut {
-		b.keep(b.cur)
-		b.laidOut = false
+	if b.cur != nil {
+		b.keep(*b.cur)
+		b.cur = nil
 	}
 }
 
@@ -926,10 +943,10 @@ func (b *Box) keep(r result) {
 // lays b out under its final constraints after.
 func (lc *lctx) measure(b *Box, c cons) result {
 	c = c.normalize(b)
-	if b.bfcRoot && b.laidOut && !noCache {
+	if b.bfcRoot && b.cur != nil && !noCache {
 		if b.cur.c == c {
 			b.cur.apply(b)
-			return b.cur
+			return *b.cur
 		}
 		for _, r := range b.earlier {
 			if r.c == c {
@@ -1580,7 +1597,8 @@ func (t *Tree) textOffset(b *Box, data string, f *Frag, off int) float64 {
 		before.prev, n = utf8.DecodeLastRuneInString(data[:f.Start])
 		before.prev2, _ = utf8.DecodeLastRuneInString(data[:f.Start-n])
 	}
-	text, _, _ := processText(data[f.Start:f.End], b.Style, &before)
+	var buf [4]seg
+	text, _, _ := processText(data[f.Start:f.End], b.Style, &before, buf[:0])
 	if len(f.Text) == len(text) {
 		text = f.Text // (as its place among the text around has it)
 	}

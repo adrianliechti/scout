@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -112,43 +111,28 @@ func scriptKindOf(n *html.Node) scriptKind {
 	return scriptNone
 }
 
+// Limit speculative CPU work across all tabs. Busy workers must not
+// hold up a script which a page is already waiting for.
+var preparingScripts = make(chan struct{}, 2)
+
 type scriptFetch struct {
-	done   chan struct{}
-	src    string // the body, UTF-8 decoded
-	url    *url.URL
-	reqURL string
-	err    error
-	raw    []byte // the body when not ASCII-only, for classic scripts (encoding.go)
-	text   *scriptText
-	ctype  string // the response's Content-Type
-	opaque bool   // from another origin, without CORS: its hash stays secret
-}
-
-// refusedScript is the fetch of a script that is not made.
-func refusedScript(u *url.URL, err error) *scriptFetch {
-	f := &scriptFetch{done: make(chan struct{}), url: u, reqURL: u.String(), err: err}
-	close(f.done)
-	return f
-}
-
-// checkIntegrity fails the finished download f unless it has the integrity
-// that its <script> asks for (integrity.go).
-func (f *scriptFetch) checkIntegrity(metadata string) {
-	if f.err != nil || metadata == "" {
-		return
-	}
-	body := f.raw
-	if body == nil {
-		body = []byte(f.src)
-	}
-	f.err = checkIntegrity(metadata, f.url, body, f.opaque)
-}
-
-// scriptSubject is what the policy of n's document gets to know of the
-// <script> or script <link> n.
-func (c *Context) scriptSubject(n *html.Node) cspSubject {
-	return cspSubject{directive: "script-src-elem", nonce: nonceOf(n), integrity: attr(n, "integrity"),
-		parserMade: c.parserScripts.get(n), node: n}
+	access    hintAccess
+	options   scriptOptions // event loop only, set when entering the module map
+	integrity string
+	muted     bool // no-cors classic script with an opaque response
+	received  bool // the preload fetched a response, even for a bad HTTP status
+	parsed    *js.ModuleSource
+	prepared  *js.PreparedScript
+	done      chan struct{}
+	waiters   []func() // event-loop tasks to queue when done closes
+	notified  bool     // completion has run on the event loop
+	src       string   // the body, UTF-8 decoded
+	url       *url.URL
+	reqURL    string
+	err       error
+	raw       []byte // the body when not ASCII-only, for classic scripts (encoding.go)
+	text      *scriptText
+	ctype     string // the response's Content-Type
 }
 
 // scriptCORS is the CORS setting of the script fetch for n, a <script> or
@@ -166,7 +150,7 @@ func scriptCORS(n *html.Node) string {
 	case "script":
 		module = scriptKindOf(n) == scriptModule
 	case "link":
-		module = slices.Contains(strings.Fields(strings.ToLower(attr(n, "rel"))), "modulepreload")
+		module = linkRel(n).modulepreload
 	}
 	if !ok && !module {
 		return ""
@@ -186,140 +170,190 @@ func scriptKey(u *url.URL, cors string) string {
 	return u.String() + "\x00" + cors
 }
 
-// fetchScript fetches a script with CORS setting cors (scriptCORS) for by,
-// adopting a preload (the preload scanner's or a <link rel=preload/
-// modulepreload> hint's) of the same request if any.
-func (c *Context) fetchScript(u *url.URL, cors string, importer *url.URL, by cspSubject) *scriptFetch {
-	k := scriptKey(u, cors)
-	if !c.cspAllows(by, c.upgraded(u), true) {
-		delete(c.preloads, k)
+// scriptRequest captures element settings on the event loop. A preload
+// and the element that consumes it must agree on CORS and destination.
+type scriptRequest struct {
+	node         *html.Node
+	nonce        string
+	dynamic      bool
+	integrity    string
+	integritySet bool // an explicit empty attribute overrides the import map
+	kind         scriptKind
+	cors         string
+	dest         string
+	ref          navigationReferrer
+}
+
+func (c *Context) scriptRequest(n *html.Node, kind scriptKind) scriptRequest {
+	integrity, set := getAttr(n, "integrity")
+	return scriptRequest{node: n, nonce: nonceOf(n), kind: kind, cors: scriptCORS(n), dest: "script", ref: c.navigationReferrer(n), integrity: integrity, integritySet: set}
+}
+
+// A link or script offers its own nonce and integrity metadata to CSP.
+// Imports inherit the nonce through the script's per-realm options.
+func (r scriptRequest) subject() cspSubject {
+	req := resourceRequest{typ: "Script", dest: r.dest}
+	return cspSubject{directive: req.cspDirective(), node: r.node, nonce: r.nonce, integrity: r.integrity, parserMade: !r.dynamic}
+}
+
+func (c *Context) scriptAllowed(u *url.URL, r scriptRequest, report bool) bool {
+	return (r.dest == "style" || !c.sandboxed(sandboxScripts)) && c.cspAllows(r.subject(), c.upgraded(u), report)
+}
+
+// refusedScript is the fetch of a script that is not made.
+func refusedScript(u *url.URL, err error) *scriptFetch {
+	f := &scriptFetch{done: make(chan struct{}), notified: true, url: u, reqURL: u.String(), err: err}
+	close(f.done)
+	return f
+}
+
+func (c *Context) scriptIntegrity(u *url.URL, r scriptRequest) scriptRequest {
+	if r.kind == scriptModule && !r.integritySet && c.imports != nil && len(c.imports.integrity) != 0 {
+		r.integrity = c.imports.integrity[u.String()]
+	}
+	return r
+}
+
+func (r scriptRequest) key(u *url.URL) string {
+	k := scriptKey(u, r.cors)
+	if r.dest != "script" {
+		k += "\x00" + r.dest
+	}
+	return k
+}
+
+// fetchScript adopts a matching preload, or starts a download. All
+// consumers of a module in a realm share a single module map entry.
+func (c *Context) fetchScript(u *url.URL, r scriptRequest) *scriptFetch {
+	if r.kind == scriptModule {
+		return c.moduleSource(u, r)
+	}
+	if !c.scriptAllowed(u, r, true) {
 		return refusedScript(u, errCSP)
 	}
+	return c.takeScript(u, r)
+}
+
+func (c *Context) takeScript(u *url.URL, r scriptRequest) *scriptFetch {
 	c.noteFetched(u.String())
-	if f := c.preloads[k]; f != nil {
+	k := r.key(u)
+	if f := c.preloads[k]; f != nil && f.access == c.hintAccess(r.nonce, r.dynamic) && integrityCompatible(f.integrity, r.integrity) {
 		delete(c.preloads, k)
 		return f
 	}
-	return c.startFetch(u, cors, importer, by)
+	return c.startFetch(u, r)
 }
 
-// preload starts a speculative fetch of u for a later consumer, like by.
-// What the policy refuses is not fetched; the consumer reports it.
-func (c *Context) preload(u *url.URL, cors string, by cspSubject) *scriptFetch {
-	if !c.cspAllows(by, c.upgraded(u), false) {
+// preload starts a speculative fetch of u for a later consumer. A
+// speculative module only enters the module map when the parser actually
+// reaches the link or script.
+func (c *Context) preload(u *url.URL, r scriptRequest, report bool) *scriptFetch {
+	r = c.scriptIntegrity(u, r)
+	if !c.scriptAllowed(u, r, report) {
 		return refusedScript(u, errCSP)
+	}
+	if r.kind == scriptModule {
+		if f := c.moduleSrc[r.moduleKey(u)]; f != nil {
+			return f
+		}
 	}
 	if c.preloads == nil {
 		c.preloads = map[string]*scriptFetch{}
 	}
-	k := scriptKey(u, cors)
-	if f := c.preloads[k]; f != nil {
+	k := r.key(u)
+	if f := c.preloads[k]; f != nil && f.access == c.hintAccess(r.nonce, r.dynamic) && integrityCompatible(f.integrity, r.integrity) {
 		return f
 	}
-	f := c.startFetch(u, cors, nil, by)
+	f := c.startFetch(u, r)
 	c.preloads[k] = f
 	return f
 }
 
-// linkConnected handles <link rel=preload as=script> and
-// <link rel=modulepreload> hints: fetch once, fire load/error at the link.
-func (c *Context) linkConnected(n *html.Node) {
-	if c.linkHints.get(n) || n.Namespace != "" {
-		return
+// afterScript queues a task when a download completes. Only the event
+// loop reads or writes waiters. One completion task wakes all consumers,
+// even when several module graphs and link elements share the download.
+func (c *Context) afterScript(f *scriptFetch, fn func()) {
+	if f.notified {
+		c.post(fn)
+	} else {
+		f.waiters = append(f.waiters, fn)
 	}
-	rels := strings.Fields(strings.ToLower(attr(n, "rel")))
-	hint := false
-	for _, r := range rels {
-		if r == "modulepreload" || (r == "preload" && strings.EqualFold(strings.TrimSpace(attr(n, "as")), "script")) {
-			hint = true
-		}
-	}
-	href, ok := getAttr(n, "href")
-	if !hint || !ok || strings.TrimSpace(href) == "" {
-		return
-	}
-	u, err := c.resolve(href)
-	if err != nil {
-		return
-	}
-	c.linkHints.set(n, true)
-	if c.hintedURLs == nil {
-		c.hintedURLs = map[string]bool{}
-	}
-	d := c.delayLoad()
-	fire := func(typ string) {
-		if !c.disposed {
-			c.fire(n, typ, false, false)
-		}
-		if d {
-			c.undelayLoad()
-		}
-	}
-	if c.hintedURLs[u.String()] {
-		// A duplicate hint: no fetch, a synthetic load event.
-		c.post(func() { fire("load") })
-		return
-	}
-	c.hintedURLs[u.String()] = true
-	by := c.scriptSubject(n)
-	c.cspAllows(by, c.upgraded(u), true) // (reports it)
-	f := c.preload(u, scriptCORS(n), by)
-	go func() {
-		<-f.done
-		c.post(func() {
-			if f.err != nil {
-				fire("error")
-			} else {
-				fire("load")
-			}
-		})
-	}()
 }
 
-// startFetch fetches a script with CORS setting cors (scriptCORS): a
-// no-cors request for a classic script, a cors one for a module or a
-// script with a crossorigin attribute.
-//
-// importer is the module that imports it, if one does: the referrer. The
-// caller has asked the document's policy about by.
-func (c *Context) startFetch(u *url.URL, cors string, importer *url.URL, by cspSubject) *scriptFetch {
-	f := &scriptFetch{done: make(chan struct{}), url: u, reqURL: u.String()}
+func (c *Context) startFetch(u *url.URL, r scriptRequest) *scriptFetch {
+	f := &scriptFetch{done: make(chan struct{}), url: u, reqURL: u.String(), integrity: r.integrity, access: c.hintAccess(r.nonce, r.dynamic)}
 	p := c.page
-	p.requestStarted()
-	req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID, referrer: c.referrerTo(u),
-		dest: "script", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c, csp: by}
-	if importer != nil {
-		req.referrer = referrerFor(c.referrerPolicy(), importer, u)
-	}
+	requests := c.resourceStarted()
+	cors := r.cors
+	req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID, referrer: referrerFor(r.ref.policy, r.ref.source, u),
+		dest: r.dest, mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c, csp: r.subject()}
 	if cors != "" {
 		c.corsRequest(&req, cors)
+		c.elementCORS(&req)
 	}
-	if cors == "use-credentials" {
-		c.setCredentialed(u.String())
-	}
-	c.trustScript(u.String(), by)
+	c.bindBlob(&req)
 	ctx, untrack := c.stoppableLoad() // window.stop() aborts it (navigation.go)
 	origin := c.origin()
 	go func() {
-		defer close(f.done)
-		defer c.post(func() { untrack(); p.requestFinished() })
+		defer func() {
+			close(f.done)
+			c.post(func() {
+				untrack()
+				f.notified = true
+				for _, fn := range f.waiters {
+					c.post(fn)
+				}
+				f.waiters = nil
+				requests.finished()
+			})
+		}()
+		defer p.b.recoverLoad("script", &f.err)
 		res, err := p.doRequest(ctx, req)
 		if err != nil {
 			f.err = err
 			return
 		}
-		if res.status >= 400 {
-			f.err = fmt.Errorf("HTTP %d", res.status)
+		f.muted, f.err = p.elementResponse(res, req.cors, origin)
+		if f.err != nil {
 			return
 		}
-		// (orb.go) a no-cors response from another origin is opaque
-		f.opaque = cors == "" && responseCrossOrigin(origin, res)
-		if why := scriptResponseBlocked(res.headers, res.body, f.opaque); why != "" {
-			f.err = errors.New(why)
+		if r.dest == "script" {
+			if why := scriptResponseBlocked(res.headers, res.body, f.muted); why != "" {
+				f.err = errors.New(why)
+				return
+			}
+		}
+		if err := checkIntegrity(r.integrity, res.url, res.body, f.muted); err != nil {
+			f.err = err
+			c.post(func() { c.consoleError(err.Error()) })
+			return
+		}
+		f.received = res.status != 0
+		if res.status < 200 || res.status >= 300 {
+			f.err = fmt.Errorf("HTTP %d", res.status)
 			return
 		}
 		f.setBody(res.body, res.headers.Get("Content-Type")) // encoding.go
 		f.url = res.url
+		if r.kind != scriptNone && r.dest == "script" && len(f.src) >= 128<<10 && len(f.src) <= 16<<20 && ctx.Err() == nil {
+			select {
+			case preparingScripts <- struct{}{}:
+				defer func() { <-preparingScripts }()
+				if r.kind == scriptClassic {
+					name := f.url.String()
+					base := name
+					if f.muted {
+						base = "about:blank"
+					}
+					opts := scriptOptions{nonce: f.access.nonce, credentials: cors == "use-credentials"}
+					f.prepared = js.PrepareScriptWithBase(name, f.src, opts.classicKey(base, true))
+				} else if isJavaScriptMIME(f.ctype) {
+					source := js.PrepareModule(f.url.String(), f.src)
+					f.parsed = &source
+				}
+			default:
+			}
+		}
 	}()
 	return f
 }
@@ -373,36 +407,6 @@ func (c *Context) resolveNav(ref string) (*url.URL, error) {
 	return w.toNetURL(), nil
 }
 
-func (c *Context) baseURL() *url.URL {
-	fallback := c.fallbackBaseURL() // about:blank/srcdoc: the creator's base
-	// Cached per tree version and fallback (URL getters call this often).
-	fs := fallback.String()
-	if c.baseCache != nil && c.baseCacheVer == c.treeVersion && c.baseCacheFallback == fs {
-		u := *c.baseCache
-		return &u
-	}
-	u := *c.computeBaseURL(fallback)
-	c.baseCache, c.baseCacheVer, c.baseCacheFallback = &u, c.treeVersion, fs
-	cp := u
-	return &cp
-}
-
-// changesBase reports whether a change of the DOM can change the document's
-// base URL: what it is of holds a <base>.
-func changesBase(rec *mutationRecord) bool {
-	switch rec.typ {
-	case "characterData":
-		return false
-	case "attributes":
-		return isTag(rec.target, "base")
-	}
-	holds := func(n *html.Node) bool {
-		return n.Type == html.ElementNode && (isTag(n, "base") ||
-			n.FirstChild != nil && findFirst(n, func(n *html.Node) bool { return isTag(n, "base") }) != nil)
-	}
-	return slices.ContainsFunc(rec.added, holds) || slices.ContainsFunc(rec.removed, holds)
-}
-
 // baseAllowed reports whether the policy's base-uri allows the <base> n to
 // set u, and tells the page once if not.
 func (c *Context) baseAllowed(n *html.Node, u *url.URL) bool {
@@ -415,6 +419,27 @@ func (c *Context) baseAllowed(n *html.Node, u *url.URL) bool {
 		c.cspAllows(s, u, true)
 	}
 	return false
+}
+
+// baseURL returns an immutable snapshot. Keep both the resolved base and
+// its serialization until the base element or the fallback changes.
+func (c *Context) baseURL() *url.URL {
+	fallback := c.fallbackBaseURL() // about:blank/srcdoc: the creator's base
+	if c.baseCache != nil && c.baseCacheVer == c.treeVersion && c.baseCacheFallback == *fallback {
+		return c.baseCache
+	}
+	u := *c.computeBaseURL(fallback)
+	c.baseCache, c.baseCacheVer, c.baseCacheFallback = &u, c.treeVersion, *fallback
+	c.baseCacheText = ""
+	return &u
+}
+
+func (c *Context) baseURLText() string {
+	base := c.baseURL()
+	if c.baseCacheText == "" {
+		c.baseCacheText = base.String()
+	}
+	return c.baseCacheText
 }
 
 func (c *Context) computeBaseURL(fallback *url.URL) *url.URL {
@@ -455,20 +480,41 @@ func isScriptElement(n *html.Node) bool {
 	return isTag(n, "script") || (n.Type == html.ElementNode && n.Namespace == "svg" && n.Data == "script")
 }
 
+func scriptSrc(n *html.Node) (string, bool) {
+	if n.Namespace == "svg" {
+		return getSVGHref(n)
+	}
+	return getAttr(n, "src")
+}
+
 // scriptRun is a prepared script element waiting to execute.
 type scriptRun struct {
+	options     scriptOptions
 	n           *html.Node
 	kind        scriptKind
 	external    bool
 	fetch       *scriptFetch
-	source      string     // inline source text, as it was when prepared
-	ready       bool       // ordered scripts: fetched
-	graphLoaded bool       // module scripts: static imports fetched
+	source      string   // inline source text, as it was when prepared
+	base        *url.URL // base of an inline script, captured at preparation
+	ready       bool     // ordered scripts: fetched
+	graphLoaded bool     // module scripts: static imports fetched
+	graph       *js.ModuleGraph
+	graphErr    error
+	graphWait   func()
 	delaying    bool       // delays the load event
 	encoding    string     // classic external scripts: the fallback encoding (encoding.go)
 	doc         *html.Node // the preparation-time document
-	by          cspSubject // what the policy knows of it
-	integrity   string     // external scripts: what the download must match
+}
+
+func (c *Context) scriptOptions(nonce, cors string) scriptOptions {
+	if len(c.cspList()) == 0 {
+		nonce = ""
+	}
+	return scriptOptions{nonce: nonce, credentials: cors == "use-credentials"}
+}
+
+func (c *Context) newScriptRun(n *html.Node, kind scriptKind) *scriptRun {
+	return &scriptRun{n: n, kind: kind, options: c.scriptOptions(nonceOf(n), scriptCORS(n))}
 }
 
 // parserState receives the scripts a parser prepares: the pending
@@ -523,17 +569,16 @@ func (c *Context) load() {
 	}
 	body := c.source
 	c.parsePending, c.source = false, nil
-	pos := scanSource(body)
 	lp := newLiveParser(c, c.doc)
-	lp.real = make(map[*html.Node]*html.Node, pos.tokens)
-	lp.main, lp.pos = true, pos
-	lp.ps = htmlparse.NewParser(lp.hooks(), c.scripting)
+	// Estimate the node count without tokenizing the document twice.
+	nodes := min(bytes.Count(body, []byte("<")), len(body)/3, 64<<10)
+	lp.real = make(map[*html.Node]*html.Node, nodes)
+	lp.main, lp.pos.body = true, body
+	lp.ps = htmlparse.NewDocumentParser(lp.hooks(), c.scripting, body)
 	lp.real[lp.ps.Document()] = c.doc
 	lp.onDone = func() { c.finishParsing(lp) }
 	c.mainParser = lp
 	c.parsing = true
-	lp.ps.Write(string(body))
-	lp.ps.Close()
 	lp.resume()
 }
 
@@ -544,6 +589,7 @@ func (c *Context) finishParsing(lp *liveParser) {
 		return
 	}
 	c.mainParser = nil
+	c.specURLs = nil
 	c.parsing = false
 	if c.disposed {
 		return
@@ -561,6 +607,7 @@ func (c *Context) abortParser() {
 		return
 	}
 	c.mainParser = nil
+	c.specURLs = nil
 	c.parsing = false
 	lp.stop()
 }
@@ -577,20 +624,14 @@ func (c *Context) loadTree() {
 
 	// Speculative fetch of external scripts (the preload scanner),
 	// resolved against the <base> seen so far.
-	base := c.url
+	var base *url.URL
 	for _, st := range steps {
 		n := st.n
-		if isTag(n, "base") && base == c.url {
-			if href, ok := getAttr(n, "href"); ok {
-				if r, err := url.Parse(strings.TrimSpace(href)); err == nil {
-					base = c.url.ResolveReference(r)
-				}
-			}
+		if isTag(n, "meta") && specPolicyBoundary(n) {
+			break
 		}
-		if isTag(n, "link") || isScriptElement(n) {
-			pos := &srcPositions{}
-			pos.preloadHint(n)
-			pos.preload(c, base, n)
+		if isTag(n, "base") || isTag(n, "link") || isScriptElement(n) {
+			base = c.speculativeFetches([]*html.Node{n}, base, false)
 		}
 	}
 
@@ -637,6 +678,10 @@ func (c *Context) runDeferredGen(list []*scriptRun, then func(), gen int) {
 				return
 			}
 			c.executeScript(r)
+			if len(list) > 1 && c.page.yieldScripts() {
+				c.page.resumeScripts = func() { c.runDeferredGen(list[1:], then, gen) }
+				return
+			}
 			c.runDeferredGen(list[1:], then, gen)
 		})
 	})
@@ -646,58 +691,39 @@ func (c *Context) runDeferredGen(list []*scriptRun, then func(), gen int) {
 // module, its static imports too: right away when that is already the
 // case, else from a task (delaying the load event meanwhile).
 func (c *Context) whenScriptReady(r *scriptRun, fn func()) {
+	if r.kind == scriptModule {
+		if r.graphLoaded {
+			fn()
+			return
+		}
+		d := c.delayLoad()
+		r.graphWait = func() {
+			if !c.disposed {
+				fn()
+			}
+			if d {
+				c.undelayLoad()
+			}
+		}
+		return
+	}
 	if r.fetch != nil {
 		select {
 		case <-r.fetch.done:
 		default:
 			d := c.delayLoad()
-			go func() {
-				<-r.fetch.done
-				c.post(func() {
-					if !c.disposed {
-						c.whenScriptReady(r, fn)
-					}
-					if d {
-						c.undelayLoad()
-					}
-				})
-			}()
+			c.afterScript(r.fetch, func() {
+				if !c.disposed {
+					fn()
+				}
+				if d {
+					c.undelayLoad()
+				}
+			})
 			return
 		}
-		r.fetch.checkIntegrity(r.integrity)
 	}
-	if r.kind != scriptModule || r.graphLoaded {
-		fn()
-		return
-	}
-	code, base := r.source, c.url
-	if r.fetch != nil {
-		if r.fetch.err != nil {
-			fn()
-			return
-		}
-		code, base = r.fetch.src, r.fetch.url
-	}
-	d := false
-	sync := true
-	cors := "anonymous"
-	if scriptCORS(r.n) == "use-credentials" {
-		cors = "use-credentials"
-	}
-	c.loadModuleGraph(base, code, cors, r.by.imports(), func() {
-		r.graphLoaded = true
-		if !sync && c.disposed {
-			return
-		}
-		fn()
-		if d {
-			c.undelayLoad()
-		}
-	})
-	sync = false
-	if !r.graphLoaded {
-		d = c.delayLoad()
-	}
+	fn()
 }
 
 // afterParsing fires DOMContentLoaded and schedules the load event. A URL
@@ -732,15 +758,19 @@ func (c *Context) afterParsing() {
 			c.dispatchWithTargetOverride(c.newEventObject("Event", "load", false, false)) // target: the document
 		}
 		c.markTiming("loadEventEnd")
-		if !c.unheard() {
-			ev := c.newEventObject("PageTransitionEvent", "pageshow", false, false)
-			c.setEventField(ev, "persisted", false)
-			c.dispatch(c.window(), ev)
-		}
+		c.firePageTransition("pageshow")
 		c.emitFrame(FrameLoaded)
 		c.page.onDocumentLoaded(c)
 		c.startRefresh()
 	})
+}
+
+// Page transitions dispatch at the window with the document as target.
+// Both legacy flags are true even though cancellation has no effect.
+func (c *Context) firePageTransition(name string) {
+	if !c.unheard() {
+		c.dispatchWithTargetOverride(c.newEventObject("PageTransitionEvent", name, true, true))
+	}
 }
 
 // parserInsert inserts the node of one parse step. For a script it then
@@ -830,7 +860,7 @@ func (c *Context) prepareScript(n *html.Node) {
 	if parserInserted && !hasAttr(n, "async") {
 		c.nonAsync.del(n) // force async
 	}
-	src, hasSrc := getAttr(n, "src")
+	src, hasSrc := scriptSrc(n)
 	source := childText(n)
 	if !hasSrc && source == "" {
 		return
@@ -839,7 +869,7 @@ func (c *Context) prepareScript(n *html.Node) {
 		return
 	}
 	kind := scriptKindOf(n)
-	importMap := kind == scriptNone && n.Namespace == "" && strings.EqualFold(strings.TrimSpace(attr(n, "type")), "importmap")
+	importMap := kind == scriptNone && n.Namespace == "" && strings.EqualFold(attr(n, "type"), "importmap")
 	if kind == scriptNone && !importMap {
 		return
 	}
@@ -851,19 +881,20 @@ func (c *Context) prepareScript(n *html.Node) {
 	if kind == scriptClassic && hasAttr(n, "nomodule") {
 		return
 	}
-	by := c.scriptSubject(n)
 	if !hasSrc && !c.inlineAllowed(inlineCode{directive: "script-src-elem", refused: "execute inline script",
-		src: source, node: n, nonce: by.nonce, element: true}) {
-		c.refusedScripts.set(n, true)
+		src: source, node: n, nonce: nonceOf(n), element: true, dynamic: !parserInserted}) {
 		return
 	}
 	if importMap {
 		if hasSrc {
 			c.queueScriptError(n)
+		} else if err := c.registerImportMap(source); err != nil {
+			c.reportException(err)
 		}
-		return // import maps are read from the document (importMap)
+		return
 	}
-	r := &scriptRun{n: n, kind: kind, doc: c.ownerDocument(n), by: by}
+	r := c.newScriptRun(n, kind)
+	r.doc = c.ownerDocument(n)
 	if hasSrc {
 		if strings.TrimSpace(src) == "" {
 			c.queueScriptError(n)
@@ -874,13 +905,23 @@ func (c *Context) prepareScript(n *html.Node) {
 			c.queueScriptError(n)
 			return
 		}
-		r.external, r.integrity = true, by.integrity
-		r.fetch = c.fetchScript(u, scriptCORS(n), nil, by)
+		r.external = true
+		req := c.scriptRequest(n, kind)
+		req.dynamic = !parserInserted
+		r.fetch = c.fetchScript(u, req)
 		if kind == scriptClassic {
 			r.encoding = c.scriptEncoding(n) // encoding.go
 		}
 	} else {
 		r.source = source
+		r.base = c.baseURL()
+	}
+	if kind == scriptModule {
+		if r.external || moduleSyntaxRe.MatchString(r.source) {
+			c.startModuleGraph(r)
+		} else {
+			r.graphLoaded = true
+		}
 	}
 	async := hasAttr(n, "async")
 	switch {
@@ -961,17 +1002,27 @@ func (c *Context) scriptOrdered(r *scriptRun) {
 	c.orderedScripts = append(c.orderedScripts, r)
 	ready := func() {
 		r.ready = true
-		for len(c.orderedScripts) > 0 && c.orderedScripts[0].ready && !c.disposed {
-			h := c.orderedScripts[0]
-			c.orderedScripts = c.orderedScripts[1:]
-			c.executeScript(h)
-			if h.delaying {
-				h.delaying = false
-				c.undelayLoad()
-			}
+		if c.orderedScripts[0] == r {
+			c.runOrdered()
 		}
 	}
 	c.post(func() { c.whenScriptReady(r, ready) })
+}
+
+func (c *Context) runOrdered() {
+	for len(c.orderedScripts) > 0 && c.orderedScripts[0].ready && !c.disposed {
+		h := c.orderedScripts[0]
+		c.orderedScripts = c.orderedScripts[1:]
+		c.executeScript(h)
+		if h.delaying {
+			h.delaying = false
+			c.undelayLoad()
+		}
+		if len(c.orderedScripts) > 0 && c.orderedScripts[0].ready && c.page.yieldScripts() {
+			c.page.resumeScripts = c.runOrdered
+			return
+		}
+	}
 }
 
 // delayLoad delays the document's load event; undelayLoad releases it.
@@ -1003,7 +1054,7 @@ func (c *Context) undelayLoad() {
 // itself when the outermost call into JavaScript returns; this covers jobs
 // queued from Go.
 func (c *Context) microtaskCheckpoint() {
-	if c.disposed || c.page.jsDepth > 0 {
+	if c.disposed || c.rt == nil || c.page.jsDepth > 0 {
 		return
 	}
 	_, _ = c.guard(func() (js.Value, error) { return js.Undefined, c.rt.RunJobs() })
@@ -1029,24 +1080,26 @@ func (c *Context) executeScript(r *scriptRun) {
 	if r.doc != nil && c.ownerDocument(n) != r.doc {
 		return // moved to another document since it was prepared: no events either
 	}
+	if r.graphErr != nil {
+		var fetchFailure *moduleFetchError
+		if errors.As(r.graphErr, &fetchFailure) {
+			c.fire(n, "error", false, false)
+			return
+		}
+	}
 	var code, name string
 	var line, col int
 	var srcURL *url.URL
 	if r.external {
 		<-r.fetch.done
-		r.fetch.checkIntegrity(r.integrity)
 		if r.fetch.err != nil {
-			var bad integrityError
-			if errors.As(r.fetch.err, &bad) {
-				c.consoleError(bad.Error())
-			}
 			c.page.log.Debug("script failed", "url", r.fetch.url.String(), "err", r.fetch.err)
 			c.fire(n, "error", false, false)
 			return
 		}
 		code, name, srcURL = c.externalScriptText(r), r.fetch.url.String(), r.fetch.url // encoding.go
 	} else {
-		code, srcURL = r.source, c.url
+		code, srcURL = r.source, r.base
 		if p, ok := c.scriptPos.lookup(n); ok {
 			// A script of the document's source is named after it and
 			// placed where it stands; one the page inserted or wrote is
@@ -1065,7 +1118,21 @@ func (c *Context) executeScript(r *scriptRun) {
 		if c.shadowHosts.get(c.shadowIncludingRootOnly(n)) != nil {
 			c.currentScript = nil
 		}
-		c.runScriptAt(code, name, line, col)
+		base := ""
+		var prepared *js.PreparedScript
+		if r.external {
+			prepared = r.fetch.prepared
+			if r.fetch.muted {
+				base = "about:blank"
+			}
+		} else if r.base != nil {
+			base = r.base.String()
+		}
+		if base == "" {
+			base = name
+		}
+		base = c.classicImportBase(base, r)
+		c.runClassic(code, name, base, line, col, prepared)
 	} else if !r.external && !moduleSyntaxRe.MatchString(code) {
 		// An inline module without imports, exports or await runs like a
 		// strict script in its own scope (keeping document positions).
@@ -1074,10 +1141,20 @@ func (c *Context) executeScript(r *scriptRun) {
 		if !sourceURLRe.MatchString(code) {
 			p = c.positioned(n, code)
 		}
-		c.runScriptSource("(function () {'use strict';"+p+"\n}).call(undefined)", c.url.String())
+		c.runClassic("(function () {'use strict';"+p+"\n}).call(undefined)", c.url.String(), c.classicImportBase(r.base.String(), r), 0, 0, nil)
 	} else {
 		c.currentScript = nil
-		c.runModule(code, srcURL, !r.external, scriptCORS(n) == "use-credentials", r.by)
+		switch {
+		case r.graphErr != nil:
+			c.reportException(r.graphErr)
+		case r.graph != nil:
+			_, _ = c.guard(func() (js.Value, error) {
+				r.graph.Evaluate(c.moduleEvaluated)
+				return js.Undefined, nil
+			})
+		default:
+			c.runModule(code, srcURL, !r.external, r.options.credentials)
+		}
 	}
 	c.currentScript = prev
 	if r.external && !c.disposed {
@@ -1118,11 +1195,14 @@ func (c *Context) scriptAttrChanged(n *html.Node, name string, had bool) {
 	switch name {
 	case "async":
 		c.nonAsync.set(n, true) // setting async clears force async
-	case "src":
+	case "src", "href":
+		if (n.Namespace == "svg") != (name == "href") {
+			return
+		}
 		// Chrome prepares a connected, not yet started script whenever it
 		// gets a non-empty src (the spec only on a first src).
 		_ = had
-		if strings.TrimSpace(attr(n, "src")) != "" && !c.parserScripts.get(n) && c.isConnected(n) {
+		if strings.TrimSpace(attr(n, name)) != "" && !c.parserScripts.get(n) && c.isConnected(n) {
 			c.prepareScript(n)
 		}
 	}
@@ -1133,63 +1213,59 @@ func (c *Context) scriptAttrChanged(n *html.Node, name string, had bool) {
 
 // runModule runs module code at u, an inline module script's or the
 // source of one fetched from u; credentialed is for a script with
-// crossorigin=use-credentials, whose imports send cookies to any origin,
-// and by is what the policy knows of the script.
-func (c *Context) runModule(code string, u *url.URL, inline, credentialed bool, by cspSubject) {
+// crossorigin=use-credentials, whose imports send cookies to any origin.
+func inlineModuleName(u *url.URL) string {
+	return fmt.Sprintf("%s#%s%d", u.String(), inlineModuleTag, seqCounter.Add(1))
+}
+
+func (c *Context) moduleEvaluated(_ *js.Object, err error) {
+	if err != nil && !c.disposed {
+		c.reportException(err)
+	}
+}
+
+func (c *Context) runModule(code string, u *url.URL, inline, credentialed bool) {
 	key := u.String()
 	if inline {
 		// A unique key per inline script (a pointer could be reused after
 		// garbage collection and alias an earlier module).
-		key = fmt.Sprintf("%s#%s%d", u.String(), inlineModuleTag, seqCounter.Add(1))
+		key = inlineModuleName(u)
 	}
 	if credentialed {
-		c.setCredentialed(key)
+		c.setImportOptions(key, scriptOptions{credentials: true})
 	}
-	c.trustScript(key, by)
 	_, _ = c.guard(func() (js.Value, error) {
-		c.realm().LoadModule(key, code, func(ns *js.Object, err error) {
-			if err != nil && !c.disposed {
-				c.reportException(err)
-			}
-		})
+		c.realm().LoadModule(key, code, c.moduleEvaluated)
 		return js.Undefined, nil
 	})
 }
 
-// importMap resolves a bare specifier using <script type=importmap>.
-func (c *Context) importMap(spec string) string {
-	n := findFirst(c.doc, func(n *html.Node) bool {
-		return isTag(n, "script") && attr(n, "type") == "importmap" && !c.refusedScripts.get(n)
-	})
-	if n == nil {
-		return ""
-	}
-	v, err := c.realm().RunScript("", "("+textContent(n)+")")
-	if err != nil {
-		return ""
-	}
-	o, ok := asObj(v)
-	if !ok {
-		return ""
-	}
-	imports, ok := asObj(jsGet(o, "imports"))
-	if !ok {
-		return ""
-	}
-	if t := jsGet(imports, spec); !t.IsUndefined() {
-		u, _ := c.resolve(toStr(t))
-		return u.String()
-	}
-	for _, k := range keysOf(imports) {
-		if strings.HasSuffix(k, "/") && strings.HasPrefix(spec, k) {
-			u, _ := c.resolve(toStr(jsGet(imports, k)) + strings.TrimPrefix(spec, k))
-			return u.String()
-		}
-	}
-	return ""
+// sourceCursor counts only the bytes between successive positions. Many
+// sites serve one long line of HTML containing hundreds of inline scripts.
+type sourceCursor struct {
+	body           []byte
+	off, line, col int
 }
 
-// srcPositions maps the inline scripts of a document's source, and its
+func (s *sourceCursor) at(end int) [2]int {
+	b := s.body[s.off:end]
+	s.off = end
+	if last := bytes.LastIndexByte(b, '\n'); last >= 0 {
+		s.line += bytes.Count(b, []byte{'\n'})
+		s.col = 0
+		b = b[last+1:]
+	}
+	// Count UTF-16 code units without copying a long line into a string.
+	for _, r := range string(b) {
+		s.col++
+		if r > 0xffff {
+			s.col++
+		}
+	}
+	return [2]int{s.line + 1, s.col + 1}
+}
+
+// srcPositions maps the inline scripts of an XML document's source, and its
 // elements with event handler attributes, to the line and (UTF-16) column
 // where their code starts in the markup, so errors in them report document
 // positions; Chrome places handler code where the start tag ends. The
@@ -1198,10 +1274,6 @@ func (c *Context) importMap(spec string) string {
 type srcPositions struct {
 	scripts, handlers []srcTok
 	j, h              int
-	// preloads are what loadTree's preload scanner fetches (preloadHint).
-	preloads []string
-	// tokens counts the source's tokens, an estimate of its node count.
-	tokens int
 }
 
 type srcTok struct {
@@ -1213,16 +1285,8 @@ type srcTok struct {
 func scanSource(body []byte) *srcPositions {
 	sp := &srcPositions{}
 	z := html.NewTokenizer(bytes.NewReader(body))
-	off, line, lineStart := 0, 1, 0
-	advance := func(to int) {
-		for i := off; i < to && i < len(body); i++ {
-			if body[i] == '\n' {
-				line++
-				lineStart = i + 1
-			}
-		}
-		off = to
-	}
+	cursor := sourceCursor{body: body}
+	off := 0
 	inScript := false
 	for {
 		tt := z.Next()
@@ -1230,11 +1294,9 @@ func scanSource(body []byte) *srcPositions {
 			break
 		}
 		raw := len(z.Raw())
-		sp.tokens++
 		if inScript && tt == html.TextToken {
-			advance(off)
-			col := utf16Len(string(body[lineStart:off])) + 1
-			sp.scripts = append(sp.scripts, srcTok{line, col, string(z.Raw())})
+			pos := cursor.at(off)
+			sp.scripts = append(sp.scripts, srcTok{pos[0], pos[1], string(z.Raw())})
 		}
 		inScript = false
 		var handler string
@@ -1253,85 +1315,13 @@ func scanSource(body []byte) *srcPositions {
 				}
 			}
 		}
-		advance(off + raw)
+		off += raw
 		if handler != "" {
-			sp.handlers = append(sp.handlers, srcTok{line, utf16Len(string(body[lineStart:off])) + 1, handler})
+			pos := cursor.at(off)
+			sp.handlers = append(sp.handlers, srcTok{pos[0], pos[1], handler})
 		}
 	}
 	return sp
-}
-
-// preloadHint records what the preload scanner of an XML document
-// (loadTree) fetches for element n; HTML documents have a speculative
-// parser instead (speculate.go): external scripts, script preload hints and style sheets (marked with a
-// leading SOH). A <base> before them changes their base URL (the first
-// <base> only, marked with a leading NUL).
-func (sp *srcPositions) preloadHint(n *html.Node) {
-	switch n.Data {
-	case "base":
-		if href, ok := getAttr(n, "href"); ok {
-			for _, p := range sp.preloads {
-				if strings.HasPrefix(p, "\x00") {
-					return
-				}
-			}
-			sp.preloads = append(sp.preloads, "\x00"+strings.TrimSpace(href))
-		}
-	case "link":
-		rel := " " + strings.ToLower(attr(n, "rel")) + " "
-		href := strings.TrimSpace(attr(n, "href"))
-		switch {
-		case href == "":
-		case strings.Contains(rel, " modulepreload ") || (strings.Contains(rel, " preload ") && strings.EqualFold(attr(n, "as"), "script")):
-			sp.preloads = append(sp.preloads, scriptHint(n, href))
-		case strings.Contains(rel, " stylesheet ") && !strings.Contains(rel, " alternate ") && !hasAttr(n, "disabled"):
-			if t := strings.TrimSpace(attr(n, "type")); t == "" || strings.EqualFold(t, "text/css") {
-				sp.preloads = append(sp.preloads, "\x01"+href)
-			}
-		}
-	case "script":
-		kind := scriptKindOf(n)
-		if kind == scriptNone || (kind == scriptClassic && hasAttr(n, "nomodule")) {
-			return
-		}
-		if src := strings.TrimSpace(attr(n, "src")); src != "" {
-			sp.preloads = append(sp.preloads, scriptHint(n, src))
-		}
-	}
-}
-
-// scriptHint is the preloads entry of script URL ref for element n: the
-// URL, or for a cors fetch, STX, its CORS setting, STX and the URL.
-func scriptHint(n *html.Node, ref string) string {
-	if cors := scriptCORS(n); cors != "" {
-		return "\x02" + cors + "\x02" + ref
-	}
-	return ref
-}
-
-// preload starts the preload scanner's fetches (the source's external
-// scripts and style sheets), resolved against base and then the first
-// <base>.
-func (sp *srcPositions) preload(c *Context, base *url.URL, n *html.Node) {
-	for _, ref := range sp.preloads {
-		href, cors := strings.TrimLeft(ref, "\x00\x01"), ""
-		if ref[0] == 2 {
-			cors, href, _ = strings.Cut(ref[1:], "\x02")
-		}
-		r, err := url.Parse(href)
-		if err != nil {
-			continue
-		}
-		switch ref[0] {
-		case 0:
-			base = base.ResolveReference(r)
-		case 1:
-			c.cssPreload(base.ResolveReference(r), "", cssSubject(n))
-		default:
-			c.preload(base.ResolveReference(r), cors, c.specSubject(n))
-		}
-	}
-	sp.preloads = nil
 }
 
 // script returns where the code of the next inline script of the source

@@ -170,7 +170,7 @@ func (f Frame) Loading() bool {
 	if fr == nil || fr.discarded {
 		return false
 	}
-	if fr.parent == nil && !fr.popup && fr.page.pendingNav != nil {
+	if fr.parent == nil && !fr.popup && fr.page.navigating() {
 		return true
 	}
 	return fr.fetching > 0

@@ -36,8 +36,8 @@ func testCSSInvalidation(t *testing.T, src string, drops []cssDropCase, cases []
 			before := c.css.styles[n]
 			cached = before != nil
 			c.Evaluate(tc.js)
-			if c.css.stale || len(c.css.formChanged) > 0 {
-				c.cssValidateCache() // (other sheets and form state drop styles only then)
+			if c.css.stale || len(c.css.formChanged) > 0 || len(c.css.definedChanged) > 0 {
+				c.cssValidateCache() // (sheets and element state drop styles only then)
 			}
 			kept = before != nil && c.css.styles[n] == before && !c.css.dropAll
 		})
@@ -208,6 +208,52 @@ func TestCSSInvalidationHas(t *testing.T) {
 	})
 }
 
+// Inserting controls with common attributes should not search the whole
+// list for a :has() argument whose subject is missing from the insertion.
+func TestCSSInvalidationHasSubject(t *testing.T) {
+	_, p := newTestPage(t)
+	const items = 500
+	loadHTML(t, p, `<!doctype html><style>
+#marker { width: 20px }
+:has(> [role=dialog]:not([aria-hidden=true]) .action, section #active) #marker { width: 40px }
+:has([role] span[data-label]) #marker { height: 50px }
+</style><div id=marker></div><section id=panel role=dialog></section>`+
+		strings.Repeat("<div></div>", items))
+	p.Do(func(c *Context) {
+		marker := findByID(c.doc, "marker")
+		c.Box(marker)
+		c.css.looked = 0
+		run := func(code string) {
+			if _, err := c.Evaluate(code); err != nil {
+				t.Error(err)
+			}
+		}
+		run(`panel.innerHTML = '<span role="button">Open</span><div data-other></div>'`)
+		if n := c.css.looked; n >= items || c.css.dropAll {
+			t.Errorf("unrelated children caused %d checks, dropAll=%v", n, c.css.dropAll)
+		}
+		run(`panel.lastChild.setAttribute('aria-hidden', 'true')`)
+		if n := c.css.looked; n >= items || c.css.dropAll {
+			t.Errorf("unrelated attribute caused %d checks, dropAll=%v", n, c.css.dropAll)
+		}
+		for _, tc := range []struct {
+			change        string
+			width, height float64
+		}{
+			{`panel.innerHTML = '<div><b class="action"></b></div>'`, 40, 0},
+			{`panel.setAttribute('aria-hidden','true')`, 20, 0},
+			{`panel.innerHTML = '<i id="active"></i><span data-label></span>'`, 40, 50},
+			{`panel.lastChild.removeAttribute('data-label')`, 40, 0},
+			{`panel.replaceChildren()`, 20, 0},
+		} {
+			run(tc.change)
+			if _, _, w, h := c.Box(marker); w != tc.width || h != tc.height {
+				t.Errorf("after %s: marker %g×%g, want %g×%g", tc.change, w, h, tc.width, tc.height)
+			}
+		}
+	})
+}
+
 // Moving into a nested row changes :hover on its whole ancestor chain.
 // Each :has() at the list sees the same final state for every change.
 func TestCSSInvalidationHasHover(t *testing.T) {
@@ -243,6 +289,77 @@ func TestCSSInvalidationHasHover(t *testing.T) {
 				t.Errorf("hover %s: %d invalidation checks for %d items", tc.id, n, items)
 			}
 		}
+	})
+}
+
+// An ancestor matches :focus-within, but rules like :focus .item must
+// not search its entire subtree for every level above a focused link.
+func TestCSSInvalidationFocusWithin(t *testing.T) {
+	_, p := newTestPage(t)
+	const items = 300
+	row := func(id string) string {
+		return "<section>" + strings.Repeat("<div>", 15) + "<a href=# id=" + id +
+			">link</a>" + strings.Repeat("</div>", 15) + "<div class=marker id=m" + id + "></div></section>"
+	}
+	loadHTML(t, p, `<!doctype html><style>
+:focus .item, :focus-visible .item, :target .item { opacity: .5 }
+section:focus-within .marker { width: 40px }
+section:has(a:focus) .marker { height: 20px }
+section:has(div:focus-within) .marker { margin-top: 5px }
+section:target-within .marker { padding-left: 3px }
+a:focus { color: green }
+a:focus-visible { order: 1 }
+a:target { z-index: 2 }
+.marker { width: 10px; height: 10px }
+</style>`+row("one")+row("two")+strings.Repeat("<div class=item></div>", items))
+	p.Do(func(c *Context) {
+		c.layoutTree()
+		for _, id := range []string{"one", "two", "one"} {
+			a := findByID(c.doc, id)
+			c.focused, c.target = a, a
+			c.focus.shown = true
+			c.cssValidateCache()
+			if n := c.css.looked; n > 2*items {
+				t.Errorf("focus %s: %d invalidation checks for %d unrelated items", id, n, items)
+			}
+			for _, row := range []string{"one", "two"} {
+				m := c.cssStyleOf(findByID(c.doc, "m"+row), "")
+				got := strings.Join([]string{c.cssGet(m, "width"), c.cssGet(m, "height"),
+					c.cssGet(m, "margin-top"), c.cssGet(m, "padding-left")}, " ")
+				want := "10px 10px 0px 0px"
+				if row == id {
+					want = "40px 20px 5px 3px"
+				}
+				if got != want {
+					t.Errorf("focus %s, marker %s: %s, want %s", id, row, got, want)
+				}
+			}
+			if es := c.cssStyleOf(a, ""); c.cssGet(es, "order") != "1" || c.cssGet(es, "z-index") != "2" {
+				t.Errorf("missing focus-visible or target on %s", id)
+			}
+			c.focus.shown = false
+			if got := c.cssGet(c.cssStyleOf(a, ""), "order"); got != "0" {
+				t.Errorf("focus-visible still matches %s", id)
+			}
+		}
+	})
+}
+
+func TestCSSInvalidationFocusHost(t *testing.T) {
+	testCSSInvalidation(t, `<!doctype html><style>
+	#host:focus { order: 1 }
+	main:focus-within { order: 2 }
+	main:focus { order: 3 }
+	</style><main><div id=host></div></main><button id=outside>outside</button>
+	<script>
+	const root = host.attachShadow({mode: "open"})
+	root.innerHTML = "<style>:host(:focus) { z-index: 4 }</style><button>inside</button>"
+	const read = () => [getComputedStyle(host).order, getComputedStyle(host).zIndex,
+		getComputedStyle(host.parentElement).order].join(" ")
+	</script>`, nil, []cssEvalCase{
+		{`read()`, "0 auto 0"},
+		{`root.querySelector("button").focus(); read()`, "1 4 2"},
+		{`outside.focus(); read()`, "0 auto 0"},
 	})
 }
 
@@ -369,6 +486,43 @@ fieldset:invalid { order: 3 }
 	})
 }
 
+func TestCSSInvalidationInputGroup(t *testing.T) {
+	testCSSInvalidation(t, `<!doctype html><style>
+form:invalid { order: 1 }
+input[name=query] { order: 2 }
+input:indeterminate { order: 3 }
+input:default { order: 4 }
+</style>
+<p id=far></p>
+<form id=group><input id=field required></form>
+<input id=other type=radio name=q form=group checked>
+<input id=peer type=radio name=q form=group>
+<input id=send type=submit form=group>`, []cssDropCase{
+		{"far", `field.type = 'search'`, true},
+		{"far", `field.name = 'query'`, true},
+	}, []cssEvalCase{
+		{`getComputedStyle(field).order`, "2"},
+		{`getComputedStyle(group).order`, "1"},
+		{`field.type = 'hidden'; getComputedStyle(group).order`, "0"},
+		{`other.name = 'newGroup'; getComputedStyle(peer).order`, "3"},
+		{`other.name = 'q'; getComputedStyle(peer).order`, "0"},
+		{`other.type = 'text'; getComputedStyle(peer).order`, "3"},
+		{`field.type = 'submit'; getComputedStyle(send).order`, "0"},
+		{`field.type = 'text'; getComputedStyle(send).order`, "4"},
+	})
+}
+
+func TestCSSInvalidationNewSubtree(t *testing.T) {
+	testCSSInvalidation(t, `<!doctype html><style>
+#list:has(.done) { order: 2 }
+</style><p id=far></p><div id=list></div>`, []cssDropCase{
+		{"far", `list.innerHTML = '<section>' + '<span>item</span>'.repeat(2000) + '<i class=done></i></section>'`, true},
+	}, []cssEvalCase{
+		{`getComputedStyle(list).order`, "2"},
+		{`list.replaceChildren(); getComputedStyle(list).order`, "0"},
+	})
+}
+
 // Styles kept up to date across random mutations equal styles computed
 // from scratch, for many forms of :has().
 func TestCSSInvalidationHasRandom(t *testing.T) {
@@ -385,6 +539,11 @@ func TestCSSInvalidationHasRandom(t *testing.T) {
 		`.k .p:has(.y) .x { --j: 1 }`,
 		`[data-q]:not(.k):has(> span:empty) { --l: 1 }`,
 		`div:has(> .y:nth-child(2)) { --m: 1 }`,
+		`:has(> [data-q] .x, .p > span.y) .k { --n: 1 }`,
+		`section:has(.x :is(.y, .z)) { --o: 1 }`,
+		`div:has(.x:not([data-q] .y)) { --p: 1 }`,
+		`li:has(.p:where([data-q], .z)) { --q: 1 }`,
+		`*:has(.p:nth-child(2 of [data-q])) { --r: 1 }`,
 	}
 	tags := []string{"div", "section", "b", "li", "span"}
 	classes := []string{"", "x", "y", "z", "k", "p", "x y", "p k"}
@@ -521,6 +680,27 @@ func testCSSRandom(t *testing.T, rules []string, seeds int, mutate func(r *rand.
 			}
 		}
 	}
+}
+
+func TestCSSInvalidationDefined(t *testing.T) {
+	testCSSInvalidation(t, `<!doctype html><style>
+x-card:not(:defined) { display: none }
+x-card:defined span { order: 2 }
+x-card:defined + p { order: 3 }
+main:has(x-card:defined) { order: 4 }
+main:has(x-tag:not(:defined)) { order: 5 }
+</style><main id=box><x-card id=card><span id=inside>content</span></x-card>
+<p id=next></p></main><div id=far></div>`, []cssDropCase{
+		{"far", `document.createElement("x-detached")`, true},
+		{"far", `customElements.define("x-card", class extends HTMLElement {})`, true},
+	}, []cssEvalCase{
+		{`getComputedStyle(card).display`, "inline"},
+		{`getComputedStyle(inside).order`, "2"},
+		{`getComputedStyle(next).order`, "3"},
+		{`getComputedStyle(box).order`, "4"},
+		{`box.append(document.createElement("x-tag")); getComputedStyle(box).order`, "5"},
+		{`customElements.define("x-tag", class extends HTMLElement {}); getComputedStyle(box).order`, "4"},
+	})
 }
 
 // Adding and deleting custom states restyles (:state()).

@@ -132,10 +132,6 @@ type webFonts struct {
 	// resolved from them (canvas_text.go, webFont)
 	gen int
 
-	// unitsUsed: a computed value in ex, ch or cap was resolved against a
-	// web font (cssFontMetric), which fontsMoved computes again
-	unitsUsed bool
-
 	// element text: the composite fonts resolved (webFont), by what they
 	// resolve and by font. A composite outlives the gen it was made at
 	// while the faces it holds do, so that text whose faces did not change
@@ -154,9 +150,11 @@ type webFonts struct {
 
 // fontLoad is the download of a font file.
 type fontLoad struct {
-	done    bool
-	font    *font.Font
-	waiters []func(*font.Font)
+	policies int
+	done     bool
+	ok       bool // downloaded and allowed, even if the font parser rejected it
+	font     *font.Font
+	waiters  []func(*fontLoad)
 }
 
 func (c *Context) webFontState() *webFonts {
@@ -177,8 +175,18 @@ func (c *Context) webFaces() *webFonts {
 	if key == wf.cssKey && wf.css != nil {
 		return wf
 	}
-	rules := c.cssScopeFor(c.doc).fontFaces
+	c.updateWebFaces(wf, c.cssScopeFor(c.doc).fontFaces)
+	return wf
+}
+
+func (c *Context) updateWebFaces(wf *webFonts, rules []*cssRule) {
 	wf.cssKey = [2]int{c.css.version, c.mutationVersion}
+	// Most DOM mutations leave the rules and their descriptors alone.
+	if len(rules) == len(wf.css) && wf.css != nil && slices.EqualFunc(rules, wf.css, func(r *cssRule, f *webFace) bool {
+		return r == f.rule && r.decls != nil && r.decls.version == f.version
+	}) {
+		return
+	}
 	css := make([]*webFace, 0, len(rules))
 	byRule := make(map[*cssRule]*webFace, len(rules))
 	for _, r := range rules {
@@ -192,13 +200,9 @@ func (c *Context) webFaces() *webFonts {
 		byRule[r] = f
 	}
 	if !slices.Equal(css, wf.css) {
-		wf.gen++
+		c.fontsMoved()
 	}
 	wf.css, wf.byRule = css, byRule
-	if wf.css == nil {
-		wf.css = []*webFace{}
-	}
-	return wf
 }
 
 // parseFontFaceRule reads an @font-face rule's descriptors; nil without a
@@ -603,12 +607,22 @@ func (c *Context) loadFaceSrc(f *webFace, i int) {
 			continue
 		}
 		next := i + 1
-		c.fontDownload(s.url, f.referrer, func(fo *font.Font) {
-			if fo == nil {
+		ref := f.referrer
+		if ref == "" {
+			ref = c.url.String()
+		}
+		// A hint alone never delays window.load. When a face uses the
+		// download it waits even if the preload started it earlier.
+		delayed := c.page != nil && c.page.b.opts.LoadFonts && c.delayLoad()
+		c.fontDownload(s.url, ref, func(ld *fontLoad) {
+			if delayed {
+				defer c.undelayLoad()
+			}
+			if ld.font == nil {
 				c.loadFaceSrc(f, next)
 				return
 			}
-			c.faceSettled(f, fo)
+			c.faceSettled(f, ld.font)
 		})
 		return
 	}
@@ -650,83 +664,81 @@ func (c *Context) faceSettled(f *webFace, fo *font.Font) {
 // maxFontBytes bounds the size of a downloaded font.
 const maxFontBytes = 32 << 20
 
-// fontDownload fetches and parses a font file once per document; then
-// gets the font, nil when it could not be read. then runs in a task. The
-// font is a CORS request (credentials same-origin): a response from
-// another origin must allow the document's. With Options.LoadFonts a
-// download the document's load event waits for it.
-func (c *Context) fontDownload(u *url.URL, referrer string, then func(*font.Font)) {
+// fontDownload fetches and parses a font file once per document, shared
+// between anonymous CORS preloads and @font-face. If supplied, then runs
+// in a task once the download has settled.
+func (c *Context) fontDownload(u *url.URL, referrer string, then func(*fontLoad)) {
 	wf := c.webFontState()
 	key := u.String()
 	ld := wf.loads[key]
-	if ld != nil && ld.done {
-		fo := ld.font
-		c.fontTask(func() { then(fo) })
+	if ld != nil && ld.policies == len(c.cspList()) {
+		if then != nil {
+			if ld.done {
+				c.fontTask(func() { then(ld) })
+			} else {
+				ld.waiters = append(ld.waiters, then)
+			}
+		}
 		return
 	}
-	if ld != nil {
+	ld = &fontLoad{policies: len(c.cspList())}
+	if then != nil {
 		ld.waiters = append(ld.waiters, then)
-		return
 	}
-	ld = &fontLoad{waiters: []func(*font.Font){then}}
 	wf.loads[key] = ld
-	settle := func(fo *font.Font) {
-		ld.done, ld.font = true, fo
+	settle := func(fo *font.Font, ok bool) {
+		ld.done, ld.font, ld.ok = true, fo, ok
 		ws := ld.waiters
 		ld.waiters = nil
 		for _, w := range ws {
-			w(fo)
+			w(ld)
 		}
 	}
 	p := c.page
 	if p == nil {
-		c.fontTask(func() { settle(nil) })
+		c.fontTask(func() { settle(nil, false) })
 		return
 	}
-	if referrer == "" {
-		referrer = c.url.String()
-	}
+	// An empty referrer on a link can be an explicit no-referrer.
 	req := resourceRequest{url: u, typ: "Font", loaderID: c.loaderID, referrer: referrer, dest: "font",
 		mode: "cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c}
-	cacheKey := fontCacheKey(u)
+	// A CORS approval belongs to the origin that requested the font.
+	origin := c.origin()
+	cacheKey := origin + "\x00" + fontCacheKey(u)
+	allowAll := p.b.corsDisabled()
+	if allowAll {
+		cacheKey = "\x00" + cacheKey
+	}
+	c.corsRequest(&req, "anonymous")
+	c.bindBlob(&req)
 	if fo := p.b.fonts.get(cacheKey); fo != nil {
 		// (another page's: this one may not be allowed to have it)
 		if _, err := p.admit(&req, u, false); err != nil {
 			fo = nil
 		}
-		c.fontTask(func() { settle(fo) })
+		c.fontTask(func() { settle(fo, fo != nil) })
 		return
 	}
-	c.corsRequest(&req, "anonymous")
 	c.noteFetched(key)
-	timeout := p.resourceTimeout()
-	delayed := p.b.opts.LoadFonts && c.delayLoad()
-	p.requestStarted()
+	ctx, cancel := context.WithTimeout(c.resourceContext(), p.resourceTimeout())
+	requests := c.resourceStarted()
 	go func() {
 		var fo *font.Font
-		defer c.post(p.requestFinished)
+		var ok bool
+		defer c.post(requests.finished)
 		defer c.post(func() {
-			if delayed {
-				defer c.undelayLoad()
-			}
 			if !c.disposed {
-				settle(fo)
+				settle(fo, ok)
 				c.microtaskCheckpoint()
 			}
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		go func() {
-			select {
-			case <-p.closed:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
+		defer p.b.recoverLoad("font", nil)
 		res, err := p.doRequest(ctx, req)
-		if err != nil || res.status == 0 || res.status >= 400 || len(res.body) > maxFontBytes || !fontAllowed(c, res) {
+		if err != nil || res.status == 0 || res.status >= 400 || len(res.body) > maxFontBytes || !allowAll && !fontAllowed(origin, res) {
 			return
 		}
+		ok = true
 		if fo, err = font.Parse(res.body, ""); fo != nil {
 			p.b.fonts.put(cacheKey, fo)
 		} else if p.b.log != nil {
@@ -1018,12 +1030,8 @@ func (c *Context) installFontNatives(n *js.Object) {
 func (c *Context) fontsMoved() {
 	wf := c.webFontState()
 	wf.gen++
-	if wf.unitsUsed {
-		wf.unitsUsed = false
-		if st := c.css; st != nil {
-			st.version++
-			st.resets++
-		}
+	if st := c.css; st != nil && c.unitReads.font != 0 {
+		st.fontUnits = true
 	}
 }
 
@@ -1561,17 +1569,16 @@ func stretchDistance(r [2]float64, want float64) float64 {
 
 // fontAllowed reports whether a response passes the CORS check of a font
 // request: one from another origin must allow the document's.
-func fontAllowed(c *Context, res *resourceResponse) bool {
+func fontAllowed(origin string, res *resourceResponse) bool {
 	u := res.url
 	if u == nil || u.Scheme != "http" && u.Scheme != "https" {
 		return true
 	}
-	o := c.origin()
-	if urlOrigin(u) == o || c.page.b.corsDisabled() {
+	if urlOrigin(u) == origin {
 		return true
 	}
 	a := strings.TrimSpace(res.headers.Get("Access-Control-Allow-Origin"))
-	return a == "*" || a == o
+	return a == "*" || a == origin
 }
 
 // fontCacheKey keys a font file in the browser's cache (a data: URL by

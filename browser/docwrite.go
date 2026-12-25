@@ -26,7 +26,7 @@ func (c *Context) documentOpen(d *html.Node) {
 			c.throwDOM("InvalidStateError", "Failed to execute 'open' on 'Document': Only HTML documents support open().")
 		}
 	}
-	if d != c.doc || c.disposed {
+	if d != c.doc || c.disposed || c.disposing || c.inBeforeUnload {
 		return
 	}
 	if m := c.mainWorld; m != nil {

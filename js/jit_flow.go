@@ -137,7 +137,7 @@ func (c *jitCompiler) instrAt(pc int) bool {
 
 // arrive notes what is known on a path to pc.
 func (c *jitCompiler) arrive(pc int, locals []local) {
-	f := &c.flow[pc]
+	f := c.flow[pc]
 	if !f.met {
 		f.met, f.locals = true, append([]local(nil), locals...)
 		return
@@ -450,8 +450,8 @@ func (c *jitCompiler) enterLoop(to int) {
 	if c.pc >= len(c.flow) || to <= c.pc || c.inl != nil {
 		return
 	}
-	f := &c.flow[c.pc]
-	if f.wild || f.met || int(f.end) < to || c.flow[to].wild || c.flow[to].met {
+	f := c.flow[c.pc]
+	if f == nil || f.wild || f.met || int(f.end) < to || c.flow[to].wild || c.flow[to].met {
 		return
 	}
 	f.locals, f.ready = c.expected(c.pc, to, int(f.end), c.locals), true
@@ -478,7 +478,7 @@ func (c *jitCompiler) enterLoop(to int) {
 // meet begins the code at pc, that something jumps to; flows says that the
 // code before goes on there.
 func (c *jitCompiler) meet(pc int, flows bool) {
-	a, f := c.a, &c.flow[pc]
+	a, f := c.a, c.flow[pc]
 	if flows {
 		c.flush()
 		if f.met && !f.wild {
@@ -572,8 +572,8 @@ func (c *jitCompiler) loopRegs(pc, end int, locals []local) {
 	reads, weight := make([]int, len(locals)), 1
 	var ends []int32 // of the loops around
 	for i := pc; i <= end; i++ {
-		if e := c.flow[i].end; i > pc && e > 0 && len(ends) < 6 {
-			ends, weight = append(ends, e), weight*8
+		if f := c.flow[i]; i > pc && f != nil && f.end > 0 && len(ends) < 6 {
+			ends, weight = append(ends, f.end), weight*8
 		}
 		switch in := &c.fc.code[i]; in.op {
 		case OpGetLoc, OpGetLocChk:

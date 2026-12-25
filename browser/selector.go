@@ -17,411 +17,64 @@ package browser
 
 import (
 	"errors"
+	"iter"
 	"math"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
 
 // ---------------------------------------------------------------------------
-// Tokenizer (CSS Syntax Level 3, §4)
 
-type selTokType uint8
+var selTokenBuffers = sync.Pool{New: func() any { return new([32]cssTk) }}
 
-const (
-	stEOF selTokType = iota
-	stIdent
-	stFunction
-	stAtKeyword
-	stHash
-	stString
-	stBadString
-	stURL
-	stDelim
-	stNumber
-	stPercentage
-	stDimension
-	stWhitespace
-	stCDO
-	stCDC
-	stColon
-	stSemicolon
-	stComma
-	stLBracket
-	stRBracket
-	stLParen
-	stRParen
-	stLBrace
-	stRBrace
-)
-
-type selToken struct {
-	typ    selTokType
-	val    string // ident/function/at-keyword/hash/string/url value, dimension unit
-	delim  rune
-	num    float64
-	isInt  bool
-	signed bool // numeric token written with a leading '+' or '-'
-	hashID bool // hash token with the "id" type flag
-}
-
-type selTokenizer struct {
-	s   []rune
-	pos int
-}
-
-// selPreprocess implements CSS input preprocessing: newlines are normalized
-// and NUL becomes U+FFFD.
-func selPreprocess(s string) []rune {
-	out := make([]rune, 0, len(s))
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		i += size
-		switch r {
-		case '\r':
-			if i < len(s) && s[i] == '\n' {
-				i++
-			}
-			r = '\n'
-		case '\f':
-			r = '\n'
-		case 0:
-			r = utf8.RuneError
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
-func selTokenize(s string) []selToken {
-	t := &selTokenizer{s: selPreprocess(s)}
-	var toks []selToken
+// Selectors share the CSS Syntax tokenizer with stylesheets. Only the
+// parser needs tokens. The compiled selector keeps the names it uses.
+func parseSelector(sel string) (*selectorList, error) {
+	t := cssTkz{s: cssPreprocess(sel)}
+	buf := selTokenBuffers.Get().(*[32]cssTk)
+	toks := buf[:0]
 	for {
 		tok := t.next()
-		if tok.typ == stEOF {
-			return toks
+		if tok.typ == tkEOF {
+			break
 		}
 		toks = append(toks, tok)
 	}
+	var l *selectorList
+	err := errBadSelector
+	if trimmed := selTrimWS(toks); len(trimmed) > 0 {
+		l, err = parseSelectorList(trimmed, selParseCtx{}, false)
+	}
+	clear(buf[:min(len(toks), len(buf))])
+	selTokenBuffers.Put(buf)
+	return l, err
 }
 
-func (t *selTokenizer) peek(k int) rune {
-	if t.pos+k < len(t.s) {
-		return t.s[t.pos+k]
-	}
-	return -1
-}
-
-func selNameStart(r rune) bool {
-	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r >= 0x80
-}
-func selNameChar(r rune) bool { return selNameStart(r) || r >= '0' && r <= '9' || r == '-' }
-func selDigit(r rune) bool    { return r >= '0' && r <= '9' }
-func selHexVal(r rune) int {
-	switch {
-	case r >= '0' && r <= '9':
-		return int(r - '0')
-	case r >= 'a' && r <= 'f':
-		return int(r-'a') + 10
-	case r >= 'A' && r <= 'F':
-		return int(r-'A') + 10
-	}
-	return -1
-}
-func selWS(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }
-
-// selValidEscape: a backslash not followed by a newline (a backslash at the
-// end of input is a valid escape producing U+FFFD).
-func selValidEscape(a, b rune) bool { return a == '\\' && b != '\n' }
-
-func selStartsIdent(a, b, c rune) bool {
-	switch {
-	case a == '-':
-		return selNameStart(b) || b == '-' || selValidEscape(b, c)
-	case selNameStart(a):
-		return true
-	case a == '\\':
-		return selValidEscape(a, b)
-	}
-	return false
-}
-
-func selStartsNumber(a, b, c rune) bool {
-	switch a {
-	case '+', '-':
-		return selDigit(b) || b == '.' && selDigit(c)
-	case '.':
-		return selDigit(b)
-	}
-	return selDigit(a)
-}
-
-func (t *selTokenizer) consumeEscape() rune {
-	r := t.peek(0)
-	if r < 0 {
-		return utf8.RuneError
-	}
-	t.pos++
-	v := selHexVal(r)
-	if v < 0 {
-		return r
-	}
-	for i := 0; i < 5 && selHexVal(t.peek(0)) >= 0; i++ {
-		v = v*16 + selHexVal(t.peek(0))
-		t.pos++
-	}
-	if selWS(t.peek(0)) {
-		t.pos++
-	}
-	if v == 0 || v >= 0xD800 && v <= 0xDFFF || v > 0x10FFFF {
-		return utf8.RuneError
-	}
-	return rune(v)
-}
-
-func (t *selTokenizer) consumeName() string {
-	var sb strings.Builder
-	for {
-		r := t.peek(0)
-		switch {
-		case selNameChar(r):
-			sb.WriteRune(r)
-			t.pos++
-		case selValidEscape(r, t.peek(1)):
-			t.pos++
-			sb.WriteRune(t.consumeEscape())
-		default:
-			return sb.String()
-		}
-	}
-}
-
-func (t *selTokenizer) consumeNumber() (v float64, isInt, signed bool) {
-	start := t.pos
-	isInt = true
-	if r := t.peek(0); r == '+' || r == '-' {
-		t.pos++
-		signed = true
-	}
-	for selDigit(t.peek(0)) {
-		t.pos++
-	}
-	if t.peek(0) == '.' && selDigit(t.peek(1)) {
-		isInt = false
-		t.pos += 2
-		for selDigit(t.peek(0)) {
-			t.pos++
-		}
-	}
-	if r := t.peek(0); r == 'e' || r == 'E' {
-		exp := false
-		if selDigit(t.peek(1)) {
-			exp = true
-			t.pos += 2
-		} else if (t.peek(1) == '+' || t.peek(1) == '-') && selDigit(t.peek(2)) {
-			exp = true
-			t.pos += 3
-		}
-		if exp {
-			isInt = false
-			for selDigit(t.peek(0)) {
-				t.pos++
-			}
-		}
-	}
-	v, _ = strconv.ParseFloat(string(t.s[start:t.pos]), 64)
-	return v, isInt, signed
-}
-
-func (t *selTokenizer) consumeString(q rune) selToken {
-	var sb strings.Builder
-	for {
-		r := t.peek(0)
-		switch {
-		case r < 0:
-			return selToken{typ: stString, val: sb.String()}
-		case r == q:
-			t.pos++
-			return selToken{typ: stString, val: sb.String()}
-		case r == '\n':
-			return selToken{typ: stBadString}
-		case r == '\\':
-			switch t.peek(1) {
-			case -1:
-				t.pos++
-			case '\n':
-				t.pos += 2
-			default:
-				t.pos++
-				sb.WriteRune(t.consumeEscape())
-			}
-		default:
-			sb.WriteRune(r)
-			t.pos++
-		}
-	}
-}
-
-func (t *selTokenizer) consumeIdentLike() selToken {
-	name := t.consumeName()
-	if t.peek(0) != '(' {
-		return selToken{typ: stIdent, val: name}
-	}
-	t.pos++
-	if strings.EqualFold(name, "url") {
-		for selWS(t.peek(0)) && selWS(t.peek(1)) {
-			t.pos++
-		}
-		if q := t.peek(0); q == '"' || q == '\'' || selWS(q) && (t.peek(1) == '"' || t.peek(1) == '\'') {
-			return selToken{typ: stFunction, val: name}
-		}
-		var sb strings.Builder
-		for {
-			r := t.peek(0)
-			if r < 0 {
-				return selToken{typ: stURL, val: sb.String()}
-			}
-			t.pos++
-			if r == ')' {
-				return selToken{typ: stURL, val: sb.String()}
-			}
-			sb.WriteRune(r)
-		}
-	}
-	return selToken{typ: stFunction, val: name}
-}
-
-func (t *selTokenizer) consumeNumeric() selToken {
-	v, isInt, signed := t.consumeNumber()
-	if selStartsIdent(t.peek(0), t.peek(1), t.peek(2)) {
-		return selToken{typ: stDimension, num: v, isInt: isInt, signed: signed, val: t.consumeName()}
-	}
-	if t.peek(0) == '%' {
-		t.pos++
-		return selToken{typ: stPercentage, num: v, signed: signed}
-	}
-	return selToken{typ: stNumber, num: v, isInt: isInt, signed: signed}
-}
-
-func (t *selTokenizer) next() selToken {
-	for t.peek(0) == '/' && t.peek(1) == '*' {
-		t.pos += 2
-		for t.pos < len(t.s) && !(t.peek(0) == '*' && t.peek(1) == '/') {
-			t.pos++
-		}
-		if t.pos < len(t.s) {
-			t.pos += 2
-		}
-	}
-	r := t.peek(0)
-	if r < 0 {
-		return selToken{typ: stEOF}
-	}
-	delim := func() selToken {
-		t.pos++
-		return selToken{typ: stDelim, delim: r}
-	}
-	simple := func(typ selTokType) selToken {
-		t.pos++
-		return selToken{typ: typ}
-	}
-	switch {
-	case selWS(r):
-		for selWS(t.peek(0)) {
-			t.pos++
-		}
-		return selToken{typ: stWhitespace}
-	case r == '"' || r == '\'':
-		t.pos++
-		return t.consumeString(r)
-	case r == '#':
-		if selNameChar(t.peek(1)) || selValidEscape(t.peek(1), t.peek(2)) {
-			t.pos++
-			id := selStartsIdent(t.peek(0), t.peek(1), t.peek(2))
-			return selToken{typ: stHash, val: t.consumeName(), hashID: id}
-		}
-		return delim()
-	case r == '(':
-		return simple(stLParen)
-	case r == ')':
-		return simple(stRParen)
-	case r == '[':
-		return simple(stLBracket)
-	case r == ']':
-		return simple(stRBracket)
-	case r == '{':
-		return simple(stLBrace)
-	case r == '}':
-		return simple(stRBrace)
-	case r == ',':
-		return simple(stComma)
-	case r == ':':
-		return simple(stColon)
-	case r == ';':
-		return simple(stSemicolon)
-	case r == '+' || r == '.':
-		if selStartsNumber(r, t.peek(1), t.peek(2)) {
-			return t.consumeNumeric()
-		}
-		return delim()
-	case r == '-':
-		if selStartsNumber(r, t.peek(1), t.peek(2)) {
-			return t.consumeNumeric()
-		}
-		if t.peek(1) == '-' && t.peek(2) == '>' {
-			t.pos += 3
-			return selToken{typ: stCDC}
-		}
-		if selStartsIdent(r, t.peek(1), t.peek(2)) {
-			return t.consumeIdentLike()
-		}
-		return delim()
-	case r == '<':
-		if t.peek(1) == '!' && t.peek(2) == '-' && t.peek(3) == '-' {
-			t.pos += 4
-			return selToken{typ: stCDO}
-		}
-		return delim()
-	case r == '@':
-		if selStartsIdent(t.peek(1), t.peek(2), t.peek(3)) {
-			t.pos++
-			return selToken{typ: stAtKeyword, val: t.consumeName()}
-		}
-		return delim()
-	case r == '\\':
-		if selValidEscape(r, t.peek(1)) {
-			return t.consumeIdentLike()
-		}
-		return delim()
-	case selDigit(r):
-		return t.consumeNumeric()
-	case selNameStart(r):
-		return t.consumeIdentLike()
-	}
-	return delim()
+func (t *cssTk) signed() bool {
+	return len(t.repr) != 0 && (t.repr[0] == '+' || t.repr[0] == '-')
 }
 
 // selBlockEnd returns the index of the token closing the block or function
 // opened at toks[i], or len(toks) when the end of input closes it.
-func selBlockEnd(toks []selToken, i int) int {
-	var stack []selTokType
+func selBlockEnd(toks []cssTk, i int) int {
+	var small [8]cssTT
+	stack := small[:0]
 	for j := i; j < len(toks); j++ {
 		switch toks[j].typ {
-		case stFunction, stLParen:
-			stack = append(stack, stRParen)
-		case stLBracket:
-			stack = append(stack, stRBracket)
-		case stLBrace:
-			stack = append(stack, stRBrace)
-		case stRParen, stRBracket, stRBrace:
+		case tkFunction, tkLParen:
+			stack = append(stack, tkRParen)
+		case tkLBracket:
+			stack = append(stack, tkRBracket)
+		case tkLBrace:
+			stack = append(stack, tkRBrace)
+		case tkRParen, tkRBracket, tkRBrace:
 			if len(stack) > 0 && stack[len(stack)-1] == toks[j].typ {
 				stack = stack[:len(stack)-1]
 				if len(stack) == 0 {
@@ -434,26 +87,29 @@ func selBlockEnd(toks []selToken, i int) int {
 }
 
 // selSplitCommas splits a token list at commas outside blocks.
-func selSplitCommas(toks []selToken) [][]selToken {
-	var parts [][]selToken
-	start := 0
-	for j := 0; j < len(toks); j++ {
-		switch toks[j].typ {
-		case stFunction, stLParen, stLBracket, stLBrace:
-			j = selBlockEnd(toks, j)
-		case stComma:
-			parts = append(parts, toks[start:j])
-			start = j + 1
+func selSplitCommas(toks []cssTk) iter.Seq[[]cssTk] {
+	return func(yield func([]cssTk) bool) {
+		start := 0
+		for j := 0; j < len(toks); j++ {
+			switch toks[j].typ {
+			case tkFunction, tkLParen, tkLBracket, tkLBrace:
+				j = selBlockEnd(toks, j)
+			case tkComma:
+				if !yield(toks[start:j]) {
+					return
+				}
+				start = j + 1
+			}
 		}
+		yield(toks[start:])
 	}
-	return append(parts, toks[start:])
 }
 
-func selTrimWS(toks []selToken) []selToken {
-	for len(toks) > 0 && toks[0].typ == stWhitespace {
+func selTrimWS(toks []cssTk) []cssTk {
+	for len(toks) > 0 && toks[0].typ == tkWhitespace {
 		toks = toks[1:]
 	}
-	for len(toks) > 0 && toks[len(toks)-1].typ == stWhitespace {
+	for len(toks) > 0 && toks[len(toks)-1].typ == tkWhitespace {
 		toks = toks[:len(toks)-1]
 	}
 	return toks
@@ -575,15 +231,15 @@ const (
 type simpleSel struct {
 	kind   simpleKind
 	ns     int8
-	nsWild bool   // attribute selector written [*|name]
-	name   string // type/attribute name, id, class
-	lname  string // ASCII-lowercased name
-	op     byte   // attribute operator: 0 (presence), '=', '~', '|', '^', '$', '*'
-	val    string
-	lval   string
+	nsWild bool // attribute selector written [*|name]
+	op     byte // attribute operator: 0 (presence), '=', '~', '|', '^', '$', '*'
 	flag   byte // attribute modifier: 0, 'i' or 's'
 	ciVal  bool // value matches case-insensitively on HTML elements (HTML's list)
 	pc     pcKind
+	name   string // type/attribute name, id, class
+	lname  string // ASCII-lowercased name
+	val    string
+	lval   string
 	list   *selectorList // :is/:where/:not/:has args, nth "of S", :host()/:host-context()
 	a, b   int64         // An+B
 	args   []string      // :lang() ranges, :dir(), :state()
@@ -767,9 +423,9 @@ type selParseCtx struct {
 }
 
 // parseSelectorList parses a (non-forgiving) selector list.
-func parseSelectorList(toks []selToken, ctx selParseCtx, relative bool) (*selectorList, error) {
+func parseSelectorList(toks []cssTk, ctx selParseCtx, relative bool) (*selectorList, error) {
 	l := &selectorList{}
-	for _, part := range selSplitCommas(toks) {
+	for part := range selSplitCommas(toks) {
 		cs, err := parseComplex(selTrimWS(part), ctx, relative)
 		if err != nil {
 			return nil, err
@@ -781,12 +437,12 @@ func parseSelectorList(toks []selToken, ctx selParseCtx, relative bool) (*select
 
 // parseForgivingList parses the argument of :is()/:where(), dropping
 // invalid entries.
-func parseForgivingList(toks []selToken, ctx selParseCtx) *selectorList {
+func parseForgivingList(toks []cssTk, ctx selParseCtx) *selectorList {
 	l := &selectorList{}
 	if len(selTrimWS(toks)) == 0 {
 		return l
 	}
-	for _, part := range selSplitCommas(toks) {
+	for part := range selSplitCommas(toks) {
 		if cs, err := parseComplex(selTrimWS(part), ctx, false); err == nil {
 			l.sels = append(l.sels, cs)
 		}
@@ -794,11 +450,11 @@ func parseForgivingList(toks []selToken, ctx selParseCtx) *selectorList {
 	return l
 }
 
-func selIsCombinator(t selToken) bool {
-	return t.typ == stDelim && (t.delim == '>' || t.delim == '+' || t.delim == '~')
+func selIsCombinator(t cssTk) bool {
+	return t.typ == tkDelim && (t.value == ">" || t.value == "+" || t.value == "~")
 }
 
-func parseComplex(toks []selToken, ctx selParseCtx, relative bool) (*complexSel, error) {
+func parseComplex(toks []cssTk, ctx selParseCtx, relative bool) (*complexSel, error) {
 	if len(toks) == 0 {
 		return nil, errBadSelector
 	}
@@ -807,9 +463,9 @@ func parseComplex(toks []selToken, ctx selParseCtx, relative bool) (*complexSel,
 	if relative {
 		cs.rel = ' '
 		if selIsCombinator(toks[0]) {
-			cs.rel = byte(toks[0].delim)
+			cs.rel = toks[0].value[0]
 			i++
-			for i < len(toks) && toks[i].typ == stWhitespace {
+			for i < len(toks) && toks[i].typ == tkWhitespace {
 				i++
 			}
 		}
@@ -828,7 +484,7 @@ func parseComplex(toks []selToken, ctx selParseCtx, relative bool) (*complexSel,
 		cs.comps = append(cs.comps, comp)
 		i = next
 		ws := false
-		for i < len(toks) && toks[i].typ == stWhitespace {
+		for i < len(toks) && toks[i].typ == tkWhitespace {
 			i++
 			ws = true
 		}
@@ -840,9 +496,9 @@ func parseComplex(toks []selToken, ctx selParseCtx, relative bool) (*complexSel,
 		}
 		switch {
 		case selIsCombinator(toks[i]):
-			cs.combs = append(cs.combs, byte(toks[i].delim))
+			cs.combs = append(cs.combs, toks[i].value[0])
 			i++
-			for i < len(toks) && toks[i].typ == stWhitespace {
+			for i < len(toks) && toks[i].typ == tkWhitespace {
 				i++
 			}
 		case ws:
@@ -874,13 +530,13 @@ func parseComplex(toks []selToken, ctx selParseCtx, relative bool) (*complexSel,
 // parseNamespacePrefix parses an optional "prefix|" before a type or
 // attribute name. Only "*|" and "|" are valid: querySelector() has no
 // declared namespace prefixes.
-func parseNamespacePrefix(toks []selToken, i int) (ns int8, wild bool, next int, err error) {
+func parseNamespacePrefix(toks []cssTk, i int) (ns int8, wild bool, next int, err error) {
 	nameAfter := func(j int) bool {
-		return j < len(toks) && (toks[j].typ == stIdent || toks[j].typ == stDelim && toks[j].delim == '*')
+		return j < len(toks) && (toks[j].typ == tkIdent || toks[j].typ == tkDelim && toks[j].value == "*")
 	}
 	t := toks[i]
-	if t.typ == stDelim && t.delim == '|' {
-		if i+1 < len(toks) && toks[i+1].typ == stDelim && toks[i+1].delim == '=' {
+	if t.typ == tkDelim && t.value == "|" {
+		if i+1 < len(toks) && toks[i+1].typ == tkDelim && toks[i+1].value == "=" {
 			return nsAny, false, i, nil // "|=" operator, not a prefix
 		}
 		if nameAfter(i + 1) {
@@ -888,9 +544,9 @@ func parseNamespacePrefix(toks []selToken, i int) (ns int8, wild bool, next int,
 		}
 		return 0, false, i, errBadSelector
 	}
-	if (t.typ == stIdent || t.typ == stDelim && t.delim == '*') && i+1 < len(toks) &&
-		toks[i+1].typ == stDelim && toks[i+1].delim == '|' && nameAfter(i+2) {
-		if t.typ == stIdent {
+	if (t.typ == tkIdent || t.typ == tkDelim && t.value == "*") && i+1 < len(toks) &&
+		toks[i+1].typ == tkDelim && toks[i+1].value == "|" && nameAfter(i+2) {
+		if t.typ == tkIdent {
 			return 0, false, i, errBadSelector
 		}
 		return nsAny, true, i + 2, nil
@@ -898,12 +554,16 @@ func parseNamespacePrefix(toks []selToken, i int) (ns int8, wild bool, next int,
 	return nsAny, false, i, nil
 }
 
-func parseCompound(toks []selToken, i int, ctx selParseCtx) (*compoundSel, int, error) {
+func parseCompound(toks []cssTk, i int, ctx selParseCtx) (*compoundSel, int, error) {
 	comp := &compoundSel{}
+	// Most compounds have only a type, a class and a pseudo-class.
+	// Copy the finished list once instead of growing it per selector.
+	var local [3]simpleSel
+	simples := local[:0]
 	start := i
 	pe := ctx.afterPE // the pseudo-element governing what may follow
 	// type selector
-	if t := toks[i]; ctx.afterPE == nil && (t.typ == stIdent || t.typ == stDelim && (t.delim == '*' || t.delim == '|')) {
+	if t := toks[i]; ctx.afterPE == nil && (t.typ == tkIdent || t.typ == tkDelim && (t.value == "*" || t.value == "|")) {
 		ns, _, next, err := parseNamespacePrefix(toks, i)
 		if err != nil {
 			return nil, i, err
@@ -911,10 +571,10 @@ func parseCompound(toks []selToken, i int, ctx selParseCtx) (*compoundSel, int, 
 		i = next
 		t = toks[i]
 		switch {
-		case t.typ == stIdent:
-			comp.simples = append(comp.simples, simpleSel{kind: skType, ns: ns, name: t.val, lname: selLower(t.val)})
-		case t.typ == stDelim && t.delim == '*':
-			comp.simples = append(comp.simples, simpleSel{kind: skUniversal, ns: ns})
+		case t.typ == tkIdent:
+			simples = append(simples, simpleSel{kind: skType, ns: ns, name: t.value, lname: selLower(t.value)})
+		case t.typ == tkDelim && t.value == "*":
+			simples = append(simples, simpleSel{kind: skUniversal, ns: ns})
 		default:
 			return nil, i, errBadSelector
 		}
@@ -924,26 +584,26 @@ loop:
 	for i < len(toks) {
 		t := toks[i]
 		switch {
-		case t.typ == stHash:
-			if pe != nil || !t.hashID {
+		case t.typ == tkHash:
+			if pe != nil || !t.idHash {
 				return nil, i, errBadSelector
 			}
-			comp.simples = append(comp.simples, simpleSel{kind: skID, name: t.val})
+			simples = append(simples, simpleSel{kind: skID, name: t.value})
 			i++
-		case t.typ == stDelim && t.delim == '.':
-			if pe != nil || i+1 >= len(toks) || toks[i+1].typ != stIdent {
+		case t.typ == tkDelim && t.value == ".":
+			if pe != nil || i+1 >= len(toks) || toks[i+1].typ != tkIdent {
 				return nil, i, errBadSelector
 			}
-			comp.simples = append(comp.simples, simpleSel{kind: skClass, name: toks[i+1].val, lname: selLower(toks[i+1].val)})
+			simples = append(simples, simpleSel{kind: skClass, name: toks[i+1].value, lname: selLower(toks[i+1].value)})
 			i += 2
-		case t.typ == stDelim && t.delim == '&':
+		case t.typ == tkDelim && t.value == "&":
 			if pe != nil {
 				return nil, i, errBadSelector
 			}
 			// the nesting selector outside of nesting represents :scope
-			comp.simples = append(comp.simples, simpleSel{kind: skPseudo, pc: pcScope})
+			simples = append(simples, simpleSel{kind: skPseudo, pc: pcScope})
 			i++
-		case t.typ == stLBracket:
+		case t.typ == tkLBracket:
 			if pe != nil {
 				return nil, i, errBadSelector
 			}
@@ -952,28 +612,28 @@ loop:
 			if err != nil {
 				return nil, i, err
 			}
-			comp.simples = append(comp.simples, s)
+			simples = append(simples, s)
 			i = end + 1
-		case t.typ == stColon:
+		case t.typ == tkColon:
 			if i+1 >= len(toks) {
 				return nil, i, errBadSelector
 			}
 			nt := toks[i+1]
-			if nt.typ == stColon || nt.typ == stIdent && legacyPseudoElements[selLower(nt.val)] {
+			if nt.typ == tkColon || nt.typ == tkIdent && legacyPseudoElements[selLower(nt.value)] {
 				if ctx.noPseudoElement || ctx.afterPE != nil {
 					return nil, i, errBadSelector
 				}
 				var name string
 				var info *peInfo
 				next := i + 2
-				if nt.typ == stColon {
+				if nt.typ == tkColon {
 					var err error
 					name, info, next, err = parsePseudoElement(toks, i+2)
 					if err != nil {
 						return nil, i, err
 					}
 				} else {
-					name = selLower(nt.val)
+					name = selLower(nt.value)
 					info = pseudoElements[name]
 				}
 				if pe != nil {
@@ -994,9 +654,9 @@ loop:
 			if err != nil {
 				return nil, i, err
 			}
-			comp.simples = append(comp.simples, s)
+			simples = append(simples, s)
 			i = next
-		case t.typ == stWhitespace || selIsCombinator(t):
+		case t.typ == tkWhitespace || selIsCombinator(t):
 			break loop
 		default:
 			return nil, i, errBadSelector
@@ -1005,7 +665,10 @@ loop:
 	if i == start {
 		return nil, i, errBadSelector
 	}
-	sortSimples(comp.simples)
+	comp.simples = slices.Clone(simples)
+	if len(comp.simples) > 1 {
+		sortSimples(comp.simples)
+	}
 	return comp, i, nil
 }
 
@@ -1030,10 +693,10 @@ func sortSimples(s []simpleSel) {
 		}
 		return 4
 	}
-	sort.SliceStable(s, func(i, j int) bool { return cost(&s[i]) < cost(&s[j]) })
+	slices.SortStableFunc(s, func(a, b simpleSel) int { return cost(&a) - cost(&b) })
 }
 
-func parseAttributeSelector(toks []selToken) (simpleSel, error) {
+func parseAttributeSelector(toks []cssTk) (simpleSel, error) {
 	s := simpleSel{kind: skAttr}
 	if len(toks) == 0 {
 		return s, errBadSelector
@@ -1042,13 +705,13 @@ func parseAttributeSelector(toks []selToken) (simpleSel, error) {
 	if err != nil {
 		return s, err
 	}
-	if i >= len(toks) || toks[i].typ != stIdent {
+	if i >= len(toks) || toks[i].typ != tkIdent {
 		return s, errBadSelector
 	}
-	s.ns, s.nsWild, s.name, s.lname = ns, wild, toks[i].val, selLower(toks[i].val)
+	s.ns, s.nsWild, s.name, s.lname = ns, wild, toks[i].value, selLower(toks[i].value)
 	i++
 	skip := func() {
-		for i < len(toks) && toks[i].typ == stWhitespace {
+		for i < len(toks) && toks[i].typ == tkWhitespace {
 			i++
 		}
 	}
@@ -1057,34 +720,34 @@ func parseAttributeSelector(toks []selToken) (simpleSel, error) {
 		return s, nil
 	}
 	t := toks[i]
-	if t.typ != stDelim {
+	if t.typ != tkDelim {
 		return s, errBadSelector
 	}
-	switch t.delim {
+	switch t.value[0] {
 	case '=':
 		s.op = '='
 		i++
 	case '~', '|', '^', '$', '*':
-		if i+1 >= len(toks) || toks[i+1].typ != stDelim || toks[i+1].delim != '=' {
+		if i+1 >= len(toks) || toks[i+1].typ != tkDelim || toks[i+1].value != "=" {
 			return s, errBadSelector
 		}
-		s.op = byte(t.delim)
+		s.op = t.value[0]
 		i += 2
 	default:
 		return s, errBadSelector
 	}
 	skip()
-	if i >= len(toks) || toks[i].typ != stIdent && toks[i].typ != stString {
+	if i >= len(toks) || toks[i].typ != tkIdent && toks[i].typ != tkString {
 		return s, errBadSelector
 	}
-	s.val, s.lval = toks[i].val, selLower(toks[i].val)
+	s.val, s.lval = toks[i].value, selLower(toks[i].value)
 	i++
 	skip()
 	if i < len(toks) {
-		if toks[i].typ != stIdent {
+		if toks[i].typ != tkIdent {
 			return s, errBadSelector
 		}
-		switch selLower(toks[i].val) {
+		switch selLower(toks[i].value) {
 		case "i":
 			s.flag = 'i'
 		case "s":
@@ -1103,21 +766,21 @@ func parseAttributeSelector(toks []selToken) (simpleSel, error) {
 }
 
 // parsePseudoElement parses the name (and argument) after "::".
-func parsePseudoElement(toks []selToken, i int) (string, *peInfo, int, error) {
+func parsePseudoElement(toks []cssTk, i int) (string, *peInfo, int, error) {
 	if i >= len(toks) {
 		return "", nil, i, errBadSelector
 	}
 	t := toks[i]
 	switch t.typ {
-	case stIdent:
-		name := selLower(t.val)
+	case tkIdent:
+		name := selLower(t.value)
 		info := lookupPseudoElement(name)
 		if info == nil || info.arg == peArgRequired {
 			return "", nil, i, errBadSelector
 		}
 		return name, info, i + 1, nil
-	case stFunction:
-		name := selLower(t.val)
+	case tkFunction:
+		name := selLower(t.value)
 		info := lookupPseudoElement(name)
 		if info == nil || info.arg == peNoArg {
 			return "", nil, i, errBadSelector
@@ -1132,21 +795,21 @@ func parsePseudoElement(toks []selToken, i int) (string, *peInfo, int, error) {
 		case "part":
 			for _, a := range args {
 				switch a.typ {
-				case stIdent:
+				case tkIdent:
 					if arg.Len() > 0 {
 						arg.WriteByte(' ')
 					}
-					arg.WriteString(a.val)
-				case stWhitespace:
+					arg.WriteString(a.value)
+				case tkWhitespace:
 				default:
 					return "", nil, i, errBadSelector
 				}
 			}
 		case "highlight", "picker":
-			if len(args) != 1 || args[0].typ != stIdent || name == "picker" && selLower(args[0].val) != "select" {
+			if len(args) != 1 || args[0].typ != tkIdent || name == "picker" && selLower(args[0].value) != "select" {
 				return "", nil, i, errBadSelector
 			}
-			arg.WriteString(args[0].val)
+			arg.WriteString(args[0].value)
 		case "slotted":
 			cs, err := parseComplex(args, selParseCtx{noPseudoElement: true}, false)
 			if err != nil || len(cs.comps) != 1 {
@@ -1158,7 +821,7 @@ func parsePseudoElement(toks []selToken, i int) (string, *peInfo, int, error) {
 			}
 		default:
 			for _, a := range args {
-				if a.typ != stIdent && a.typ != stWhitespace && !(a.typ == stDelim && (a.delim == '*' || a.delim == '.')) {
+				if a.typ != tkIdent && a.typ != tkWhitespace && !(a.typ == tkDelim && (a.value == "*" || a.value == ".")) {
 					return "", nil, i, errBadSelector
 				}
 			}
@@ -1169,12 +832,12 @@ func parsePseudoElement(toks []selToken, i int) (string, *peInfo, int, error) {
 }
 
 // parsePseudoClass parses the pseudo-class at toks[i] (just after ':').
-func parsePseudoClass(toks []selToken, i int, ctx selParseCtx, pe *peInfo) (simpleSel, int, error) {
+func parsePseudoClass(toks []cssTk, i int, ctx selParseCtx, pe *peInfo) (simpleSel, int, error) {
 	s := simpleSel{kind: skPseudo}
 	t := toks[i]
 	switch t.typ {
-	case stIdent:
-		name := selLower(t.val)
+	case tkIdent:
+		name := selLower(t.value)
 		if restrictedPseudoClasses[name] {
 			if pe == nil || !pe.allow(name) {
 				return s, i, errBadSelector
@@ -1188,11 +851,11 @@ func parsePseudoClass(toks []selToken, i int, ctx selParseCtx, pe *peInfo) (simp
 		}
 		s.pc = k
 		return s, i + 1, nil
-	case stFunction:
+	case tkFunction:
 	default:
 		return s, i, errBadSelector
 	}
-	name := selLower(t.val)
+	name := selLower(t.value)
 	end := selBlockEnd(toks, i)
 	args := toks[i+1 : end]
 	next := end + 1
@@ -1243,7 +906,7 @@ func parsePseudoClass(toks []selToken, i int, ctx selParseCtx, pe *peInfo) (simp
 			s.pc = pcNthLastOfType
 		}
 		if len(rest) > 0 {
-			if s.pc != pcNthChild && s.pc != pcNthLastChild || rest[0].typ != stIdent || selLower(rest[0].val) != "of" {
+			if s.pc != pcNthChild && s.pc != pcNthLastChild || rest[0].typ != tkIdent || selLower(rest[0].value) != "of" {
 				return s, i, errBadSelector
 			}
 			sub := selTrimWS(rest[1:])
@@ -1257,33 +920,33 @@ func parsePseudoClass(toks []selToken, i int, ctx selParseCtx, pe *peInfo) (simp
 			s.list = l
 		}
 	case "lang":
-		for _, part := range selSplitCommas(args) {
+		for part := range selSplitCommas(args) {
 			part = selTrimWS(part)
-			if len(part) != 1 || part[0].typ != stIdent && part[0].typ != stString {
+			if len(part) != 1 || part[0].typ != tkIdent && part[0].typ != tkString {
 				return s, i, errBadSelector
 			}
-			s.args = append(s.args, selLower(part[0].val))
+			s.args = append(s.args, selLower(part[0].value))
 		}
 		s.pc = pcLang
 	case "heading":
-		for _, part := range selSplitCommas(args) {
+		for part := range selSplitCommas(args) {
 			part = selTrimWS(part)
-			if len(part) != 1 || part[0].typ != stNumber || !part[0].isInt {
+			if len(part) != 1 || part[0].typ != tkNumber || !part[0].isInt {
 				return s, i, errBadSelector
 			}
 			s.args = append(s.args, strconv.FormatFloat(part[0].num, 'f', 0, 64))
 		}
 		s.pc = pcHeadingFn
 	case "dir":
-		if len(args) != 1 || args[0].typ != stIdent {
+		if len(args) != 1 || args[0].typ != tkIdent {
 			return s, i, errBadSelector
 		}
-		s.pc, s.args = pcDir, []string{selLower(args[0].val)}
+		s.pc, s.args = pcDir, []string{selLower(args[0].value)}
 	case "state":
-		if len(args) != 1 || args[0].typ != stIdent {
+		if len(args) != 1 || args[0].typ != tkIdent {
 			return s, i, errBadSelector
 		}
-		s.pc, s.args = pcState, []string{args[0].val}
+		s.pc, s.args = pcState, []string{args[0].value}
 	case "host", "host-context":
 		if len(args) == 0 {
 			return s, i, errBadSelector
@@ -1319,7 +982,7 @@ func selClampInt32(v float64) int64 {
 }
 
 type anbParser struct {
-	toks []selToken
+	toks []cssTk
 	i    int
 	a, b int64
 }
@@ -1328,7 +991,7 @@ type anbParser struct {
 // toks; rest holds the tokens after it (leading whitespace removed).
 // Integers are clamped to 32 bits, except the digits inside an "n-<digits>"
 // token, which must fit.
-func parseAnB(toks []selToken) (a, b int64, rest []selToken, ok bool) {
+func parseAnB(toks []cssTk) (a, b int64, rest []cssTk, ok bool) {
 	p := &anbParser{toks: toks}
 	if !p.parse() {
 		return 0, 0, nil, false
@@ -1337,20 +1000,20 @@ func parseAnB(toks []selToken) (a, b int64, rest []selToken, ok bool) {
 }
 
 func (p *anbParser) skip() {
-	for p.i < len(p.toks) && p.toks[p.i].typ == stWhitespace {
+	for p.i < len(p.toks) && p.toks[p.i].typ == tkWhitespace {
 		p.i++
 	}
 }
 
-func (p *anbParser) tok() *selToken {
+func (p *anbParser) tok() *cssTk {
 	if p.i < len(p.toks) {
 		return &p.toks[p.i]
 	}
 	return nil
 }
 
-func signlessInt(t *selToken) bool {
-	return t != nil && t.typ == stNumber && t.isInt && !t.signed
+func signlessInt(t *cssTk) bool {
+	return t != nil && t.typ == tkNumber && t.isInt && !t.signed()
 }
 
 func (p *anbParser) parse() bool {
@@ -1360,23 +1023,23 @@ func (p *anbParser) parse() bool {
 		return false
 	}
 	switch t.typ {
-	case stNumber:
+	case tkNumber:
 		if !t.isInt {
 			return false
 		}
 		p.b = selClampInt32(t.num)
 		p.i++
-	case stDimension:
+	case tkDimension:
 		if !t.isInt {
 			return false
 		}
 		p.a = selClampInt32(t.num)
 		p.i++
-		if !p.afterN(t.val) {
+		if !p.afterN(t.value) {
 			return false
 		}
-	case stIdent:
-		ls := selLower(t.val)
+	case tkIdent:
+		ls := selLower(t.value)
 		p.i++
 		switch {
 		case ls == "odd":
@@ -1385,27 +1048,27 @@ func (p *anbParser) parse() bool {
 			p.a, p.b = 2, 0
 		case strings.HasPrefix(ls, "-"):
 			p.a = -1
-			if !p.afterN(t.val[1:]) {
+			if !p.afterN(t.value[1:]) {
 				return false
 			}
 		default:
 			p.a = 1
-			if !p.afterN(t.val) {
+			if !p.afterN(t.value) {
 				return false
 			}
 		}
-	case stDelim:
+	case tkDelim:
 		// '+' immediately followed by an n-identifier
-		if t.delim != '+' || p.i+1 >= len(p.toks) {
+		if t.value != "+" || p.i+1 >= len(p.toks) {
 			return false
 		}
 		nt := p.toks[p.i+1]
-		if nt.typ != stIdent || strings.HasPrefix(nt.val, "-") {
+		if nt.typ != tkIdent || strings.HasPrefix(nt.value, "-") {
 			return false
 		}
 		p.a = 1
 		p.i += 2
-		if !p.afterN(nt.val) {
+		if !p.afterN(nt.value) {
 			return false
 		}
 	default:
@@ -1426,10 +1089,10 @@ func (p *anbParser) afterN(s string) bool {
 		t := p.tok()
 		switch {
 		case t == nil:
-		case t.typ == stNumber && t.isInt && t.signed:
+		case t.typ == tkNumber && t.isInt && t.signed():
 			p.b = selClampInt32(t.num)
 			p.i++
-		case t.typ == stDelim && (t.delim == '+' || t.delim == '-'):
+		case t.typ == tkDelim && (t.value == "+" || t.value == "-"):
 			p.i++
 			p.skip()
 			nt := p.tok()
@@ -1437,7 +1100,7 @@ func (p *anbParser) afterN(s string) bool {
 				return false
 			}
 			p.b = selClampInt32(nt.num)
-			if t.delim == '-' {
+			if t.value == "-" {
 				p.b = -p.b
 			}
 			p.i++
@@ -1457,7 +1120,7 @@ func (p *anbParser) afterN(s string) bool {
 	case strings.HasPrefix(ls, "n-"):
 		digits := s[2:]
 		for _, r := range digits {
-			if !selDigit(r) {
+			if !cssIsDigit(r) {
 				return false
 			}
 		}
@@ -1568,14 +1231,10 @@ func compileSelector(sel string) (*selectorList, error) {
 	if ok {
 		return e.l, e.err
 	}
-	var l *selectorList
-	err := errBadSelector
-	if toks := selTrimWS(selTokenize(sel)); len(toks) > 0 {
-		l, err = parseSelectorList(toks, selParseCtx{}, false)
-	}
+	l, err := parseSelector(sel)
 	selCache.Lock()
 	if len(selCache.m) >= 8192 {
-		selCache.m = map[string]selCacheEntry{}
+		clear(selCache.m)
 	}
 	selCache.m[sel] = selCacheEntry{l, err}
 	selCache.Unlock()
@@ -1640,7 +1299,15 @@ type selMatcher struct {
 // newSelMatcher prepares matching for elements of ref's document; scope is
 // the scoping root (an element, a document, a fragment or nil).
 func (c *Context) newSelMatcher(ref, scope *html.Node) *selMatcher {
-	m := &selMatcher{c: c, htmlDoc: true}
+	m := new(selMatcher)
+	m.init(c, ref, scope)
+	return m
+}
+
+// Keep the constructor small enough to inline. The matcher for a single
+// query or rule match can then live on the caller's stack.
+func (m *selMatcher) init(c *Context, ref, scope *html.Node) {
+	m.c, m.htmlDoc = c, true
 	doc := c.ownerDocument(ref)
 	if doc != nil && c.xmlDocs.get(doc) {
 		m.htmlDoc = false
@@ -1661,7 +1328,6 @@ func (c *Context) newSelMatcher(ref, scope *html.Node) *selMatcher {
 	case scope.Type == html.DocumentNode && !c.fragments.get(scope):
 		m.scope = documentElement(scope)
 	}
-	return m
 }
 
 func selPrevElem(n *html.Node) *html.Node {

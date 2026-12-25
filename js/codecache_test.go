@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -149,5 +150,57 @@ out.join(" ")`)
 	}
 	if len(r.evals.m) != n+1 {
 		t.Errorf("%d texts for one", len(r.evals.m)-n)
+	}
+}
+
+func TestPrepareScriptWithBase(t *testing.T) {
+	const name = "https://example.test/repeated.js"
+	const base = name + "\x00classic"
+	src := strings.Repeat(" ", codeCacheMin) + "21*2"
+	// Two fresh runtimes cause an image to be retained.
+	for range 2 {
+		got, err := New().Realm().RunScriptWithBase(name, src, base, 0, 0, nil)
+		if err != nil || got.String() != "42" {
+			t.Fatalf("got %v, %v", got, err)
+		}
+	}
+	if PrepareScriptWithBase(name, src, base) != nil {
+		t.Error("parsed a cached classic script")
+	}
+	if PrepareScriptWithBase(name, src, "about:blank") == nil {
+		t.Error("another import base should have a separate cache entry")
+	}
+	if PrepareScriptWithBase(name, strings.Replace(src, "21", "20", 1), base) == nil {
+		t.Error("another source text should have a separate cache entry")
+	}
+}
+
+func TestPreparedScript(t *testing.T) {
+	if PrepareScript("bad.js", "const = ;") != nil {
+		t.Fatal("invalid script")
+	}
+	const text = `
+		var calls=(globalThis.calls||0)+1
+		function outer(x){return ()=>x+calls}
+		outer(40)()`
+	prg := PrepareScript("test.js", text)
+	if prg == nil {
+		t.Fatal("script not prepared")
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			r := New()
+			for _, want := range []string{"41", "42"} {
+				v, err := r.Realm().RunPreparedScript(prg)
+				if err != nil || v.String() != want {
+					t.Errorf("got %v %v, want %s", v, err, want)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if prg.program.Load() != nil {
+		t.Fatal("did not release syntax tree")
 	}
 }

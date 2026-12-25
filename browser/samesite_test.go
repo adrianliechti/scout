@@ -238,6 +238,27 @@ func (s *samesiteServer) run(t *testing.T, name, start, script, then string, n i
 	switch {
 	case start != "":
 		visit(at(map[string]string{"A": s.a, "B": s.b, "C": s.c, "D": s.d}[start], ""))
+		if then == "reload" || then == "away back" {
+			// The link's request reaches the server before its onload has
+			// run pushState/replaceState. Wait for the actual document.
+			loaded := make(chan struct{}, 1)
+			unsubscribe := p.Subscribe(func(ev Event) {
+				if e, ok := ev.(LifecycleEvent); ok && e.Name == "load" {
+					select {
+					case loaded <- struct{}{}:
+					default:
+					}
+				}
+			})
+			defer unsubscribe()
+			eval(script)
+			select {
+			case <-loaded:
+			case <-time.After(3 * time.Second):
+				t.Fatal("link did not finish loading")
+			}
+			break
+		}
 		eval(script)
 		if strings.HasPrefix(name, "background") {
 			_, _ = p.Screenshot(t.Context(), ScreenshotOptions{}) // (painting loads it)

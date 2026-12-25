@@ -404,8 +404,12 @@ func (t *target) onEvent(ev browser.Event) {
 	switch e := ev.(type) {
 	case browser.NavigationStartedEvent:
 		t.emit("Page", "Page.frameStartedLoading", map[string]any{"frameId": t.id})
-	case browser.NavigationFailedEvent, browser.NavigationDownloadEvent:
+	case browser.NavigationFailedEvent:
 		t.emit("Page", "Page.frameStoppedLoading", map[string]any{"frameId": t.id})
+	case browser.FrameEvent:
+		if e.Kind == browser.FrameAborted && e.Frame == t.page.TopFrame() {
+			t.emit("Page", "Page.frameStoppedLoading", map[string]any{"frameId": t.id})
+		}
 	case browser.NavigatedEvent:
 		t.mu.Lock()
 		t.url = e.URL

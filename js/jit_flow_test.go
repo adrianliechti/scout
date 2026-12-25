@@ -5,8 +5,11 @@ package js
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/adrianliechti/scout/js/internal/masm"
 )
 
 // likeInterpreted runs src both ways and compares what it returns.
@@ -225,5 +228,119 @@ out.join('\n')`
 	}
 	if !strings.Contains(want, "Int8Array Float64Array 0 -0,0,1,NaN,1.5,-1,4294967295\n") {
 		t.Errorf("got\n%s", want)
+	}
+}
+
+// The code behind a function can see different local registers at
+// different instructions, even when some of the blocks add more code.
+func TestJITLaterLocals(t *testing.T) {
+	c := &jitCompiler{a: new(masm.Asm)}
+	c.fc = &funcCode{codeBody: codeBody{code: make([]instr, 3)}}
+	c.locals = []local{{freg: 1, num: true}}
+	save := func(pc int, reg int8) {
+		c.pc = pc
+		c.locals[0].freg = reg
+		c.outOfLine(func() {
+			if c.pc != pc || c.locals[0].freg != reg {
+				t.Errorf("pc %d, register %d, want %d and %d", c.pc, c.locals[0].freg, pc, reg)
+			}
+			c.locals[0].freg = noReg
+			c.outOfLine(func() {
+				if c.pc != pc || c.locals[0].freg != noReg {
+					t.Error("nested block lost its registers")
+				}
+			})
+		})
+	}
+	save(1, 1)
+	save(2, 1)
+	save(3, 2)
+	c.emitLater()
+	if c.locals[0].freg != 2 || c.pc != 3 {
+		t.Error("block changed the function's registers")
+	}
+}
+
+// A call with many arguments, some still in registers and some spilled,
+// exercises both sides of the short stack copies on exits and resumption.
+func TestJITArgumentStack(t *testing.T) {
+	compileAtOnce(t)
+	jitCalls = 1
+	for _, count := range []int{4, 29, 32, 48, 80, 128} {
+		var args strings.Builder
+		for i := range count {
+			fmt.Fprintf(&args, "q + g(x.a, %d),", i)
+		}
+		likeInterpreted(t, "arguments", fmt.Sprintf(`
+			function g(x,y){ return x+y }
+			function f(x,g){ let q=x.b*2; return g(%s x.b) + " " + Array.of(%s x.b).join(",") }
+			const log=[];
+			for(let i=0;i<80;i++){
+				const x={a:i, b:i%%7}
+				if(i%%13===0) Object.defineProperty(x,'a',{get:()=>String(i)})
+				log.push(f(x, i%%11===0 ? (a,b)=>a-b : g))
+			}
+			log.join("\n")
+		`, args.String(), args.String()))
+	}
+}
+
+// Store through a nested call with earlier arguments in registers. Changing
+// the target and the property must preserve all arguments on a failed guard.
+func TestJITInlineSpills(t *testing.T) {
+	compileAtOnce(t)
+	jitCalls = 2
+	var args strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&args, "x.a, middle(x, %d, write),", i)
+	}
+	likeInterpreted(t, "inline spills", fmt.Sprintf(`
+		function set(x,i){ x.a=i; return x.b }
+		function alternate(x,i){ x.a=-i; return x.a }
+		function middle(x,i,f){ return f(x,i) }
+		function list(x,write){ return Array.of(%s x.a).join() }
+		const rows=[]
+		for(let j=0;j<36;j++){
+			const x={a:j,b:j+1}
+			if(j%%9===8) Object.defineProperty(x,'b',{get:()=>String(x.a)})
+			rows.push(list(x,j%%6===5 ? alternate : set))
+		}
+		rows.join("\n")
+	`, args.String()))
+}
+
+func TestJITSavedOperands(t *testing.T) {
+	c := &jitCompiler{a: new(masm.Asm)}
+	for pass := range 3 {
+		for n := range 2*operandsPerBuffer + 1 {
+			st := c.reserveOperands(n)
+			if len(st) != n || cap(st) != n {
+				t.Fatalf("reserve %d got len %d cap %d", n, len(st), cap(st))
+			}
+			for i, e := range st {
+				if e != (entry{}) {
+					t.Fatal("previous block left a value")
+				}
+				st[i] = entry{how: isConst, val: Int(int64(pass + i + n))}
+			}
+			saved := c.saveOperands(st)
+			c.outOfLine(func() {
+				if !slices.Equal(st, saved) {
+					t.Errorf("snapshot of %d slots changed", n)
+				}
+				clear(st)
+				c.outOfLine(func() {
+					for i, e := range saved {
+						if e.val != Int(int64(pass+i+n)) {
+							t.Fatalf("slot %d of %d was reused early", i, n)
+						}
+					}
+				})
+			})
+		}
+		c.emitLater()
+		if c.saved != nil {
+			t.Fatal("finished compiler still holds a buffer")
+		}
 	}
 }

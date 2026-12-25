@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf16"
+
+	"golang.org/x/image/font/sfnt"
 )
 
 // The installed fonts by name: a browser at a person's computer sets text
@@ -352,7 +354,12 @@ func loadInstalled(path string, base int64) *Font {
 	if err != nil {
 		return nil
 	}
-	defer file.Close()
+	kept := false
+	defer func() {
+		if !kept {
+			file.Close()
+		}
+	}()
 	f := fontFile{file}
 	if base < 0 {
 		all := f.fonts()
@@ -365,24 +372,38 @@ func loadInstalled(path string, base int64) *Font {
 	if hdr == nil {
 		return nil
 	}
-	tables := map[string][]byte{}
-	size := int64(0)
-	for _, t := range f.tables(base) {
-		if size += t.n; size > maxFontData {
+	tables := f.tables(base)
+	fo, name := f.largeOutline(file, base, u32(hdr, 0), tables)
+	kept = fo != nil
+	if !kept {
+		data, names, err := f.sfnt(u32(hdr, 0), tables)
+		if err != nil {
 			return nil
 		}
-		if b := f.read(t.off, int(t.n)); b != nil {
-			tables[t.tag] = b
+		name = names
+		if fo, err = parseSFNT(data, nil); err != nil {
+			return nil
 		}
 	}
-	fo, err := parseSFNT(sfntFromTables(u32(hdr, 0), tables), nil)
-	if err != nil {
-		return nil
-	}
 	if runtime.GOOS == "darwin" {
-		fo.tallenMac(tables["name"])
+		fo.tallenMac(name)
 	}
 	return fo
+}
+
+// sfnt reads the selected tables into a standalone font. name is its
+// name table, within the same buffer.
+func (f fontFile) sfnt(flavor uint32, tables []tableAt) (data, name []byte, err error) {
+	data, err = packSFNT(flavor, tables,
+		func(t tableAt) (uint32, int64) { return sfntTag(t.tag), t.n },
+		func(t tableAt, dst []byte) bool {
+			if t.tag == "name" {
+				name = dst
+			}
+			n, _ := f.ReadAt(dst, t.off)
+			return n == len(dst)
+		})
+	return
 }
 
 // tallenMac makes the ascent of macOS's Times, Helvetica and Courier 15% of
@@ -395,4 +416,98 @@ func (f *Font) tallenMac(name []byte) {
 			f.tall = true
 		}
 	}
+}
+
+// Large static fonts can have tens of megabytes of outlines. Keep
+// metrics and shaping tables in memory and let sfnt read the original
+// file for glyph paths. Only a bounded number of faces may hold files.
+var outlineFiles = make(chan struct{}, 32)
+
+type outlineReader struct {
+	file       *os.File
+	cmap, hmtx blob
+}
+
+func (r *outlineReader) ReadAt(p []byte, off int64) (int, error) {
+	// Every glyph lookup and advance during measurement reads these.
+	for _, t := range [...]*blob{&r.cmap, &r.hmtx} {
+		if i := off - t.off; i >= 0 && i <= int64(len(t.b)-len(p)) {
+			return copy(p, t.b[i:]), nil
+		}
+	}
+	n, err := r.file.ReadAt(p, off)
+	runtime.KeepAlive(r)
+	return n, err
+}
+
+func (f fontFile) largeOutline(file *os.File, base int64, flavor uint32, tables []tableAt) (face *Font, name []byte) {
+	outline := -1
+	for i, t := range tables {
+		switch t.tag {
+		case "fvar":
+			return nil, nil // instances need the full data (variation.go)
+		case "glyf", "CFF ":
+			if t.n >= 2<<20 {
+				outline = i
+			}
+		}
+	}
+	if outline < 0 {
+		return nil, nil
+	}
+	select {
+	case outlineFiles <- struct{}{}:
+	default:
+		return nil, nil
+	}
+	defer func() {
+		if recover() != nil { // malformed file, as in parseSFNT
+			face, name = nil, nil
+		}
+		if face == nil {
+			<-outlineFiles
+		}
+	}()
+	t := tables[outline]
+	stat, err := file.Stat()
+	if err != nil || t.off+t.n > stat.Size() || t.n > maxFontData {
+		return nil, nil
+	}
+	idx := slices.Index(f.fonts(), base)
+	if idx < 0 {
+		return nil, nil
+	}
+	selected := slices.Clone(tables)
+	selected[outline].n = 0 // retain the tag for color fonts
+	data, name, err := f.sfnt(flavor, selected)
+	if err != nil || len(data) > maxFontData-int(t.n) {
+		return nil, nil
+	}
+	r := &outlineReader{file: file}
+	dir := tableDir(data)
+	for _, t := range selected {
+		switch t.tag {
+		case "cmap":
+			r.cmap = blob{off: t.off, b: dir[t.tag]}
+		case "hmtx":
+			r.hmtx = blob{off: t.off, b: dir[t.tag]}
+		}
+	}
+	c, err := sfnt.ParseCollectionReaderAt(r)
+	if err != nil {
+		return nil, nil
+	}
+	sf, err := c.Font(idx)
+	if err != nil {
+		return nil, nil
+	}
+	face, err = parseFace(data, nil, sf)
+	if err != nil {
+		return nil, nil
+	}
+	runtime.AddCleanup(r, func(file *os.File) {
+		file.Close()
+		<-outlineFiles
+	}, file)
+	return face, name
 }

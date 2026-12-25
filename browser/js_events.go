@@ -1085,6 +1085,9 @@ func (c *Context) dispatchOverride(target *js.Object, ev *js.Object, override *j
 		return true
 	}
 	es.dispatching = true
+	if es.trusted && es.typ == "click" {
+		c.page.clicked = true
+	}
 	if es.timeStamp == 0 {
 		es.timeStamp = c.now()
 	}

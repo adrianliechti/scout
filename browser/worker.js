@@ -209,7 +209,9 @@
     N.dispatchTrusted(G, new MessageEvent_('connect', { data: '', ports: [port], source: port }));
   };
 
-  // A blob URL of this realm, for a worker's script or importScripts().
+  // The browser's origin-scoped blob store also knows URLs created in
+  // other realms. Never fall back to walking the worker's owner chain.
+  // A service worker owns its own host context.
   N.blobLookup = (u) => {
     const b = N.blobURLs && N.blobURLs.get(String(u).replace(/#.*$/, ''));
     if (!b || !(b instanceof Blob_)) return null;
@@ -434,9 +436,11 @@
         let src = u.startsWith('blob:') ? blobOf(u) : null;
         if (src === null) {
           if (u.startsWith('blob:')) throw new DOMException_(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${u}' failed to load.`, 'NetworkError');
-          src = N.importScriptFetch(u);
+          const fetched = N.importScriptFetch(u);
+          N.workerRunScript(fetched.text, fetched.url, fetched.base || "");
+        } else {
+          N.workerRunScript(src, u, "");
         }
-        N.workerRunScript(src, u);
       }
     },
     writable: true, configurable: true, enumerable: true,
@@ -459,18 +463,6 @@
       'cancelAnimationFrame', 'webkitURL']) {
       try { delete G[k]; } catch (e) { /* keep */ }
     }
-  }
-
-  // Blob URLs of the worker's owner are fetchable here too.
-  const blobs = N.blobURLs;
-  if (blobs && typeof N.ownerBlob === 'function') {
-    const get = blobs.get.bind(blobs), has = blobs.has.bind(blobs);
-    const fromOwner = (k) => {
-      const b = N.ownerBlob(String(k));
-      return b ? new Blob_([b.bytes], { type: b.type }) : undefined;
-    };
-    blobs.get = (k) => (has(k) ? get(k) : fromOwner(k));
-    blobs.has = (k) => has(k) || fromOwner(k) !== undefined;
   }
 
   define(G, 'WorkerGlobalScope', WorkerGlobalScope);

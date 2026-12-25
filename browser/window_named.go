@@ -10,36 +10,74 @@ import (
 // embed/form/iframe/img/object elements with a name, are exposed by that
 // name unless something earlier in the chain defines it.
 type windowNamed struct {
-	c       *Context
-	version int
-	index   map[string][]*html.Node
+	c *Context
 }
 
 func namedAccessByName(n *html.Node) bool {
-	return n.Namespace == "" && isTag(n, "embed", "form", "img", "object") // frames: by browsing context name (namedFrame)
+	return isTag(n, "embed", "form", "img", "object") // frames: by browsing context name (namedFrame)
+}
+
+// The document's names are indexed on first use. DOM edits usually leave
+// them unchanged. A nil list marks just one ambiguous name whose matches
+// must be put back in tree order when next read.
+type windowNames map[string][]*html.Node
+
+func (x windowNames) change(n *html.Node, key string, added bool) {
+	if key == "" {
+		return
+	}
+	nodes, exists := x[key]
+	switch {
+	case !exists && added:
+		x[key] = []*html.Node{n}
+	case len(nodes) == 1 && nodes[0] == n:
+		if !added {
+			delete(x, key)
+		}
+	case exists && nodes != nil:
+		x[key] = nil
+	}
 }
 
 func (w *windowNamed) lookup(key string) []*html.Node {
+	if key == "" {
+		return nil
+	}
 	c := w.c
-	if w.index == nil || w.version != c.mutationVersion {
-		w.version = c.mutationVersion
-		w.index = map[string][]*html.Node{}
+	x := c.windowNames
+	if x == nil {
+		x = make(windowNames)
+		c.windowNames = x
 		walkDescendants(c.doc, func(n *html.Node) bool {
-			if n.Type != html.ElementNode {
-				return true
-			}
-			if id, ok := getAttr(n, "id"); ok && id != "" {
-				w.index[id] = append(w.index[id], n)
-			}
-			if name, ok := getAttr(n, "name"); ok && name != "" && namedAccessByName(n) {
-				if l := w.index[name]; len(l) == 0 || l[len(l)-1] != n {
-					w.index[name] = append(w.index[name], n)
+			if isElement(n) {
+				id := attr(n, "id")
+				if id != "" {
+					x[id] = append(x[id], n)
+				}
+				if namedAccessByName(n) {
+					if name := attr(n, "name"); name != "" && name != id {
+						x[name] = append(x[name], n)
+					}
 				}
 			}
 			return true
 		})
 	}
-	return w.index[key]
+	nodes, ok := x[key]
+	if ok && nodes == nil {
+		walkDescendants(c.doc, func(n *html.Node) bool {
+			if isElement(n) && (attr(n, "id") == key || namedAccessByName(n) && attr(n, "name") == key) {
+				nodes = append(nodes, n)
+			}
+			return true
+		})
+		if nodes == nil {
+			delete(x, key)
+		} else {
+			x[key] = nodes
+		}
+	}
+	return nodes
 }
 
 func (w *windowNamed) Get(key string) js.Value {
@@ -59,7 +97,7 @@ func (w *windowNamed) Get(key string) js.Value {
 		return w.c.wrap(nodes[0])
 	}
 	c := w.c
-	return c.liveCollection(func() []*html.Node { return (&windowNamed{c: c}).lookup(key) })
+	return c.liveCollection(func() []*html.Node { return w.lookup(key) })
 }
 
 func (w *windowNamed) Set(key string, val js.Value) bool { return false }

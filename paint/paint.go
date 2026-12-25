@@ -19,6 +19,7 @@ import (
 	"golang.org/x/image/vector"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/parallel"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -122,6 +123,7 @@ type painter struct {
 	strokeW  float64 // not 0: glyphs' outlines are drawn, so wide
 	stack    []frame // the open groups
 	rz       *vector.Rasterizer
+	roundOps []pathOp // shared only while drawing a single rounded box
 	buf      sfnt.Buffer
 
 	// glyphMasks is set while text shadows paint: color glyphs (emoji)
@@ -200,10 +202,11 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 		if !opt.Whole.Empty() {
 			full = opt.Whole
 		}
+		scratch := rasterizers.Get().(*rasterBuffers)
+		defer rasterizers.Put(scratch)
 		p := &painter{dst: dst.SubImage(band).(*image.RGBA), full: full, opt: opt, s: opt.Scale,
-			ox: clip.X, oy: clip.Y, tree: t, alpha: 1, sh: sh, rz: rasterizers.Get().(*vector.Rasterizer)}
-		defer rasterizers.Put(p.rz)
-		p.canvasBox = p.canvasSource()
+			ox: clip.X, oy: clip.Y, tree: t, alpha: 1, sh: sh, rz: &scratch.rz, roundOps: scratch.round[:0]}
+		p.canvasBox = CanvasSource(p.tree)
 		p.paint(items)
 	}
 	if len(bands) == 1 {
@@ -212,24 +215,25 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 	}
 	workers := min(opt.Parallel, len(bands))
 	var next atomic.Int32
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Go(func() {
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(bands) {
-					return
-				}
-				run(bands[i])
+	parallel.Run(workers, func() {
+		for {
+			i := int(next.Add(1)) - 1
+			if i >= len(bands) {
+				return
 			}
-		})
-	}
-	wg.Wait()
+			run(bands[i])
+		}
+	})
 }
 
 // rasterizers are those of painters done, with their buffers: as large as
 // what they filled.
-var rasterizers = sync.Pool{New: func() any { return new(vector.Rasterizer) }}
+var rasterizers = sync.Pool{New: func() any { return new(rasterBuffers) }}
+
+type rasterBuffers struct {
+	rz    vector.Rasterizer
+	round [20]pathOp // outer and inner rounded rectangles
+}
 
 // normalize applies the defaults.
 func (o *Options) normalize() {
@@ -522,19 +526,20 @@ func (p *painter) canvas() {
 	}
 }
 
-// canvasSource returns the box whose background paints the canvas.
-func (p *painter) canvasSource() *layout.Box {
-	r := p.tree.Root
-	if r == nil {
+// CanvasSource returns the box whose background paints the canvas, or
+// nil if the canvas has just its base color.
+func CanvasSource(t *layout.Tree) *layout.Box {
+	if t == nil || t.Root == nil || t.Root.Style == nil {
 		return nil
 	}
+	r := t.Root
 	if hasBackground(r.Style) {
 		return r
 	}
 	if r.Node != nil && r.Node.Data == "html" {
 		for _, c := range r.Children {
 			if c.Node != nil && c.Node.Data == "body" && c.Node.Parent == r.Node {
-				if hasBackground(c.Style) {
+				if c.Style != nil && hasBackground(c.Style) {
 					return c
 				}
 				break
@@ -563,13 +568,10 @@ func (p *painter) item(it *layout.DisplayItem) {
 		p.pop()
 		return
 	}
-	if p.alpha <= 0.002 || p.dead > 0 {
+	if p.dead > 0 || p.hidden(it) {
 		return
 	}
 	b := it.Box
-	if b.Style.Visibility != layout.Visible && it.Kind != layout.ItemMask {
-		return
-	}
 	clip := p.dst.Bounds()
 	if r, ok := p.clipOf(it); ok {
 		clip = clip.Intersect(p.boxRect(b, r))
@@ -1025,7 +1027,7 @@ func (p *painter) layer(run []layout.DisplayItem) {
 			p.item(it)
 			continue
 		}
-		if p.alpha <= 0.002 || it.Box.Style.Visibility != layout.Visible && it.Kind != layout.ItemMask {
+		if p.hidden(it) {
 			continue
 		}
 		p.paintClipped(img, it)
@@ -1151,7 +1153,7 @@ func AppendItemAreas(out []ItemArea, t *layout.Tree, opt Options) []ItemArea {
 		ok    bool
 		outer *layout.Clipping
 	}
-	p.canvasBox = p.canvasSource()
+	p.canvasBox = CanvasSource(p.tree)
 	var groups []group
 	var boxes []*layout.Box
 	var open []bool // the groups open: effect groups or not
@@ -1209,15 +1211,28 @@ func AppendItemAreas(out []ItemArea, t *layout.Tree, opt Options) []ItemArea {
 	return out
 }
 
-// plain reports whether an item is a box without anything to paint, as most
-// boxes are that are there for the layout. (It may say no for one.)
+func (p *painter) hidden(it *layout.DisplayItem) bool {
+	return p.alpha <= 0.002 || it.Box.Style.Visibility != layout.Visible && it.Kind != layout.ItemMask
+}
+
+// plain reports whether an item outside effect groups paints nothing.
+// Even an invisible item can be part of a group painting a backdrop.
 func (p *painter) plain(it *layout.DisplayItem) bool {
 	b := it.Box
-	if it.Kind != layout.ItemBox || b == p.tree.Root || b == p.canvasBox {
+	if p.hidden(it) {
+		return true
+	}
+	if it.Kind != layout.ItemBox {
 		return false
 	}
 	st := b.Style
-	if hasBackground(st) || b.Border != [4]float64{} || st.BorderImage != nil || len(st.BoxShadow) > 0 ||
+	// The background propagated to the canvas is painted separately.
+	// A change in the document's height needn't dirty every tile.
+	background := hasBackground(st) && (b != p.canvasBox || len(b.Pieces()) != 0)
+	// A background on an empty box paints no pixels. Adding antialiasing
+	// margins to it can grow a fixed header to the whole viewport when
+	// a collapsed bar shares the layer at the bottom of the screen.
+	if background && (!b.BorderBox().Empty() || len(b.Pieces()) != 0) || b.Border != [4]float64{} || st.BorderImage != nil || len(st.BoxShadow) > 0 ||
 		st.NativeAppearance || st.ColumnRule.Width > 0 && st.ColumnRule.Style > layout.BorderHidden || b.BehindCell() != [4]*layout.Box{} {
 		return false
 	}

@@ -325,6 +325,9 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 	// ("4px" and "solid" in "var(--w)solid" with --w: 4px), and the text
 	// the result serializes to is re-tokenized, so spaces keep them apart.
 	var out []cssValue
+	if len(vals) > 1 {
+		out = make([]cssValue, 0, len(vals))
+	}
 	subst := false // the last values appended were substituted
 	for i := range vals {
 		v := vals[i]
@@ -337,7 +340,13 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 			if !ok {
 				return nil, false
 			}
-			if sub = cssTrimWS(sub); len(sub) > 0 && len(out) > 0 && cssWordLike(&out[len(out)-1]) && cssWordLike(&sub[0]) {
+			sub = cssTrimWS(sub)
+			if len(vals) == 1 {
+				// A lone var() can use the same immutable components
+				// as its value or fallback, just like a literal.
+				return sub, true
+			}
+			if len(sub) > 0 && len(out) > 0 && cssWordLike(&out[len(out)-1]) && cssWordLike(&sub[0]) {
 				out = append(out, cssSpace)
 			}
 			out = append(out, sub...)
@@ -476,7 +485,7 @@ func init() {
 			case "media":
 				if m, ok := cssMediaGrammar.parens(v.children); ok {
 					return &cssMCond{op: "test", text: text, test: func(c *Context) int {
-						c.viewReads++ // (it may read the size of the viewport)
+						c.unitReads.view++ // (it may read the size of the viewport)
 						return c.cssEvalMCond(m)
 					}}, true
 				}

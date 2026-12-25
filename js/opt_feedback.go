@@ -636,8 +636,17 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 // accessOf returns how in accessed the property that c is of, if it can be
 // compiled so.
 func (r *Runtime) accessOf(in *instr, c *propCache) (at access, ok bool) {
-	if c.shape == nil || c.shape.dict && in.op != OpGetField && in.op != OpGetField2 {
+	if c.shape == nil {
 		return at, false
+	}
+	if s := c.shape; s.dict {
+		// Unlike an inline-cache hit, sampling has no receiver to check
+		// the shape against. dictChanged clears both flags on the old
+		// shape. Its holder may have lost or reused the getter's slot
+		// without changing protoEpoch.
+		if !s.ownCached && !s.missCached || in.op != OpGetField && in.op != OpGetField2 {
+			return at, false
+		}
 	}
 	at = access{shape: c.shape, holder: c.holder, proto: c.proto, next: c.next, idx: c.idx, epoch: c.epoch}
 	if at.next != nil {
@@ -698,10 +707,16 @@ func (ci *codeInst) fillIn(r *Runtime, fc *funcCode, sites []feedback) {
 			}
 		}
 		if len(s.accesses) > 0 && (in.op != OpGetGlobal && in.op != OpGetGlobalTypeof) {
-			s.accesses = slices.DeleteFunc(s.accesses, func(at access) bool { return !at.refresh(r, in) })
-			for i := range s.accesses { // (the function has a copy)
-				s.accesses[i].refresh(r, in)
+			// Refresh once. A successful refresh builds the prototype
+			// chain the compiler uses.
+			kept := s.accesses[:0]
+			for _, at := range s.accesses {
+				if at.refresh(r, in) {
+					kept = append(kept, at)
+				}
 			}
+			clear(s.accesses[len(kept):])
+			s.accesses = kept
 			s.odd = s.odd || len(s.accesses) == 0
 		}
 		reached[first] = reached[first] || known

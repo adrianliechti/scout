@@ -267,10 +267,11 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 	set("swPostToWorker", func(call *js.Call) (js.Value, error) {
 		b.sw.mu.Lock()
 		v := b.sw.versions[toInt(call.Arg(0))]
-		b.sw.mu.Unlock()
-		if v == nil || v.host == nil || v.state == "redundant" {
+		if v == nil || v.state == "redundant" || v.host == nil {
+			b.sw.mu.Unlock()
 			return js.Undefined, nil
 		}
+		b.sw.mu.Unlock()
 		data := storeValue(call.Arg(1))
 		info := c.swClientOf().info()
 		origin := c.origin()

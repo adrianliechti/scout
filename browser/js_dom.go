@@ -563,6 +563,7 @@ func (c *Context) nodesFromArgs(args []js.Value) *html.Node {
 		c.validateInsert(frag, n, nil) // e.g. a doctype can't go in a fragment
 		if n.Parent != nil {
 			c.removeNode(n)
+			c.recheckInsertion(frag, n, nil)
 		}
 		frag.AppendChild(n)
 	}
@@ -768,7 +769,7 @@ func (c *Context) installDOMClasses() {
 		}
 		return c.wrap(c.ownerDocument(n)), nil
 	})
-	node.getter("baseURI", func(this js.Value) (js.Value, error) { return js.Str(c.baseURL().String()), nil })
+	node.getter("baseURI", func(this js.Value) (js.Value, error) { return js.Str(c.baseURLText()), nil })
 	node.method("hasChildNodes", func(call *js.Call) (js.Value, error) {
 		return js.Bool(c.thisNode(call.This()).FirstChild != nil), nil
 	})
@@ -1146,7 +1147,7 @@ func (c *Context) installDOMClasses() {
 			n := c.thisNode(call.This())
 			ins := c.nodesFromArgs(call.Args())
 			c.validateReplaceAll(n, ins)
-			c.replaceChildren(n, []*html.Node{ins})
+			c.replaceAll(n, nil, ins)
 			return js.Undefined, nil
 		})
 		cl.method("querySelector", func(call *js.Call) (js.Value, error) {

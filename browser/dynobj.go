@@ -242,7 +242,7 @@ func (m *namedNodeMap) dynLen() int      { return len(m.n.Attr) }
 func (t *tokenList) dynLen() int         { return len(t.tokens()) }
 func (d *cssStyleDecl) dynLen() int      { return len(d.names()) }
 func (l *cssRuleList) dynLen() int       { return len(l.rules()) }
-func (s *selectIndexed) dynLen() int     { return len(s.c.selectOptions(s.sel)) }
+func (s *selectIndexed) dynLen() int     { return selectOptionCount(s.sel) }
 func (f *formNamed) dynLen() int         { return len(f.items()) }
 func (k *cssKeyframesList) dynLen() int  { return len(k.r.children) }
 func (l *cssStyleSheetList) dynLen() int { return len(l.sheets()) }

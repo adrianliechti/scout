@@ -236,6 +236,7 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (fl
 // content: the widest unbreakable run and the widest line.
 func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 	d := lc.prepareInline(b, -1, false)
+	defer d.release()
 	// the first line's indent, that of lines after a break and of others
 	// (a negative one makes their part narrower)
 	first, after, next := b.Style.TextIndent.Or(0, 0), 0.0, 0.0

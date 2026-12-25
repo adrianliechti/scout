@@ -105,3 +105,30 @@ func walk(n *html.Node) func(func(*html.Node) bool) {
 		rec(n)
 	}
 }
+
+// Inner scroll containers keep the layout but change the positions,
+// transforms and clips of the display items.
+func BenchmarkRepositionNews(b *testing.B) {
+	root, s := layouttest.Parse(newsPage(3000))
+	t := layout.Layout(root, s, layout.Options{ViewportWidth: 1280, ViewportHeight: 720})
+	n := len(t.DisplayList())
+	b.ReportAllocs()
+	for b.Loop() {
+		t = t.Reposition()
+		if len(t.DisplayList()) != n {
+			b.Fatal("different item count")
+		}
+	}
+}
+
+// A compositor with a frame already in flight snapshots the layout
+// before starting the next paint.
+func BenchmarkCloneNews(b *testing.B) {
+	root, s := layouttest.Parse(newsPage(3000))
+	t := layout.Layout(root, s, layout.Options{ViewportWidth: 1280, ViewportHeight: 720})
+	c, _ := t.Clone(nil, nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		c, _ = t.Clone(nil, c)
+	}
+}

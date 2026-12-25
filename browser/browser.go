@@ -231,6 +231,7 @@ func New(opts Options) *Browser {
 	if opts.Cache != nil {
 		// above the cookies: a response from the cache sets none
 		cache = newHTTPCache(opts.Cache, opts.CacheSize)
+		cache.log = opts.Logger
 		next := client.Transport
 		if next == nil {
 			next = http.DefaultTransport

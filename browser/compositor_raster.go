@@ -6,6 +6,7 @@ import (
 	"image"
 	"maps"
 	"math"
+	"runtime/debug"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -33,6 +34,10 @@ import (
 // rasterWait is how long Frame waits for its frame to start on the event
 // loop before it paints off the loop.
 const rasterWait = 2 * time.Millisecond
+
+// ErrCompositorFailed means the compositor panicked and its state can no
+// longer be used for incremental frames.
+var ErrCompositorFailed = errors.New("compositor failed")
 
 // loopFrame is a frame queued on the event loop (Page.queueFirst).
 type loopFrame struct {
@@ -88,9 +93,11 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 	}, func(panicked any) {
 		if panicked != nil {
 			cp.mu.Lock()
-			if !q.ran.Load() {
+			// A panic can also happen inside frame, after begin. The
+			// caller must never receive its partially painted frame.
+			if q.err != ErrPageClosed {
 				q.begin()
-				q.err = fmt.Errorf("composite: %v", panicked)
+				q.err = fmt.Errorf("%w: %v\n%s", ErrCompositorFailed, panicked, debug.Stack())
 			}
 			cp.mu.Unlock()
 		}
@@ -104,14 +111,20 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 func (cp *Compositor) wait(q *loopFrame) {
 	select {
 	case <-q.done:
+		return
 	case <-cp.page.closed:
 	}
 	cp.mu.Lock()
-	defer cp.mu.Unlock()
 	if !q.ran.Load() {
 		q.begin()
 		q.err = ErrPageClosed
+		cp.mu.Unlock()
+		return
 	}
+	cp.mu.Unlock()
+	// The task started and released mu. Wait for its completion callback
+	// to publish any failure before take reads the result.
+	<-q.done
 }
 
 // take returns the frame of a loop frame that is done.
@@ -124,12 +137,12 @@ func (cp *Compositor) take(q *loopFrame) (CompositorFrame, error) {
 	for _, r := range readings { // (the page goes on meanwhile)
 		r.finish()
 	}
+	if q.err != nil {
+		return CompositorFrame{}, q.err
+	}
 	for _, d := range fades {
 		c := &q.f.Contents[d.at]
 		c.Image = d.l.show(c.Image)
-	}
-	if q.err != nil {
-		return CompositorFrame{}, q.err
 	}
 	return q.f, nil
 }

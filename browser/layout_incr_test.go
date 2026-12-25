@@ -10,6 +10,55 @@ import (
 	"time"
 )
 
+// A block image splits its inline picture. Its percentage height and
+// thus its intrinsic width depend on the containing block above it.
+func TestIncrementalLayoutPicture(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+		#slide {width:max-content;height:100px}
+		img {display:block;width:100%;height:100%;max-width:100%}
+	</style><div id=slide><picture><img src="https://example.org/photo.png" loading=lazy width=300 height=200></picture></div>`)
+	got := eval(t, p, `[slide.offsetWidth, (slide.style.height='200px', slide.offsetWidth),
+		(slide.style.height='80px', slide.offsetWidth)].join(',')`)
+	if got != "150,300,120" {
+		t.Errorf("slide widths %s, want 150,300,120", got)
+	}
+}
+
+func TestIncrementalLayoutHiddenSubtree(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+	#panel { display: flex }
+	#item::before { content: ""; display: block; height: 8px }
+	#item.changed::before { height: 18px }
+	</style><div id=panel><span id=item><b id=leaf>text</b></span></div>`)
+	p.Do(func(c *Context) {
+		item, leaf := findByID(c.doc, "item"), findByID(c.doc, "leaf")
+		_, _, _, h := c.Box(item)
+		if h == 0 || c.ly.styles[leaf].ls == nil || c.ly.pseudo[cssStyleKey{item, "before"}].ls == nil {
+			t.Fatal("missing initial layout")
+		}
+		c.Evaluate(`panel.style.display = "none"`)
+		c.layoutTree()
+		_, styled := c.ly.styles[leaf]
+		_, pseudo := c.ly.pseudo[cssStyleKey{item, "before"}]
+		if styled || pseudo {
+			t.Error("restyled a hidden descendant or its pseudo-element")
+		}
+		c.Evaluate(`item.className = "changed"; leaf.textContent = "updated"`)
+		if got := c.cssComputedValue(item, "", "display"); got != "inline" {
+			t.Errorf("hidden child's computed display = %s, want inline", got)
+		}
+		c.Evaluate(`panel.style.display = ""`)
+		if _, _, _, after := c.Box(item); after != h+10 {
+			t.Errorf("shown height = %g, want %g", after, h+10)
+		}
+		if !sameAsFresh(t, c) {
+			t.Error("shown panel painted differently from a fresh layout")
+		}
+	})
+}
+
 // TestIncrementalLayoutRandom applies random changes to a page with most
 // of what layout supports, and checks that each incremental layout is the
 // layout computed anew (lyCheck): class toggles that change display,

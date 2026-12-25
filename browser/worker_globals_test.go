@@ -2,9 +2,36 @@ package browser
 
 import (
 	"context"
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestWorkerRejectsCSSImportBeforeFetching(t *testing.T) {
+	var requests atomic.Int32
+	site := siteFunc(func(r *http.Request) *http.Response {
+		switch r.URL.Path {
+		case "/w.js":
+			return siteResponse(r, 200, "text/javascript", []byte(`import("./sheet.css", {with: {type: "css"}})
+				.then(() => postMessage("loaded"), e => postMessage(e.name))`))
+		case "/sheet.css":
+			requests.Add(1)
+			return siteResponse(r, 200, "text/css", []byte("p { color: blue }"))
+		}
+		return siteResponse(r, 200, "text/html", []byte("<!doctype html>"))
+	})
+	p := openStream(t, Options{Transport: site}, "https://shop.test/")
+	got := evalAsync(t, p, `const w = new Worker("/w.js");
+		const name = await new Promise(resolve => {
+			w.onmessage = e => resolve(e.data);
+			w.onerror = e => resolve("error: " + e.message);
+		});
+		w.terminate(); name`)
+	if got != "TypeError" || requests.Load() != 0 {
+		t.Fatalf("worker CSS import returned %q, requests %d", got, requests.Load())
+	}
+}
 
 // A worker's global has none of the window's [LegacyUnforgeable] members
 // (testharness.js tells a worker from a window by 'document' in self).
@@ -76,4 +103,54 @@ func TestWorkerTerminateGoesOn(t *testing.T) {
 			v.postMessage('it');
 		}; 0`)
 	waitResult(t, p, "got it")
+}
+
+func TestSharedWorkerOutlivesCreator(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<body><iframe></iframe></body>`)
+	eval(t, p, `
+		const f = document.querySelector('iframe');
+		const url = URL.createObjectURL(new Blob([
+			"let n=0; onconnect = e => { const p=e.ports[0], i=++n; p.onmessage = () => p.postMessage('reply '+i); p.postMessage('ready '+i) }"
+		], {type:'text/javascript'}));
+		const a = new f.contentWindow.SharedWorker(url);
+		const b = new SharedWorker(url);
+		b.port.onmessage = e => window.res = e.data; 0`)
+	waitResult(t, p, "ready 2")
+	eval(t, p, `window.res = ''; f.remove(); b.port.postMessage('ping'); 0`)
+	waitResult(t, p, "reply 2")
+	if err := p.Do(func(c *Context) {
+		r := &p.workers
+		if len(r.list) != 1 || len(r.list[0].owners) != 1 || r.list[0].owner != c || len(r.bridges) != 1 {
+			t.Error("only the second owner and its port should remain")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loadHTML(t, p, `<body>done`)
+	if err := p.Do(func(*Context) {
+		if len(p.workers.list) != 0 || len(p.workers.bridges) != 0 {
+			t.Error("worker or port outlived the last owner")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkerSelfCloseFinishesTask(t *testing.T) {
+	_, p := newTestPage(t)
+	setContent(t, p, "<!doctype html>")
+	got := evalAsync(t, p, `
+		const src = 'onmessage = () => { close(); postMessage("final"); throw new Error("last"); }';
+		const w = new Worker(URL.createObjectURL(new Blob([src], {type:"text/javascript"})));
+		const events = [];
+		const result = await new Promise(resolve => {
+			w.onmessage = e => events.push(e.data);
+			w.onerror = e => { e.preventDefault(); events.push("error"); resolve(events.join()); };
+			w.postMessage("first");
+			w.postMessage("pending");
+		}); result`)
+	if got != "final,error" {
+		t.Fatal(got)
+	}
 }

@@ -31,6 +31,12 @@ var cssContentsSeeds = [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}
 // cssSetText parses the text of a sheet, or shares what another sheet with
 // the same text parsed.
 func (c *Context) cssSetText(s *cssSheet, text string) {
+	c.cssInstallText(s, text, nil)
+}
+
+// cssInstallText adopts rules prepared on a loading goroutine. Only
+// the page loop touches the document's contents cache and CSSOM.
+func (c *Context) cssInstallText(s *cssSheet, text string, prepared *cssSheet) {
 	if ct := s.contents; ct != nil {
 		s.contents = nil
 		ct.users--
@@ -49,7 +55,16 @@ func (c *Context) cssSetText(s *cssSheet, text string) {
 		s.rules, s.contents = ct.rules, ct
 		return
 	}
-	s.rules = cssParseSheetText(c, s, text)
+	if prepared != nil && prepared.quirks == s.quirks {
+		st.animRules = st.animRules || prepared.animRules
+		st.transRules = st.transRules || prepared.transRules
+		s.rules = prepared.rules
+		for _, r := range s.rules {
+			r.setSheet(s)
+		}
+	} else {
+		s.rules = cssParseSheetText(s, text)
+	}
 	if !cssShareable(s.rules) {
 		return
 	}
@@ -107,8 +122,12 @@ func cssCopyRules(rules []*cssRule, parent *cssRule, s *cssSheet) []*cssRule {
 			x.decls = r.decls.clone()
 			x.decls.rule = &x
 		}
-		if r.media != nil {
-			x.media = &cssMediaList{queries: slices.Clone(r.media.queries)}
+		if r.cssAtRule != nil {
+			meta := *r.cssAtRule
+			if r.media != nil {
+				meta.media = &cssMediaList{queries: slices.Clone(r.media.queries)}
+			}
+			x.cssAtRule = &meta
 		}
 		x.children = cssCopyRules(r.children, &x, s)
 		out[i] = &x

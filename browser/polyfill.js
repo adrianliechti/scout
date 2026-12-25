@@ -382,7 +382,7 @@
   defineGlobal('URLSearchParams', URLSearchParams);
 
   const blobURLs = new Map();
-  N.blobURLs = blobURLs; // fetch.js resolves blob: URLs through this map
+  N.blobURLs = blobURLs; // worker.js resolves blob: URLs through this map
   {
     // A blob URL another realm of the browser created (same origin): from
     // the Go blob URL store (blob_urls.go).
@@ -417,7 +417,7 @@
     static canParse(url, base) { argsRequired(1, arguments, 'canParse', 'URL'); return parseWithBase(url, base) !== null; }
     static parse(url, base) { argsRequired(1, arguments, 'parse', 'URL'); try { return new URL(url, base); } catch (e) { return null; } }
     static createObjectURL(obj) {
-      const id = 'blob:' + N.parseURL(N.documentURL()).origin + '/' + crypto.randomUUID();
+      const id = 'blob:' + N.documentOrigin() + '/' + crypto.randomUUID();
       blobURLs.set(id, obj);
       if (N.mediaSourceURL(id, obj)) return id; // a MediaSource, for a media element (media_source.go)
       const bytes = N.blobBytes && N.blobBytes(obj);

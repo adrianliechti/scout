@@ -12,6 +12,7 @@ package browser
 // the page (Blink's invalidation sets, with the rules themselves checked).
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +25,7 @@ import (
 // matches one of its compounds.
 type cssReach struct {
 	// among its siblings: 0 the element itself, n the nth element after it
-	sib   int
+	sib   int32
 	below bool // the descendants of these, not they themselves
 }
 
@@ -40,7 +41,7 @@ func (a cssReach) then(r cssReach) cssReach {
 		return a
 	case a.sib == cssSibAny || r.sib == cssSibAny:
 		a.sib = cssSibAny
-	case a.sib == cssSibAll || r.sib == cssSibAll:
+	case a.sib == cssSibAll || r.sib == cssSibAll || a.sib > math.MaxInt32-r.sib:
 		a.sib = cssSibAll
 	default:
 		a.sib += r.sib
@@ -79,7 +80,7 @@ type cssRef struct {
 type cssRefIndex struct {
 	mu   sync.Mutex // (pages share the user agent sheet's)
 	n    int        // the entries of the scope that are in it
-	refs map[string][]cssRef
+	refs cssRefBuckets
 	has  map[*selectorList][]cssRef // by the arguments of a :has()
 	// the names in rules whose subjects are in another tree than the
 	// element, or that may match anything when they change
@@ -87,6 +88,26 @@ type cssRefIndex struct {
 	// the entries of refs by a name their compound needs, for those that
 	// every sibling is looked at for
 	byKey map[string]*cssIndex
+}
+
+// Keep ordinary names as slices of the compiled selector strings. Only
+// cross-tree dependencies need to construct a prefixed name on insertion.
+type cssRefBuckets struct {
+	classes, ids, attrs, other map[string][]cssRef
+}
+
+func (r *cssRefBuckets) get(key string) []cssRef {
+	if key != "" {
+		switch key[0] {
+		case '.':
+			return r.classes[key[1:]]
+		case '#':
+			return r.ids[key[1:]]
+		case '[':
+			return r.attrs[key[1:]]
+		}
+	}
+	return r.other[key]
 }
 
 const (
@@ -109,15 +130,25 @@ func (sc *cssScope) refIndex() *cssRefIndex {
 	ix := sc.ix
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	if ix.refs == nil {
-		ix.refs, ix.has, ix.wide = map[string][]cssRef{}, map[*selectorList][]cssRef{}, map[string]bool{}
+	b := cssRefBuilder{ix: ix}
+	if ix.refs.other == nil {
+		names := sc.refs
+		ix.refs = cssRefBuckets{
+			classes: make(map[string][]cssRef, len(names.classes)),
+			ids:     make(map[string][]cssRef, len(names.ids)),
+			attrs:   make(map[string][]cssRef, len(names.attrs)),
+			other:   make(map[string][]cssRef),
+		}
+		ix.has, ix.wide = make(map[*selectorList][]cssRef, names.has), map[string]bool{}
+		b.names = names
+		b.free = make([]cssRef, names.n+names.has)
 	}
 	if ix.n < len(sc.entries) {
 		ix.byKey = nil
 	}
 	for ; ix.n < len(sc.entries); ix.n++ {
 		i, e := ix.n, sc.entries[ix.n]
-		b := cssRefBuilder{ix: ix, entry: i, wide: e.slotted != nil || e.part != nil}
+		b.entry, b.wide = i, e.slotted != nil || e.part != nil
 		b.list(e.compiled, cssReach{}, "")
 		for cond := e.scope; cond != nil; cond = cond.parent {
 			for _, l := range [...][]*selectorList{cond.start, cond.end} {
@@ -140,6 +171,8 @@ type cssRefBuilder struct {
 	ix    *cssRefIndex
 	entry int
 	wide  bool
+	names *cssRefs
+	free  []cssRef
 }
 
 func (b *cssRefBuilder) add(key string, comp *compoundSel, reach cssReach) {
@@ -147,7 +180,42 @@ func (b *cssRefBuilder) add(key string, comp *compoundSel, reach cssReach) {
 		b.ix.wide[key] = true
 		return
 	}
-	b.ix.refs[key] = append(b.ix.refs[key], cssRef{b.entry, comp, reach})
+	other := b.ix.refs.other
+	other[key] = append(other[key], cssRef{b.entry, comp, reach})
+}
+
+func (b *cssRefBuilder) named(s *simpleSel, comp *compoundSel, reach cssReach, in string) {
+	name := cssRefName(s)
+	buckets, prefix := b.ix.refs.classes, "."
+	switch s.kind {
+	case skID:
+		buckets, prefix = b.ix.refs.ids, "#"
+	case skAttr:
+		buckets, prefix = b.ix.refs.attrs, "["
+	}
+	if b.wide || in != "" {
+		b.add(in+prefix+name, comp, reach)
+		return
+	}
+	refs := buckets[name]
+	if refs == nil && len(b.free) > 0 {
+		// The scope counted these names during compilation. Partition
+		// one backing array on first use, with capacity limits so new
+		// sheets can extend each bucket independently.
+		var n int
+		switch s.kind {
+		case skClass:
+			n = b.names.classes[name]
+		case skID:
+			n = b.names.ids[name]
+		case skAttr:
+			n = len(b.names.attrs[name])
+		}
+		if n > 0 && n <= len(b.free) {
+			refs, b.free = b.free[:0:n], b.free[n:]
+		}
+	}
+	buckets[name] = append(refs, cssRef{b.entry, comp, reach})
 }
 
 // list adds the names of selectors, whose subjects reach leads on from.
@@ -175,12 +243,8 @@ func (b *cssRefBuilder) list(l *selectorList, reach cssReach, in string) {
 
 func (b *cssRefBuilder) simple(s *simpleSel, comp *compoundSel, to cssReach, in string) {
 	switch s.kind {
-	case skClass:
-		b.add(in+"."+strings.ToLower(s.name), comp, to)
-	case skID:
-		b.add(in+"#"+strings.ToLower(s.name), comp, to)
-	case skAttr:
-		b.add(in+"["+strings.ToLower(s.name), comp, to)
+	case skClass, skID, skAttr:
+		b.named(s, comp, to, in)
 	case skPseudo:
 		if g := cssStateOf(s.pc); g >= 0 {
 			b.add(in+cssStateNames[g], comp, to)
@@ -214,7 +278,11 @@ func (b *cssRefBuilder) simple(s *simpleSel, comp *compoundSel, to cssReach, in 
 			if b.wide || in != "" {
 				b.ix.wide[cssRefHas] = true
 			} else {
-				b.ix.has[s.list] = append(b.ix.has[s.list], cssRef{b.entry, comp, to})
+				refs := b.ix.has[s.list]
+				if refs == nil && len(b.free) > 0 {
+					refs, b.free = b.free[:0:1], b.free[1:]
+				}
+				b.ix.has[s.list] = append(refs, cssRef{b.entry, comp, to})
 			}
 		case pcHostFn:
 			b.list(s.list, to, cssRefHost)
@@ -234,7 +302,7 @@ func (ix *cssRefIndex) key(key string) *cssIndex {
 		return k
 	}
 	k := &cssIndex{}
-	for i, r := range ix.refs[key] {
+	for i, r := range ix.refs.get(key) {
 		k.add(cssCompKey(r.comp), i)
 	}
 	if ix.byKey == nil {
@@ -251,15 +319,15 @@ func cssCompKey(comp *compoundSel) string {
 	for i := range comp.simples {
 		switch s := &comp.simples[i]; s.kind {
 		case skID:
-			return "#" + s.name
+			return "#" + cssLowerASCII(s.name)
 		case skClass:
-			class = "." + s.name
+			class = "." + s.lname
 		case skType:
 			if s.lname != "*" {
 				tag = s.lname
 			}
 		case skAttr:
-			at = "[" + strings.ToLower(s.name)
+			at = "[" + s.lname
 		}
 	}
 	switch {
@@ -325,7 +393,7 @@ func cssMayMatch(comp *compoundSel, n *html.Node, changed []string) bool {
 type cssRuleWalk struct {
 	inv     *cssInvalidator
 	entries []*cssEntry
-	m       *selMatcher
+	m       selMatcher
 	in      string // cssRefHost, cssRefSlotted: the rules are those of the element's shadow tree, or of its parent's
 	ua      bool
 	buf     []int
@@ -348,7 +416,8 @@ func (inv *cssInvalidator) lookedAt() {
 // their tree, or for the host of the tree, or an element in its slots.
 func (inv *cssInvalidator) ruleWalk(sc *cssScope, ref *html.Node, in string) *cssRuleWalk {
 	c := inv.c
-	w := &cssRuleWalk{inv: inv, entries: sc.entries, m: c.newSelMatcher(ref, c.doc), in: in, ua: sc == c.cssUAScope()}
+	w := &cssRuleWalk{inv: inv, entries: sc.entries, in: in, ua: sc == c.cssUAScope()}
+	w.m.init(c, ref, c.doc)
 	if !w.ua {
 		if host := c.shadowHosts.get(sc.root); host != nil {
 			w.m.host, w.m.hostRoot = host, sc.root
@@ -415,7 +484,7 @@ next:
 			}
 			if g.reach.sib < 0 {
 				base(s)
-			} else if k == g.reach.sib {
+			} else if k == int(g.reach.sib) {
 				base(s)
 				break
 			}
@@ -564,11 +633,11 @@ func (w *cssRuleWalk) matches(e *cssEntry, n *html.Node) (bool, uint16) {
 	switch {
 	case w.in == cssRefSlotted:
 		slot := c.cssAssignedSlot(n)
-		return slot != nil && c.cssSlottedMatches(w.m, e, n, slot), 0
+		return slot != nil && c.cssSlottedMatches(&w.m, e, n, slot), 0
 	case w.ua && n.Namespace != "":
 		return false, 0
 	}
-	return c.cssEntrySelMatches(w.m, e, n)
+	return c.cssEntrySelMatches(&w.m, e, n)
 }
 
 // matched reports whether the entry is among the matched rules of a style of
@@ -647,7 +716,7 @@ func (inv *cssInvalidator) namesChanged(t *html.Node, names []string) bool {
 	for _, sc := range st.scopes {
 		if sc.hostCtx {
 			for _, name := range names {
-				if sc.stale || len(sc.refIndex().refs[cssRefContext+name]) > 0 || sc.refIndex().wide[cssRefContext+name] {
+				if sc.stale || len(sc.refIndex().refs.get(cssRefContext+name)) > 0 || sc.refIndex().wide[cssRefContext+name] {
 					return false
 				}
 			}
@@ -667,7 +736,7 @@ func (inv *cssInvalidator) namesChanged(t *html.Node, names []string) bool {
 	for _, s := range scopes {
 		var w *cssRuleWalk
 		for _, name := range names {
-			if refs := s.sc.refIndex().refs[s.in+name]; len(refs) > 0 {
+			if refs := s.sc.refIndex().refs.get(s.in + name); len(refs) > 0 {
 				if w == nil {
 					w = inv.ruleWalk(s.sc, t, s.in)
 				}
@@ -692,7 +761,7 @@ func (inv *cssInvalidator) placesChanged(t, before, after *html.Node) bool {
 		ix := s.sc.refIndex()
 		var w *cssRuleWalk
 		look := func(n *html.Node, key string) {
-			refs := ix.refs[key]
+			refs := ix.refs.get(key)
 			if len(refs) == 0 {
 				return
 			}
@@ -710,7 +779,7 @@ func (inv *cssInvalidator) placesChanged(t, before, after *html.Node) bool {
 		}
 		walk := func(n *html.Node, step func(*html.Node) *html.Node, near, all string) {
 			near, all = s.in+near, s.in+all
-			if len(ix.refs[near]) == 0 && len(ix.refs[all]) == 0 {
+			if len(ix.refs.get(near)) == 0 && len(ix.refs.get(all)) == 0 {
 				return
 			}
 			for first := true; n != nil && !inv.all; n = step(n) {
@@ -721,7 +790,7 @@ func (inv *cssInvalidator) placesChanged(t, before, after *html.Node) bool {
 					look(n, near)
 					first = false
 				}
-				if len(ix.refs[all]) == 0 {
+				if len(ix.refs.get(all)) == 0 {
 					return
 				}
 				look(n, all)
@@ -744,7 +813,7 @@ func (inv *cssInvalidator) emptyChanged(t *html.Node) {
 		}
 	}
 	for _, s := range scopes {
-		if refs := s.sc.refIndex().refs[s.in+cssRefEmpty]; len(refs) > 0 {
+		if refs := s.sc.refIndex().refs.get(s.in + cssRefEmpty); len(refs) > 0 {
 			inv.ruleWalk(s.sc, t, s.in).follow(t, refs, nil)
 		}
 	}

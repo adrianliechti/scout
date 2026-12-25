@@ -195,3 +195,31 @@ func TestExternalScriptText(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeUTF8Chunks(t *testing.T) {
+	const text = "body{font-family:'Grüße🙂'}"
+	for i := 0; i <= len(text); i++ {
+		d := newTextDecoder("utf-8")
+		a, ok := d.decode([]byte(text[:i]), false, true)
+		b, end := d.decode([]byte(text[i:]), true, true)
+		if !ok || !end || a+b != text {
+			t.Fatalf("split at %d: %q + %q", i, a, b)
+		}
+	}
+	d := newTextDecoder("utf-8")
+	d.decode([]byte{0xe2}, false, true)
+	if _, ok := d.decode([]byte("a"), true, true); ok {
+		t.Fatal("incomplete sequence followed by ASCII")
+	}
+}
+
+func BenchmarkDecodeCSS(b *testing.B) {
+	input := []byte(strings.Repeat(".card{color:#456;padding:1rem}/*é*/", 30000))
+	b.SetBytes(int64(len(input)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if len(cssDecodeSheet(input, "text/css")) != len(input) {
+			b.Fatal()
+		}
+	}
+}

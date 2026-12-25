@@ -96,14 +96,11 @@ type Box struct {
 	// styleOf is the element whose style a text run takes: its flat tree
 	// parent, which may have no box (display: contents)
 	styleOf *html.Node
-	// fs is what the box is to a fieldset (fieldset.go); fsSrc is a
-	// fieldset box's computed style, which its style was made from
-	fs   uint8
-	clip int32 // its index in plBuilder.clips
+	clip    int32 // its index in plBuilder.clips
 	// col is a cell's column in its table (table.go), and 1 for what is
 	// under something else of a drawing (foreign.go)
 	col   int32
-	fsSrc *Style
+	fsSrc *Style // a fieldset box's original computed style (fieldset.go)
 
 	// Used box model values.
 	Margin, Border, Padding [4]float64
@@ -125,8 +122,7 @@ type Box struct {
 	scrollX, scrollY float64
 
 	// used insets of a relatively, absolutely or fixed positioned box
-	insets    [4]float64
-	hasInsets bool
+	insets [4]float64
 	// used track sizes of a grid container
 	gridCols, gridRows []float64
 	// the columns of a multi-column container, and the parts of a box in
@@ -148,10 +144,14 @@ type Box struct {
 	clampedBy    *Box
 	clampTarget  *Box
 
-	baseline    float64 // distance from the border-box top to the box's baseline
-	hasBaseline bool
-	hDef        bool // its height was definite when it was laid out
-	fixed       bool // position: fixed, or inside one
+	baseline float64 // distance from the border-box top to the box's baseline
+	firstBL  float64 // first line's baseline (flex/grid/table alignment)
+	// Keep flags together. A layout box and its cached result are
+	// allocated for every element and text run.
+	hasBaseline, hasFirstBL bool
+	hasInsets               bool
+	hDef                    bool // its height was definite when it was laid out
+	fixed                   bool // position: fixed, or inside one
 	// top: the box is in the top layer (toplayer.go), a child of the root
 	top bool
 	// anchor positioning (anchor.go): position-visibility hides the box;
@@ -165,12 +165,15 @@ type Box struct {
 	rubyOH [2]float64
 	// content-visibility (contain.go): skip, it skips its contents; its
 	// last remembered content size on each axis (rem, hasRem)
-	skip   bool
-	inner  bool // being laid out in its own writing mode (writing.go)
-	rem    [2]float64
-	hasRem [2]bool
-	stick  *StickyConstraint // a sticky positioned box's (absPass)
-	text   *textData
+	rem     [2]float64
+	hasRem  [2]bool
+	skip    bool
+	inner   bool              // being laid out in its own writing mode (writing.go)
+	noStart bool              // a continuation: no start edge
+	noEnd   bool              // split before its end: no end edge
+	fs      uint8             // what the box is to a fieldset (fieldset.go)
+	stick   *StickyConstraint // a sticky positioned box's (absPass)
+	text    *textData
 
 	// wm is what the writing modes keep of the box (writing.go)
 	wm *wmState
@@ -180,17 +183,12 @@ type Box struct {
 
 	// layout cache (lctx.layout): the result of the layout the box and
 	// its subtree are in, and of earlier ones under other constraints
-	cur        result
-	laidOut    bool
+	cur        *result
 	earlier    []result
-	intrValid  bool
 	minC, maxC float64
 	static     staticPos
 	endStrut   strut
-	firstBL    float64 // first line's baseline (flex/grid/table alignment)
-	hasFirstBL bool
-	noStart    bool // a continuation: no start edge
-	noEnd      bool // split before its end: no end edge
+	intrValid  bool
 
 	// what building the box read besides its element's style, which a
 	// later layout compares to reuse it (Relayout): the parent box it was

@@ -287,13 +287,13 @@ func (c *Context) cssFunctionNamed(es *cssElemStyle, name string) *cssRule {
 func (c *Context) cssInstallFunctionRules(rule, grouping *class) {
 	vm := c.realm()
 	fr := c.defineClass("CSSFunctionRule", grouping, nil)
-	fr.getter("name", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisRule(this).name), nil })
+	fr.getter("name", func(this js.Value) (js.Value, error) { return js.Str(c.cssThisAtRule(this, cssRuleFunction).name), nil })
 	fr.getter("returnType", func(this js.Value) (js.Value, error) {
-		return js.Str(c.cssThisRule(this).fn.returns.syntax), nil
+		return js.Str(c.cssThisAtRule(this, cssRuleFunction).fn.returns.syntax), nil
 	})
 	fr.method("getParameters", func(call *js.Call) (js.Value, error) {
 		var out []js.Value
-		for _, p := range c.cssThisRule(call.This()).fn.params {
+		for _, p := range c.cssThisAtRule(call.This(), cssRuleFunction).fn.params {
 			o := vm.NewObject()
 			if p.hasDef {
 				_ = o.Set("defaultValue", js.Str(p.def))

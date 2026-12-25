@@ -1220,7 +1220,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 		it.b.edges(cw)
 		if it.b.sub != nil {
 			// a subgrid's layouts depend on b's tracks: lay it out anew
-			it.b.laidOut, it.b.earlier = false, nil
+			it.b.cur, it.b.earlier = nil, nil
 		}
 	}
 	var cols []float64

@@ -11,19 +11,38 @@ import (
 // Container queries (css-conditional-5 §2, css-contain-3): @container
 // rules and the cq* units read the size of the element's query container,
 // which only layout gives. Styles use the sizes of the last layout (the
-// viewport before the first); a layout that finds other sizes for the
-// containers they read makes their styles stale (cssCQ.version), and
-// layoutTree lays out again with the new ones. Writing modes are
-// horizontal: inline-size is the width.
+// viewport before the first). When layout finds other sizes, layoutTree
+// lays out again if an answer changed or a length read the size directly.
 
 // cssCQ is the container state of a document's styles.
 type cssCQ struct {
 	// content-box sizes of query containers in the last layout
 	sizes map[*html.Node][2]float64
-	// the containers styles read since their sizes last changed
-	used map[*html.Node]bool
+	// The size conditions and lengths styles read per container.
+	used map[*html.Node]cssCQReads
 	// nearest query container of an element (cssNearestContainer)
 	nearest map[*html.Node]*html.Node
+}
+
+// A length depends on its axis even between breakpoints. A change on
+// the other axis, e.g. the height of a slide with media sized in cqw,
+// only matters if the answer to a condition changes.
+type cssCQReads struct {
+	queries map[*cssMCond]bool
+	units   cssCQAxes
+}
+
+type cssCQAxes uint8
+
+const (
+	cqWidth cssCQAxes = 1 << iota
+	cqHeight
+	cqInline
+	cqBlock
+)
+
+var cssCQRangeFeatures = map[string]bool{
+	"width": true, "height": true, "inline-size": true, "block-size": true, "aspect-ratio": true,
 }
 
 // cssContainerCond is the condition of an @container rule, in the
@@ -31,8 +50,7 @@ type cssCQ struct {
 type cssContainerCond struct {
 	name   string    // the container's name ("" any)
 	mc     *cssMCond // nil: a name alone
-	size   bool      // queries the size: needs an inline-size or size container
-	block  bool      // queries the block axis: needs a size container
+	axes   cssCQAxes // the size axes the container must support
 	styles []string  // the custom properties style() queries
 	never  bool      // has a part of a future syntax: matches nothing, negated or not
 	parent *cssContainerCond
@@ -70,20 +88,26 @@ func cssParseContainerCond(cond string) *cssContainerCond {
 		}
 		return cc
 	}
-	// the logical size features are the physical ones here
-	for i := range toks {
-		cssContainerFeatureNames(&toks[i])
-	}
 	g := cssCondGrammar{parens: func(children []cssValue) (*cssMCond, bool) {
-		m, ok := cssMediaGrammar.parens(children)
-		if ok {
-			cc.size = true
-			switch m.feat.name {
-			case "height", "aspect-ratio", "orientation":
-				cc.block = true
-			}
+		f, text, ok := cssParseMFeature(children, cssCQRangeFeatures)
+		if !ok {
+			return nil, false
 		}
-		return m, ok
+		switch f.name {
+		case "width":
+			cc.axes |= cqWidth
+		case "height":
+			cc.axes |= cqHeight
+		case "inline-size":
+			cc.axes |= cqInline
+		case "block-size":
+			cc.axes |= cqBlock
+		case "aspect-ratio", "orientation":
+			cc.axes |= cqWidth | cqHeight
+		default:
+			cc.never = true
+		}
+		return &cssMCond{op: "feature", feat: f, text: text}, true
 	}, fn: func(v *cssValue) (*cssMCond, bool) {
 		if strings.EqualFold(v.tok.value, "style") {
 			if m, ok := cssParseStyleQuery(v, &cc.styles); ok && m.op != "unknown" {
@@ -109,31 +133,12 @@ func (cc *cssContainerCond) text() string {
 	return cssJoin(cc.name, cc.mc.text)
 }
 
-// cssContainerFeatureNames renames inline-size and block-size (and their
-// min-/max- forms) in a condition's tokens to width and height.
-func cssContainerFeatureNames(v *cssValue) {
-	if v.isToken(tkIdent) {
-		l := strings.ToLower(v.tok.value)
-		for _, p := range []string{"", "min-", "max-"} {
-			switch l {
-			case p + "inline-size":
-				v.tok.value = p + "width"
-			case p + "block-size":
-				v.tok.value = p + "height"
-			}
-		}
-	}
-	for i := range v.children {
-		cssContainerFeatureNames(&v.children[i])
-	}
-}
-
 // cssContainerCondMatches evaluates the @container conditions of a rule
 // for element n (pseudo: for one of its pseudo-elements, whose query
 // container may be n itself).
 func (c *Context) cssContainerCondMatches(cc *cssContainerCond, n *html.Node, pseudo bool) bool {
 	for ; cc != nil; cc = cc.parent {
-		cn := c.cssQueryContainer(n, pseudo, cc.name, cc.size, cc.block)
+		cn := c.cssQueryContainer(n, pseudo, cc.name, cc.axes)
 		if cn == nil {
 			return false
 		}
@@ -144,48 +149,102 @@ func (c *Context) cssContainerCondMatches(cc *cssContainerCond, n *html.Node, ps
 			return false
 		}
 		q := &cssCQEval{es: c.cssStyleOf(cn, "")}
-		if cc.size {
+		if cc.axes != 0 {
 			w, h, ok := c.cssContainerSize(cn)
 			if !ok {
+				c.css.cq.read(cn, cc.mc, false)
 				return false // (unknown, and so is not (...))
 			}
 			q.size = &[2]float64{w, h}
 		}
-		saved := c.cqEval
-		c.cqEval = q
-		r := c.cssEvalMCond(cc.mc)
-		c.cqEval = saved
-		if r != 1 {
+		matched := c.cssEvalContainer(q, cc.mc)
+		if cc.axes != 0 {
+			c.css.cq.read(cn, cc.mc, matched)
+		}
+		if !matched {
 			return false
 		}
 	}
 	return true
 }
 
+func (c *Context) cssEvalContainer(q *cssCQEval, m *cssMCond) bool {
+	saved := c.cqEval
+	c.cqEval = q
+	r := c.cssEvalMCond(m)
+	c.cqEval = saved
+	return r == 1
+}
+
+// read records a dependence on the answer to m. Bound the conditions
+// retained across sheet changes, falling back to either size.
+func (cq *cssCQ) read(n *html.Node, m *cssMCond, matched bool) {
+	if cq.used == nil {
+		cq.used = make(map[*html.Node]cssCQReads)
+	}
+	r := cq.used[n]
+	if r.units == cqWidth|cqHeight {
+		return
+	}
+	was, seen := r.queries[m]
+	switch {
+	case seen && was != matched || !seen && len(r.queries) >= 64:
+		cq.used[n] = cssCQReads{units: cqWidth | cqHeight}
+	case !seen:
+		if r.queries == nil {
+			r.queries = make(map[*cssMCond]bool)
+			cq.used[n] = r
+		}
+		r.queries[m] = matched
+	}
+}
+
+func (cq *cssCQ) readUnit(n *html.Node, axis cssCQAxes) {
+	if cq.used == nil {
+		cq.used = make(map[*html.Node]cssCQReads)
+	}
+	r := cq.used[n]
+	if r.units&axis == 0 {
+		r.units |= axis
+		cq.used[n] = r
+	}
+}
+
 // cssQueryContainer returns the nearest flat-tree ancestor of n (or n
 // itself, with self) that is a query container named name ("" any) able
 // to answer the query: any element does that of a style, those with a
 // container-type that of a size, on the inline axis or the block axis too.
-func (c *Context) cssQueryContainer(n *html.Node, self bool, name string, sized, block bool) *html.Node {
+func (c *Context) cssQueryContainer(n *html.Node, self bool, name string, axes cssCQAxes) *html.Node {
 	a := n
 	if !self {
 		a = c.cssInheritParent(n)
 	}
 	for ; a != nil && a.Type == html.ElementNode; a = c.cssInheritParent(a) {
 		es := c.cssStyleOf(a, "")
-		if sized {
+		if axes != 0 {
 			size, inline := false, false
-			for _, f := range strings.Fields(c.cssGet(es, "container-type")) {
+			for f := range strings.FieldsSeq(c.cssGet(es, "container-type")) {
 				size = size || f == "size"
 				inline = inline || f == "inline-size"
 			}
-			if !size && !(inline && !block) {
-				continue
+			if !size {
+				if !inline || axes&cqBlock != 0 {
+					continue
+				}
+				if axes&(cqWidth|cqHeight) != 0 {
+					allowed := cqWidth
+					if c.cssVerticalWriting(es) {
+						allowed = cqHeight
+					}
+					if axes&^(allowed|cqInline) != 0 {
+						continue
+					}
+				}
 			}
 		}
 		if name != "" {
 			found := false
-			for _, x := range strings.Fields(c.cssGet(es, "container-name")) {
+			for x := range strings.FieldsSeq(c.cssGet(es, "container-name")) {
 				if x == name {
 					found = true
 					break
@@ -205,17 +264,13 @@ func (c *Context) cssQueryContainer(n *html.Node, self bool, name string, sized,
 // has no box that contains its size: nothing answers queries of it then.
 func (c *Context) cssContainerSize(n *html.Node) (w, h float64, ok bool) {
 	st := c.cssState()
-	if st.cq.used == nil {
-		st.cq.used = map[*html.Node]bool{}
-	}
-	st.cq.used[n] = true
 	s, known := st.cq.sizes[n]
 	if !known {
 		// (a layout that did not read it has it)
 		ly := c.lyState()
 		if ly.last == nil || ly.last.tree.Box(n) == nil && !c.layoutCurrent() {
 			w, h = c.viewport()
-			c.viewReads++
+			c.unitReads.view++
 			return w, h, true
 		}
 		s = cssContainerBox(ly.last.tree, n)
@@ -235,7 +290,7 @@ var cssNoContainer = [2]float64{-1, -1}
 // cssContainerBox returns the size a layout gives query container n.
 func cssContainerBox(tree *layout.Tree, n *html.Node) [2]float64 {
 	b := tree.Box(n)
-	if b == nil || b.IsInline() && !b.IsReplaced() {
+	if b == nil || !b.CanContainSize() {
 		return cssNoContainer
 	}
 	r := b.ContentBox()
@@ -252,31 +307,44 @@ func (cq *cssCQ) put(n *html.Node, size [2]float64) {
 // cssCQLength resolves a cq* unit for es: the percentage base of its
 // axis, from the query container (the viewport without one).
 func (c *Context) cssCQLength(es *cssElemStyle, unit string) float64 {
-	size := func(block bool) float64 {
-		if cn := c.cssQueryContainer(es.n, es.pseudo != "", "", true, block); cn != nil {
+	size := func(axis cssCQAxes) float64 {
+		// An ineligible box makes a query unknown, but a unit can
+		// continue up to an eligible ancestor. Remember both reads in
+		// case a display change gives the nearer one a suitable box.
+		for cn := c.cssQueryContainer(es.n, es.pseudo != "", "", axis); cn != nil; cn = c.cssQueryContainer(cn, false, "", axis) {
+			c.css.cq.readUnit(cn, axis)
 			if w, h, ok := c.cssContainerSize(cn); ok {
-				if block {
+				if axis == cqHeight {
 					return h
 				}
 				return w
 			}
 		}
-		c.viewReads++
+		c.unitReads.view++
 		vw, vh := c.viewport()
-		if block {
+		if axis == cqHeight {
 			return vh
 		}
 		return vw
 	}
 	switch unit {
-	case "cqw", "cqi":
-		return size(false)
-	case "cqh", "cqb":
-		return size(true)
+	case "cqw":
+		return size(cqWidth)
+	case "cqh":
+		return size(cqHeight)
+	case "cqi", "cqb":
+		if (unit == "cqi") == c.cssVerticalWriting(es) {
+			return size(cqHeight)
+		}
+		return size(cqWidth)
 	case "cqmin":
-		return math.Min(size(false), size(true))
+		return math.Min(size(cqWidth), size(cqHeight))
 	}
-	return math.Max(size(false), size(true))
+	return math.Max(size(cqWidth), size(cqHeight))
+}
+
+func (c *Context) cssVerticalWriting(es *cssElemStyle) bool {
+	return cssFlow{wm: c.cssGet(es, "writing-mode")}.vertical()
 }
 
 // cssUsesContainers reports whether the document's style sheets declare
@@ -312,16 +380,19 @@ func (c *Context) cssNearestContainer(n *html.Node) *html.Node {
 	return out
 }
 
-// cssUpdateContainerSizes records the sizes tree gives the containers
-// styles read and reports whether any changed: the styles below them are
-// dropped (like Blink, which restyles a container's subtree after its
-// layout, not the document).
+// cssUpdateContainerSizes records all new sizes before checking the
+// conditions. Only a container whose answers may have changed needs
+// another style and layout pass for its subtree.
 func (c *Context) cssUpdateContainerSizes(tree *layout.Tree) bool {
 	st := c.cssState()
 	if len(st.cq.used) == 0 {
 		return false
 	}
-	var changed []*html.Node
+	type change struct {
+		n    *html.Node
+		axes cssCQAxes
+	}
+	var changed []change
 	for n := range st.cq.used {
 		if !c.isConnected(n) {
 			delete(st.cq.used, n)
@@ -329,18 +400,59 @@ func (c *Context) cssUpdateContainerSizes(tree *layout.Tree) bool {
 			continue
 		}
 		size := cssContainerBox(tree, n)
-		if old, ok := st.cq.sizes[n]; !ok || math.Abs(old[0]-size[0]) > 0.01 || math.Abs(old[1]-size[1]) > 0.01 {
+		old, ok := st.cq.sizes[n]
+		var axes cssCQAxes
+		if !ok || math.Abs(old[0]-size[0]) > 0.01 {
+			axes |= cqWidth
+		}
+		if !ok || math.Abs(old[1]-size[1]) > 0.01 {
+			axes |= cqHeight
+		}
+		if axes != 0 {
 			st.cq.put(n, size)
-			changed = append(changed, n)
+			changed = append(changed, change{n, axes})
 		}
 	}
-	for _, n := range changed {
-		c.cssDropContainer(st, n)
+	if len(changed) == 0 {
+		return false
 	}
-	if len(changed) > 0 {
+	defer st.hold()()
+	again := false
+	for _, ch := range changed {
+		if c.cssContainerAnswersSame(st, ch.n, ch.axes) {
+			continue
+		}
+		// The subtree records its dependencies afresh after the drop.
+		r := st.cq.used[ch.n]
+		clear(r.queries)
+		st.cq.used[ch.n] = cssCQReads{queries: r.queries}
+		c.cssDropContainer(st, ch.n)
+		again = true
+	}
+	if again {
 		st.share = nil // keyed by the container, not its size
 	}
-	return len(changed) > 0
+	return again
+}
+
+func (c *Context) cssContainerAnswersSame(st *cssState, n *html.Node, axes cssCQAxes) bool {
+	reads := st.cq.used[n]
+	if reads.units&axes != 0 || st.styles[n] == nil {
+		return false
+	}
+	if len(reads.queries) == 0 {
+		return true
+	}
+	q := &cssCQEval{es: st.styles[n]}
+	if w, h, ok := c.cssContainerSize(n); ok {
+		q.size = &[2]float64{w, h}
+	}
+	for m, was := range reads.queries {
+		if now := q.size != nil && c.cssEvalContainer(q, m); now != was {
+			return false
+		}
+	}
+	return true
 }
 
 // cssDropContainer forgets the styles of the elements that may query

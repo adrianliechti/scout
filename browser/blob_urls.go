@@ -3,6 +3,7 @@ package browser
 import (
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/adrianliechti/scout/js"
@@ -28,6 +29,17 @@ func (c *Context) localBlob(id string) (blobEntry, bool) {
 	return entry, entry.originKey == c.originKey()
 }
 
+// Bind the blob on the event loop. Two distinct opaque origins both
+// serialize as "null", and revocation after dispatch must not affect the
+// request. admit refuses a subresource with no matching entry.
+func (c *Context) bindBlob(req *resourceRequest) {
+	if req.url.Scheme == "blob" && (req.method == "" || req.method == http.MethodGet) {
+		if entry, ok := c.localBlob(req.url.String()); ok {
+			req.blob = &entry
+		}
+	}
+}
+
 func (c *Context) installBlobURLNatives(n *js.Object) {
 	_ = n.Set("blobURLRegister", newFn(c.realm(), "blobURLRegister", func(call *js.Call) (js.Value, error) {
 		data := append([]byte(nil), bytesOf(call.Arg(1))...)
@@ -45,8 +57,11 @@ func (c *Context) installBlobURLNatives(n *js.Object) {
 		return o.Value(), nil
 	}))
 	_ = n.Set("blobURLRevoke", newFn(c.realm(), "blobURLRevoke", func(call *js.Call) (js.Value, error) {
-		c.page.b.blobs.Delete(call.String(0))
-		delete(c.hstate().msURLs, call.String(0))
+		id := call.String(0)
+		if _, ok := c.localBlob(id); ok {
+			c.page.b.blobs.Delete(id)
+		}
+		delete(c.hstate().msURLs, id)
 		return js.Undefined, nil
 	}))
 	// mediaSourceURL registers the object URL of a MediaSource (for a
@@ -79,12 +94,15 @@ func (p *Page) fetchBlobURL(u *url.URL) (*resourceResponse, error) {
 	if !ok {
 		return nil, errBlobNotFound
 	}
-	e := v.(blobEntry)
-	h := http.Header{}
+	return v.(blobEntry).response(u), nil
+}
+
+func (e blobEntry) response(u *url.URL) *resourceResponse {
+	h := http.Header{"Content-Length": {strconv.Itoa(len(e.data))}}
 	if e.typ != "" {
 		h.Set("Content-Type", e.typ)
 	}
-	return &resourceResponse{url: u, status: 200, statusText: "OK", headers: h, body: e.data}, nil
+	return &resourceResponse{url: u, status: 200, statusText: "OK", headers: h, body: e.data}
 }
 
 type blobError struct{}

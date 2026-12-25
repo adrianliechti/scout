@@ -339,7 +339,7 @@ func infoOf(fc *funcCode) *codeInfo {
 
 func newInfo(fc *funcCode) *codeInfo {
 	c := &jitCompiler{jitFunc: jitFunc{fc: fc}}
-	if !c.analyze() {
+	if !c.analyzeStack() {
 		return nil
 	}
 	in := &codeInfo{leader: c.leader, depth: c.depth}

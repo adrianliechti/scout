@@ -218,8 +218,9 @@ func cmapRangesAt(path string, base int64) []Range {
 		if len(best) < 16 {
 			return nil
 		}
-		groups := int(be.Uint32(best[12:]))
-		for i := 0; i < groups && 16+i*12+12 <= len(best); i++ {
+		groups := int(min(be.Uint32(best[12:]), uint32((len(best)-16)/12)))
+		out = make([]Range, 0, groups)
+		for i := range groups {
 			g := best[16+i*12:]
 			lo, hi := rune(be.Uint32(g)), rune(be.Uint32(g[4:]))
 			if be.Uint32(g[8:]) != 0 || lo != 0 { // (a group mapping to .notdef from 0)
@@ -235,6 +236,7 @@ func cmapRangesAt(path string, base int64) []Range {
 		if start+segs*2 > len(best) {
 			return nil
 		}
+		out = make([]Range, 0, segs)
 		for i := 0; i < segs; i++ {
 			lo, hi := rune(be.Uint16(best[start+i*2:])), rune(be.Uint16(best[end+i*2:]))
 			if lo == 0xffff {

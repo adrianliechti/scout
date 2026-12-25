@@ -121,3 +121,91 @@ addEventListener('scroll', () => log.push('scroll:' + scrollY));
 		t.Errorf("scroll events = %q, want one scroll:42", got)
 	}
 }
+
+func TestNavigationPrecommit(t *testing.T) {
+	site := &policySite{pages: map[string]string{"page.test/start": "\n\n<!DOCTYPE html><body>"}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/start")
+	got := evalAsync(t, p, `
+		const log = [];
+		let control, release;
+		const gate = new Promise(resolve => release = resolve);
+		navigation.onnavigate = e => e.intercept({
+			precommitHandler: async c => {
+				control = c;
+				log.push(location.pathname);
+				await gate;
+				try { c.redirect("https://other.test/"); } catch (err) { log.push(err.name); }
+				const state = { n: 2 };
+				c.redirect("/redirected", { history:"replace", state, info:"redirect" });
+				state.n++;
+				log.push(e.info, e.destination.getState().n);
+				c.addHandler(() => log.push(location.pathname));
+			},
+			handler: () => log.push("handler")
+		});
+		navigation.oncurrententrychange = () => log.push("committed");
+		const pending = navigation.navigate("/next");
+		const transition = navigation.transition;
+		await Promise.resolve();
+		log.push(location.pathname);
+		release();
+		await Promise.all([pending.finished, transition.committed, transition.finished]);
+		try { control.addHandler(()=>{}); } catch(err) { log.push(err.name); }
+		log.push(history.length, navigation.currentEntry.getState().n);
+		log.join()`)
+	if got != "/start,/start,SecurityError,redirect,2,committed,handler,/redirected,InvalidStateError,1,2" {
+		t.Errorf("precommit order and redirect = %s", got)
+	}
+	site.mu.Lock()
+	defer site.mu.Unlock()
+	if len(site.asked) != 1 {
+		t.Errorf("intercepted navigation reached network: %v", site.asked)
+	}
+}
+
+func TestNavigationPrecommitSuperseded(t *testing.T) {
+	site := &policySite{pages: map[string]string{"page.test/": "\n\n<!doctype html>"}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		let resume, signal, late = false;
+		const gate = new Promise(resolve => resume = resolve);
+		navigation.onnavigate = e => {
+			signal = e.signal;
+			e.intercept({precommitHandler:()=>gate, handler:()=>late = true});
+		};
+		const first = navigation.navigate("/first");
+		const trans = navigation.transition;
+		const settled = Promise.all([first.committed,first.finished,trans.committed,trans.finished].map(p=>p.catch(e=>e.name)));
+		navigation.onnavigate = e => e.intercept();
+		await navigation.navigate("/second").finished;
+		resume();
+		const out = [await settled, signal.aborted, location.pathname, late, history.length];
+		out.join()`)
+	if got != "AbortError,AbortError,AbortError,AbortError,true,/second,false,2" {
+		t.Errorf("superseded navigation = %s", got)
+	}
+}
+
+// Single-page applications often update the current URL as filters or
+// visible items change without ever using the Navigation API.
+func BenchmarkHistoryReplaceState(b *testing.B) {
+	br := New(Options{Transport: siteFunc(func(r *http.Request) *http.Response {
+		return siteResponse(r, 200, "text/html", []byte("<!doctype html><body>"))
+	})})
+	defer br.Close()
+	p := br.NewPage()
+	if err := p.Navigate(b.Context(), "https://page.test/"); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	if err := p.Do(func(c *Context) {
+		for b.Loop() {
+			if _, err := c.Evaluate(`history.replaceState(null, "", "?page=1")`); err != nil {
+				b.Error(err)
+				break
+			}
+		}
+	}); err != nil {
+		b.Fatal(err)
+	}
+}

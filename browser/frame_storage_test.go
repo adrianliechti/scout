@@ -7,6 +7,38 @@ import (
 	"testing"
 )
 
+func TestBlobModuleOrigin(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<base href="https://other.test/"><body>`)
+	got := evalAsync(t, p, `
+		const make = () => URL.createObjectURL(new Blob(["window.ran = true"], {type: "text/javascript"}));
+		const read = src => new Promise(resolve => {
+			const s = document.createElement("script");
+			s.type = "module";
+			s.onload = () => resolve(window.ran ? "ran" : "missing");
+			s.onerror = () => resolve("blocked");
+			s.src = src;
+			document.body.append(s);
+		});
+		const outer = make();
+		const reply = new Promise(resolve => onmessage = e => resolve(e.data));
+		const frame = document.createElement("iframe");
+		frame.setAttribute("sandbox", "allow-scripts");
+		frame.srcdoc = '<body><script>' +
+			'const s = document.createElement("script"); s.type = "module";' +
+			's.src = URL.createObjectURL(new Blob(["window.ran=true"], {type:"text/javascript"}));' +
+			's.onload = () => parent.postMessage([s.src,window.ran ? "ran" : "missing"], "*");' +
+			's.onerror = () => parent.postMessage([s.src,"failed"], "*"); document.body.append(s);<\/script>';
+		document.body.append(frame);
+		const [inner, result] = await reply;
+		const denied = await read(inner);
+		const own = await read(outer);
+		const out = [new URL(outer).origin === origin, new URL(inner).origin, result, denied, own]; out.join()`)
+	if got != "true,null,ran,blocked,ran" {
+		t.Errorf("Blob modules across opaque origins = %s", got)
+	}
+}
+
 // TestFrameStorage: which documents share localStorage and sessionStorage,
 // and their events, as recorded in Chrome (with storage partitioning).
 func TestFrameStorage(t *testing.T) {

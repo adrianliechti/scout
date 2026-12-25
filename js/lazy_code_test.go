@@ -15,6 +15,79 @@ func lazyAlways(t *testing.T) {
 	lazyMin, lazyScriptMin, parser.ClearDropped = 0, 0, true
 }
 
+// A parent can compile OpClosure in the background during the child's
+// first call, including when another runtime has already compiled the body.
+func TestLazyClosureMetadata(t *testing.T) {
+	lazyAlways(t)
+	r := New()
+	v, err := r.RunScript("outer.js", `function outer(x) { return function* inner() { yield x } } outer(17)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := v.obj().closure().code
+	if fc.lazy == nil || !fc.isGen || len(fc.captures) != 1 {
+		t.Fatal("expected a lazy generator capturing x")
+	}
+	img := imageOf(fc, r.atoms)
+	other := New()
+	for _, pair := range []struct {
+		rt *Runtime
+		f  *funcCode
+	}{{r, fc}, {other, other.fromImage(img)}} {
+		f := pair.f
+		first := &f.captures[0]
+		done := make(chan bool)
+		go func() { done <- f.isGen && len(f.captures) == 1 && f.captures[0].fromCell }()
+		pair.rt.compileLazy(f)
+		if !<-done || &f.captures[0] != first {
+			t.Error("first call changed the closure's captures")
+		}
+	}
+}
+
+func TestLazyBufferReuse(t *testing.T) {
+	lazyAlways(t)
+	r := New()
+	run := func(src, want string) {
+		t.Helper()
+		v, err := r.RunScript("lazy.js", src)
+		if err != nil || v.String() != want {
+			t.Fatalf("got %v, %v, want %s", v, err, want)
+		}
+	}
+	run(`function first() {return "blue"+23.25}
+	     function second() {return "red"+42.5}
+	     first()+" "+second()+" "+first()`, "blue23.25 red42.5 blue23.25")
+	if len(r.lazyBufs) != 1 {
+		t.Fatal("expected one reusable buffer")
+	}
+	buf := r.lazyBufs[0]
+	if len(buf.constStr)+len(buf.constNum)+len(buf.consts)+len(buf.insts)+len(buf.pos) != 0 {
+		t.Fatal("saved a nonempty buffer")
+	}
+	for _, v := range buf.consts[:cap(buf.consts)] {
+		if v != (Value{}) {
+			t.Fatal("retained a constant")
+		}
+	}
+	// Compile directly so a shared image from a previous run cannot
+	// supply the large function without exercising the buffer limit.
+	si := &sourceInfo{src: "function big(){let i=0;" + strings.Repeat("i+=2;", 3000) + "return i}"}
+	prog, err := parser.Parse(si.src, parser.Options{Drop: dropFrom(si)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc, err := newCompiler(r, prog, si).compileProgram(progScript, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.compileLazy(fc.funcs[0])
+	if len(r.lazyBufs) != 0 {
+		t.Fatal("kept a large function's temporary storage")
+	}
+	run("first()", "blue23.25")
+}
+
 // TestLikeV8Lazy is TestLikeV8 with functions compiled when they are called.
 func TestLikeV8Lazy(t *testing.T) {
 	lazyAlways(t)

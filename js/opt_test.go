@@ -8,6 +8,39 @@ import (
 	"testing"
 )
 
+// The optimizer may read an inline cache long after the last access.
+// Deleting an own getter can shrink the holder without changing the
+// prototype epoch. Even if its slot is reused it belongs to another shape.
+func TestFeedbackAfterGetterDeletion(t *testing.T) {
+	r := New()
+	v := mustRun(t, r.Realm(), `({a:1, b:2, c:3, get x() {return 4}})`)
+	o, key := v.Object(), r.Atom("x")
+	in := instr{op: OpGetField, a: int32(key)}
+	var cache propCache
+	for range getterReads + 1 {
+		r.getFieldCached(o, key, v, &cache)
+	}
+	at, ok := r.accessOf(&in, &cache)
+	if !ok || !at.own || at.getter != aGetter || at.idx != 3 {
+		t.Fatal("expected cached own getter in slot 3")
+	}
+	if err := o.Delete("x"); err != nil {
+		t.Fatal(err)
+	}
+	if at.refresh(r, &in) {
+		t.Error("refreshed a deleted getter")
+	}
+	if _, ok := r.accessOf(&in, &cache); ok {
+		t.Error("accepted a deleted getter")
+	}
+	if err := o.Set("y", Int(5)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.accessOf(&in, &cache); ok {
+		t.Error("accepted a different property in the same slot")
+	}
+}
+
 // optimizeAtOnce has functions optimized as soon as anything is known of
 // them, while they wait.
 func optimizeAtOnce(t *testing.T) {

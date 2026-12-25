@@ -286,12 +286,22 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 	for i := range vars {
 		fs.addCapture(&vars[i], fc.captures[i])
 	}
-	captures := len(fc.captures)
 	fs.code = fc
 	fs.curPos = f.Pos()
+	// A first call creates its own compiler. Reuse the same temporary
+	// instruction and position buffers as functions compiled together.
+	c.bufs, r.lazyBufs = r.lazyBufs, nil
+	fs.takeBuffers()
 	fs.functionBody(f)
 	fs.finish(fc)
-	if len(fc.captures) != captures {
+	// finish has copied the code and cleared all constants and map keys.
+	// Keep just the outer buffer, and let a large function's storage go.
+	buf := c.bufs[len(c.bufs)-1]
+	if cap(c.bufs) <= 8 && cap(buf.insts) <= 4096 && cap(buf.consts) <= 512 {
+		clear(c.bufs[:cap(c.bufs)])
+		r.lazyBufs = append(c.bufs[:0], buf)
+	}
+	if !slices.Equal(fs.captures, fc.captures) {
 		panic("js: a function captures other variables than when it was dropped")
 	}
 	fc.lazy = nil

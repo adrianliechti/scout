@@ -38,6 +38,10 @@ seed (`-seed`), but the time does not, and scripts request what no recording
 has. Compare runs with a similar `miss` count, more than one of each, and on a
 machine that does nothing else.
 
+Requests for documents, scripts, workers and prefetches use the complete URL, including
+the query string. Record again if an older recording lacks those responses.
+Other resources can still use a fallback for changing timestamps.
+
 `-cpuprofile`, `-memprofile` and `-heapprofile` write profiles of one page
 for `go tool pprof`.
 

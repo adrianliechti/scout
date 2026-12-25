@@ -37,8 +37,10 @@ func resourceInitiator(typ string) string {
 		return "xmlhttprequest"
 	case "Ping":
 		return "beacon"
-	case "Stylesheet":
+	case "Stylesheet", "Prefetch":
 		return "link"
+	case "Font":
+		return "css"
 	case "Image":
 		return "img"
 	}
