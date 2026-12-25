@@ -58,6 +58,8 @@ const (
 	OpSetClo
 	OpGetCloChk
 	OpPutCloChk
+	OpResolveGlobal   // A=atom: -> reference marker for a strict assignment
+	OpCheckGlobal     // A=atom: marker value -> value, throws if unresolved
 	OpGetGlobal       // A=atom
 	OpGetGlobalTypeof // A=atom
 	OpPutGlobal       // A=atom B=strict: v ->
@@ -256,7 +258,7 @@ var opNames = [...]string{
 	"get_loc", "put_loc", "set_loc", "get_loc_chk", "put_loc_chk",
 	"get_cell", "put_cell", "set_cell", "get_cell_chk", "put_cell_chk", "new_cell", "copy_cell",
 	"get_clo", "put_clo", "set_clo", "get_clo_chk", "put_clo_chk",
-	"get_global", "get_global_typeof", "put_global", "delete_var", "throw_const", "throw_if_init", "check_this_init", "global_decl",
+	"resolve_global", "check_global", "get_global", "get_global_typeof", "put_global", "delete_var", "throw_const", "throw_if_init", "check_this_init", "global_decl",
 	"with_get", "with_get_ref", "with_resolve", "with_put", "with_delete",
 	"get_field", "get_field2", "put_field", "get_elem", "get_elem2", "put_elem", "delete_field", "delete_elem",
 	"super_base", "super_ref", "get_super", "get_super2", "put_super", "get_private", "get_private2", "put_private", "def_private", "has_private", "private_sym", "to_prop_key", "to_prop_key_ref",
@@ -349,7 +351,7 @@ var opStack = [OpLast][2]int8{
 	OpGetCell: {0, 1}, OpPutCell: {1, 0}, OpSetCell: {1, 1}, OpGetCellChk: {0, 1}, OpPutCellChk: {1, 0},
 	OpNewCell: {0, 0}, OpCopyCell: {0, 0},
 	OpGetClo: {0, 1}, OpPutClo: {1, 0}, OpSetClo: {1, 1}, OpGetCloChk: {0, 1}, OpPutCloChk: {1, 0},
-	OpGetGlobal: {0, 1}, OpGetGlobalTypeof: {0, 1}, OpPutGlobal: {1, 0}, OpDeleteVar: {0, 1}, OpThrowConst: {0, 0},
+	OpResolveGlobal: {0, 1}, OpCheckGlobal: {2, 1}, OpGetGlobal: {0, 1}, OpGetGlobalTypeof: {0, 1}, OpPutGlobal: {1, 0}, OpDeleteVar: {0, 1}, OpThrowConst: {0, 0},
 	OpThrowIfInit: {1, 0}, OpCheckThisInit: {1, 1}, OpGlobalDecl: {0, 0},
 	OpGetField: {1, 1}, OpGetField2: {1, 2}, OpPutField: {2, 0}, OpGetElem: {2, 1}, OpGetElem2: {2, 2}, OpPutElem: {3, 0},
 	OpDeleteField: {1, 1}, OpDeleteElem: {2, 1}, OpSuperBase: {2, 2}, OpSuperRef: {3, 3}, OpGetSuper: {3, 1}, OpGetSuper2: {3, 2}, OpPutSuper: {4, 0},

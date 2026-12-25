@@ -276,3 +276,38 @@ func TestEvalFunctionBindings(t *testing.T) {
 		}
 	}
 }
+
+func TestStrictAssignmentReference(t *testing.T) {
+	for _, tt := range []struct{ src, want string }{
+		{`"use strict"; let result;
+            try{missing=(globalThis.missing=3,4)}catch(e){result=e.name}
+            result+":"+missing`, "ReferenceError:3"},
+		{`"use strict"; let result;
+            try{missing=(()=>{throw 7})()}catch(e){result=e}
+            result`, "7"},
+		{`"use strict"; let result;
+            try{[missing=(globalThis.missing=4,5)]=[]}catch(e){result=e.name}
+            result+":"+missing`, "ReferenceError:4"},
+		{`"use strict"; let calls=0;
+            Object.defineProperty(globalThis,"a",{get(){throw 10}, set(x){calls+=x}})
+            for(let i=0;i<300;i++){a=2} calls`, "600"},
+		{`"use strict"; let side=0;
+            try { x=(side++, 5) } catch(e){side+=e instanceof ReferenceError ? 10:100}
+            let x; side`, "11"},
+		{`"use strict"; function set(x){return target=(globalThis.target=1,x)}
+            let result=0;globalThis.target=0;
+            for(let i=0;i<1000;i++){
+                if(i%7===6)delete globalThis.target
+                try{if(set(i)!==i || target!==i)throw 1}
+                catch(e){if(!(e instanceof ReferenceError)||target!==1)throw e; result++}
+            }
+            result`, "142"},
+		{`let r; with({}) {try {eval('"use strict"; miss=(globalThis.miss=2,3)')} catch(e){r=e.name}}
+            r+":"+miss`, "ReferenceError:2"},
+		{`unresolvable=(globalThis.unresolvable=3,4); unresolvable`, "4"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %s, want %s", tt.src, got, tt.want)
+		}
+	}
+}

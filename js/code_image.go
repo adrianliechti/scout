@@ -56,7 +56,7 @@ const (
 // atomOperand returns which operand of an instruction is an atom.
 func atomOperand(op Op) (which uint32, ok bool) {
 	switch op {
-	case OpGetGlobal, OpGetGlobalTypeof, OpPutGlobal, OpDeleteVar, OpThrowConst, OpWithGet, OpWithGetRef, OpWithResolve, OpWithPut, OpWithDelete,
+	case OpResolveGlobal, OpCheckGlobal, OpGetGlobal, OpGetGlobalTypeof, OpPutGlobal, OpDeleteVar, OpThrowConst, OpWithGet, OpWithGetRef, OpWithResolve, OpWithPut, OpWithDelete,
 		OpGetField, OpGetField2, OpPutField, OpDeleteField, OpSuperBase, OpPrivateSym, OpDefineField, OpDefineMethod, OpDefineVarObj:
 		return atomInA, true
 	case OpGetLocChk, OpPutLocChk, OpGetCellChk, OpPutCellChk, OpGetCloChk, OpPutCloChk:

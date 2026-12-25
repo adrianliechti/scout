@@ -1008,8 +1008,9 @@ func (fs *funcState) emitPutVar(v *variable) {
 // resolution of an identifier: dynamic scopes (with objects / eval var
 // objects) to probe, then a static variable or global.
 type resolution struct {
-	dyn []*variable
-	v   *variable
+	dyn         []*variable
+	v           *variable
+	checkGlobal bool
 }
 
 func (fs *funcState) resolve(name string, sc *scope) resolution {
@@ -1080,12 +1081,24 @@ func (fs *funcState) emitGetNameRef(name string, sc *scope) {
 	}
 }
 
+type nameUse uint8
+
+const (
+	nameStore  nameUse = iota // declaration or value already evaluated
+	nameAssign                // simple or destructuring assignment
+	nameUpdate                // read before writing
+)
+
 // emitNameTarget resolves an assignment before evaluating its right hand
 // side. Keep the selected with or eval object below the value on the stack,
 // or undefined if the reference reached the static binding. In particular,
 // a getter may delete the property while it is being read.
-func (fs *funcState) emitNameTarget(name string, sc *scope, read bool) resolution {
+func (fs *funcState) emitNameTarget(name string, sc *scope, use nameUse) resolution {
+	read := use == nameUpdate
 	res := fs.resolve(name, sc)
+	// An unresolvable strict reference throws on PutValue, even if the
+	// right hand side created the property. A read already checks the name.
+	res.checkGlobal = use == nameAssign && fs.strict && res.v == nil
 	var found *label
 	if len(res.dyn) != 0 {
 		found = fs.newLabel()
@@ -1098,6 +1111,10 @@ func (fs *funcState) emitNameTarget(name string, sc *scope, read bool) resolutio
 			i := fs.emit3(OpWithResolve, fs.atom(name), 0, load)
 			fs.labelRef(i, found, 1)
 		}
+	}
+	if res.checkGlobal {
+		fs.emit(OpResolveGlobal, fs.atom(name), 0)
+	} else if found != nil {
 		fs.op(OpUndef)
 	}
 	if read {
@@ -1115,7 +1132,7 @@ func (fs *funcState) emitNameTarget(name string, sc *scope, read bool) resolutio
 
 // emitPutName assigns a value already on the stack.
 func (fs *funcState) emitPutName(name string, sc *scope) {
-	res := fs.emitNameTarget(name, sc, false)
+	res := fs.emitNameTarget(name, sc, nameStore)
 	if len(res.dyn) != 0 {
 		fs.op(OpSwap)
 	}
@@ -1132,6 +1149,9 @@ func (fs *funcState) keepNameValue(res resolution) {
 }
 
 func (fs *funcState) emitTargetPut(name string, res resolution, keep bool) {
+	if res.checkGlobal && len(res.dyn) == 0 {
+		fs.emit(OpCheckGlobal, fs.atom(name), 0)
+	}
 	if keep {
 		fs.keepNameValue(res)
 	}

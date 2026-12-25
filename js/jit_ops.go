@@ -131,6 +131,15 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		} else {
 			c.store(p, 0, c.pop(), false)
 		}
+	case OpResolveGlobal:
+		c.resolveGlobal(pc, in)
+	case OpCheckGlobal:
+		base := len(c.stack) - 2
+		if c.stack[base].how != inStack {
+			return c.step(pc, in)
+		}
+		c.kindAt(masm.EQ, c.home(), c.slotOff(base), kindUninit, c.slow(pc).throws())
+		c.permute(2, 1)
 	case OpGetGlobal, OpGetGlobalTypeof:
 		c.getGlobal(pc, in)
 	case OpPutGlobal:
@@ -1126,6 +1135,23 @@ func (c *jitCompiler) globalSlot(p masm.R, site int32, other masm.Label) {
 	a.Ld32S(jT0, p, site+offSiteIdx)
 	a.Ld64(p, jT1, offObjSlots)
 	a.AddMul16(p, p, jT0)
+}
+
+// Checking that a name exists must never read its value or invoke a getter.
+// The global site proves existence for a lexical or an unchanged own slot.
+func (c *jitCompiler) resolveGlobal(pc int, in *instr) {
+	a, s := c.a, c.slow(pc)
+	site := offRealmSites + int32(Atom(in.a)%Atom(len(realm{}.globalSites)))*int32(unsafe.Sizeof(globalSite{}))
+	found := a.NewLabel()
+	a.Ld64(jT0, jState, offRealm)
+	a.BrMem32Imm(masm.NE, jT0, site+offSiteKey, in.a, s.label())
+	a.BrMem64Imm(masm.NE, jT0, site+offSiteLex, 0, found)
+	a.Ld64(jT1, jT0, offRealmGlobal)
+	a.Ld64(jT1, jT1, offObjShape)
+	a.Br64Mem(masm.NE, jT1, jT0, site+offSiteShape, s.label())
+	a.Bind(found)
+	c.store(c.home(), c.slotOff(len(c.stack)), entry{how: isConst, val: Undefined}, false)
+	c.push(entry{})
 }
 
 func (c *jitCompiler) getGlobal(pc int, in *instr) {

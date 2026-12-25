@@ -528,3 +528,42 @@ func TestRopesCompiled(t *testing.T) {
 		}
 	}
 }
+
+func TestOptimizedGlobalWrites(t *testing.T) {
+	r := New()
+	re := r.Realm()
+	mustRun(t, re, `
+        "use strict";
+        var permanent=0; let lexical=0;
+        globalThis.replaceable=0;
+        function update(i){permanent=i; lexical=i+1; return permanent+lexical}
+        function read(){return replaceable}
+        function set(i){replaceable=i}
+        for(let i=0;i<10000;i++){
+            if(update(i)!==2*i+1)throw new Error("write");
+            set(i);if(read()!==i)throw new Error("read");
+        }
+    `)
+	// No shape transition is necessary to install a lexical binding over
+	// a configurable property. The same compiled function must see it.
+	if v := mustRun(t, re, `let replaceable=7; set(42);
+        [globalThis.replaceable,replaceable,read()].join()`); v.String() != "9999,42,42" {
+		t.Errorf("shadowed global: %s", v.String())
+	}
+	if v := mustRun(t, re, `
+        Object.defineProperty(globalThis,"permanent",{writable:false});
+        try {update(12)} catch(e){[e.name,permanent,lexical].join()}`); v.String() != "TypeError,9999,10000" {
+		t.Errorf("frozen global: %s", v.String())
+	}
+	if v := mustRun(t, re, `
+        globalThis.a=0;
+        function write(a0){ "use strict"; a=a0 }
+        for(let i=0;i<10000;i++)write(i)
+        let saved;
+        Object.defineProperty(globalThis,"a",{set(x){saved=x}});
+        write(13);
+        delete globalThis.a;
+        try{write(42)}catch(e){[saved,e.name].join()}`); v.String() != "13,ReferenceError" {
+		t.Errorf("reconfigured global: %s", v.String())
+	}
+}

@@ -957,7 +957,7 @@ func (fs *funcState) emitAssign(n *parser.AssignExpr, sc *scope, needValue bool)
 	op := compoundOp(n.Op)
 	switch t := n.Target.(type) {
 	case *parser.Identifier:
-		res := fs.emitNameTarget(t.Name, sc, true)
+		res := fs.emitNameTarget(t.Name, sc, nameUpdate)
 		fs.emitExpr(n.Value, sc)
 		fs.setPos(n)
 		fs.op(op)
@@ -1106,7 +1106,7 @@ func (fs *funcState) emitRefPut(t *parser.MemberExpr, needValue bool) {
 func (fs *funcState) emitSimpleAssign(target, value parser.Expr, at int, sc *scope, needValue bool) {
 	switch t := target.(type) {
 	case *parser.Identifier:
-		res := fs.emitNameTarget(t.Name, sc, false)
+		res := fs.emitNameTarget(t.Name, sc, nameAssign)
 		fs.emitExprNamed(value, sc, t.Name)
 		fs.emitTargetPut(t.Name, res, needValue)
 	case *parser.MemberExpr:
@@ -1147,7 +1147,7 @@ func (fs *funcState) emitLogicalAssign(n *parser.AssignExpr, sc *scope, needValu
 	}
 	switch t := n.Target.(type) {
 	case *parser.Identifier:
-		res := fs.emitNameTarget(t.Name, sc, true)
+		res := fs.emitNameTarget(t.Name, sc, nameUpdate)
 		skip := fs.newLabel()
 		fs.jump(jop, skip, 0)
 		fs.emitExprNamed(n.Value, sc, t.Name)
@@ -1198,7 +1198,7 @@ func (fs *funcState) emitUpdate(n *parser.UpdateExpr, sc *scope, needValue bool)
 	fs.setPos(n)
 	switch t := n.X.(type) {
 	case *parser.Identifier:
-		res := fs.emitNameTarget(t.Name, sc, true)
+		res := fs.emitNameTarget(t.Name, sc, nameUpdate)
 		if !n.Prefix && needValue {
 			fs.op(OpToNumeric)
 			fs.keepNameValue(res)
@@ -1307,7 +1307,11 @@ func (fs *funcState) emitPatternValue(el parser.Expr, sc *scope, decl bool, load
 		}
 		fs.emitRefPut(t, false)
 	case *parser.Identifier:
-		res := fs.emitNameTarget(t.Name, sc, false)
+		use := nameAssign
+		if decl {
+			use = nameStore
+		}
+		res := fs.emitNameTarget(t.Name, sc, use)
 		load()
 		if def != nil {
 			fs.emitDefault(def, sc, t.Name)

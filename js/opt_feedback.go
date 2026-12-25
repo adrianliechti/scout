@@ -589,16 +589,28 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 	}
 	s := &fr.inst.opt.sites[w.pc]
 	switch in.op {
-	case OpGetGlobal, OpGetGlobalTypeof:
+	case OpGetGlobal, OpGetGlobalTypeof, OpResolveGlobal, OpPutGlobal:
 		g := r.global
-		s.lex, s.seen = nil, nil
+		s.lex, s.lexConst, s.seen = nil, false, nil
 		if lex, _ := r.lookupGlobal(Atom(in.a)); lex != nil {
+			// A mutable initialized global lexical binding is permanent.
+			if in.op == OpPutGlobal && (lex.isConst || lex.v.isUninit() || in.b == 2) {
+				return
+			}
 			s.lex = lex
 			if lex.isConst && !lex.v.isUninit() {
 				s.lexV, s.lexConst = lex.v, true
 			}
 		} else if c := &r.globalSites[Atom(in.a)%Atom(len(r.globalSites))]; c.key == Atom(in.a) && c.shape != nil {
-			// (which has the shape be another one if that changes)
+			// A dictionary can have moved since the slot was cached. Only
+			// record the current shape and an ordinary writable data slot.
+			if c.shape != g.shape || uint(c.idx) >= uint(len(g.shape.entries)) {
+				return
+			}
+			e := g.shape.entries[c.idx]
+			if e.key != Atom(in.a) || e.flags&(propAccessor|propWritable) != propWritable {
+				return
+			}
 			s.seen = []seenAccess{access{shape: c.shape, holder: g, idx: c.idx}.seen()}
 		}
 	case OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult:
@@ -712,7 +724,7 @@ func (ci *codeInst) fillIn(r *Runtime, fc *funcCode, sites []feedback) {
 				s.n, s.clo = 1, &closure{code: t.fc, inst: t.inst, realm: r.realm}
 			}
 		}
-		if len(s.accesses) > 0 && (in.op != OpGetGlobal && in.op != OpGetGlobalTypeof) {
+		if len(s.accesses) > 0 && (in.op != OpGetGlobal && in.op != OpGetGlobalTypeof && in.op != OpResolveGlobal && in.op != OpPutGlobal) {
 			// Refresh once. A successful refresh builds the prototype
 			// chain the compiler uses.
 			kept := s.accesses[:0]

@@ -1688,8 +1688,8 @@ func (re *realm) lookupGlobal(key Atom) (*globalLexBinding, int32) {
 		return b, -1
 	}
 	if !re.global.isExotic() {
-		if s := re.global.shape; s.find(key) >= 0 {
-			i := s.find(key)
+		s := re.global.shape
+		if i := s.find(key); i >= 0 {
 			*c = globalSite{key: key, idx: int32(i)}
 			if s.entries[i].flags&(propAccessor|propWritable) == propWritable && !re.global.slots[i].isLazy() && s.cacheable() {
 				c.shape, s.ownCached = s, s.dict
@@ -1775,6 +1775,7 @@ func (r *Runtime) deleteGlobalVar(key Atom) bool {
 // (and the global part of §19.2.1.3 EvalDeclarationInstantiation).
 func (r *Runtime) globalDeclInstantiation(gd *globalDecl, regs []Value) {
 	g := r.global
+	shadowsProperty := false
 	for _, name := range gd.lexical {
 		if r.globalVar[name] {
 			panic(r.newSyntaxError("Identifier '%s' has already been declared", r.atoms.goString(name)))
@@ -1782,8 +1783,11 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl, regs []Value) {
 		if _, ok := r.globalLex[name]; ok {
 			panic(r.newSyntaxError("Identifier '%s' has already been declared", r.atoms.goString(name)))
 		}
-		if d, ok := r.getOwnProperty(g, name); ok && !d.Configurable {
-			panic(r.newSyntaxError("Identifier '%s' has already been declared", r.atoms.goString(name)))
+		if d, ok := r.getOwnProperty(g, name); ok {
+			if !d.Configurable {
+				panic(r.newSyntaxError("Identifier '%s' has already been declared", r.atoms.goString(name)))
+			}
+			shadowsProperty = true
 		}
 	}
 	check := func(name Atom) {
@@ -1848,6 +1852,11 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl, regs []Value) {
 	}
 	for _, name := range gd.vars {
 		declareVar(name)
+	}
+	if shadowsProperty {
+		// Optimized global loads can guard on the object's shape alone.
+		// Retire that shape when a lexical binding hides an own property.
+		r.makeDict(g)
 	}
 	for i, name := range gd.lexical {
 		b := &globalLexBinding{v: uninit, isConst: gd.consts[i]}

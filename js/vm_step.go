@@ -186,6 +186,20 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		}
 		sp--
 		c.v = stack[sp]
+	case OpResolveGlobal:
+		key := Atom(in.a)
+		b, i := r.lookupGlobal(key)
+		stack[sp] = Undefined
+		if b == nil && i < 0 && !r.hasProperty(r.global, key) {
+			stack[sp] = uninit
+		}
+		sp++
+	case OpCheckGlobal:
+		sp--
+		if stack[sp-1].isUninit() {
+			panic(r.newReferenceError("%s is not defined", r.atoms.goString(Atom(in.a))))
+		}
+		stack[sp-1] = stack[sp]
 	case OpGetGlobal:
 		stack[sp] = r.getGlobal(Atom(in.a), false)
 		sp++
@@ -238,6 +252,8 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		sp--
 		if base := stack[sp-1]; base.IsUndefined() {
 			stack[sp-1] = stack[sp]
+		} else if base.isUninit() {
+			panic(r.newReferenceError("%s is not defined", r.atoms.goString(Atom(in.a))))
 		} else {
 			obj, key := base.obj(), Atom(in.a)
 			// SetMutableBinding checks the property again on the original
