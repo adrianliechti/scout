@@ -5,6 +5,12 @@ version: '3'
 dotenv: ['.env']
 
 tasks:
+  setup:signing:
+    desc: Create a reusable Scout signing identity in the macOS Keychain
+    platforms: [darwin]
+    cmds:
+      - ./scripts/sign-macos.sh --setup
+
   release:cli:
     desc: Release the Scout CLI for Linux, macOS and Windows
     cmds:

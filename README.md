@@ -73,10 +73,17 @@ same GitHub release, or use `task release:cli` and `task release:app`
 individually. Homebrew gets `scout-cli` and `scout-app`. Scoop gets
 `scout` and `scout-app`.
 
+The macOS app and CLI use the **Scout** certificate pinned in
+`scripts/macos-release-identity`. The release Mac needs that certificate and
+its private key in Keychain. Local builds and snapshots can use an identity
+created by `task setup:signing`. This command never changes the pin.
+To test release signing on a clean tag without uploading anything, run
+`task release -- --skip=publish,announce`.
+
 Scout releases are not notarized by Apple. On macOS, the Homebrew casks
-clear the quarantine flag on `Scout.app` and the `scout` executable after
-installation. This skips Gatekeeper's first-launch check for those files.
-Only install from a tap you trust. Direct downloads may still trigger a
+verify the identifier and pinned certificate before clearing quarantine
+on `Scout.app` or the `scout` executable. This skips Gatekeeper's first-launch
+check for those files. Only install from a tap you trust. Direct downloads may still trigger a
 [macOS verification warning](https://support.apple.com/en-us/102445).
 
 ## Command line

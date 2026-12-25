@@ -1,6 +1,12 @@
 version: '3'
 
 tasks:
+  setup:signing:
+    desc: Create a reusable Scout signing identity in the macOS Keychain
+    platforms: [darwin]
+    cmds:
+      - ../../scripts/sign-macos.sh --setup
+
   build:
     vars:
       TARGET: '{{.TARGET_OS | default OS}}'
@@ -13,6 +19,11 @@ tasks:
         -version {{.APP_VERSION | default "0.0.0"}}
         -package . -out build -icon build/icon.png -minos 26.0
         -os {{.TARGET}} -arch {{.TARGET_ARCH | default ARCH}}
+      - cmd: |
+          if [ "{{.TARGET}}" = darwin ]; then
+            ../../scripts/sign-macos.sh build/Scout.app {{.SIGNING_MODE | default "development"}}
+          fi
+        platforms: [darwin]
 
   install:
     desc: Build and install Scout

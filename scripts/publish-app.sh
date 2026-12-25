@@ -9,6 +9,10 @@ archive=${3:?missing archive}
 homepage=https://github.com/adrianliechti/scout
 url="$homepage/releases/download/$tag/${archive##*/}"
 sha=$(shasum -a 256 "$archive" | awk '{print $1}')
+if ! grep -Fqx "$sha  ${archive##*/}" "$(dirname "$archive")/scout-app_checksums.txt"; then
+  echo "$archive does not match the GoReleaser checksum" >&2
+  exit 1
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -17,8 +21,17 @@ case "${archive##*/}" in
   "scout-app_${version}_macOS_arm64.zip")
     repo=homebrew-tap
     path=Casks/scout-app.rb
-    bundle_id=$(unzip -p "$archive" "Scout.app/Contents/Info.plist" |
-      plutil -extract CFBundleIdentifier raw -o - -)
+    bundle_id=com.adrianliechti.scout
+    pin=$(cat "$(dirname "$0")/macos-release-identity")
+    [[ "$pin" =~ ^[0-9a-fA-F]{40}$ ]] || exit 1
+    identifier="identifier \"$bundle_id\""
+    requirement="$identifier and certificate leaf = H\"$pin\""
+    /usr/bin/ditto -x -k "$archive" "$work"
+    if [[ $version == *-SNAPSHOT-* ]]; then
+      /usr/bin/codesign --verify --strict -R="$identifier" "$work/Scout.app"
+    else
+      /usr/bin/codesign --verify --strict -R="$requirement" "$work/Scout.app"
+    fi
     cat <<EOF
 cask "scout-app" do
   version "$version"
@@ -30,12 +43,14 @@ cask "scout-app" do
   homepage "$homepage"
 
   depends_on arch: :arm64
-  depends_on macos: :sonoma
+  depends_on macos: :tahoe
 
   app "Scout.app"
 
-  # Scout is not notarized. Limit the quarantine exception to this bundle.
+  # Check the installed app before clearing its quarantine flag.
   postflight_steps do
+    run "/usr/bin/codesign",
+        args: ["--verify", "--strict", '-R=$requirement', "{{appdir}}/Scout.app"]
     run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Scout.app"]
   end
 

@@ -11,6 +11,9 @@ builds:
     flags: [-trimpath]
     ldflags: [-s -w]
     mod_timestamp: "{{ .CommitTimestamp }}"
+    hooks:
+      post:
+        - '{{ if eq .Os "darwin" }}./scripts/sign-macos.sh "{{ .Path }}" {{ if .IsSnapshot }}snapshot{{ else }}release{{ end }}{{ end }}'
 
 archives:
   - formats: [tar.gz]
@@ -28,11 +31,13 @@ changelog:
 homebrew_casks:
   - name: scout-cli
     binaries: [scout]
-    # The CLI is not notarized. Only clear quarantine on the staged binary.
+    # Verify the staged CLI before clearing its quarantine flag.
     hooks:
       post:
         install_steps: |
           on_macos do
+            run "/usr/bin/codesign",
+                args: ["--verify", "--strict", '-R=identifier "com.adrianliechti.scout.cli" and certificate leaf = H"{{ trim (readFile "scripts/macos-release-identity") }}"', "{{ .StagedPath }}/scout"]
             run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/scout"]
           end
     repository:
