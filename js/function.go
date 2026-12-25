@@ -489,9 +489,10 @@ func (r *Runtime) createListFromArrayLike(v Value) []Value {
 	}
 	o := v.obj()
 	if !o.isExotic() && o.flags&objFastArray != 0 && (o.class == classArray || o.class == classArguments) {
-		if o.class == classArray || int(r.toLength(r.get(o, atomLength, v))) == len(o.arr) {
-			out := make([]Value, len(o.arr))
-			for i, x := range o.arr {
+		if o.class == classArray || int(r.toLength(r.get(o, atomLength, v))) == len(o.elements()) {
+			elems := o.elements()
+			out := make([]Value, len(elems))
+			for i, x := range elems {
 				if x.isEmpty() {
 					x = r.get(o, indexAtom(uint32(i)), v)
 				}

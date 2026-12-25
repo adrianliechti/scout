@@ -1041,9 +1041,9 @@ func (r *Runtime) protoChanged(o *Object) {
 func (r *Runtime) getElem(obj, key Value) Value {
 	if obj.IsObject() {
 		o := obj.obj()
-		if key.IsNumber() && o.flags&objFastArray != 0 {
-			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(o.arr) {
-				if v := o.arr[i]; !v.isEmpty() {
+		if a := o.dense(); key.IsNumber() && a != nil {
+			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(a.arr) {
+				if v := a.arr[i]; !v.isEmpty() {
 					if !o.isExotic() {
 						return v
 					}
@@ -1160,9 +1160,9 @@ func (r *Runtime) putPrimitive(obj Value, key Atom, v Value, strict bool) {
 func (r *Runtime) putElem(obj, key, v Value, strict bool) {
 	if obj.IsObject() {
 		o := obj.obj()
-		if key.IsNumber() && o.flags&objFastArray != 0 && !o.isExotic() {
-			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(o.arr) && !o.arr[i].isEmpty() {
-				o.arr[i] = v
+		if a := o.dense(); key.IsNumber() && a != nil && !o.isExotic() {
+			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(a.arr) && !a.arr[i].isEmpty() {
+				a.arr[i] = v
 				return
 			}
 		}
@@ -1495,8 +1495,8 @@ func (r *Runtime) copyDataProperties(target *Object, src Value, excluded []Value
 		}
 		return
 	}
-	if !from.isExotic() && from.flags&objFastArray != 0 && len(excl) == 0 {
-		for i, v := range from.arr {
+	if a := from.dense(); a != nil && !from.isExotic() && len(excl) == 0 {
+		for i, v := range a.arr {
 			if !v.isEmpty() {
 				r.createDataProperty(target, indexAtom(uint32(i)), v)
 			}
@@ -1524,7 +1524,7 @@ outer:
 // in its slots, none of them an array index: they can be read without running
 // code.
 func (o *Object) hasPlainData() bool {
-	if o.class != classObject || o.isExotic() || o.hclass() != nil || o.shape.hasIndex || len(o.arr) > 0 {
+	if o.class != classObject || o.isExotic() || o.hclass() != nil || o.shape.hasIndex {
 		return false
 	}
 	for i := range o.slots {
@@ -1577,9 +1577,9 @@ func (r *Runtime) spread(list []Value, iterable Value, call bool, desc func() st
 			// iterate without an iterator object; iterStep re-reads the
 			// length each step and reads holes and sparse arrays with Get
 			it := iterRecord{arr: src}
-			if src.flags&objFastArray != 0 {
-				if list = slices.Grow(list, len(src.arr)); !hasHoles(src.arr) {
-					return append(list, src.arr...)
+			if a := src.dense(); a != nil {
+				if list = slices.Grow(list, len(a.arr)); !hasHoles(a.arr) {
+					return append(list, a.arr...)
 				}
 			}
 			for {
@@ -1618,9 +1618,9 @@ func (r *Runtime) spread(list []Value, iterable Value, call bool, desc func() st
 // arrayToArgs converts a spread argument array to a Go slice.
 func (r *Runtime) arrayToArgs(v Value) []Value {
 	o := v.obj()
-	if o.flags&objFastArray != 0 {
-		args := make([]Value, len(o.arr))
-		for i, x := range o.arr {
+	if a := o.dense(); a != nil {
+		args := make([]Value, len(a.arr))
+		for i, x := range a.arr {
 			if x.isEmpty() {
 				x = Undefined
 			}
@@ -1939,7 +1939,8 @@ type argumentsData struct {
 
 // mappedArguments is a mapped arguments object with what it refers to.
 type mappedArguments struct {
-	extObject
+	arrayObject
+	x     objExt
 	data  argumentsData
 	slots [3]Value
 }
@@ -1956,7 +1957,8 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 			r.argumentsShape = o.shape
 		}
 		m := &mappedArguments{slots: [3]Value{Number(float64(len(vals))), objVal(r.arrayProtoValues), objVal(fr.fnObj)}}
-		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray | objExotic, arr: vals,
+		m.arr = vals
+		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray | objExotic,
 			slots: m.slots[:], ext: &m.x}
 		m.x = objExt{internal: &m.data, exotic: argumentsExotic{}}
 		m.data = argumentsData{mapped: true, cells: make([]*Cell, len(vals))}
@@ -1971,7 +1973,9 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 		}
 		return &m.Object
 	}
-	o := &Object{shape: r.rootShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray, arr: vals}
+	a := &arrayObject{arr: vals}
+	o := &a.Object
+	*o = Object{shape: r.rootShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray}
 	r.addProp(o, atomLength, Number(float64(len(vals))), propHidden)
 	r.addProp(o, symIterator, objVal(r.arrayProtoValues), propHidden)
 	acc := accessorVal(&accessor{get: r.throwTypeErrorFn, set: r.throwTypeErrorFn})
@@ -1987,7 +1991,7 @@ func (r *Runtime) getArgument(fr *frame, key Value, mapped bool) Value {
 		if i := int(n); float64(i) == n && i >= 0 && i < 1<<30 {
 			switch o := r.objectProto; {
 			case i >= len(fr.args):
-				if !o.shape.hasIndex && len(o.arr) == 0 {
+				if !o.shape.hasIndex {
 					return Undefined
 				}
 			case mapped && i < int(fr.code.nparams):
@@ -1999,7 +2003,8 @@ func (r *Runtime) getArgument(fr *frame, key Value, mapped bool) Value {
 	}
 	o := r.createArguments(fr, mapped)
 	if mapped {
-		copy(o.arr, fr.regs[:min(int(fr.code.nparams), len(o.arr))])
+		elems := o.elements()
+		copy(elems, fr.regs[:min(int(fr.code.nparams), len(elems))])
 	}
 	return r.getElem(objVal(o), key)
 }

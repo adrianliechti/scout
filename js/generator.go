@@ -273,9 +273,9 @@ func (r *Runtime) createIterResult(v Value, done bool) *Object {
 		o.shape, o.slots[0], o.slots[1] = r.iterResultShape, v, Bool(done)
 		return o
 	}
-	p := &object2{buf: [2]Value{v, Bool(done)}}
-	p.Object = Object{shape: r.iterResultShape, proto: r.objectProto, flags: objExtensible, slots: p.buf[:]}
-	return &p.Object
+	p := &withValues[Object, [2]Value]{buf: [2]Value{v, Bool(done)}}
+	p.head = Object{shape: r.iterResultShape, proto: r.objectProto, flags: objExtensible, slots: p.buf[:]}
+	return &p.head
 }
 
 // ---------------------------------------------------------------------------

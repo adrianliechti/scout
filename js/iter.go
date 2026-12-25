@@ -132,7 +132,8 @@ func (r *Runtime) pairOf(it *iterRecord, e *mapEntry) Value {
 		it.pair = objVal(r.newArrayFrom(make([]Value, 2)))
 	}
 	p := it.pair.obj()
-	p.arr[0], p.arr[1] = e.key, e.value
+	pair := p.elements()
+	pair[0], pair[1] = e.key, e.value
 	return it.pair
 }
 
@@ -144,6 +145,14 @@ func (r *Runtime) isPlainArrayIteration(o *Object) bool {
 		return false
 	}
 	return !o.shape.hasIter && r.plainArrays()
+}
+
+// denseIteration returns a fast array whose iterator can be bypassed.
+func (r *Runtime) denseIteration(v Value) *arrayObject {
+	if !v.IsObject() || !r.isPlainArrayIteration(v.obj()) {
+		return nil
+	}
+	return v.obj().dense()
 }
 
 // getIterator implements §7.4.4 GetIterator.
@@ -318,11 +327,10 @@ func (r *Runtime) iterStep(it *iterRecord) (Value, bool) {
 			return Undefined, false
 		}
 		a := it.arr
-		var n int
-		if a.flags&objFastArray != 0 {
-			n = len(a.arr)
-		} else {
-			n = int(arrayLen(a))
+		dense := a.dense()
+		n := int(a.alen)
+		if dense != nil {
+			n = len(dense.arr)
 		}
 		if it.index >= n {
 			it.done = true
@@ -330,8 +338,8 @@ func (r *Runtime) iterStep(it *iterRecord) (Value, bool) {
 		}
 		i := it.index
 		it.index++
-		if a.flags&objFastArray != 0 {
-			if v := a.arr[i]; !v.isEmpty() {
+		if dense != nil {
+			if v := dense.arr[i]; !v.isEmpty() {
 				return v, true
 			}
 		}
@@ -582,7 +590,7 @@ func (r *Runtime) forInStart(v Value) Value {
 // enumerated returns the keys that for-in visits of o, if its shape tells.
 func (r *Runtime) enumerated(o *Object) ([]Value, bool) {
 	s := o.shape
-	if s.dict || s.hasIndex || o.isExotic() || len(o.arr) > 0 || o.class == classArray || r.filling != nil {
+	if s.dict || s.hasIndex || o.isExotic() || len(o.elements()) > 0 || o.class == classArray || r.filling != nil {
 		return nil, false
 	}
 	if !r.inheritsNoKeys(o) {
@@ -708,7 +716,7 @@ func (it *forInSlow) seen(r *Runtime, k Atom) bool {
 // prototypes: the built-in ones and those of classes.
 func noneEnumerable(o *Object) bool {
 	for ; o != nil; o = o.proto {
-		if o.isExotic() || len(o.arr) > 0 {
+		if o.isExotic() || len(o.elements()) > 0 {
 			return false
 		}
 		for i := range o.shape.entries {
@@ -725,9 +733,9 @@ func noneEnumerable(o *Object) bool {
 // in the shape's order.
 func (r *Runtime) ownEnumerable(o *Object, key Atom, slot *int) (enumerable, ok bool) {
 	if !o.isExotic() && r.filling == nil {
-		if o.flags&objFastArray != 0 && key.isIndex() {
+		if a := o.dense(); a != nil && key.isIndex() {
 			i := int(key.index())
-			ok = i < len(o.arr) && !o.arr[i].isEmpty()
+			ok = i < len(a.arr) && !a.arr[i].isEmpty()
 			return ok, ok
 		}
 		if es := o.shape.entries; *slot < len(es) && (o.class != classArray || key != atomLength) {

@@ -153,7 +153,13 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   collector has to find, the other the kind or the bits of a number, moved
   past the kinds (NaN boxing with the pointer beside it). Strings have 8 or
   16 bits per code unit, short ones together with their header;
-  concatenation builds ropes, flattened on demand.
+  concatenation builds ropes, flattened on demand. Flat ASCII strings
+  through 128 bytes can share one allocation with their character data.
+- **Objects** have a 56-byte header on 64-bit targets. Arrays and arguments
+  carry an additional slice for dense elements (`arrayObject`). Only objects
+  with `objFastArray` can use it. Small literals store the property slots or
+  elements directly after the corresponding header. The compiler takes
+  both offsets from the Go types in `jit_ahead.go`.
 - **Shapes** (hidden classes) with transition trees, a root of its own for
   the instances of each class; precomputed shapes for functions; slot arrays
   sized from the transition chain. Names that the program spells out leave
@@ -213,10 +219,11 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   (`Runtime.gaveUp`), and it notes for a moment what is different. Code that
   does so again and again is discarded, sooner if there is little of it, and
   the function compiled for what is known by then, twelve times at most.
-  Objects of literals and constructors that nothing else gets hold of are not
-  made at all (`opt_objects.go`): their fields are values like variables, and
-  only where the code gives up does Go make the object. One that lives across
-  a loop, a call or paths that leave it with different fields is made.
+  The optimizer can keep the fields of a local object as individual values,
+  including properties added to `{}` (`opt_objects.go`). An object can stay
+  local across calls that cannot see it, branches with the same shape and
+  loops that carry numeric fields. If the interpreter has to resume with
+  such an object, Go reconstructs it from those values.
   A regular expression that a function has only for `test`, `exec`, `match`,
   `replace`, `search` or `split` is left out too: the builtin gets one that is
   always the same (`regexp_calls.go`).

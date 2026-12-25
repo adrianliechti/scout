@@ -64,27 +64,26 @@ func (r *Runtime) madeSupply(n int, arrays bool) *supply[Object] {
 	}
 	s, p := &r.realm.made.stocks[i], r.realm.made.supplies[i]
 	if p == nil {
-		like := Object{shape: r.rootShape, proto: r.objectProto, flags: objExtensible}
+		p = &supply[Object]{to: s}
+		root := r.rootShape
 		if arrays {
-			like = Object{shape: r.rootShape, proto: r.arrayProto, class: classArray, flags: objExtensible | objFastArray}
-		}
-		p = &supply[Object]{to: s, fill: func(list []*Object) {
-			for i := range list {
-				if n == 0 {
-					o := like
-					list[i] = &o
-					continue
+			proto := r.arrayProto
+			p.fill = func(list []*Object) {
+				for i := range list {
+					a, vals := objectWith[arrayObject](n)
+					list[i] = a.init(root, proto, vals)
 				}
-				o, vals := objectWith(n)
-				*o = like
-				if arrays {
-					o.arr = vals
-				} else {
-					o.slots = vals
-				}
-				list[i] = o
 			}
-		}}
+		} else {
+			proto := r.objectProto
+			p.fill = func(list []*Object) {
+				for i := range list {
+					o, vals := objectWith[Object](n)
+					o.shape, o.slots, o.proto, o.flags = root, vals, proto, objExtensible
+					list[i] = o
+				}
+			}
+		}
 		r.realm.made.supplies[i] = p
 	}
 	return p
@@ -158,7 +157,8 @@ const (
 	offObjectsList  = int32(unsafe.Offsetof(stock[Object]{}.list))
 	offObjectsN     = int32(unsafe.Offsetof(stock[Object]{}.n))
 	madeObjectsSize = int32(unsafe.Sizeof(stock[Object]{}))
-	objectSize      = int32(unsafe.Offsetof(object1{}.buf)) // (that of the others too)
+	objectSize      = int32(unsafe.Offsetof(withValues[Object, [1]Value]{}.buf))
+	arraySize       = int32(unsafe.Offsetof(withValues[arrayObject, [1]Value]{}.buf))
 
 	offIterIter  = int32(unsafe.Offsetof(iterRecord{}.iter))
 	offIterDone  = int32(unsafe.Offsetof(iterRecord{}.done))
@@ -197,8 +197,8 @@ var _ = [1]struct{}{}[unsafe.Offsetof(mapEntry{}.value)-iterKindValues*unsafe.Si
 var _ = [1]struct{}{}[mapEntrySize-40]
 
 // (the values of the objects made ahead come right after them)
-var _ = [1]struct{}{}[madeSlots-len(object12{}.buf)]
-var _ = [1]struct{}{}[unsafe.Offsetof(object12{}.buf)-unsafe.Offsetof(object1{}.buf)]
+var _ = [1]struct{}{}[int32(unsafe.Offsetof(withValues[Object, [madeSlots]Value]{}.buf))-objectSize]
+var _ = [1]struct{}{}[int32(unsafe.Offsetof(withValues[arrayObject, [madeSlots]Value]{}.buf))-arraySize]
 
 // (newArray finds the list for a number by adding it twice, times 16)
 var _ = [1]struct{}{}[madeObjectsSize-32]

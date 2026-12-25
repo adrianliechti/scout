@@ -49,10 +49,11 @@ func (r *Runtime) traceSummary(v Value) string {
 		}
 		if o.class == classArray {
 			n := arrayLen(o)
-			if n > 0 && int(n) <= len(o.arr) {
+			elems := o.elements()
+			if n > 0 && int(n) <= len(elems) {
 				var sb strings.Builder
 				ok := true
-				for _, e := range o.arr[:n] {
+				for _, e := range elems[:n] {
 					if !e.IsNumber() || e.num() < 9 || e.num() > 126 || e.num() != float64(int(e.num())) {
 						ok = false
 						break
@@ -69,8 +70,8 @@ func (r *Runtime) traceSummary(v Value) string {
 			}
 			var parts []string
 			for i := int64(0); i < int64(n) && i < 12; i++ {
-				if int(i) < len(o.arr) {
-					parts = append(parts, r.traceSummary(o.arr[i]))
+				if int(i) < len(elems) {
+					parts = append(parts, r.traceSummary(elems[i]))
 				}
 			}
 			return "[Array " + strconv.Itoa(int(n)) + ": " + strings.Join(parts, ",") + "]"

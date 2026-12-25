@@ -435,14 +435,14 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		sp++
 	case OpArrayPush:
 		sp--
-		a := stack[sp-1].obj()
+		a := stack[sp-1].obj().dense()
 		a.arr = appendElem(a.arr, stack[sp])
 	case OpArrayHole:
-		a := stack[sp-1].obj()
+		a := stack[sp-1].obj().dense()
 		a.arr = appendElem(a.arr, empty)
 	case OpArraySpread:
 		sp--
-		a := stack[sp-1].obj()
+		a := stack[sp-1].obj().dense()
 		a.arr = r.spread(a.arr, stack[sp], in.a == 1, func() string { return r.exprRefText(in.b, consts) })
 	case OpObjectLit:
 		n := int(in.a)
@@ -719,7 +719,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			pc = int(in.b)
 			break
 		}
-		list := v.obj().arr
+		list := v.obj().elements()
 		if had := list; hasHoles(had[:min(n, len(had))]) || in.c != 0 && hasHoles(had) {
 			pc = int(in.b)
 			break

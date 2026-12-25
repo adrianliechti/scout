@@ -611,7 +611,7 @@ func (r *Runtime) jsonKeys(o *Object) ([]jsonKey, bool) {
 	if s.json != nil {
 		return s.json, true
 	}
-	if s.dict || s.hasIndex || o.isExotic() || len(o.arr) > 0 || o.class != classObject || r.filling != nil {
+	if s.dict || s.hasIndex || o.isExotic() || o.class != classObject || r.filling != nil {
 		return nil, false
 	}
 	keys := make([]jsonKey, 0, len(s.entries))
@@ -984,8 +984,8 @@ func (r *Runtime) serializeJSONArray(st *jsonState, o *Object) {
 		k := r.keyOf(i)
 		st.keys[len(st.keys)-1] = k
 		var v Value
-		if o.flags&objFastArray != 0 && !o.isExotic() && i < int64(len(o.arr)) && !o.arr[i].isEmpty() {
-			v = o.arr[i]
+		if a := o.dense(); a != nil && !o.isExotic() && i < int64(len(a.arr)) && !a.arr[i].isEmpty() {
+			v = a.arr[i]
 		} else {
 			v = r.get(o, k, objVal(o))
 		}

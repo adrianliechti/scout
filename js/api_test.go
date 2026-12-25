@@ -447,6 +447,25 @@ func TestPeekOwnProperties(t *testing.T) {
 	}
 }
 
+// A snapshot of a dense array owns both the header and its elements.
+func TestArraySnapshot(t *testing.T) {
+	r := New()
+	a := r.Realm().NewArray(Int(3), Int(5))
+	b := a.Snapshot()
+	if err := a.SetIndex(0, Int(7)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetIndex(1, Int(9)); err != nil {
+		t.Fatal(err)
+	}
+	for o, want := range map[*Object][2]Value{a: {Int(7), Int(5)}, b: {Int(3), Int(9)}} {
+		got, err := o.Elements()
+		if err != nil || len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+			t.Errorf("got %v (%v), want %v", got, err, want)
+		}
+	}
+}
+
 // TestSnapshotCalls calls copies of functions from compiled code, which finds
 // what it needs of a function next to the object unless that is a copy.
 func TestSnapshotCalls(t *testing.T) {
