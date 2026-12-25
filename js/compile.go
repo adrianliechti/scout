@@ -384,7 +384,7 @@ type funcState struct {
 	ncache        int
 	litKeys       [][]Atom
 	chainL        *label
-	// completionReg receives expression statement values in programs (-1)
+	// completionReg holds the result of a script or eval, -1 elsewhere.
 	completionReg int
 	// evalVarDefs lists var/function names declared by a sloppy direct eval
 	evalVarDefs []string
@@ -2045,6 +2045,16 @@ func (fs *funcState) leaveBlock(inner, outer *scope) {
 	}
 }
 
+// resetCompletion starts a statement whose empty result becomes undefined
+// (UpdateEmpty). Blocks and declarations can instead leave the preceding
+// value intact. A loop resets once, before the first iteration.
+func (fs *funcState) resetCompletion() {
+	if fs.completionReg >= 0 {
+		fs.op(OpUndef)
+		fs.emit(OpPutLoc, int32(fs.completionReg), 0)
+	}
+}
+
 func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	fs.setPos(s)
 	switch n := s.(type) {
@@ -2105,6 +2115,7 @@ func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	case *parser.LabeledStmt:
 		fs.emitLabeled(n, sc)
 	case *parser.WithStmt:
+		fs.resetCompletion()
 		fs.emitExpr(n.Obj, sc)
 		fs.op(OpToObject)
 		wsc := fs.c.scopeOf(n)
@@ -2202,6 +2213,7 @@ func (fs *funcState) emitVarDecl(n *parser.VarDecl, sc *scope) {
 }
 
 func (fs *funcState) emitIf(n *parser.IfStmt, sc *scope) {
+	fs.resetCompletion()
 	elseL := fs.newLabel()
 	fs.emitJumpIf(n.Test, sc, false, elseL)
 	fs.emitStmt(n.Cons, sc)
@@ -2217,6 +2229,7 @@ func (fs *funcState) emitIf(n *parser.IfStmt, sc *scope) {
 }
 
 func (fs *funcState) loopEntry(labels []string) *ctrlEntry {
+	fs.resetCompletion()
 	return fs.pushCtrl(&ctrlEntry{kind: ctrlLoop, labels: labels, breakL: fs.newLabel(), continueL: fs.newLabel()})
 }
 
@@ -2508,6 +2521,7 @@ func (fs *funcState) emitLabeled(n *parser.LabeledStmt, sc *scope) {
 }
 
 func (fs *funcState) emitSwitch(n *parser.SwitchStmt, sc *scope, labels []string) {
+	fs.resetCompletion()
 	fs.emitExpr(n.Disc, sc)
 	disc := fs.newReg()
 	fs.emit(OpPutLoc, int32(disc), 0)
@@ -2541,6 +2555,7 @@ func (fs *funcState) emitSwitch(n *parser.SwitchStmt, sc *scope, labels []string
 }
 
 func (fs *funcState) emitTry(n *parser.TryStmt, sc *scope) {
+	fs.resetCompletion()
 	var fin *ctrlEntry
 	if n.Finalizer != nil {
 		fin = &ctrlEntry{kind: ctrlFinally, finallyL: fs.newLabel(), retLoc: fs.newReg()}
@@ -2562,6 +2577,7 @@ func (fs *funcState) emitTry(n *parser.TryStmt, sc *scope) {
 	var finCatch *label
 	if n.Handler != nil {
 		fs.bindDepth(catchL, 1)
+		fs.resetCompletion()
 		csc := fs.c.scopeOf(n)
 		bind := n.Param != nil && csc != nil
 		if !bind {
@@ -2619,9 +2635,22 @@ func (fs *funcState) emitTry(n *parser.TryStmt, sc *scope) {
 		fs.op(OpThrow)
 		// finally body as a subroutine
 		fs.bindDepth(fin.finallyL, 0)
+		// A normal finally preserves the value of try or catch. An abrupt
+		// exit from finally bypasses the restore and supplies its own.
+		saved := -1
+		if fs.completionReg >= 0 {
+			saved = fs.newReg()
+			fs.emit(OpGetLoc, int32(fs.completionReg), 0)
+			fs.emit(OpPutLoc, int32(saved), 0)
+			fs.resetCompletion()
+		}
 		fsc := fs.enterBlock(n.Finalizer, sc)
 		fs.emitStatements(n.Finalizer.Body, fsc)
 		fs.leaveBlock(fsc, sc)
+		if saved >= 0 {
+			fs.emit(OpGetLoc, int32(saved), 0)
+			fs.emit(OpPutLoc, int32(fs.completionReg), 0)
+		}
 		fs.emit(OpRet, 0, int32(fin.retLoc))
 		fs.bindDepth(end, 0)
 	} else {

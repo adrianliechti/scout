@@ -152,3 +152,33 @@ func TestDestructuringOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestStatementCompletion(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{`1; var x = 2; ; {}`, "1"},
+		{`1; if (false) 3;`, "undefined"},
+		{`1; if (true) { var x; }`, "undefined"},
+		{`1; with ({}) {}`, "undefined"},
+		{`1; while (false) 2;`, "undefined"},
+		{`1; x: for(;;) break x;`, "undefined"},
+		{`1; for (var x of []) 2;`, "undefined"},
+		{`1; for (var x in {}) 2;`, "undefined"},
+		{`1; switch (2) { case 1: 3; }`, "undefined"},
+		{`1; switch (2) { case 2: 5; case 3: break; }`, "5"},
+		{`1; x: { break x; }`, "1"},
+		{`1; x: { if (true) break x; }`, "undefined"},
+		{`1; try { 2; } finally { 3; }`, "2"},
+		{`1; try { 2; throw 3; } catch(e) {} finally { 4; }`, "undefined"},
+		{`1; x: try { 2; } finally { break x; }`, "undefined"},
+		{`1; x: try { 2; } finally { 3; break x; }`, "3"},
+		{`1; x: try { 2; break x; } finally { 3; }`, "2"},
+		{`1; do { 5; continue; } while (false);`, "5"},
+		{`1; try { 2; throw 0; } catch { 3; } finally {try { 4; } finally { 5; }}`, "3"},
+	} {
+		for _, src := range []string{tc.source, "eval('" + tc.source + "')"} {
+			if got := runJS(t, src); got != tc.want {
+				t.Errorf("%s gave %s, want %s", src, got, tc.want)
+			}
+		}
+	}
+}
