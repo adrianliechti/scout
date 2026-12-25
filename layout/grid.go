@@ -3,7 +3,6 @@ package layout
 import (
 	"math"
 	"slices"
-	"sort"
 )
 
 // Grid layout (css-grid-2): explicit tracks with repeat() (counts,
@@ -67,10 +66,16 @@ func baselineShims(items []*gridItem) {
 	}
 }
 
+// Resolved track state. Keep just the two sizing functions and their
+// resolved lengths here, so sizing never copies the style's calculations.
 type track struct {
-	size        TrackSize
-	base, limit float64
-	flex        float64
+	base, limit, flex, fit float64
+	planned, inc           float64 // increases during the intrinsic sizing steps
+	single                 int     // index plus one of the contribution spanning just this track
+	minKind, maxKind       TrackKind
+	touched                bool
+	growable               bool // a growth limit made finite by phIntrinsicMax
+	inflexible             bool // frozen when distributing the fr units
 }
 
 // Support 10,000 tracks on either side of the explicit grid's origin.
@@ -902,30 +907,68 @@ const (
 func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap float64, stretch bool,
 	contrib func(*gridItem) contribs) []float64 {
 	n := len(sizes)
-	tr := make([]track, n)
-	for i, s := range sizes {
-		t := &tr[i]
-		t.size = s
+	// A list of fixed lengths has its final sizes already. In particular,
+	// avoid measuring the contents of children that cannot affect the result.
+	fixed := true
+	for i := range sizes {
+		s := &sizes[i]
+		if s.Min.Kind != TrackLength || s.Min != s.Max || !s.Min.Len.Fixed() || avail < 0 && s.Min.Len.HasPct() {
+			fixed = false
+			break
+		}
+	}
+	if fixed {
+		out := make([]float64, n)
+		for i := range sizes {
+			out[i] = sizes[i].Min.Len.Or(avail, 0)
+		}
+		return out
+	}
+	var local [8]track
+	tr := local[:]
+	if n > len(tr) {
+		tr = make([]track, n)
+	} else {
+		tr = tr[:n]
+	}
+	needItems := false
+	for i := range sizes {
+		s, t := &sizes[i], &tr[i]
+		t.minKind, t.maxKind = s.Min.Kind, s.Max.Kind
 		if avail < 0 {
-			// a percentage of an indefinite size: auto
-			if s.Min.Kind == TrackLength && s.Min.Len.HasPct() {
-				t.size.Min = TrackBreadth{Kind: TrackAuto}
+			// A percentage of an indefinite size is auto.
+			if t.minKind == TrackLength && s.Min.Len.HasPct() {
+				t.minKind = TrackAuto
 			}
-			if s.Max.Kind == TrackLength && s.Max.Len.HasPct() {
-				t.size.Max = TrackBreadth{Kind: TrackAuto}
+			if t.maxKind == TrackLength && s.Max.Len.HasPct() {
+				t.maxKind = TrackAuto
 			}
 		}
-		if t.size.Min.Kind == TrackLength {
+		if t.minKind == TrackLength {
 			t.base = s.Min.Len.Or(avail, 0)
+		} else {
+			needItems = true
 		}
-		// intrinsic and flexible maximums: an infinite growth limit
-		t.limit = math.Inf(1)
-		if t.size.Max.Kind == TrackLength && s.Max.Len.Fixed() {
-			t.limit = math.Max(t.base, s.Max.Len.Or(avail, 0))
-		}
-		if s.Max.Kind == TrackFr {
+		t.limit, t.fit = math.Inf(1), math.Inf(1)
+		switch t.maxKind {
+		case TrackLength:
+			if s.Max.Len.Fixed() {
+				t.limit = math.Max(t.base, s.Max.Len.Or(avail, 0))
+			}
+		case TrackFr:
 			t.flex = s.Max.Fr
+			// With definite space and a fixed minimum, distributing fr
+			// units does not depend on item contributions.
+			needItems = needItems || avail == maxContentAvail
+		case TrackFitContent:
+			t.fit = s.Max.Len.Or(avail, math.Inf(1))
+			needItems = true
+		default:
+			needItems = true
 		}
+	}
+	if !needItems {
+		items = nil
 	}
 	span := func(it *gridItem) (int, int) {
 		if axisCols {
@@ -934,22 +977,16 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 		return it.r0, it.r1
 	}
 	intrinsicMin := func(t *track) bool {
-		k := t.size.Min.Kind
+		k := t.minKind
 		return k == TrackAuto || k == TrackMinContent || k == TrackMaxContent || k == TrackFitContent
 	}
 	intrinsicMax := func(t *track) bool {
-		k := t.size.Max.Kind
+		k := t.maxKind
 		return k == TrackAuto || k == TrackMinContent || k == TrackMaxContent || k == TrackFitContent
 	}
 	maxContentMax := func(t *track) bool {
-		k := t.size.Max.Kind
+		k := t.maxKind
 		return k == TrackAuto || k == TrackMaxContent || k == TrackFitContent
-	}
-	fitArg := func(t *track) float64 {
-		if t.size.Max.Kind == TrackFitContent {
-			return t.size.Max.Len.Or(avail, math.Inf(1))
-		}
-		return math.Inf(1)
 	}
 	// the items in the order of §12.5: those crossing no flexible track by
 	// their span (step 3), then those crossing one (step 4)
@@ -958,7 +995,33 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 		c      contribs
 		flex   bool // crosses a flexible track
 	}
-	var all []sizing
+	compare := func(a, b sizing) int {
+		if a.flex != b.flex {
+			if a.flex {
+				return 1
+			}
+			return -1
+		}
+		return (a.s1 - a.s0) - (b.s1 - b.s0)
+	}
+	var localItems [8]sizing
+	all := localItems[:0]
+	// Each track needs at most one entry for its single-track items.
+	capacity := len(items)
+	if capacity > n && capacity > cap(all) {
+		capacity = n
+		for _, it := range items {
+			lo, hi := span(it)
+			if hi-lo > 1 {
+				capacity++
+			}
+		}
+		capacity = min(capacity, len(items))
+	}
+	if capacity > cap(all) {
+		all = make([]sizing, 0, capacity)
+	}
+	ordered := true
 	for _, it := range items {
 		s0, s1 := span(it)
 		s1 = min(s1, n)
@@ -969,9 +1032,9 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 		auto, fixed, area := false, true, gap*float64(s1-s0-1)
 		for i := s0; i < s1; i++ {
 			t := &tr[i]
-			g.flex = g.flex || t.size.Max.Kind == TrackFr
-			auto = auto || t.size.Min.Kind == TrackAuto
-			if t.size.Max.Kind == TrackLength && !math.IsInf(t.limit, 1) {
+			g.flex = g.flex || t.maxKind == TrackFr
+			auto = auto || t.minKind == TrackAuto
+			if t.maxKind == TrackLength && !math.IsInf(t.limit, 1) {
 				area += t.limit
 			} else {
 				fixed = false
@@ -987,35 +1050,30 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 			}
 			g.c.minimum = math.Max(g.c.minimum, mc)
 		}
+		// For a single track each step uses only the largest item
+		// contribution. Apply the automatic minimum per item first.
+		if s1 == s0+1 {
+			t := &tr[s0]
+			if t.single > 0 {
+				c := &all[t.single-1].c
+				c.minimum = math.Max(c.minimum, g.c.minimum)
+				c.minContent = math.Max(c.minContent, g.c.minContent)
+				c.maxContent = math.Max(c.maxContent, g.c.maxContent)
+				continue
+			}
+			t.single = len(all) + 1
+		}
+		if ordered && len(all) > 0 && compare(all[len(all)-1], g) > 0 {
+			ordered = false
+		}
 		all = append(all, g)
 	}
-	sort.SliceStable(all, func(i, j int) bool {
-		a, b := all[i], all[j]
-		if a.flex != b.flex {
-			return b.flex
-		}
-		return a.s1-a.s0 < b.s1-b.s0
-	})
-	// share splits space among tracks: equally, or for flexible tracks by
-	// their flex factors (a sum below 1 shares the rest equally)
-	share := func(ts []int, space float64, byFlex bool, out []float64) {
-		sum := 0.0
-		if byFlex {
-			for _, i := range ts {
-				sum += tr[i].flex
-			}
-		}
-		for _, i := range ts {
-			if sum >= 1 {
-				out[i] = space * tr[i].flex / sum
-			} else {
-				out[i] = space*tr[i].flex + space*(1-sum)/float64(len(ts))
-			}
-		}
+	if !ordered {
+		slices.SortStableFunc(all, compare)
 	}
-	planned, inc, sh := make([]float64, n), make([]float64, n), make([]float64, n)
-	touched := make([]bool, n)
-	growable := make([]bool, n) // growth limits made finite by phIntrinsicMax
+	// Reuse the index lists across items, phases and span lengths.
+	var indices [3][8]int
+	ts, live, bs := indices[0][:0], indices[1][:0], indices[2][:0]
 	// accommodate runs a step of §12.5 for a group of items: for items
 	// crossing flexible tracks, only those grow, by their flex factors. Each
 	// item's extra space goes to the affected tracks up to their limits,
@@ -1023,10 +1081,10 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 	accommodate := func(group []sizing, ph int) {
 		flex := group[0].flex
 		affected := func(t *track) bool {
-			if flex && t.size.Max.Kind != TrackFr {
+			if flex && t.maxKind != TrackFr {
 				return false
 			}
-			switch k := t.size.Min.Kind; ph {
+			switch k := t.minKind; ph {
 			case phIntrinsicMin:
 				return intrinsicMin(t)
 			case phContentMin:
@@ -1052,15 +1110,15 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 			t := &tr[i]
 			switch {
 			case ph <= phMaxContentMin:
-				return math.Min(t.limit, fitArg(t))
-			case math.IsInf(t.limit, 1) || growable[i]:
-				return fitArg(t)
+				return math.Min(t.limit, t.fit)
+			case math.IsInf(t.limit, 1) || t.growable:
+				return t.fit
 			}
 			return t.limit
 		}
 		beyondLimit := func(i int) float64 {
 			if ph >= phMaxContentMin {
-				return fitArg(&tr[i])
+				return tr[i].fit
 			}
 			return math.Inf(1)
 		}
@@ -1073,18 +1131,30 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 			}
 			return true
 		}
-		var ts, live, bs []int
 		// fill spreads space over the increases of tracks ts, each up to
 		// lim, and returns what is left
 		fill := func(ts []int, space float64, lim func(int) float64) float64 {
 			live = append(live[:0], ts...)
 			for space > 1e-9 && len(live) > 0 {
-				share(live, space, flex, sh)
+				// Compute shares from the same initial amount. A sum of
+				// flex factors under 1 leaves the rest to share equally.
+				sum, before := 0.0, space
+				if flex {
+					for _, i := range live {
+						sum += tr[i].flex
+					}
+				}
 				next := live[:0]
 				for _, i := range live {
-					room := lim(i) - size(&tr[i]) - inc[i]
-					d := math.Max(0, math.Min(sh[i], room))
-					inc[i] += d
+					share := before * tr[i].flex
+					if sum >= 1 {
+						share /= sum
+					} else {
+						share += before * (1 - sum) / float64(len(live))
+					}
+					room := lim(i) - size(&tr[i]) - tr[i].inc
+					d := math.Max(0, math.Min(share, room))
+					tr[i].inc += d
 					space -= d
 					if room-d > 1e-9 {
 						next = append(next, i)
@@ -1094,8 +1164,6 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 			}
 			return space
 		}
-		clear(planned)
-		clear(touched)
 		for _, g := range group {
 			space := g.c.maxContent
 			switch ph {
@@ -1110,8 +1178,8 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 				space -= size(&tr[i])
 				if affected(&tr[i]) {
 					ts = append(ts, i)
-					touched[i] = true
-					inc[i] = 0
+					tr[i].touched = true
+					tr[i].inc = 0
 				}
 			}
 			if space = fill(ts, space, limit); space > 1e-9 {
@@ -1127,21 +1195,22 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 				fill(bs, space, beyondLimit)
 			}
 			for _, i := range ts {
-				planned[i] = math.Max(planned[i], inc[i])
+				tr[i].planned = math.Max(tr[i].planned, tr[i].inc)
 			}
 		}
 		for i := range tr {
 			t := &tr[i]
 			switch {
-			case !touched[i]:
+			case !t.touched:
 			case ph <= phMaxContentMin:
-				t.base += planned[i]
+				t.base += t.planned
 			case math.IsInf(t.limit, 1):
-				t.limit = t.base + planned[i]
-				growable[i] = ph == phIntrinsicMax
+				t.limit = t.base + t.planned
+				t.growable = ph == phIntrinsicMax
 			default:
-				t.limit += planned[i]
+				t.limit += t.planned
 			}
+			t.touched, t.planned = false, 0
 			if ph == phMaxContentMin && t.limit < t.base {
 				t.limit = t.base
 			}
@@ -1159,7 +1228,9 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 		for ph := phIntrinsicMin; ph <= last; ph++ {
 			accommodate(all[g0:g1], ph)
 		}
-		clear(growable)
+		for i := range tr {
+			tr[i].growable = false
+		}
 		g0 = g1
 	}
 	// growth limits still infinite (no items; flexible tracks): the base
@@ -1190,8 +1261,9 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 	// maximize tracks
 	if avail >= 0 {
 		freeSp := avail - sumBase()
+		grow := ts
 		for iter := 0; iter < 10 && freeSp > 0.001; iter++ {
-			var grow []int
+			grow = grow[:0]
 			for i := range tr {
 				if tr[i].limit > tr[i].base {
 					grow = append(grow, i)
@@ -1220,12 +1292,11 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 	if sumFlex > 0 {
 		var fr float64
 		if avail >= 0 {
-			inflex := map[int]bool{}
 			for iter := 0; iter < n+1; iter++ {
 				left := avail - gaps
 				sf := 0.0
 				for i := range tr {
-					if tr[i].flex > 0 && !inflex[i] {
+					if tr[i].flex > 0 && !tr[i].inflexible {
 						sf += tr[i].flex
 					} else {
 						left -= tr[i].base
@@ -1240,8 +1311,8 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 				fr = math.Max(0, left/sf)
 				changed := false
 				for i := range tr {
-					if tr[i].flex > 0 && !inflex[i] && tr[i].flex*fr < tr[i].base {
-						inflex[i] = true
+					if tr[i].flex > 0 && !tr[i].inflexible && tr[i].flex*fr < tr[i].base {
+						tr[i].inflexible = true
 						changed = true
 					}
 				}
@@ -1278,9 +1349,9 @@ func sizeTracks(sizes []TrackSize, items []*gridItem, axisCols bool, avail, gap 
 	// stretch auto tracks
 	if stretch && avail >= 0 {
 		if freeSp := avail - sumBase(); freeSp > 0.001 {
-			var autos []int
+			autos := ts[:0]
 			for i := range tr {
-				if tr[i].size.Max.Kind == TrackAuto {
+				if tr[i].maxKind == TrackAuto {
 					autos = append(autos, i)
 				}
 			}

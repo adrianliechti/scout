@@ -129,3 +129,42 @@ func TestGridLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestGridTrackContributions(t *testing.T) {
+	// The item with the largest min-content size need not be the one
+	// with an automatic minimum or the largest max-content size.
+	items := []*gridItem{
+		{c1: 1, rows: contribs{minimum: 8, minContent: 70, maxContent: 80}},
+		{c1: 1, rows: contribs{minimum: 5, minContent: 32, maxContent: 37, autoMin: true}},
+		{c1: 1, rows: contribs{minimum: 20, minContent: 21, maxContent: 111}},
+	}
+	length := func(l Length) TrackBreadth { return TrackBreadth{Kind: TrackLength, Len: l} }
+	fr := TrackBreadth{Kind: TrackFr, Fr: 1}
+	flex := TrackSize{Min: length(Px(0)), Max: fr}
+	pct := Track(length(Pct(50)))
+	auto := Track(TrackBreadth{Kind: TrackAuto})
+	for _, tc := range []struct {
+		name        string
+		track       TrackSize
+		avail, want float64
+		measure     bool
+	}{
+		{"fixed", Track(length(Px(27))), 100, 27, false},
+		{"known percentage", pct, 100, 50, false},
+		{"indefinite percentage", pct, maxContentAvail, 111, true},
+		{"fixed minimum with definite space", flex, 160, 160, false},
+		{"fixed minimum without definite space", flex, maxContentAvail, 111, true},
+		{"flex automatic minimum", Track(fr), 21, 32, true},
+		{"automatic minimum", auto, minContentAvail, 32, true},
+		{"automatic maximum", auto, maxContentAvail, 111, true},
+	} {
+		calls := 0
+		got := sizeTracks([]TrackSize{tc.track}, items, true, tc.avail, 0, false, func(it *gridItem) contribs {
+			calls++
+			return it.rows
+		})
+		if got[0] != tc.want || (calls > 0) != tc.measure {
+			t.Errorf("%s: %v, %d item measurements, want %g, measure=%v", tc.name, got, calls, tc.want, tc.measure)
+		}
+	}
+}
