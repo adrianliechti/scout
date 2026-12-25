@@ -65,11 +65,24 @@ func openHLS(res *mediaResource, ref navigationReferrer, plays func(string, stri
 	if res.size <= 0 || res.size > hls.MaxPlaylist || u.Scheme != "http" && u.Scheme != "https" {
 		return nil, errMediaFetch
 	}
-	list, err := hls.Parse(u, res.head(int(res.size)))
+	h := &hlsSource{res: res, ref: ref}
+	b := res.whole
+	if res.first != nil {
+		b = res.first
+		if int64(len(b)) < res.size || int64(len(b)) == mediaFirst {
+			// Read a larger playlist in one response. A live playlist
+			// may have changed between range requests.
+			var err error
+			b, u, err = h.fetch(res.ctx, hls.Resource{URL: u.String()}, hls.MaxPlaylist)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	list, err := hls.Parse(u, b)
 	if err != nil {
 		return nil, err
 	}
-	h := &hlsSource{res: res, ref: ref}
 	if len(list.Segments) != 0 {
 		return h, h.add(u.String(), list, plays)
 	}

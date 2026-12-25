@@ -7,10 +7,15 @@ page tiles independently of the page's event loop. Scout handles nested
 scroll areas and sites that intercept wheel events. The session lives in
 memory. There are no saved tabs, downloads or browser extensions.
 
-Inline media, including video in an iframe, uses AVFoundation. Scout
-handles MP4 and Media Source Extensions, including H.264 with AAC. It
-offers VP9 and AV1 only when the device reports hardware support. Sites
-that require HLS, DRM or a separate verification step may fail to play.
+Scout fetches inline media and passes compressed samples to AVFoundation
+for playback, including in iframes. The engine handles MP4, Media Source
+Extensions and clear HLS with H.264 video and AAC audio. It supports
+MPEG-TS and fragmented MP4 segments, selects a compatible rendition at
+startup and stays on it. Encrypted HLS and DRM are unsupported.
+
+WebCodecs can decode video frames and audio buffers for custom players.
+VP9 and AV1 require device hardware support. Audio from media elements
+plays through AVFoundation. Web Audio graphs are still silent.
 
 Run commands from `app/ios` on an Apple silicon Mac with Go, [Task](https://taskfile.dev/)
 and Apple's Command Line Tools.

@@ -642,11 +642,13 @@ CPU and memory that loading and scrolling them take, compared to a run before
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what
   `canPlayType` and `MediaSource.isTypeSupported` say. `<audio>` and
-  `<video>` read MP4, WebM and MP3 files, and Media Source Extensions
-  take fragmented MP4 and WebM (hls.js, dash.js and the like), for their
-  duration and video size, and play on a clock, with their events; a
-  `browser.MediaHost` (the [Scout app](app/desktop)'s) decodes and
-  presents them. `controls` show Chrome's bar (play, time, timeline,
+  `<video>` read MP4, WebM and MP3 files. They can also play clear
+  HLS playlists with MPEG-TS or fragmented MP4 segments (H.264 and
+  AAC), selecting one rendition at startup. Media Source Extensions
+  take fragmented MP4 and WebM. Scout tracks duration, video size,
+  playback time and events. A `browser.MediaHost` such as the
+  [desktop](app/desktop) or [iOS](app/ios) app decodes and presents
+  the samples. `controls` show Chrome's bar (play, time, timeline,
   mute), in screenshots too. WebCodecs' `VideoDecoder` and
   `AudioDecoder` decode through a `browser.CodecHost` (H.264, HEVC, VP9,
   AV1, AAC, MP3, Opus, as the host does; H.264 Annex B and ADTS AAC are

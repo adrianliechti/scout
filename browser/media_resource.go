@@ -100,12 +100,14 @@ func openMediaResource(ctx context.Context, p *Page, req resourceRequest) (*medi
 	case http.StatusPartialContent:
 		start, size, ok := contentRange(resp.Header.Get("Content-Range"))
 		if ok && start == 0 && size >= 0 {
-			r.size = size
 			b, err := io.ReadAll(io.LimitReader(resp.Body, mediaFirst))
 			if err != nil {
 				cancel()
 				return nil, err
 			}
+			// A server may expand URLs in a playlist after computing its
+			// Content-Range. Never truncate bytes we actually received.
+			r.size = max(size, int64(len(b)), resp.ContentLength)
 			r.first, r.read = b, int64(len(b))
 			return r, nil
 		}

@@ -68,6 +68,42 @@ v.m3u8
 	waitFor(t, p, "log.includes('v:seeked') && log.includes('v:ended')", "true")
 }
 
+func TestHLSExpandedPlaylist(t *testing.T) {
+	// Some servers compute a range before filling in a playlist's
+	// relative URLs. The body contains the complete, expanded playlist.
+	const prefix = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500\nchild.m3u8?"
+	const query = "quality=high&label=one%2Btwo"
+	var masters, children atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/master.m3u8":
+			masters.Add(1)
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(prefix)-1, len(prefix)))
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.WriteHeader(http.StatusPartialContent)
+			fmt.Fprintln(w, prefix+query)
+		case "/child.m3u8":
+			children.Add(1)
+			if r.URL.RawQuery != query {
+				t.Errorf("missing or changed query: %q", r.URL.RawQuery)
+				http.Error(w, "gone", http.StatusGone)
+				return
+			}
+			fmt.Fprint(w, "#EXTM3U\n#EXT-X-MAP:URI=\"v-init.m4s\"\n#EXTINF:0.4,\nv-1.m4s\n#EXT-X-ENDLIST\n")
+		default:
+			http.FileServer(http.Dir("../internal/codec/mp4/testdata/dash")).ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	p := newMediaPage(t)
+	loadHTML(t, p, mediaLog+`<video id=v preload=none><source id=s></video>`)
+	eval(t, p, `log = []; v.oncanplay = () => v.play(); s.src = '`+server.URL+`/master.m3u8'; v.load(); 0`)
+	waitFor(t, p, `log.includes('v:playing') || log.includes('s:error')`, "true")
+	if masters.Load() != 1 || children.Load() != 1 || eval(t, p, `v.videoWidth`) != "64" {
+		t.Fatalf("masters %d, children %d, events %s", masters.Load(), children.Load(), eval(t, p, "log.join()"))
+	}
+}
+
 func TestHLSByteRangesAndFallback(t *testing.T) {
 	data, err := os.ReadFile("../internal/codec/mp4/testdata/frag.mp4")
 	if err != nil {
