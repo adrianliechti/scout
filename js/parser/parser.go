@@ -60,17 +60,16 @@ type fnCtx struct {
 
 // Parser is a recursive-descent JavaScript parser.
 type Parser struct {
-	// moduleTop is set while a module's top-level statement list item is
-	// parsed (import / export declarations are only allowed there)
-	moduleTop bool
-	lex       *Lexer
-	tok       Token
-	ahead     [2]Token // the next tokens, if they were looked at
-	nahead    int
-	prevEnd   int
-	prev      Token // the token before tok
-	fni       fniState
-	fniPIFE   bool // the function about to be parsed is compiled eagerly
+	// topLevel marks a direct item of a script or module body.
+	topLevel bool
+	lex      *Lexer
+	tok      Token
+	ahead    [2]Token // the next tokens, if they were looked at
+	nahead   int
+	prevEnd  int
+	prev     Token // the token before tok
+	fni      fniState
+	fniPIFE  bool // the function about to be parsed is compiled eagerly
 	// binParent is the operator whose right operand parseBinary is about
 	// to parse (0 elsewhere)
 	binParent Tok
@@ -543,7 +542,7 @@ func (p *Parser) parseDirectivesAndBody(end Tok, onStrict func(off int)) []Stmt 
 							p.errorAt(octalBefore, octalMsg)
 						}
 					}
-					p.moduleTop = p.module && end == EOF && p.ctx.parent == nil
+					p.topLevel = end == EOF && p.ctx.parent == nil && !p.opts.AllowReturn
 					stmt := p.parseStatementListItem()
 					p.nodes.stmts.push(stmt)
 					continue
@@ -551,15 +550,15 @@ func (p *Parser) parseDirectivesAndBody(end Tok, onStrict func(off int)) []Stmt 
 			}
 			directives = false
 		}
-		p.moduleTop = p.module && end == EOF && p.ctx.parent == nil
+		p.topLevel = end == EOF && p.ctx.parent == nil && !p.opts.AllowReturn
 		p.nodes.stmts.push(p.parseStatementListItem())
 	}
 	return p.nodes.stmts.take(from)
 }
 
 func (p *Parser) parseStatementListItem() Stmt {
-	top := p.moduleTop
-	p.moduleTop = false
+	top := p.topLevel
+	p.topLevel = false
 	p.checkEscapedKeyword()
 	switch p.tok.Type {
 	case Function:
@@ -609,6 +608,9 @@ func (p *Parser) parseStatementListItem() Stmt {
 			}
 		case "using":
 			if p.isUsingDecl() {
+				if top && !p.module {
+					p.errorAt(p.tok.Pos, "Using declaration is not allowed at the top level of a script")
+				}
 				d := p.parseVarDecl(DeclUsing, false)
 				p.semicolon()
 				return d
@@ -1338,8 +1340,7 @@ func (p *Parser) parseFunctionExpr(isAsync bool, start int) Expr {
 	if p.tok.Type != LParen {
 		// the name of a function expression is in the function's own scope
 		save := p.ctx
-		tmp := *p.ctx
-		tmp.isAsync, tmp.isGenerator = isAsync, isGen
+		tmp := fnCtx{strict: save.strict, isAsync: isAsync, isGenerator: isGen}
 		p.ctx = &tmp
 		name = p.parseBindingIdent(false)
 		p.ctx = save
@@ -1737,7 +1738,7 @@ func (p *Parser) parseClassMember(derived bool) *ClassMember {
 	}
 	if !isAsync && !isGen && (p.isIdentName("get") || p.isIdentName("set")) {
 		pk := p.peek()
-		if pk.Type != LParen && pk.Type != Assign && pk.Type != Semicolon && pk.Type != RBrace && !(pk.NewlineBefore && false) {
+		if pk.Type != LParen && pk.Type != Assign && pk.Type != Semicolon && pk.Type != RBrace && pk.Type != Star {
 			if p.tok.Value == "get" {
 				kind = ClassGetter
 			} else {
@@ -3102,7 +3103,7 @@ func (p *Parser) parseModuleSpecifierString() string {
 }
 
 func (p *Parser) parseImportAttributes() map[string]string {
-	if (p.tok.Type == With || p.isIdentName("assert")) && !p.tok.NewlineBefore {
+	if p.tok.Type == With || p.isIdentName("assert") && !p.tok.NewlineBefore {
 		p.next()
 		p.expect(LBrace)
 		attrs := map[string]string{}

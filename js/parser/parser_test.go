@@ -164,3 +164,28 @@ func TestCoverGrammar(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclarationContexts(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		opts Options
+		ok   bool
+	}{
+		{`"use strict"; using x = null`, Options{}, false},
+		{`{ using x = null }`, Options{}, true},
+		{`using x = null`, Options{Module: true}, true},
+		{`using x = null`, Options{AllowReturn: true}, true},
+		{"import './x.js'\nwith { type: 'json' };", Options{Module: true}, true},
+		{"export * from './x.js'\nwith {};", Options{Module: true}, true},
+		{"class A { get\n*f(){} static set\n*g(){} }", Options{}, true},
+		{"class A { get\nx(){} set\nx(y){} }", Options{}, true},
+		{`class A { static { (function await(await){}); (function* await(){}); } }`, Options{}, true},
+		{`class A { static { (function await(){}); } }`, Options{Module: true}, false},
+		{`class A { static { await: 0; } }`, Options{}, false},
+		{`class A { static { (x = await) => 0; } }`, Options{}, false},
+	} {
+		if _, err := Parse(tc.src, tc.opts); (err == nil) != tc.ok {
+			t.Errorf("%s with %+v: want valid=%t, got %v", tc.src, tc.opts, tc.ok, err)
+		}
+	}
+}
