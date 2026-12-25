@@ -365,6 +365,18 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		})
 		return
 	}
+	checkAncestors := f.parent != nil && !req.browserUI && req.method != http.MethodPost
+	abort := func() {
+		p.emit(FrameEvent{Kind: FrameAborted, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID})
+		f.stopDelay()
+		if cur != nil && !cur.disposed {
+			cur.navAbortOngoing(false)
+		}
+	}
+	if checkAncestors && f.repeatsURL(u, true) {
+		abort()
+		return
+	}
 	if req.method == "" {
 		req.method = http.MethodGet
 	}
@@ -411,9 +423,11 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			if superseded() {
 				return
 			}
-			if errors.Is(err, ErrDownload) {
-				p.emit(FrameEvent{Kind: FrameAborted, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID})
-				f.stopDelay()
+			// A redirect can lead back to an ancestor even when the
+			// original URL was safe. Check the final URL on the page loop.
+			recurs := err == nil && checkAncestors && res.url != u && res.url.Scheme != "about" && f.repeatsURL(res.url, true)
+			if errors.Is(err, ErrDownload) || recurs {
+				abort()
 				return
 			}
 			if err == nil && !f.framingAllowed(res) {
@@ -453,6 +467,23 @@ func (f *frame) commit(res *fetchedDocument, initiator *Context) {
 	nc.setRefresh(res.refresh)
 	nc.loadResponseLinks(res.links)
 	nc.load()
+}
+
+// repeatsURL compares with ancestor documents, ignoring fragments. The
+// iframe src steps skip even the first match. For script navigations allow
+// one match, like Chromium, but stop a page creating copies of itself down
+// the frame tree (including through a redirect). POSTs can return different
+// documents at each level.
+func (f *frame) repeatsURL(u *url.URL, allowOne bool) bool {
+	for a := f.parent; a != nil; a = a.parent {
+		if a.ctx != nil && sameDocumentURL(a.ctx.url, u) {
+			if !allowOne {
+				return true
+			}
+			allowOne = false
+		}
+	}
+	return false
 }
 
 // requestNavigation navigates f on behalf of initiator: the page's top-level
@@ -805,6 +836,8 @@ func (f *frame) processAttributes(initial bool) {
 			return
 		}
 		u = aboutBlankURL
+	} else if f.repeatsURL(u, false) {
+		return
 	}
 	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(el), histIndex: -1}, c)
 }

@@ -122,6 +122,42 @@ addEventListener('scroll', () => log.push('scroll:' + scrollY));
 	}
 }
 
+func TestRecursiveFrameNavigation(t *testing.T) {
+	// Limit the depth in the test even if the guard is missing.
+	for _, tc := range []struct {
+		name, script string
+		requests     int
+		commits      string
+	}{
+		{"src", `i.src = "#other"; document.body.append(i);`, 1, "1"},
+		{"navigate", `document.body.append(i); i.contentWindow.navigation.navigate("#other");`, 2, "2"},
+		// The redirected response arrives before the frame can check its final URL.
+		{"redirect", `document.body.append(i); i.contentWindow.navigation.navigate("/redirect");`, 5, "2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site := &policySite{pages: map[string]string{
+				"page.test/": "\n\n" + `<!doctype html><body><script>
+					top.visits = (top.visits || 0) + 1;
+					if (parent === top) {
+						const i = document.createElement('iframe');
+						` + tc.script + `
+					}
+				</script>`,
+				"page.test/redirect": "Location: /#other\n\n",
+			}}
+			p, _ := policyPage(t, site, Options{}, "https://page.test/")
+			if got := eval(t, p, "String(visits)"); got != tc.commits {
+				t.Errorf("committed %s copies of the page, want %s", got, tc.commits)
+			}
+			site.mu.Lock()
+			defer site.mu.Unlock()
+			if len(site.asked) != tc.requests {
+				t.Errorf("got requests %v, want %d", site.asked, tc.requests)
+			}
+		})
+	}
+}
+
 func TestNavigationPrecommit(t *testing.T) {
 	site := &policySite{pages: map[string]string{"page.test/start": "\n\n<!DOCTYPE html><body>"}}
 	p, _ := policyPage(t, site, Options{}, "https://page.test/start")

@@ -1245,11 +1245,15 @@ func (p *Page) historyGo(delta int) {
 	p.navigate(&navRequest{url: e.url, method: http.MethodGet, histEntry: e, histIndex: idx, browserUI: true, userActivated: true})
 }
 
+// sameDocumentURL reports whether a and b differ at most in their fragment.
 func sameDocumentURL(a, b *url.URL) bool {
+	if a == nil || b == nil || a.Scheme != b.Scheme || a.Host != b.Host || a.RawQuery != b.RawQuery {
+		return false
+	}
 	x, y := *a, *b
 	x.Fragment, y.Fragment = "", ""
 	x.RawFragment, y.RawFragment = "", ""
-	return x.String() == y.String()
+	return x == y || x.String() == y.String()
 }
 
 // SetDialogBehavior sets how confirm() and prompt() are answered.
