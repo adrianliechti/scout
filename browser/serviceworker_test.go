@@ -61,6 +61,32 @@ func swNavigate(t *testing.T, p *Page, u string) {
 	}
 }
 
+// Forwarding a navigation with fetch(event.request) must not dispatch a
+// second fetch event to the worker. Bound the recursion even on failure.
+func TestServiceWorkerForwardsNavigation(t *testing.T) {
+	site := &swSite{scripts: map[string]string{"/sw.js": `
+		let calls = 0;
+		addEventListener('fetch', event => {
+			if (event.request.mode !== 'navigate') return;
+			if (++calls > 1) {
+				event.respondWith(new Response('called twice'));
+				return;
+			}
+			event.respondWith(fetch(event.request).then(async res => new Response(
+				(await res.text()).replace('network', 'forwarded ' + calls),
+				{headers: {'Content-Type': 'text/html'}})));
+		});`}}
+	b := New(Options{Transport: site})
+	defer b.Close()
+	p := b.NewPage()
+	swNavigate(t, p, "https://a.test/")
+	await(t, p, `navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => true)`)
+	swNavigate(t, p, "https://a.test/next")
+	if got := eval(t, p, `document.title`); got != "forwarded 1" {
+		t.Errorf("forwarded navigation title = %q", got)
+	}
+}
+
 // TestServiceWorker registers a worker and checks its lifecycle, the
 // requests and navigations it serves, the caches it shares with pages,
 // messaging and unregistering.

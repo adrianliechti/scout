@@ -219,7 +219,7 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	metadata := metadataTarget(u)
 	if metadata {
 		headers.Set("Sec-Fetch-Site", fetchSite(initiator, u, ""))
-		headers.Set("Sec-Fetch-Mode", str("mode", "cors"))
+		headers.Set("Sec-Fetch-Mode", mode)
 		headers.Set("Sec-Fetch-Dest", "empty")
 	}
 	var cors *corsState
@@ -232,6 +232,9 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	request := resourceRequest{
 		url: u, method: str("method", "GET"), headers: headers, body: body,
 		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c, initiator: initiator,
+		// Fetches from a service worker bypass interception, even when
+		// fetch(event.request) preserves the original "navigate" mode.
+		noWorker: c.worker != nil && c.worker.service != nil,
 		noCookie: creds == "omit",
 		redirect: str("redirect", "follow"), cors: cors, mode: mode,
 		cache: strings.TrimPrefix(str("cache", "default"), "default"),
