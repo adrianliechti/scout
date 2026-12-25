@@ -654,7 +654,7 @@ func (p *Parser) isUsingDecl() bool {
 }
 
 func (p *Parser) isAwaitUsingDecl() bool {
-	if !(p.ctx.isAsync || p.module) {
+	if !p.ctx.isAsync && !(p.module && p.ctx.parent == nil) {
 		return false
 	}
 	pk := p.peek()
@@ -706,7 +706,7 @@ func (p *Parser) parseStatement() Stmt {
 	case Continue:
 		p.next()
 		s := &ContinueStmt{pos: pos{t.Pos}}
-		if p.isLabelTok() && !p.tok.NewlineBefore {
+		if p.isIdentTok(&p.tok) && !p.tok.NewlineBefore {
 			s.Label = p.tokIdentName(p.tok)
 			found := false
 			for i := len(p.ctx.labels) - 1; i >= 0; i-- {
@@ -730,7 +730,7 @@ func (p *Parser) parseStatement() Stmt {
 	case Break:
 		p.next()
 		s := &BreakStmt{pos: pos{t.Pos}}
-		if p.isLabelTok() && !p.tok.NewlineBefore {
+		if p.isIdentTok(&p.tok) && !p.tok.NewlineBefore {
 			s.Label = p.tokIdentName(p.tok)
 			found := false
 			for _, l := range p.ctx.labels {
@@ -822,7 +822,7 @@ func (p *Parser) parseStatement() Stmt {
 		}
 	}
 	// labeled statement?
-	if p.isLabelTok() {
+	if p.isIdentTok(&p.tok) {
 		pk := p.peek()
 		if pk.Type == Colon {
 			name := p.tokIdentName(p.tok)
@@ -847,7 +847,7 @@ func (p *Parser) parseStatement() Stmt {
 					p.ctx.labels[i].iteration = true
 				}
 			}
-			bodyIsLabel := p.isLabelTok() && p.peek().Type == Colon
+			bodyIsLabel := p.isIdentTok(&p.tok) && p.peek().Type == Colon
 			if !bodyIsLabel {
 				p.labelSetStart = -1
 			}
@@ -867,20 +867,6 @@ func (p *Parser) parseStatement() Stmt {
 	x := p.parseExpression(false)
 	p.semicolon()
 	return p.nodes.exprStmts.add(ExprStmt{pos{t.Pos}, x})
-}
-
-func (p *Parser) isLabelTok() bool {
-	t := p.tok
-	if t.Type == Ident {
-		return !(p.ctx.strict && strictReserved(t.Value))
-	}
-	if t.Type == Yield {
-		return !p.ctx.isGenerator && !p.ctx.strict
-	}
-	if t.Type == Await {
-		return !p.ctx.isAsync && !p.module
-	}
-	return false
 }
 
 func (p *Parser) parseLoopBody() Stmt {
@@ -950,6 +936,9 @@ func (p *Parser) parseVarDecl(kind DeclKind, noIn bool) *VarDecl {
 	t := p.tok
 	p.next()
 	if kind == DeclAwaitUsing {
+		if t.Escaped {
+			p.errorAt(t.Pos, "Keyword must not contain escaped characters")
+		}
 		p.next() // using
 		if p.module && p.ctx.parent == nil {
 			p.tla = true // (at the end of the block)
@@ -1091,6 +1080,9 @@ func (p *Parser) parseFor() Stmt {
 	p.next()
 	isAwait := false
 	if p.tok.Type == Await {
+		if p.tok.Escaped {
+			p.errorAt(p.tok.Pos, "Keyword must not contain escaped characters")
+		}
 		if !p.ctx.isAsync && !(p.module && p.ctx.parent == nil) {
 			p.errorAt(p.tok.Pos, "Unexpected reserved word")
 		}
@@ -1287,7 +1279,11 @@ func (p *Parser) parseSwitch() Stmt {
 			if p.tok.Type == EOF {
 				p.unexpected()
 			}
-			p.nodes.stmts.push(p.parseStatementListItem())
+			stmt := p.parseStatementListItem()
+			if decl, ok := stmt.(*VarDecl); ok && (decl.Kind == DeclUsing || decl.Kind == DeclAwaitUsing) {
+				p.errorAt(decl.Pos(), "Using declaration is not allowed directly in a switch case")
+			}
+			p.nodes.stmts.push(stmt)
 		}
 		c.Body = p.nodes.stmts.take(from)
 		s.Cases = append(s.Cases, c)

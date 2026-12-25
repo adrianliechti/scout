@@ -73,7 +73,8 @@ type variable struct {
 	// variable environment (eval var declarations may reuse it).
 	inVarScope bool
 	// allocated reports whether storage has been assigned.
-	allocated bool
+	allocated      bool
+	plainBlockFunc bool // admits a second ordinary block function in sloppy code
 }
 
 // scope is a lexical environment known at compile time.
@@ -655,14 +656,14 @@ func (rs *resolver) declareLexicalStmt(s parser.Stmt, sc *scope, topLevel bool) 
 		}
 	case *parser.FuncDecl:
 		if !topLevel {
-			if old := sc.get(n.F.Name.Name); old != nil && old.kind != vkFunc {
-				rs.c.syntaxErrorAt(n.Pos(), "Identifier '"+n.F.Name.Name+"' has already been declared")
-			} else if old != nil && (sc.fn.strict || n.F.IsAsync || n.F.IsGenerator) {
+			// Annex B permits a duplicate only when both declarations are
+			// ordinary functions in a non-strict block.
+			plain := !n.F.IsAsync && !n.F.IsGenerator
+			if old := sc.find(n.F.Name.Name); old != nil && (sc.fn.strict || !plain || !old.plainBlockFunc) {
 				rs.c.syntaxErrorAt(n.Pos(), "Identifier '"+n.F.Name.Name+"' has already been declared")
 			}
 			v := sc.declare(n.F.Name.Name, vkFunc)
-			v.kind = vkFunc
-			v.tdz = false
+			v.plainBlockFunc = plain
 			sc.funcDecls = append(sc.funcDecls, n)
 		}
 	case *parser.LabeledStmt:
@@ -803,12 +804,29 @@ func (rs *resolver) walkStmt(s parser.Stmt, sc *scope) {
 			if n.Param != nil {
 				csc = newScope(scCatch, sc, sc.fn)
 				rs.setScope(n, csc)
-				parser.WalkPatternNames(n.Param, func(id *parser.Identifier) {
+				// Only a simple catch parameter may share its name with a
+				// var declaration. Pattern bindings also need TDZ checks.
+				if id, simple := n.Param.(*parser.Identifier); simple {
 					csc.declare(id.Name, vkCatch)
-				})
+				} else {
+					parser.WalkPatternNames(n.Param, func(id *parser.Identifier) {
+						if csc.find(id.Name) != nil {
+							rs.c.syntaxErrorAt(id.Pos(), "Identifier '"+id.Name+"' has already been declared")
+						}
+						csc.declare(id.Name, vkLet)
+					})
+					rs.checkVarConflicts(n.Handler.Body, csc)
+				}
 				rs.walkPattern(n.Param, csc)
 			}
 			inner := rs.blockScope(n.Handler, n.Handler.Body, csc)
+			if n.Param != nil && inner != csc {
+				for _, v := range csc.order {
+					if inner.find(v.name) != nil {
+						rs.c.syntaxErrorAt(n.Handler.Pos(), "Identifier '"+v.name+"' has already been declared")
+					}
+				}
+			}
 			rs.walkStmts(n.Handler.Body, inner)
 		}
 		if n.Finalizer != nil {

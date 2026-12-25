@@ -182,3 +182,43 @@ func TestStatementCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestLexicalDeclarationErrors(t *testing.T) {
+	for _, src := range []string{
+		`{async function f() {} function f() {}}`,
+		`{function f() {} function* f() {}}`,
+		`switch (0) { case 1: async function* f(){} default: function f(){} }`,
+		`try {} catch ([x, {x}]) {}`,
+		`try {} catch (e) { function e() {} }`,
+		`try {} catch ({e}) { let e; }`,
+		`try {} catch ({e}) { if(false) { var e; } }`,
+		`switch (0) { case 0: using x = null; }`,
+		`async function f() { switch (0) { default: await using x = null; } }`,
+		`async function f() { \u0061wait using x = null; }`,
+		`async function f() { for \u0061wait (var x of []) {} }`,
+		`class C { static { await: 0; } }`,
+		`var a\u2e2f;`,
+		`var ⸯ;`,
+	} {
+		if _, err := Compile("invalid.js", src); err == nil {
+			t.Errorf("expected syntax error in %s", src)
+		}
+	}
+	for _, src := range []string{
+		`{function f() {} function f() {}}`,
+		`try {} catch (e) { var e; { let e; } }`,
+		`try {} catch ({e}) { function f() { var e; } }`,
+		`switch (0) {case 0: {using x = null;}}`,
+		`async function f() {switch (0) {default: { await using x = null; }}}`,
+		`await: break await;`,
+	} {
+		if _, err := Compile("valid.js", src); err != nil {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+	if got := mustRun(t, New().Realm(), `
+		try { try {throw []} catch ([x = x]) {} }
+		catch (e) { e.name; }`).String(); got != "ReferenceError" {
+		t.Fatalf("catch initializer observed an uninitialized binding: %s", got)
+	}
+}
