@@ -6,7 +6,8 @@
 //
 // It reads each test's frontmatter (includes, flags, negative, features),
 // runs it in a fresh runtime in sloppy and/or strict mode, or as a module,
-// and prints pass rates per directory and the largest failure clusters.
+// and reports both test files and individual runs. A file passes only if
+// every required mode passes. Skipped files count toward the file total.
 // The test262 checkout is only read; none of its tooling is run.
 package main
 
@@ -72,7 +73,7 @@ func main() {
 	out := flag.String("out", "", "write JSON results to this file")
 	clusters := flag.Int("clusters", 40, "failure clusters to print")
 	worker := flag.Bool("worker", false, "internal: run test paths read from stdin")
-	proposals := flag.Bool("proposals", false, "run tests of stage 3 proposals too")
+	proposals := flag.Bool("proposals", false, "include proposal tests listed in features.txt")
 	flag.Parse()
 	if root == "" {
 		fmt.Fprintln(os.Stderr, "test262: -dir or TEST262_DIR required")
@@ -102,6 +103,7 @@ func main() {
 		})
 	}
 	sort.Strings(paths)
+	paths = slices.Compact(paths)
 
 	start := time.Now()
 	results := make([][]Result, len(paths))
@@ -140,17 +142,45 @@ func main() {
 		}()
 	}
 	wg.Wait()
-	var all []Result
-	for _, rs := range results {
-		all = append(all, rs...)
-	}
+	all := slices.Concat(results...)
 	if *out != "" {
 		b, _ := json.Marshal(all, wire.Encode, jsontext.WithIndent(" "))
 		if err := os.WriteFile(*out, b, 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
 	}
+	if len(results) > 0 {
+		pass, fail, skip := fileTotals(results)
+		fmt.Printf("%d/%d files passed (%.2f%% including skips), %d failed, %d skipped\n",
+			pass, len(results), 100*float64(pass)/float64(len(results)), fail, skip)
+	}
 	report(all, *clusters, time.Since(start))
+}
+
+// fileTotals weights each file once, regardless of how many modes it
+// needs. A crash, timeout or other error outweighs a skip or pass.
+func fileTotals(files [][]Result) (pass, fail, skip int) {
+	for _, modes := range files {
+		failed, skipped := len(modes) == 0, false
+		for _, r := range modes {
+			switch r.Status {
+			case "pass":
+			case "skip":
+				skipped = true
+			default:
+				failed = true
+			}
+		}
+		switch {
+		case failed:
+			fail++
+		case skipped:
+			skip++
+		default:
+			pass++
+		}
+	}
+	return
 }
 
 // ---------------------------------------------------------------------------

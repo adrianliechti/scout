@@ -10,3 +10,22 @@ func TestFrontmatterLineEndings(t *testing.T) {
 		}
 	}
 }
+
+func TestFileTotals(t *testing.T) {
+	files := [][]Result{
+		{{Mode: "sloppy", Status: "pass"}, {Mode: "strict", Status: "pass"}},
+		{{Mode: "module", Status: "pass"}},
+		{{Mode: "sloppy", Status: "fail"}, {Mode: "strict", Status: "pass"}},
+		{{Mode: "sloppy", Status: "pass"}, {Mode: "strict", Status: "fail"}},
+		{{Status: "skip"}},
+		{{Status: "skip"}, {Status: "pass"}},
+		{{Status: "crash"}},
+		{{Status: "timeout"}},
+		{{Status: "skip"}, {Status: "error"}},
+		nil,
+	}
+	pass, fail, skip := fileTotals(files)
+	if pass != 2 || fail != 6 || skip != 2 {
+		t.Errorf("got %d passes, %d failures, %d skips", pass, fail, skip)
+	}
+}
