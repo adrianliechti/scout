@@ -153,6 +153,7 @@ const (
 
 	oRoom   // the array args[0] has room for one more element
 	oNew    // an object that object says
+	oJoin   // the strings args[0] and args[1] together (or give up, if that is too long)
 	oList   // the entry that the iterRecord args[0], which has a list, is at, or nil
 	oFind   // the entry of the orderedMap args[0] for the key in jitState.scratch, or mapNone; args[1] is its address, if it has one
 	oDelete // whether args[0] had that key, which it has no more
@@ -176,7 +177,7 @@ var oopNames = [...]string{"none", "int", "float", "bool", "word", "ptr", "const
 	"unbox", "number", "box", "intfloat", "toint", "trunc", "low", "boolint",
 	"add", "sub", "mul", "mod", "neg", "and", "or", "xor", "shl", "sar", "shr", "addf", "subf", "mulf", "divf", "negf", "absf", "sqrtf", "roundf",
 	"minf", "maxf", "abs", "min", "max", "less", "lessf", "same", "not", "truthy", "nonan", "samestring", "stringitem",
-	"room", "new", "list", "find", "delete", "put", "try", "poll", "call", "step", "result", "jump", "branch", "return"}
+	"room", "new", "join", "list", "find", "delete", "put", "try", "poll", "call", "step", "result", "jump", "branch", "return"}
 
 // returnsArg says that the result is the first argument.
 func (op oop) returnsArg() bool { return op >= oGuardKind && op <= oGuardBare }
@@ -192,7 +193,9 @@ func (op oop) leaves() bool { return op == oCall || op == oStep }
 
 // helps says that Go may do something meanwhile, after which all registers
 // are as they were.
-func (op oop) helps() bool { return op >= oRoom && op <= oPoll }
+func (op oop) helps() bool {
+	return op >= oRoom && op <= oPoll || op == oSameString || op == oStringItem
+}
 
 // Integers are exact up to maxSafe, as float64s are.
 const maxSafe = 1 << 53

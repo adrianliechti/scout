@@ -224,7 +224,10 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   note is not, so it comes from a shelf. From 17 characters on it is only better
   if the string is not read, as with what is in between in `a + b + c`: the
   runtime marks one of 16, counts how many of these are read, and makes the
-  strings at once for a while if it is more than half (`ropes`).
+  strings at once for a while if it is more than half (`ropes`). Optimized code
+  takes the notes from the shelf itself (`oJoin`). Where it reads a string that
+  is one, Go puts the characters together in place and the code goes on
+  (`exitFlat`).
   Generators and async functions are left to the first compiler.
   `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
   code gives up, `graphs` the graphs too, with `:name` those of a function.

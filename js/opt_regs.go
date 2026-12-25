@@ -674,7 +674,7 @@ func fixedReg(x *value) regID {
 // its operands for the last time.
 func (v *value) early() bool {
 	switch v.op {
-	case oMinF, oMaxF, oMin, oMax, oMod, oLess, oSame, oTruthy, oStringItem, oSameString, oRoundF, oAbs, oBox, oList:
+	case oMinF, oMaxF, oMin, oMax, oMod, oLess, oSame, oTruthy, oStringItem, oSameString, oRoundF, oAbs, oBox, oList, oJoin:
 		return true
 	case oMul:
 		return v.cc != 0
@@ -746,8 +746,10 @@ func (a *allocator) block(b *block) {
 			m.exit = a.exitOf(v)
 		}
 		if v.op.helps() {
+			// (what starts again after that needs all that it had, also to give up)
+			again := v.op == oSameString || v.op == oStringItem
 			for r, x := range a.regs {
-				if x != nil && x.regs.last >= a.pos {
+				if x != nil && (again || x.regs.last >= a.pos) {
 					m.live = append(m.live, regVal{x, regID(r)})
 				} else {
 					a.drop(regID(r))
