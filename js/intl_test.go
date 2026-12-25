@@ -770,3 +770,21 @@ func TestIntlPluralNumericInputs(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestJapaneseEraReform(t *testing.T) {
+	got := runJS(t, `
+	  const dtf = calendar => new Intl.DateTimeFormat("en",
+	    {calendar,era:"long",year:"numeric",timeZone:"UTC"});
+	  const gregorian = dtf("gregory"), japanese = dtf("japanese");
+	  const parts = (f,d) => f.formatToParts(d)
+	    .filter(p=>p.type==="era"||p.type==="year").map(p=>p.value).join(" ");
+	  const before = [-100,1850,1872].every(y => {
+	    const d = Date.UTC(y,11,31);
+	    return parts(japanese,d)===parts(gregorian,d)
+	  });
+	  [before,parts(japanese,Date.UTC(1873,0,1)),parts(japanese,Date.UTC(2019,4,1))].join()
+	`)
+	if got != "true,6 Meiji,1 Reiwa" {
+		t.Fatal(got)
+	}
+}

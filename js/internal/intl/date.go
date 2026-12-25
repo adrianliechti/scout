@@ -417,18 +417,27 @@ func (f *DateFormatter) fieldsAt(ms float64) fields {
 	return fl
 }
 
-var japaneseEras = []struct {
-	era     int
-	y, m, d int
-}{{236, 2019, 5, 1}, {235, 1989, 1, 8}, {234, 1926, 12, 25}, {233, 1912, 7, 30}, {232, 1868, 9, 8}}
-
+// japaneseEra uses the same calendar boundaries as Temporal. CLDR
+// stores the five modern Japanese eras at indices 232 through 236.
+// Dates before 1873 use the Gregorian era and year.
 func japaneseEra(y, m, d int) (int, int) {
-	for _, e := range japaneseEras {
-		if y > e.y || y == e.y && (m > e.m || m == e.m && d >= e.d) {
-			return e.era, y - e.y + 1
-		}
+	era, year := calendar.Japanese.Era(calendar.Date{Year: y, Month: m, Day: d})
+	switch era {
+	case "reiwa":
+		return 236, year
+	case "heisei":
+		return 235, year
+	case "showa":
+		return 234, year
+	case "taisho":
+		return 233, year
+	case "meiji":
+		return 232, year
+	case "bce":
+		return 0, year
+	default:
+		return 1, year
 	}
-	return 232, y - 1868 + 1
 }
 
 func (f *DateFormatter) num(n int, width int) string {
@@ -590,6 +599,9 @@ func (f *DateFormatter) field(c byte, n int, fl fields, hasMinute, hasSecond boo
 			w = "eraNarrow"
 		}
 		k := "eras/" + w + "/" + strconv.Itoa(fl.era)
+		if f.cal == calendar.Japanese && fl.era <= 1 {
+			return "era", f.loc.get(catDate, k)
+		}
 		if f.calPrefix != "" {
 			if v, ok := f.loc.lookup(f.calCat, f.calPrefix+k); ok {
 				return "era", v
