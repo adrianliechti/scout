@@ -767,7 +767,21 @@ func (c *Context) cssInterpValue(es *cssElemStyle, prop string, a, b *cssValue, 
 		}
 	}
 	if a.fn && b.fn && strings.EqualFold(a.tok.value, b.tok.value) {
-		if cssImageFunctions[strings.ToLower(a.tok.value)] {
+		name := strings.ToLower(a.tok.value)
+		if prop == "clip-path" || prop == "shape-outside" || prop == "offset-path" || prop == "d" {
+			switch name {
+			case "circle", "ellipse":
+				s, ok := c.cssInterpEllipse(es, name, a, b, p)
+				return raw(s), ok
+			case "inset":
+				s, ok := c.cssInterpInset(es, a, b, p)
+				return raw(s), ok
+			case "polygon", "path":
+				s, ok := c.cssInterpPath(es, name, a, b, p)
+				return raw(s), ok
+			}
+		}
+		if cssImageFunctions[name] {
 			if cssSerializeValues([]cssValue{*a}) == cssSerializeValues([]cssValue{*b}) {
 				return *a, true
 			}
