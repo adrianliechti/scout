@@ -168,6 +168,7 @@ type Browser struct {
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
+	shared   browserShared      // clipboard and permissions
 	blobs    sync.Map           // blob URL store: URL -> blobEntry (blob_urls.go)
 	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
 	hints    map[string]hintSet // the client hints origins asked for (client_hints.go)
