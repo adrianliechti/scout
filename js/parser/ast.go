@@ -314,7 +314,9 @@ type Func struct {
 	SimpleParams bool
 	// Start and End delimit the function's source text.
 	Start, End int
-	// Fields holds instance field definitions for class constructors.
+	// Class is that of a function the compiler makes for a class: a missing
+	// constructor, or what gives the fields their values. (Those of the source
+	// don't have it: they would keep all of the class.)
 	Class *ClassDef
 	// InferredName names an anonymous function in stack traces as V8
 	// would ("o.f" for o.f = function () {}); see infer.go.

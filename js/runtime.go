@@ -158,13 +158,15 @@ type Runtime struct {
 	*realm
 	main *realm
 
-	atoms     *atomTable
-	code      codeCache      // compiled scripts and modules (codecache.go)
-	evals     codeCache      // compiled code of eval and new Function
-	tz        *time.Location // the local time zone of Date (nil: time.Local)
-	locale    string         // the default locale of Intl ("": en-US)
-	localeFmt localeCaches   // builtins_intl.go
-	rootShape *Shape
+	atoms *atomTable
+	// imageRuntime is for tests (imageAlways)
+	imageRuntime *Runtime
+	code         codeCache      // compiled scripts and modules (codecache.go)
+	evals        codeCache      // compiled code of eval and new Function
+	tz           *time.Location // the local time zone of Date (nil: time.Local)
+	locale       string         // the default locale of Intl ("": en-US)
+	localeFmt    localeCaches   // builtins_intl.go
+	rootShape    *Shape
 	// exoticRoot and typedRoot are the root shapes of exotic objects that
 	// have names as they like, and of typed arrays. No ordinary object has
 	// their shapes, so what caches know of those does not concern them.

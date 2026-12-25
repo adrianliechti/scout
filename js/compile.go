@@ -137,6 +137,17 @@ type globalDecl struct {
 
 // funcCode is a compiled function template (QuickJS "function bytecode").
 type funcCode struct {
+	codeBody
+	// lazy is how to compile it, if that waits until it is called: until then
+	// there is no code (lazy_code.go).
+	lazy *lazyCode
+	// img is its image for other runtimes, if there is to be one (code_image.go).
+	img    *codeImage
+	jitted // (jit.go)
+}
+
+// codeBody is what the compiler makes of a function.
+type codeBody struct {
 	name        string
 	inferred    string // the name V8 would infer for an anonymous function
 	code        []instr
@@ -179,10 +190,6 @@ type funcCode struct {
 	// paramCells maps parameter index -> cell index for mapped arguments
 	paramCells []int
 	nameStr    *String
-	// lazy is how to compile it, if that waits until it is called: until then
-	// there is no code (lazy_code.go).
-	lazy   *lazyCode
-	jitted // (jit.go)
 }
 
 // ofEngine reports whether fc is of a builtin in script_builtins.js.
@@ -1313,7 +1320,7 @@ func (fs *funcState) takeBuffers() {
 // newCode creates the funcCode for fs.
 func (fs *funcState) newCode() *funcCode {
 	fs.takeBuffers()
-	fc := &funcCode{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}
+	fc := &funcCode{codeBody: codeBody{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}}
 	fs.code = fc
 	if fs.f != nil {
 		fc.start, fc.end = fs.f.Start, fs.f.End

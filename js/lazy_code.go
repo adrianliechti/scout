@@ -257,11 +257,18 @@ func (fs *funcState) lazyFunction(fc *funcCode) {
 // compileLazy compiles the function fc, which is about to be called.
 func (r *Runtime) compileLazy(fc *funcCode) {
 	l := fc.lazy
+	if fc.img != nil {
+		if x := fc.img.full.Load(); x != nil {
+			r.fillFrom(fc, x)
+			return
+		}
+	}
 	f, err := parser.ParseDropped(fc.source.src, l.f, parser.Options{File: fc.source.file, Module: l.module != nil})
 	if err != nil {
 		panic(err)
 	}
-	c := newCompiler(r, nil, fc.source)
+	cr := r.compileRuntime()
+	c := newCompiler(cr, nil, fc.source)
 	c.module = l.module
 	outer := newScope(scEvalOuter, nil, &funcState{c: c, dummy: true, completionReg: -1})
 	rs := &resolver{c: c}
@@ -285,6 +292,12 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 		panic("js: a function captures other variables than when it was dropped")
 	}
 	fc.lazy = nil
+	if fc.img != nil {
+		addToImage(fc, cr.atoms)
+		if cr != r {
+			r.fillFrom(fc, fc.img.full.Load())
+		}
+	}
 	if debugDisassemble {
 		fmt.Fprintln(os.Stderr, fc.disassemble())
 	}

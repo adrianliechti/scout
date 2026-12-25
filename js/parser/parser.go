@@ -1689,11 +1689,6 @@ func (p *Parser) parseClass(isDecl bool) *ClassDef {
 	}
 	c.End = p.tok.End
 	p.next()
-	for _, m := range c.Members {
-		if m.Func != nil {
-			m.Func.Class = c
-		}
-	}
 	return c
 }
 
