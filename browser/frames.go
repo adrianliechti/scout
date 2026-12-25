@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -37,13 +38,14 @@ type frame struct {
 	popup     bool
 	discarded bool
 	navSeq    int
-	delaying  *Context   // document whose load event this frame delays
-	creating  bool       // building the initial about:blank document
-	group     int        // browsing context group of a top-level frame (noopener popups get their own)
-	fetching  int        // navigations whose document is being fetched or about to commit (Frame.Loading)
-	remote    *Context   // the document shown, when its viewport is the size below (frameViewport)
-	size      [2]float64 // of a cross-origin document's viewport, kept by sizeFrames
-	drag      *dragState // the drag of pointer input entering this browsing context (dnd.go)
+	delaying  *Context     // document whose load event this frame delays
+	creating  bool         // building the initial about:blank document
+	group     int          // browsing context group of a top-level frame (noopener popups get their own)
+	fetching  int          // navigations whose document is being fetched or about to commit (Frame.Loading)
+	remote    *Context     // the document shown, when its viewport is the size below (frameViewport)
+	size      [2]float64   // of a cross-origin document's viewport, kept by sizeFrames
+	drag      *dragState   // the drag of pointer input entering this browsing context (dnd.go)
+	sandbox   sandboxFlags // that a popup has from the document that opened it (sandbox.go)
 
 	// proxies has the WindowProxy objects of the frame, by the realm that
 	// uses it (its winFrames has the frame, until that is discarded).
@@ -191,14 +193,15 @@ func newLoaderID() string { return strings.ToUpper(newID()[:32]) }
 // ---------------------------------------------------------------------------
 // Documents of a frame
 
-// newDocument creates the context for a document shown in f, discarding the
-// previous one. creator (the initiator) gives about:blank and srcdoc
-// documents their origin and base URL.
-func (f *frame) newDocument(u *url.URL, body []byte, mimeType string, creator *Context, loaderID string) *Context {
+// newDocument creates the context for the document res shown in f,
+// discarding the previous one. creator (the initiator) gives about:blank and
+// srcdoc documents their origin and base URL.
+func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
+	u, loaderID := res.url, res.loaderID
 	if loaderID == "" {
 		loaderID = newLoaderID()
 	}
-	nc := newContext(f.page, u, body, mimeType, loaderID)
+	nc := newContext(f.page, u, res.body, res.contentType, loaderID)
 	nc.isolated, f.page.nextIsolated = f.page.nextIsolated, false
 	nc.swController, f.page.nextController = f.page.nextController, nil
 	r := nc.fx()
@@ -208,7 +211,16 @@ func (f *frame) newDocument(u *url.URL, body []byte, mimeType string, creator *C
 		r.originKey = creator.originKey()
 		r.base = creator.baseURL().String()
 	}
-	if f.sandboxedOrigin() {
+	nc.sandbox = f.sandboxFor() // sandbox.go
+	var in *Context
+	if f.parent != nil {
+		in = f.parent.ctx
+	}
+	nc.setPolicy(res.policy, res.from, in) // security_policy.go
+	if nc.sandboxed(sandboxScripts) {
+		nc.scripting = false
+	}
+	if nc.sandboxed(sandboxOrigin) || res.opaque {
 		r.origin, r.originKey = "null", "" // a unique opaque origin (originKey)
 	}
 	if creator != nil && u.Scheme == "about" && nc.swController == nil && r.origin != "null" && r.origin == creator.origin() {
@@ -237,25 +249,6 @@ func (f *frame) newDocument(u *url.URL, body []byte, mimeType string, creator *C
 	return nc
 }
 
-// sandboxedOrigin reports whether f's documents get an opaque origin: its
-// iframe has a sandbox attribute without allow-same-origin (HTML's
-// sandboxed origin browsing context flag).
-func (f *frame) sandboxedOrigin() bool {
-	if f.element == nil {
-		return false
-	}
-	v, ok := getAttr(f.element, "sandbox")
-	if !ok {
-		return false
-	}
-	for _, t := range strings.Fields(strings.ToLower(v)) {
-		if t == "allow-same-origin" {
-			return false
-		}
-	}
-	return true
-}
-
 // emitFrame emits a FrameEvent about c's browsing context.
 func (c *Context) emitFrame(kind FrameEventKind) {
 	if f := c.bctx(); f != nil && (c.fr == nil || !c.fr.initialBlank) {
@@ -266,7 +259,11 @@ func (c *Context) emitFrame(kind FrameEventKind) {
 // loadInitialBlank gives f its initial about:blank document synchronously.
 func (f *frame) loadInitialBlank(creator *Context) {
 	f.creating = true
-	nc := f.newDocument(aboutBlankURL, nil, "text/html", creator, "")
+	res := &fetchedDocument{url: aboutBlankURL, contentType: "text/html"}
+	if creator != nil {
+		res.from = creator.policy()
+	}
+	nc := f.newDocument(res, creator)
 	nc.fx().initialBlank = true
 	nc.load()
 	f.creating = false
@@ -305,7 +302,7 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			// A navigation that starts before the task runs cancels it.
 			seq := f.navSeq
 			p.post(func() {
-				if cur.disposed || f.navSeq != seq {
+				if cur.disposed || f.navSeq != seq || !cur.javascriptURLAllowed(src, initiator) {
 					return
 				}
 				v, err := cur.runScriptSource(src, "javascript:")
@@ -340,6 +337,10 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		}
 		return false
 	}
+	var in *Context
+	if f.parent != nil {
+		in = f.parent.ctx
+	}
 	if req.content != nil || u.Scheme == "about" {
 		body := ""
 		if req.content != nil {
@@ -351,7 +352,8 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			if superseded() {
 				return
 			}
-			f.commit(&fetchedDocument{url: u, status: 200, body: []byte(body), contentType: "text/html", loaderID: loaderID}, initiator)
+			f.commit(&fetchedDocument{url: u, status: 200, body: []byte(body), contentType: "text/html", loaderID: loaderID,
+				from: req.makerPolicy(initiator, in, f.ctx)}, initiator)
 		})
 		return
 	}
@@ -385,10 +387,7 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	if src == nil {
 		src = f.owner
 	}
-	var in *Context
-	if f.parent != nil {
-		in = f.parent.ctx
-	}
+	req.nav = &navLimits{embedder: in, submitter: req.submitter, initiator: src}
 	req.asked(src, in, cur)
 	// The embedder opens a separate tab for a popup's WindowOpenEvent.
 	if !f.popup {
@@ -404,17 +403,23 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			if superseded() {
 				return
 			}
-			if err == ErrDownload {
+			if errors.Is(err, ErrDownload) {
 				p.emit(FrameEvent{Kind: FrameAborted, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID})
 				f.stopDelay()
 				return
 			}
+			if err == nil && !f.framingAllowed(res) {
+				err = errFraming
+			}
 			if err != nil {
 				p.log.Debug("frame navigation failed", "url", u.String(), "err", err)
 				p.emit(FrameEvent{Kind: FrameFailed, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID, Err: err})
-				res = &fetchedDocument{url: u, status: 0, contentType: "text/html"} // the error page
+				res = &fetchedDocument{url: u, status: 0, contentType: "text/html", opaque: isPolicyError(err)} // the error page
 			} else {
 				res.loaderID = loaderID
+				if inheritsPolicy(res.url) {
+					res.from = req.makerPolicy(src, in, f.ctx)
+				}
 			}
 			res.askedBy = req.askedBy
 			f.commit(res, initiator)
@@ -429,7 +434,7 @@ func (f *frame) commit(res *fetchedDocument, initiator *Context) {
 	// An isolated document's frames stay isolated when they embed likewise.
 	f.page.nextIsolated = res.coep && f.parent != nil && f.parent.ctx != nil && f.parent.ctx.isolated
 	f.page.nextController = res.controller // serviceworker.go: taken by newDocument
-	nc := f.newDocument(res.url, res.body, res.contentType, initiator, res.loaderID)
+	nc := f.newDocument(res, initiator)
 	nc.referrer, nc.askedBy = res.referrer, res.askedBy
 	f.page.nextNavTiming = nil
 	nc.charset = res.encoding
@@ -440,10 +445,13 @@ func (f *frame) commit(res *fetchedDocument, initiator *Context) {
 // requestNavigation navigates f on behalf of initiator: the page's top-level
 // browsing context goes through the page's navigation, others load in place.
 func (f *frame) requestNavigation(req *navRequest, initiator *Context) {
-	if f.discarded {
+	if f.discarded || initiator != nil && !initiator.mayNavigate(f) {
 		return
 	}
 	if f.parent == nil && !f.popup {
+		if req.nav == nil {
+			req.nav = &navLimits{initiator: initiator}
+		}
 		f.page.requestNavigation(req)
 		return
 	}
@@ -459,6 +467,9 @@ func (c *Context) requestNavigation(req *navRequest) {
 	}
 	if f.ctx != c || c.disposed {
 		return // documents that are no longer shown can't navigate
+	}
+	if i := req.initiator; i != nil && i != c && !i.mayNavigate(f) {
+		return // (a script of another document set location)
 	}
 	f.requestNavigation(req, c)
 }
@@ -552,16 +563,37 @@ func (c *Context) openPopup(req *navRequest, name string) *frame {
 // its own browsing context group (its name isn't visible to ours).
 func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *frame {
 	p := c.page
+	about, sandbox := "about:blank", c.popupSandbox()
 	if req != nil && req.url != nil {
-		// The desktop opens WindowOpenEvent URLs as new tabs. Check
-		// permissions here while the initiating document is still known.
-		r := resourceRequest{typ: "Popup", initiator: c.siteURL()}
-		if req.url.Scheme == "file" && !p.b.localFileAllowed(&r) || p.b.opts.ContentBlocker.blocks(&r, req.url) {
+		about = req.url.String()
+	}
+	if !c.mayOpenPopup(about) {
+		return nil
+	}
+	if req != nil && req.nav != nil && req.nav.initiator != nil {
+		// (of a script of another document that calls this one's open)
+		if !req.nav.initiator.mayOpenPopup(about) {
 			return nil
 		}
+		sandbox |= req.nav.initiator.popupSandbox()
+	}
+	if req != nil && req.url != nil && req.url.Scheme != "javascript" {
+		// The desktop opens WindowOpenEvent URLs as new tabs. Check
+		// permissions here while the initiating document is still known.
+		r := resourceRequest{url: req.url, typ: "Popup", method: req.method, initiator: c.siteURL(),
+			nav: &navLimits{submitter: req.submitter, initiator: c}}
+		if req.url.Scheme == "file" && !p.b.localFileAllowed(&r) {
+			return nil
+		}
+		u, err := p.admit(&r, req.url, false) // security_policy.go
+		if err != nil {
+			p.log.Debug("popup blocked", "url", about, "err", err)
+			return nil
+		}
+		req.url = u
 	}
 	pf := p.pf()
-	f := &frame{page: p, popup: true, name: name}
+	f := &frame{page: p, popup: true, name: name, sandbox: sandbox}
 	if noopener {
 		pf.groups++
 		f.group = pf.groups
@@ -578,7 +610,7 @@ func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *fr
 		if !isAboutBlank(req.url) {
 			f.navigate(req, c)
 		}
-		p.emit(WindowOpenEvent{URL: req.url.String(), Origin: c.origin()})
+		p.emit(WindowOpenEvent{URL: req.url.String(), Origin: c.origin(), Sandbox: Sandbox{f.sandbox}})
 	}
 	return f
 }
@@ -1351,7 +1383,8 @@ func (c *Context) windowOpen(call *js.Call) (js.Value, error) {
 			}
 		}
 	}
-	req := &navRequest{url: u, method: http.MethodGet, referrer: entry.navigationReferrer(nil), histIndex: -1}
+	req := &navRequest{url: u, method: http.MethodGet, referrer: entry.navigationReferrer(nil), histIndex: -1,
+		nav: &navLimits{initiator: entry}}
 	if noreferrer {
 		req.referrer = navigationReferrer{}
 	}
@@ -1384,7 +1417,7 @@ func (c *Context) windowOpen(call *js.Call) (js.Value, error) {
 		}
 		return c.windowFor(nf), nil
 	}
-	if !isAboutBlank(u) || strings.TrimSpace(raw) != "" {
+	if (!isAboutBlank(u) || strings.TrimSpace(raw) != "") && (entry == c || entry.mayNavigate(nf)) {
 		nf.requestNavigation(req, c)
 	}
 	return c.windowFor(nf), nil
@@ -1543,7 +1576,7 @@ func (c *Context) frameSize(el *html.Node) (w, h float64, laid bool) {
 	if isTag(el, "iframe") {
 		w, h = dim(attr(el, "width"), w), dim(attr(el, "height"), h)
 	}
-	for _, sp := range parseStyle(attr(el, "style")) {
+	for _, sp := range parseStyle(c.styleAttr(el)) {
 		switch sp.name {
 		case "width":
 			w = dim(sp.value, w)

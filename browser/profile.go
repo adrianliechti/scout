@@ -16,7 +16,8 @@ import (
 // a browser's profile keeps it. It holds the cookies that have an expiry
 // (session cookies end with the browser, as in Chrome when it does not
 // restore the session) and each storage key's localStorage, IndexedDB
-// databases, Cache API caches and origin private file system. Session
+// databases, Cache API caches and origin private file system, and the hosts
+// that want to be asked over https only (HSTS). Session
 // storage and service worker registrations are not kept.
 //
 // A storage key's parts are read when a page first uses one of them, and
@@ -42,6 +43,7 @@ var partNames = [storeParts]string{".local", ".idb", ".caches", ".opfs"}
 const (
 	storeMagic    = "scout-storage\x00\x01"
 	cookiesFile   = "cookies"
+	hstsFile      = "hsts" // the hosts to ask over https only (hsts.go), as JSON
 	storeInterval = time.Second
 	// maxStoreDepth bounds the nesting of a stored value read back.
 	maxStoreDepth = 512
@@ -55,6 +57,7 @@ type profile struct {
 	mu      sync.Mutex                   // (one writer at a time)
 	saved   map[string][storeParts]int64 // the edits of each storage key written
 	cookies int64                        // the cookie edits written
+	hsts    int                          // the version of the hstsStore written
 	stop    chan struct{}
 	done    chan struct{}
 	once    sync.Once
@@ -73,6 +76,9 @@ func openProfile(b *Browser, fsys CacheFS) *profile {
 			}
 		}
 		p.cookies = j.editCount()
+	}
+	if data, err := fs.ReadFile(fsys, hstsFile); err == nil {
+		b.hsts.decode(data)
 	}
 	go p.run()
 	return p
@@ -153,6 +159,11 @@ func (p *profile) flush() {
 		recs, edits := j.persistent()
 		if p.write(cookiesFile, len(recs) == 0, func() []byte { return encodeCookies(recs) }) {
 			p.cookies = edits
+		}
+	}
+	if data, empty, version := p.b.hsts.encode(p.hsts); version != p.hsts {
+		if p.write(hstsFile, empty, func() []byte { return data }) {
+			p.hsts = version
 		}
 	}
 	p.b.mu.Lock()

@@ -40,7 +40,7 @@ func (lp *liveParser) speculate() {
 			return
 		}
 		switch n.Data {
-		case "base", "script", "link", "img":
+		case "base", "script", "link", "img", "meta":
 		default:
 			return
 		}
@@ -90,6 +90,10 @@ func (c *Context) speculativeFetches(found []*html.Node) {
 			continue
 		}
 		switch n.Data {
+		case "meta":
+			if !inTemplate && strings.EqualFold(strings.TrimSpace(attr(n, "http-equiv")), "content-security-policy") {
+				return // what follows waits for the policy
+			}
 		case "base":
 			href, ok := getAttr(n, "href")
 			if !ok || inTemplate || docBase || base != nil {
@@ -105,7 +109,7 @@ func (c *Context) speculativeFetches(found []*html.Node) {
 				continue
 			}
 			if u := c.specURL(src, base); u != nil && c.specFirst(u) {
-				c.preload(u, scriptCORS(n))
+				c.preload(u, scriptCORS(n), c.specSubject(n))
 			}
 		case "link":
 			rel := " " + strings.ToLower(strings.Join(strings.Fields(attr(n, "rel")), " ")) + " "
@@ -116,7 +120,7 @@ func (c *Context) speculativeFetches(found []*html.Node) {
 			switch {
 			case strings.Contains(rel, " modulepreload ") || strings.Contains(rel, " preload ") && strings.EqualFold(strings.TrimSpace(attr(n, "as")), "script"):
 				if u := c.specURL(href, base); u != nil && c.specFirst(u) {
-					c.preload(u, scriptCORS(n))
+					c.preload(u, scriptCORS(n), c.specSubject(n))
 				}
 			case strings.Contains(rel, " stylesheet ") && !strings.Contains(rel, " alternate ") && !hasAttr(n, "disabled"):
 				if t := strings.TrimSpace(attr(n, "type")); t != "" && !strings.EqualFold(t, "text/css") {
@@ -126,7 +130,7 @@ func (c *Context) speculativeFetches(found []*html.Node) {
 					continue
 				}
 				if u := c.specURL(href, base); u != nil && c.specFirst(u) {
-					c.cssPreload(u, scriptCORS(n))
+					c.cssPreload(u, scriptCORS(n), cssSubject(n))
 				}
 			}
 		case "img":
@@ -142,6 +146,14 @@ func (c *Context) speculativeFetches(found []*html.Node) {
 			}
 		}
 	}
+}
+
+// specSubject is the scriptSubject of an element that the parser is yet to
+// insert.
+func (c *Context) specSubject(n *html.Node) cspSubject {
+	by := c.scriptSubject(n)
+	by.parserMade = isTag(n, "script")
+	return by
 }
 
 // specTemplates reports whether n is in a template (inTemplate), and
@@ -254,7 +266,7 @@ func (c *Context) imgRequest(u *url.URL, n *html.Node) resourceRequest {
 // an Origin header (to its own origin too, as Chrome's do), and to another
 // origin cookies only for use-credentials.
 func (c *Context) corsRequest(r *resourceRequest, crossorigin string) {
-	r.mode = "cors"
+	r.mode, r.url = "cors", c.upgraded(r.url)
 	if r.url.Scheme != "http" && r.url.Scheme != "https" {
 		return
 	}

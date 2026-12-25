@@ -23,7 +23,7 @@
 //
 // The page can be a URL (https:// is added when the scheme is missing), a
 // local HTML file, or - to read HTML from stdin. Flags may come before or
-// after the URL; run "scout help" or "scout <server> -h" for the lists.
+// after the URL; "scout help <command>" lists those of a command.
 package main
 
 import (
@@ -39,6 +39,7 @@ the browser to automation clients.
 
 usage: scout <command> [flags] <url|file|-> [args]
        scout <server> [flags]
+       scout help <command|server>    what it does and its flags
 
 page commands:
   markdown, md   page content as Markdown
@@ -48,7 +49,7 @@ page commands:
   eval           evaluate JavaScript in the page: scout eval URL 'document.title'
   screenshot     render the page to an image: scout screenshot URL -o page.png
 
-servers (run "scout <server> -h" for their flags):
+servers:
   cdp            Chrome DevTools Protocol on 127.0.0.1:9222 (Puppeteer, Playwright, chromedp)
   driver         WebDriver classic and BiDi on 127.0.0.1:4444 (Selenium, WebdriverIO,
                  Puppeteer with protocol: 'webDriverBiDi')
@@ -68,20 +69,22 @@ examples:
   curl -s https://example.com | scout text -
   scout driver -addr 127.0.0.1:4444
   scout cdp -addr 127.0.0.1:9222
-
-page command flags:
 `
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help" {
+	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
-		newFlags(&options{}).PrintDefaults()
-		if len(os.Args) < 2 {
-			os.Exit(2)
-		}
-		return
+		os.Exit(2)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	switch cmd {
+	case "help", "-h", "-help", "--help":
+		if len(args) == 0 {
+			fmt.Print(usage)
+			return
+		}
+		cmd, args = args[0], []string{"-h"}
+	}
 	switch cmd {
 	case "cdp":
 		runCDP(args)

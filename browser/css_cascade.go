@@ -2335,10 +2335,48 @@ func (c *Context) cssAssignedSlot(n *html.Node) *html.Node {
 	return c.assignedSlot(n) // named or manual assignment (shadow.go)
 }
 
+// styleVerdict is what a policy says about a style attribute's text.
+type styleVerdict struct {
+	text    string
+	allowed bool
+}
+
+// styleAttr is n's style attribute, "" if the policy does not allow it: one
+// of the markup or that setAttribute set, as opposed to what scripts do
+// through the CSSOM (allowStyle).
+func (c *Context) styleAttr(n *html.Node) string {
+	s := attr(n, "style")
+	if s == "" || len(c.cspList()) == 0 {
+		return s
+	}
+	v, ok := c.styleAttrs.lookup(n)
+	if !ok || v.text != s {
+		v = styleVerdict{s, c.inlineAllowed(inlineCode{directive: "style-src-attr", refused: "apply inline style", src: s, node: n})}
+		c.styleAttrs.set(n, v)
+	}
+	if !v.allowed {
+		return ""
+	}
+	return s
+}
+
+// allowStyle allows n the style attribute s, whatever the policy says.
+func (c *Context) allowStyle(n *html.Node, s string) {
+	if len(c.policy().csp) > 0 {
+		c.styleAttrs.set(n, styleVerdict{s, true})
+	}
+}
+
+// setStyleText sets n's style attribute as a script does with style.cssText.
+func (c *Context) setStyleText(n *html.Node, s string) {
+	c.allowStyle(n, s)
+	c.setAttribute(n, "style", s)
+}
+
 // cssInlineBlock returns the parsed style attribute of n.
 func (c *Context) cssInlineBlock(n *html.Node) *cssDeclBlock {
-	s, ok := getAttr(n, "style")
-	if !ok || s == "" {
+	s := c.styleAttr(n)
+	if s == "" {
 		return nil
 	}
 	st := c.cssState()

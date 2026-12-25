@@ -494,7 +494,7 @@ func (t *target) onEvent(ev browser.Event) {
 		}
 	case browser.WindowOpenEvent:
 		t.emit("Page", "Page.windowOpen", map[string]any{"url": e.URL, "windowName": "", "windowFeatures": []string{}, "userGesture": true})
-		go t.srv.createTargetOpener(e.URL, e.Origin, t.bctx, t.id)
+		go t.srv.createTargetOpener(e.URL, e.Origin, t.bctx, t.id, e.Sandbox)
 	}
 }
 

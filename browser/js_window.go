@@ -128,12 +128,26 @@ func (c *Context) installWindow() {
 		}
 		return fn, time.Duration(ms * float64(time.Millisecond)), args
 	}
+	// refused: a policy without 'unsafe-eval' allows no code in a string
+	refused := func(fn js.Value) bool {
+		if !fn.IsString() {
+			return false
+		}
+		_, ok := c.evalAllowed(fn.String(), false)
+		return !ok
+	}
 	_ = w.Set("setTimeout", newFn(vm, "setTimeout", func(call *js.Call) (js.Value, error) {
 		fn, d, args := timerArgs(call)
+		if refused(fn) {
+			return js.Int(0), nil
+		}
 		return js.Int(int64(c.addScriptTimer(fn, d, false, args))), nil
 	}))
 	_ = w.Set("setInterval", newFn(vm, "setInterval", func(call *js.Call) (js.Value, error) {
 		fn, d, args := timerArgs(call)
+		if refused(fn) {
+			return js.Int(0), nil
+		}
 		if c.liveIntervals >= maxLiveIntervals {
 			return js.Undefined, js.DOMException("QuotaExceededError", "Failed to execute 'setInterval' on 'Window': too many active intervals.")
 		}
@@ -213,6 +227,9 @@ func (c *Context) installWindow() {
 			if typ == "prompt" && call.Len() > 1 {
 				defPrompt = toStr(call.Args()[1])
 			}
+			if !c.mayShowDialog(typ) {
+				return map[string]js.Value{"alert": js.Undefined, "confirm": js.False, "prompt": js.Null}[typ], nil
+			}
 			c.page.emit(DialogEvent{Type: typ, Message: msg, DefaultPrompt: defPrompt, URL: c.url.String(), Context: c})
 			return def(call)
 		}
@@ -231,14 +248,19 @@ func (c *Context) installWindow() {
 		}
 		return js.Str(""), nil
 	})))
-	_ = w.Set("print", newFn(vm, "print", func(*js.Call) (js.Value, error) { return js.Undefined, nil }))
+	_ = w.Set("print", newFn(vm, "print", func(*js.Call) (js.Value, error) {
+		if c.mayShowDialog("print") && c.mayPrint() == nil { // hooks.go
+			c.page.emit(PrintEvent{Context: c})
+		}
+		return js.Undefined, nil
+	}))
 	_ = w.Set("open", newFn(vm, "open", func(call *js.Call) (js.Value, error) {
 		u := call.String(0)
 		if call.Arg(0).IsUndefined() {
 			u = "about:blank"
 		}
-		if r, err := c.resolve(u); err == nil {
-			c.page.emit(WindowOpenEvent{URL: r.String(), Origin: c.origin()})
+		if r, err := c.resolve(u); err == nil && c.mayOpenPopup(r.String()) {
+			c.page.emit(WindowOpenEvent{URL: r.String(), Origin: c.origin(), Sandbox: Sandbox{c.popupSandbox()}})
 		}
 		return js.Null, nil
 	}))

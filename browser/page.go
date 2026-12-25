@@ -51,7 +51,11 @@ type Page struct {
 	// documents show are fetched (image_loader.go), and the speculative
 	// parser fetches those it finds ahead (speculate.go)
 	painted atomic.Bool
-	onFrame atomic.Pointer[func()] // OnFrame
+	// bypassCSP is SetBypassCSP's, requestFilter SetRequestFilter's
+	bypassCSP     atomic.Bool
+	sandbox       atomic.Uint32 // SetSandbox's flags
+	requestFilter atomic.Pointer[func(RequestInfo) error]
+	onFrame       atomic.Pointer[func()] // OnFrame
 
 	subsMu sync.Mutex
 	subs   map[int]func(Event)
@@ -185,6 +189,8 @@ type navRequest struct {
 	formEntries   []formEntry      // a form submission's entries
 	navState      js.Value         // navigation API state for the new entry
 	navRealm      *Context         // realm of navState
+	submitter     *Context         // the document that submits the form, whose policy says where forms go
+	nav           *navLimits       // who limits it, when the fetch starts (security_policy.go)
 }
 
 // NewPage opens a new tab showing about:blank.
@@ -820,10 +826,16 @@ func (p *Page) navigate(req *navRequest) {
 		}
 	}
 	u := req.url
+	maker := req.initiator // the document that makes the navigation
+	if maker == nil && req.nav != nil {
+		maker = req.nav.initiator
+	}
 	if u.Scheme == "javascript" {
 		if p.ctx != nil {
 			src, _ := url.PathUnescape(strings.TrimPrefix(u.String(), "javascript:"))
-			p.ctx.runScriptSource(src, "javascript:")
+			if p.ctx.javascriptURLAllowed(src, maker) {
+				p.ctx.runScriptSource(src, "javascript:")
+			}
 		}
 		commit(p.loaderID, nil)
 		return
@@ -847,16 +859,20 @@ func (p *Page) navigate(req *navRequest) {
 	var err error
 	if req.content != nil {
 		res = &fetchedDocument{url: u, body: []byte(*req.content), contentType: "text/html"}
+		if maker != nil {
+			res.from = maker.policy()
+		}
 	} else {
 		if req.initiator != nil {
 			req.initiatorURL = req.initiator.siteURL()
 			_, req.userActivated = req.initiator.activationState()
 		}
+		req.nav = &navLimits{submitter: req.submitter, initiator: maker}
 		req.asked(req.initiator, nil, p.ctx)
 		req.download = req.downloadPolicy(p.b, req.initiator)
 		res, err = p.fetchDocument(req, loaderID)
 	}
-	if err == ErrDownload {
+	if errors.Is(err, ErrDownload) {
 		if req.userActivated && req.initiator != nil {
 			req.initiator.consumeActivation()
 		}
@@ -875,6 +891,10 @@ func (p *Page) navigate(req *navRequest) {
 		}
 		commit("", err)
 		return
+	}
+
+	if inheritsPolicy(res.url) {
+		res.from = req.makerPolicy(maker, nil, p.ctx)
 	}
 
 	// Commit: discard the old document. A reload keeps its scroll
@@ -901,6 +921,14 @@ func (p *Page) navigate(req *navRequest) {
 	c.reloadScroll = reloadScroll
 	c.charset = res.encoding // encoding.go
 	c.referrer = res.referrer
+	c.sandbox = sandboxFlags(p.sandbox.Load())
+	c.setPolicy(res.policy, res.from, nil) // security_policy.go
+	if c.sandboxed(sandboxOrigin) {
+		c.fx().origin, c.fx().originKey = "null", ""
+	}
+	if c.sandboxed(sandboxScripts) {
+		c.scripting = false
+	}
 	c.isolated = res.coop && res.coep && potentiallyTrustworthy(res.url) // window_surface.go
 	p.ctx = c
 	c.swController = res.controller // serviceworker.go

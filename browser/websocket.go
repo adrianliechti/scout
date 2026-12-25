@@ -161,6 +161,10 @@ func (c *Context) installWebSocket(n *js.Object) {
 		if !ok {
 			return js.Undefined, js.TypeError("wsConnect: callback required")
 		}
+		u, refused := c.page.admit(&resourceRequest{url: u, typ: "WebSocket", initiator: c.siteURL(), client: c}, u, false) // security_policy.go
+		if errors.Is(refused, errMixedContent) {
+			return js.Undefined, js.DOMException("SecurityError", "Failed to construct 'WebSocket': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.")
+		}
 		seq++
 		id := seq
 		ctx, cancel := context.WithCancel(context.Background())
@@ -190,7 +194,7 @@ func (c *Context) installWebSocket(n *js.Object) {
 				}
 			})
 		}
-		if c.page.b.opts.ContentBlocker.blocks(&resourceRequest{typ: "WebSocket", initiator: c.siteURL()}, u) {
+		if refused != nil {
 			deliver("fail")
 			s.shutdown()
 		} else {

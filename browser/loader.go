@@ -39,6 +39,12 @@ type fetchedDocument struct {
 	undeclared bool
 	raw        []byte
 	askedBy    string // the origin that asked for the document, of a frame's (samesite.go)
+	// policy is what the response says about security, from that of a
+	// document that comes from no server (makerPolicy). An opaque document,
+	// instead of a response that is refused, has no origin.
+	policy *responsePolicy
+	from   *securityPolicy
+	opaque bool
 }
 
 type resourceRequest struct {
@@ -76,6 +82,13 @@ type resourceRequest struct {
 	client     *Context
 	controller *swVersion
 	noWorker   bool // goes to the network (a navigation preload)
+	// owner is the document whose security policy limits the request, when
+	// client is not set (a worker's script); nav is set for a navigation.
+	// csp is what a script or style sheet element says to the policy, and
+	// is set once that allowed the first URL (security_policy.go).
+	owner *Context
+	nav   *navLimits
+	csp   cspSubject
 	// stream, if set, gets a network response as it arrives; the request
 	// may last as long as its body then (fetch_stream.go)
 	stream *responseStream
@@ -130,7 +143,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 		download: req.download,
 		url:      req.url, method: method, headers: h, body: req.body,
 		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
-		dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(), site: &req.cookies,
+		nav: req.nav, dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(), site: &req.cookies,
 		cache: map[bool]string{true: "no-cache"}[req.reload || method == http.MethodPost], // (they revalidate the document)
 		onRedirect: func(next *http.Request, via []*http.Request) error {
 			prev := via[len(via)-1]
@@ -207,7 +220,7 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 	return &fetchedDocument{url: res.url, status: res.status, body: body, contentType: mediaType, timing: timing,
 		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
 		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh"),
-		hints: parseHintPolicy(res.headers, urlOrigin(res.url))}, nil
+		hints: parseHintPolicy(res.headers, urlOrigin(res.url)), policy: parseResponsePolicy(res.url, res.headers)}, nil
 }
 
 // doRequest performs a request on behalf of the page and reports it through
@@ -215,8 +228,11 @@ func (p *Page) fetchDocument(req *navRequest, loaderID string) (*fetchedDocument
 func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceResponse, error) {
 	// Filter before a service worker, a CORS preflight or the cache can
 	// handle the request. Report blocked requests to the inspector too.
-	blocked := p.b.opts.ContentBlocker.blocks(&r, r.url)
-	if !blocked {
+	var refused error
+	if r.url != nil {
+		r.url, refused = p.admit(&r, r.url, false) // security_policy.go
+	}
+	if refused == nil {
 		if res, ok, err := p.swIntercept(&r); ok { // serviceworker.go
 			if err == nil && r.download != nil {
 				res.download = r.download.file(res.url, res.status, res.headers, int64(len(res.body)), io.NopCloser(bytes.NewReader(res.body)))
@@ -250,8 +266,8 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	}
 	var res *resourceResponse
 	var err error
-	if blocked {
-		err = errBlocked
+	if refused != nil {
+		err = refused
 	} else if r.cors != nil {
 		err = p.checkCORS(ctx, &r, r.url, r.method, headers, r.cors.origin)
 	}
@@ -377,8 +393,9 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		// net/http leaves spaces and other unescaped characters in a
 		// Location query verbatim. Keep existing escapes and separators.
 		req.URL.RawQuery = pctEncodeString(req.URL.RawQuery, inSpecialQuerySet)
-		if p.b.opts.ContentBlocker.blocks(&r, req.URL) {
-			return errBlocked
+		var err error
+		if req.URL, err = p.admit(&r, req.URL, true); err != nil {
+			return err
 		}
 		// Keep the page's headers across redirects (Go drops some by default).
 		for k, vs := range via[0].Header {

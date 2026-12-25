@@ -154,6 +154,10 @@ func (c *Context) SetInputFiles(n *html.Node, files []InputFile, add bool) error
 	if !ok1 || !ok2 {
 		return errors.New("file inputs are not supported")
 	}
+	files, err := c.mayUpload(files) // hooks.go
+	if err != nil {
+		return err
+	}
 	vm := c.realm()
 	var list []js.Value
 	if add {

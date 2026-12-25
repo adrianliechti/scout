@@ -1048,12 +1048,12 @@
         const res = await new Promise((ok, fail) => {
           try {
             reqId = N.request({
-              method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache, asker: r.asker,
+              method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache, asker: r.asker, integrity: r.integrity,
             }, (x) => {
               reqId = null;
               if (source) sourceEnd(source, x ? { reason: new TypeError('network error') } : null);
               else ok(x);
-            }, (head) => {
+            }, r.integrity ? undefined : (head) => { // (a hash is of all of the body)
               source = newSource(() => { if (reqId !== null) { N.requestAbort(reqId); reqId = null; } });
               head.feed = newFeed(source);
               ok(head);

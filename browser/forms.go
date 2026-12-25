@@ -902,6 +902,11 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 		}
 		return
 	}
+	if c.sandboxed(sandboxForms) {
+		to, _ := pick("formaction", "action")
+		c.consoleError("Blocked form submission to '" + to + "' because the form's frame is sandboxed and the 'allow-forms' permission is not set.")
+		return
+	}
 	action, ok := pick("formaction", "action")
 	var target *url.URL
 	if !ok || strings.TrimSpace(action) == "" {
@@ -932,11 +937,14 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 		}
 	}
 	if target.Scheme == "javascript" {
+		if !c.cspAllows(cspSubject{directive: "form-action", node: form}, target, true) {
+			return
+		}
 		c.formNavigate(form, func() { c.navigateTarget(navTarget, &navRequest{url: target, histIndex: -1}) })
 		return
 	}
 	req := &navRequest{method: http.MethodGet, referrer: c.navigationReferrer(form), histIndex: -1,
-		initiator: c, source: form, formEntries: entries} // the navigate event's (navigation.go)
+		initiator: c, submitter: c, source: form, formEntries: entries} // the navigate event's (navigation.go)
 	if submitter != nil {
 		req.source = submitter
 	}
