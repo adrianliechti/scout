@@ -31,5 +31,5 @@ xcrun nm -um build/imports/Scout | awk -v folder="$link" '
         }
     }'
 xcrun ld -arch arm64 -platform_version ios "$1" "$(xcrun --sdk macosx --show-sdk-version)" \
-    -dead_strip -Z "$out/ui.o" "$out/engine.a" "$link"/{UIKit,Foundation,CoreFoundation,CoreGraphics,QuartzCore,Security,libobjc,libSystem}.tbd \
+    -dead_strip -Z "$out/ui.o" "$out/page.o" "$out/engine.a" "$link"/{UIKit,Foundation,CoreFoundation,CoreGraphics,QuartzCore,Security,libobjc,libSystem}.tbd \
     -o "$2"

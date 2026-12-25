@@ -3,7 +3,7 @@ package main
 /*
 #include <stdlib.h>
 #include <stdint.h>
-void render(uintptr_t id, const unsigned char *pixels, int width, int height);
+#include "ui/frame.h"
 void location(uintptr_t id, const char *url, const char *title, int back, int forward, int loading);
 void keyboard(uintptr_t id, const char *kind);
 */
@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"unsafe"
 
+	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/engine"
 )
 
@@ -34,8 +35,62 @@ func ScoutTrim() {
 
 type window C.uintptr_t
 
-func (w window) draw(frame *image.RGBA) {
-	C.render(C.uintptr_t(w), (*C.uchar)(&frame.Pix[0]), C.int(frame.Rect.Dx()), C.int(frame.Rect.Dy()))
+func (w window) draw(f browser.CompositorFrame, scroll engine.ScrollState) {
+	bg := f.Background
+	frame := C.beginFrame(C.ScoutMetrics{
+		width: C.double(f.Width), height: C.double(f.Height), scale: C.double(f.Scale),
+		x: C.double(scroll.X), y: C.double(scroll.Y), shift: C.double(scroll.Shift), seq: C.uint64_t(scroll.UserSeq),
+		reset: flag(f.Reset), layersChanged: flag(f.LayersChanged), scrollersChanged: flag(f.ScrollersChanged),
+		userX: flag(f.UserScrollX), userY: flag(f.UserScrollY),
+		pageScrolled: flag(scroll.PageScrolled), canceled: flag(scroll.WheelCanceled),
+		red: C.uchar(bg.R), green: C.uchar(bg.G), blue: C.uchar(bg.B), alpha: C.uchar(bg.A),
+	})
+	for _, l := range f.Layers {
+		group := C.ScoutGroup{id: C.int(l.ID), fixed: flag(l.Kind == browser.FixedLayer || l.Fixed)}
+		if l.Kind == browser.StickyLayer {
+			k := l.Sticky
+			group.sticky = 1
+			group.horizontal = axis(k.Rect.X, k.Rect.W, k.Container.X, k.Container.W, k.Width, k.Inset[3], k.Inset[1])
+			group.vertical = axis(k.Rect.Y, k.Rect.H, k.Container.Y, k.Container.H, k.Height, k.Inset[0], k.Inset[2])
+		}
+		C.addGroup(frame, group)
+	}
+	for _, r := range f.Scrollers {
+		C.addRegion(frame, C.ScoutRegion{fixed: flag(r.Fixed), x: flag(r.X), y: flag(r.Y),
+			left: C.double(r.Rect.X), top: C.double(r.Rect.Y), width: C.double(r.Rect.W), height: C.double(r.Rect.H),
+			offsetX: C.double(r.ScrollX), offsetY: C.double(r.ScrollY), maxX: C.double(r.MaxX), maxY: C.double(r.MaxY)})
+	}
+	for _, ref := range f.Drops {
+		C.updateTile(frame, tile(ref), nil, 0, 0, 0)
+	}
+	for _, t := range f.Tiles {
+		info := tile(t.TileRef)
+		info.x = C.double(float64(t.X*f.TileSize) / f.Scale)
+		info.y = C.double(float64(t.Y*f.TileSize) / f.Scale)
+		sendImage(frame, info, t.Image)
+	}
+	for _, c := range f.Contents {
+		info := C.ScoutTile{layer: C.int(c.Layer), x: C.double(c.X), y: C.double(c.Y), width: C.double(c.W), height: C.double(c.H)}
+		sendImage(frame, info, c.Image)
+	}
+	C.endFrame(frame, C.uintptr_t(w))
+}
+
+func axis(pos, size, start, length, viewport, before, after float64) C.ScoutAxis {
+	return C.ScoutAxis{pos: C.double(pos), size: C.double(size), start: C.double(start), length: C.double(length),
+		viewport: C.double(viewport), before: C.double(before), after: C.double(after)}
+}
+
+func tile(k browser.TileRef) C.ScoutTile {
+	return C.ScoutTile{layer: C.int(k.Layer), column: C.int(k.X), row: C.int(k.Y)}
+}
+
+func sendImage(frame unsafe.Pointer, info C.ScoutTile, pixels *image.RGBA) {
+	if pixels == nil || pixels.Rect.Empty() {
+		C.updateTile(frame, info, nil, 0, 0, 0)
+		return
+	}
+	C.updateTile(frame, info, (*C.uchar)(&pixels.Pix[0]), C.int(pixels.Rect.Dx()), C.int(pixels.Rect.Dy()), C.int(pixels.Stride))
 }
 
 func flag(b bool) C.int {
@@ -90,8 +145,14 @@ func ScoutTap(handle C.uintptr_t, x, y C.double) {
 	v.tab.Tap(float64(x), float64(y), v.keyboard)
 }
 
-//export ScoutScroll
-func ScoutScroll(handle C.uintptr_t, x, y, dx, dy C.double) {
+//export ScoutViewport
+func ScoutViewport(handle C.uintptr_t, x, y, shift C.double, seq C.uint64_t) {
 	v := cgo.Handle(handle).Value().(*view)
-	v.tab.Wheel(float64(x), float64(y), float64(dx), float64(dy), true)
+	v.tab.ScrollTo(float64(x), float64(y), float64(shift), uint64(seq))
+}
+
+//export ScoutScroll
+func ScoutScroll(handle C.uintptr_t, x, y, dx, dy C.double, scroll C.int) {
+	v := cgo.Handle(handle).Value().(*view)
+	v.tab.Wheel(float64(x), float64(y), float64(dx), float64(dy), scroll != 0)
 }

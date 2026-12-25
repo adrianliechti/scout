@@ -4,28 +4,59 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/engine"
 )
 
 type snapshot struct {
-	size  image.Point
-	pixel color.RGBA
+	size   image.Point
+	pixel  color.RGBA
+	scroll engine.ScrollState
 }
 
 type testScreen struct {
+	tiles     map[browser.TileRef]*image.RGBA
+	base      int
 	frames    chan snapshot
 	locations chan engine.Location
 	fields    chan string
 }
 
-func (s *testScreen) draw(img *image.RGBA) {
+func newScreen() *testScreen {
+	return &testScreen{frames: make(chan snapshot, 64), locations: make(chan engine.Location, 64), fields: make(chan string, 8)}
+}
+
+// Sample a pixel from the document tiles at the engine's scroll position.
+func (s *testScreen) draw(f browser.CompositorFrame, scroll engine.ScrollState) {
+	if f.Reset || s.tiles == nil {
+		s.tiles = make(map[browser.TileRef]*image.RGBA)
+	}
+	if len(f.Layers) > 0 {
+		s.base = f.Layers[0].ID
+	}
+	for _, k := range f.Drops {
+		delete(s.tiles, k)
+	}
+	for _, update := range f.Tiles {
+		s.tiles[update.TileRef] = update.Image
+	}
+	px := func(x float64) int { return int(math.Round(x * f.Scale)) }
+	size := image.Pt(px(f.ViewportWidth), px(f.ViewportHeight))
+	x, y := size.X-20+px(scroll.X), 4+px(scroll.Y)
+	var pixel color.RGBA
+	if f.TileSize > 0 {
+		if tile := s.tiles[browser.TileRef{Layer: s.base, X: x / f.TileSize, Y: y / f.TileSize}]; tile != nil {
+			pixel = tile.RGBAAt(x%f.TileSize, y%f.TileSize)
+		}
+	}
 	select {
-	case s.frames <- snapshot{img.Rect.Size(), img.RGBAAt(img.Rect.Dx()-20, 4)}:
+	case s.frames <- snapshot{size, pixel, scroll}:
 	default:
 	}
 }
@@ -71,7 +102,7 @@ func TestBrowse(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	s := &testScreen{make(chan snapshot, 64), make(chan engine.Location, 64), make(chan string, 8)}
+	s := newScreen()
 	v := new(view)
 	v.open(s, 390, 660, 2, false, false)
 	defer v.close()
@@ -124,7 +155,7 @@ func TestScrolling(t *testing.T) {
 			</style><div></div><div></div>`)
 	}))
 	defer server.Close()
-	s := &testScreen{make(chan snapshot, 64), make(chan engine.Location, 64), make(chan string, 8)}
+	s := newScreen()
 	v := new(view)
 	v.open(s, 390, 480, 2, false, false)
 	defer v.close()
@@ -139,4 +170,39 @@ func TestScrolling(t *testing.T) {
 	waitFor(t, s.frames, bottom)
 	v.tab.Wheel(32, 100, 0, -650, true)
 	waitFor(t, s.frames, top)
+}
+
+func TestNativeScrolling(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><title>Ready</title>
+			<body style="height:5000px;margin:0;background:#123456">
+			<script>
+			addEventListener("scroll", () => document.title = "Offset " + scrollY)
+			addEventListener("wheel", e => e.preventDefault(), {passive:false})
+			</script>`)
+	}))
+	defer server.Close()
+	s := newScreen()
+	v := new(view)
+	v.open(s, 390, 480, 2, false, false)
+	defer v.close()
+	loaded := func(title string) {
+		t.Helper()
+		waitFor(t, s.locations, func(l engine.Location) bool { return !l.Loading && l.Title == title })
+	}
+	loaded("Scout")
+	v.input("navigate", server.URL+"/")
+	loaded("Ready")
+	// UIKit scrolls first. The wheel only notifies the page, and if the
+	// page cancels it, UIKit restores the previous position.
+	v.tab.ScrollTo(0, 640, 0, 1)
+	loaded("Offset 640")
+	v.tab.Wheel(32, 100, 0, 640, false)
+	f := waitFor(t, s.frames, func(f snapshot) bool { return f.scroll.WheelCanceled })
+	if f.scroll.UserSeq != 1 || f.scroll.Y != 640 {
+		t.Fatalf("wheel applied twice or lost its sequence: %+v", f.scroll)
+	}
+	v.tab.ScrollTo(0, 0, 0, 2)
+	loaded("Offset 0")
 }

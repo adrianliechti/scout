@@ -4,11 +4,9 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
-	"math"
 	"testing"
 
 	"github.com/adrianliechti/scout/browser"
-	"github.com/adrianliechti/scout/layout"
 )
 
 func solid(rect image.Rectangle, c color.RGBA) *image.RGBA {
@@ -17,117 +15,60 @@ func solid(rect image.Rectangle, c color.RGBA) *image.RGBA {
 	return p
 }
 
-func TestSurface(t *testing.T) {
-	var s surface
-	red := color.RGBA{R: 255, A: 255}
-	green := color.RGBA{G: 255, A: 255}
-	blue := color.RGBA{B: 255, A: 255}
-	ref := browser.TileRef{Layer: 1}
-	tile := solid(image.Rect(0, 0, 4, 4), red)
-	fixed := solid(image.Rect(0, 0, 1, 1), green)
-	f := browser.CompositorFrame{Scale: 2, TileSize: 4, ViewportWidth: 2, ViewportHeight: 2, Reset: true,
-		LayersChanged: true, Layers: []browser.CompositorLayer{{ID: 1, Kind: browser.DocumentLayer}, {ID: 2, Kind: browser.FixedLayer}},
-		Tiles:    []browser.TileUpdate{{TileRef: ref, Size: tile.Rect.Size(), Image: tile}},
-		Contents: []browser.LayerContent{{Layer: 2, Image: fixed}},
-	}
-	at := func(p *image.RGBA, x, y int, c color.RGBA) {
-		t.Helper()
-		if got := p.RGBAAt(x, y); got != c {
-			t.Fatalf("pixel %d,%d = %v, want %v", x, y, got, c)
-		}
-	}
-	img := s.paint(f)
-	at(img, 0, 0, green)
-	at(img, 1, 1, red)
-	clear(tile.Pix)
-	clear(fixed.Pix)
-	f.Reset, f.LayersChanged = false, false
-	f.Contents, f.Layers = nil, nil
-	f.ScrollY = 1
-	f.Tiles[0].Image = solid(image.Rect(2, 3, 3, 4), blue)
-	img = s.paint(f)
-	at(img, 0, 0, green)
-	at(img, 1, 1, red)
-	at(img, 2, 1, blue)
-	f.Tiles = nil
-	f.Drops = []browser.TileRef{ref}
-	f.LayersChanged = true
-	f.Layers = []browser.CompositorLayer{{ID: 3, Kind: browser.CanvasLayer, Fixed: true}}
-	f.Contents = []browser.LayerContent{{Layer: 3, X: 1, Y: 1, W: 1, H: 1, Image: solid(image.Rect(0, 0, 1, 1), blue)}}
-	img = s.paint(f)
-	at(img, 0, 0, color.RGBA{})
-	at(img, 3, 3, blue)
-	if len(s.tiles) != 0 || len(s.contents) != 1 {
-		t.Fatal("did not release obsolete tiles or layers")
-	}
-	f.Reset = true
-	f.LayersChanged = false
-	f.Contents = nil
-	at(s.paint(f), 3, 3, color.RGBA{})
-}
-
-func TestStickyAndTransparentLayers(t *testing.T) {
+func TestTilePatches(t *testing.T) {
 	var s surface
 	red := color.RGBA{R: 255, A: 255}
 	green := color.RGBA{G: 255, A: 255}
 	blue := color.RGBA{B: 128, A: 128}
-	auto := math.NaN()
+	ref := browser.TileRef{Layer: 1, X: 2, Y: 3}
 	tile := solid(image.Rect(0, 0, 8, 8), red)
-	overlay := solid(tile.Rect, blue)
-	header := solid(image.Rect(0, 0, 3, 1), green)
-	f := browser.CompositorFrame{
-		Scale: 1, TileSize: 8, ViewportWidth: 3, ViewportHeight: 4, LayersChanged: true,
-		Layers: []browser.CompositorLayer{
-			{ID: 1, Kind: browser.DocumentLayer, Opaque: true},
-			{ID: 2, Kind: browser.DocumentLayer},
-			{ID: 3, Kind: browser.StickyLayer, Sticky: layout.StickyConstraint{
-				Rect: layout.Rect{Y: 1, W: 3, H: 1}, Container: layout.Rect{W: 3, H: 8},
-				Inset: [4]float64{0, auto, auto, auto}, Viewport: true, Width: 3, Height: 4,
-			}},
-		},
-		Tiles: []browser.TileUpdate{
-			{TileRef: browser.TileRef{Layer: 1}, Size: tile.Rect.Size(), Image: tile},
-			{TileRef: browser.TileRef{Layer: 2}, Size: overlay.Rect.Size(), Image: overlay},
-		},
-		Contents: []browser.LayerContent{{Layer: 3, Y: 1, Image: header}},
+	patch := func(r image.Rectangle, c color.RGBA) browser.TileUpdate {
+		return browser.TileUpdate{TileRef: ref, Size: tile.Rect.Size(), Image: solid(r, c)}
 	}
-	img := s.paint(f)
-	mix := color.RGBA{R: 127, B: 128, A: 255}
-	if img.RGBAAt(1, 0) != mix || img.RGBAAt(1, 1) != green {
-		t.Fatalf("initial layers: %v %v", img.RGBAAt(1, 0), img.RGBAAt(1, 1))
+	f := browser.CompositorFrame{Reset: true, Tiles: []browser.TileUpdate{{TileRef: ref, Size: tile.Rect.Size(), Image: tile}}}
+	s.update(&f)
+	clear(tile.Pix)
+	f = browser.CompositorFrame{Tiles: []browser.TileUpdate{
+		patch(image.Rect(3, 2, 4, 5), green),
+		patch(image.Rect(1, 1, 4, 3), blue),
+	}}
+	s.update(&f)
+	if len(f.Tiles) != 1 || f.Tiles[0].Image.Bounds() != tile.Rect {
+		t.Fatalf("expected one full tile, got %v", f.Tiles)
 	}
-	f.LayersChanged, f.Tiles, f.Contents = false, nil, nil
-	f.ScrollY = 3
-	img = s.paint(f)
-	if img.RGBAAt(1, 0) != green || img.RGBAAt(1, 1) != mix {
-		t.Fatalf("scrolled layers: %v %v", img.RGBAAt(1, 0), img.RGBAAt(1, 1))
+	img := f.Tiles[0].Image
+	if img.RGBAAt(3, 3) != green || img.RGBAAt(3, 2) != blue || img.RGBAAt(6, 6) != red {
+		t.Fatal("patches lost pixels, alpha or paint order")
 	}
-	f.Contents = []browser.LayerContent{{Layer: 3, Y: 1, Image: solid(header.Rect, red)}}
-	if s.paint(f).RGBAAt(1, 0) != red {
-		t.Error("missed sticky header update")
+	f = browser.CompositorFrame{ScrollY: 33}
+	s.update(&f)
+	if len(f.Tiles) > 0 || s.tiles[ref] != img {
+		t.Fatal("scroll retransmitted or replaced a cached tile")
 	}
-	f.Contents[0].Image = nil
-	if s.paint(f).RGBAAt(1, 0) != mix {
-		t.Error("header stayed visible after removal")
+	f.Drops = []browser.TileRef{ref}
+	s.update(&f)
+	if len(s.tiles) != 0 {
+		t.Error("dropped tile retained")
 	}
 }
 
-func BenchmarkTabletScroll(b *testing.B) {
+func TestTileLifetime(t *testing.T) {
 	var s surface
-	f := browser.CompositorFrame{Scale: 2, TileSize: 512, ViewportWidth: 1330, ViewportHeight: 900,
-		LayersChanged: true, Layers: []browser.CompositorLayer{{ID: 1, Kind: browser.DocumentLayer, Opaque: true}}}
-	tile := solid(image.Rect(0, 0, 512, 512), color.RGBA{R: 12, G: 67, B: 166, A: 255})
-	for y := range 7 {
-		for x := range 6 {
-			f.Tiles = append(f.Tiles, browser.TileUpdate{TileRef: browser.TileRef{Layer: 1, X: x, Y: y},
-				Size: tile.Rect.Size(), Image: tile})
-		}
+	ref := browser.TileRef{Layer: 1}
+	next := browser.TileRef{Layer: 2}
+	tile := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	f := browser.CompositorFrame{Tiles: []browser.TileUpdate{
+		{TileRef: ref, Size: tile.Rect.Size(), Image: tile},
+		{TileRef: next, Size: tile.Rect.Size(), Image: tile},
+	}}
+	s.update(&f)
+	f = browser.CompositorFrame{LayersChanged: true, Layers: []browser.CompositorLayer{{ID: 2}}}
+	s.update(&f)
+	if s.tiles[ref] != nil || s.tiles[next] == nil {
+		t.Error("removed the wrong layer")
 	}
-	s.paint(f)
-	f.LayersChanged, f.Tiles = false, nil
-	b.ReportAllocs()
-	for b.Loop() {
-		f.ScrollY = math.Mod(f.ScrollY+4, 650)
-		s.paint(f)
+	s.update(&browser.CompositorFrame{Reset: true})
+	if len(s.tiles) > 0 {
+		t.Error("navigation retained old tiles")
 	}
 }

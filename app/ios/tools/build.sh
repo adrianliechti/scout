@@ -42,7 +42,7 @@ if $clt; then cc+=" -Wno-incompatible-sysroot"; fi
 GOOS=ios GOARCH=arm64 CGO_ENABLED=1 CC="$cc" \
     go build -trimpath -buildmode=c-archive -ldflags='-s -w' -o "$out/engine.a" .
 
-flags=(-target "$target" -isysroot "$sdk" -I"$out" -O2 -fobjc-arc -fblocks -Wall -Werror=unguarded-availability-new)
+flags=(-target "$target" -isysroot "$sdk" -I"$out" -I. -O2 -fobjc-arc -fblocks -Wall -Werror=unguarded-availability-new)
 if [[ "$platform" == MACCATALYST ]] || $clt; then
     flags+=(-iframework "$sdk/System/iOSSupport/System/Library/Frameworks"
             -isystem "$sdk/System/iOSSupport/usr/include")
@@ -52,12 +52,13 @@ if $clt; then
     mkdir -p "$out/include/OpenGLES"
     echo '@class EAGLContext;' > "$out/include/OpenGLES/EAGL.h"
     "$clang" "${flags[@]}" -Wno-incompatible-sysroot -I"$out/include" -c ui/main.m -o "$out/ui.o"
+    "$clang" "${flags[@]}" -Wno-incompatible-sysroot -I"$out/include" -c ui/PageView.m -o "$out/page.o"
     ./tools/clt-link.sh "$minimum" "$out/Scout"
 else
     if [[ "$platform" == MACCATALYST ]]; then
         flags+=(-F"$sdk/System/iOSSupport/System/Library/Frameworks")
     fi
-    "$clang" "${flags[@]}" ui/main.m "$out/engine.a" -Wl,-dead_strip \
+    "$clang" "${flags[@]}" ui/main.m ui/PageView.m "$out/engine.a" -Wl,-dead_strip \
         -framework UIKit -framework Foundation -framework CoreFoundation -framework CoreGraphics \
         -framework QuartzCore -framework Security -o "$out/Scout"
 fi

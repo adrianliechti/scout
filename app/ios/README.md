@@ -2,7 +2,9 @@
 
 A single tab built with the Scout Go engine and UIKit. The address bar,
 keyboard, sharing and gestures are native. Scout draws the page, handles
-navigation and interprets JavaScript and WebAssembly. The session lives in
+navigation and interprets JavaScript and WebAssembly. UIKit scrolls cached
+page tiles independently of the page's event loop. Scout handles nested
+scroll areas and sites that intercept wheel events. The session lives in
 memory. There are no saved tabs, downloads or browser extensions.
 
 Run commands from `app/ios` on an Apple silicon Mac with Go, [Task](https://taskfile.dev/)

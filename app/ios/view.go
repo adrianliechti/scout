@@ -3,7 +3,6 @@
 package main
 
 import (
-	"image"
 	"runtime"
 
 	"github.com/adrianliechti/scout/browser"
@@ -12,7 +11,7 @@ import (
 )
 
 type display interface {
-	draw(*image.RGBA)
+	draw(browser.CompositorFrame, engine.ScrollState)
 	locate(engine.Location)
 	keyboard(kind string)
 }
@@ -84,8 +83,9 @@ func (v *view) input(action, text string) {
 	}
 }
 
-func (v *view) ShowFrame(f browser.CompositorFrame, _ engine.ScrollState) {
-	v.draw(v.surface.paint(f))
+func (v *view) ShowFrame(f browser.CompositorFrame, scroll engine.ScrollState) {
+	v.surface.update(&f)
+	v.draw(f, scroll)
 }
 
 func (v *view) ShowLocation(loc engine.Location)  { v.locate(loc) }

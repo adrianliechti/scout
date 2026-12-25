@@ -1,35 +1,7 @@
-#import <UIKit/UIKit.h>
-#import "engine.h"
+#import "PageView.h"
 
-// One window and one tab. Only the main queue touches UIKit's view hierarchy.
-// Session numbers distinguish late callbacks from a disconnected scene.
-@interface PageView : UIImageView <UIKeyInput>
-@property(nonatomic) uintptr_t session;
-@property(nonatomic) UIKeyboardType keyboardType;
-@property(nonatomic) UIReturnKeyType returnKeyType;
-@property(nonatomic) UITextAutocorrectionType autocorrectionType;
-@property(nonatomic) UITextAutocapitalizationType autocapitalizationType;
-@property(nonatomic, getter=isSecureTextEntry) BOOL secureTextEntry;
-@property(nonatomic, strong, readwrite) UIView *inputAccessoryView;
-@end
-
-@implementation PageView
-- (BOOL)canBecomeFirstResponder { return YES; }
-- (BOOL)hasText { return YES; }
-- (void)insertText:(NSString *)text {
-    if (!_session) return;
-    if ([text isEqualToString:@"\n"]) {
-        ScoutInput(_session, "enter", NULL);
-        if (_returnKeyType != UIReturnKeyDefault) [self resignFirstResponder];
-    } else {
-        ScoutInput(_session, "insert", (char *)text.UTF8String);
-    }
-}
-- (void)deleteBackward {
-    if (_session) ScoutInput(_session, "delete", NULL);
-}
-@end
-
+// One window and one tab. Session numbers distinguish late callbacks from a
+// disconnected scene. Only the main queue touches UIKit's view hierarchy.
 @interface BrowserController : UIViewController <UITextFieldDelegate>
 @property(nonatomic, strong) PageView *page;
 @property(nonatomic, strong) UITextField *address;
@@ -192,17 +164,20 @@ static __weak BrowserController *front;
 - (void)viewDidLoad {
     [super viewDidLoad];
     front = self;
-    self.page = [[PageView alloc] init];
+    self.page = [[PageView alloc] initWithFrame:CGRectZero];
     self.page.userInteractionEnabled = YES;
     self.page.translatesAutoresizingMaskIntoConstraints = NO;
     self.page.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.page.autocorrectionType = UITextAutocorrectionTypeNo;
     [self.page addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap:)]];
-    [self.page addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
+    UIPanGestureRecognizer *nested = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
+    [nested requireGestureRecognizerToFail:self.page.panGestureRecognizer];
+    [self.page addGestureRecognizer:nested];
     // Trackpads and mouse wheels send scroll events, with their own momentum.
     UIPanGestureRecognizer *wheel = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(wheel:)];
     wheel.allowedScrollTypesMask = UIScrollTypeMaskAll;
     wheel.allowedTouchTypes = @[];
+    [wheel requireGestureRecognizerToFail:self.page.panGestureRecognizer];
     [self.page addGestureRecognizer:wheel];
     [self.view addSubview:self.page];
 
@@ -307,7 +282,7 @@ static __weak BrowserController *front;
 - (void)tap:(UITapGestureRecognizer *)tap {
     if (self.momentum) { [self stopMomentum]; return; }
     if (self.address.isFirstResponder) { [self dismissKeyboard]; return; }
-    CGPoint p = [tap locationInView:self.page];
+    CGPoint p = [self.page pointInViewport:tap];
     if (self.page.session) ScoutTap(self.page.session, p.x, p.y);
 }
 
@@ -319,22 +294,22 @@ static __weak BrowserController *front;
         // UIKit moves locationInView with the accumulated translation. Hit
         // test at the real pointer, even when that synthetic point leaves
         // the viewport or moves over a different scrollable element.
-        CGPoint p = [wheel locationInView:self.page];
+        CGPoint p = [self.page pointInViewport:wheel];
         self.touch = CGPointMake(p.x - delta.x, p.y - delta.y);
     }
     [wheel setTranslation:CGPointZero inView:self.page];
-    if (delta.x || delta.y) ScoutScroll(self.page.session, self.touch.x, self.touch.y, -delta.x, -delta.y);
+    if (delta.x || delta.y) ScoutScroll(self.page.session, self.touch.x, self.touch.y, -delta.x, -delta.y, 1);
 }
 
 - (void)pan:(UIPanGestureRecognizer *)pan {
     if (!self.page.session) return;
     if (pan.state == UIGestureRecognizerStateBegan) {
         [self stopMomentum];
-        self.touch = [pan locationInView:self.page];
+        self.touch = [self.page pointInViewport:pan];
     }
     CGPoint delta = [pan translationInView:self.page];
     [pan setTranslation:CGPointZero inView:self.page];
-    ScoutScroll(self.page.session, self.touch.x, self.touch.y, -delta.x, -delta.y);
+    ScoutScroll(self.page.session, self.touch.x, self.touch.y, -delta.x, -delta.y, 1);
     if (pan.state == UIGestureRecognizerStateEnded) {
         self.velocity = [pan velocityInView:self.page];
         self.momentum = [CADisplayLink displayLinkWithTarget:self selector:@selector(coast:)];
@@ -346,44 +321,23 @@ static __weak BrowserController *front;
     double dt = link.targetTimestamp - link.timestamp;
     CGPoint v = self.velocity;
     if (!self.page.session || (fabs(v.x) < 12 && fabs(v.y) < 12)) { [self stopMomentum]; return; }
-    ScoutScroll(self.page.session, self.touch.x, self.touch.y, -v.x * dt, -v.y * dt);
+    ScoutScroll(self.page.session, self.touch.x, self.touch.y, -v.x * dt, -v.y * dt, 1);
     double friction = exp(-5 * dt);
     self.velocity = CGPointMake(v.x * friction, v.y * friction);
 }
 @end
 
-// The paint goroutine owns the pixels until render returns. Copy once and
-// keep at most the most recent full frame while the main thread is busy.
-void render(uintptr_t session, const unsigned char *pixels, int width, int height) {
+// Deltas must be applied in order. Wait on the paint goroutine when the
+// main queue is busy, so pending tiles cannot accumulate without bound.
+void endFrame(void *raw, uintptr_t session) {
     @autoreleasepool {
-        CFDataRef data = CFDataCreate(NULL, pixels, (CFIndex)width * height * 4);
-        CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGImageRef cg = CGImageCreate(width, height, 8, 32, 4 * width, space,
-                                      kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast,
-                                      provider, NULL, false, kCGRenderingIntentDefault);
-        UIImage *frame = [UIImage imageWithCGImage:cg];
-        CGImageRelease(cg);
-        CGColorSpaceRelease(space);
-        CGDataProviderRelease(provider);
-        CFRelease(data);
-
-        static UIImage *pending;
-        static uintptr_t owner;
-        @synchronized (PageView.class) {
-            if (owner > session) return;
-            owner = session;
-            BOOL queued = pending != nil;
-            pending = frame;
-            if (queued) return;
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            @synchronized (PageView.class) {
-                BrowserController *c = front;
-                if (c.page.session == owner) c.page.image = pending;
-                pending = nil;
-            }
-        });
+        ScoutFrame *frame = (__bridge_transfer ScoutFrame *)raw;
+        void (^apply)(void) = ^{
+            PageView *page = front.page;
+            if (page.session == session) [page presentFrame:frame];
+        };
+        if (NSThread.isMainThread) apply();
+        else dispatch_sync(dispatch_get_main_queue(), apply);
     }
 }
 

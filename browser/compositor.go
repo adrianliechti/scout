@@ -62,7 +62,7 @@ type Compositor struct {
 	dir               float64   // where the viewport scrolled last: 1 down, -1 up
 	vel               float64   // how fast it scrolls down (CSS px a second; up: < 0)
 	ty                float64   // where a frame found it last, on the loop or off it (track)
-	at, moved         time.Time // when the frame before rendered, when one found the viewport scrolled
+	at                time.Time // when the viewport last moved, or the first frame
 	nonce             uint64
 	signs             signBuf
 	nextID            int
@@ -613,6 +613,9 @@ func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options
 // where a frame finds the viewport, on the loop or, off it, where the
 // window scrolled it.
 func (cp *Compositor) track(y float64, now time.Time) {
+	// Frames for images or animations between two scroll samples don't
+	// shorten the interval over which the viewport moved. Counting from
+	// the last paint can make a slow scroll prefetch several screens.
 	if y != cp.ty {
 		cp.dir = math.Copysign(1, y-cp.ty)
 		if dt := now.Sub(cp.at).Seconds(); dt > 0 {
@@ -622,11 +625,10 @@ func (cp *Compositor) track(y float64, now time.Time) {
 			}
 			cp.vel = v
 		}
-		cp.ty, cp.moved = y, now
-	} else if now.Sub(cp.moved) > scrollStill {
+		cp.ty, cp.at = y, now
+	} else if now.Sub(cp.at) > scrollStill {
 		cp.vel = 0
 	}
-	cp.at = now
 }
 
 // devicePixels rounds a length in device pixels up, as paint.Size does.
