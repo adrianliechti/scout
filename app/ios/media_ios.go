@@ -31,15 +31,23 @@ func (w window) OpenPlayer(id int, tracks []browser.MediaTrack) {
 }
 
 func (window) Reformat(id, index int, t browser.MediaTrack) {
+	codec := C.CString(t.Codec)
+	defer C.free(unsafe.Pointer(codec))
+	C.setTrack(C.int64_t(id), C.int(index), trackInfo(t), codec, (*C.uint8_t)(unsafe.SliceData(t.Config)), C.size_t(len(t.Config)))
+}
+
+func trackInfo(t browser.MediaTrack) C.ScoutTrack {
 	width, height := t.CodedWidth, t.CodedHeight
 	if width <= 0 || height <= 0 {
 		width, height = t.Width, t.Height
 	}
-	codec := C.CString(t.Codec)
-	defer C.free(unsafe.Pointer(codec))
-	track := C.ScoutTrack{scale: C.uint32_t(t.Timescale), width: C.int(width), height: C.int(height),
+	return C.ScoutTrack{scale: C.uint32_t(t.Timescale), width: C.int(width), height: C.int(height),
 		sampleRate: C.double(t.SampleRate), channels: C.int(t.Channels)}
-	C.setTrack(C.int64_t(id), C.int(index), track, codec, (*C.uint8_t)(unsafe.SliceData(t.Config)), C.size_t(len(t.Config)))
+}
+
+func sampleInfo(s browser.MediaSample) C.ScoutSample {
+	return C.ScoutSample{pts: C.int64_t(s.PTS), dts: C.int64_t(s.DTS),
+		duration: C.uint32_t(s.Duration), sync: flag(s.Sync), preroll: flag(s.Preroll)}
 }
 
 func (window) Enqueue(id, index int, samples []browser.MediaSample) {
@@ -47,9 +55,7 @@ func (window) Enqueue(id, index int, samples []browser.MediaSample) {
 		if len(s.Data) == 0 {
 			continue
 		}
-		sample := C.ScoutSample{pts: C.int64_t(s.PTS), dts: C.int64_t(s.DTS),
-			duration: C.uint32_t(s.Duration), sync: flag(s.Sync), preroll: flag(s.Preroll)}
-		C.playSample(C.int64_t(id), C.int(index), sample, (*C.uint8_t)(&s.Data[0]), C.size_t(len(s.Data)))
+		C.playSample(C.int64_t(id), C.int(index), sampleInfo(s), (*C.uint8_t)(&s.Data[0]), C.size_t(len(s.Data)))
 	}
 }
 

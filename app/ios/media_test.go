@@ -34,6 +34,26 @@ func TestPlayerCapabilities(t *testing.T) {
 	}
 }
 
+func TestWebCodecs(t *testing.T) {
+	for _, tc := range []struct {
+		track            browser.MediaTrack
+		always, hardware bool
+	}{
+		{browser.MediaTrack{Kind: "video", Codec: "avc1.640015"}, true, true},
+		{browser.MediaTrack{Kind: "video", Codec: "avc1.640015", CodedWidth: 8192, CodedHeight: 8192}, false, false},
+		{browser.MediaTrack{Kind: "video", Codec: "vp09.00.10.08", CodedWidth: 640, CodedHeight: 360}, false, true},
+		{browser.MediaTrack{Kind: "video", Codec: "av01.0.04M.08", CodedWidth: 640, CodedHeight: 360}, false, true},
+		{browser.MediaTrack{Kind: "video", Codec: "vp8", CodedWidth: 640, CodedHeight: 360}, false, false},
+		{browser.MediaTrack{Kind: "audio", Codec: "mp4a.40.2", Channels: 2, SampleRate: 48000}, true, true},
+		{browser.MediaTrack{Kind: "audio", Codec: "mp4a.40.2", Channels: 32, SampleRate: 48000}, false, false},
+		{browser.MediaTrack{Kind: "audio", Codec: "flac", Channels: 1, SampleRate: 48000}, false, false},
+	} {
+		if canDecode(tc.track, false, false) != tc.always || canDecode(tc.track, true, true) != tc.hardware {
+			t.Errorf("unexpected capabilities for %+v", tc.track)
+		}
+	}
+}
+
 type mediaScreen struct {
 	*testScreen
 	tracks  chan []browser.MediaTrack

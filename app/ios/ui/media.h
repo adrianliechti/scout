@@ -23,7 +23,15 @@ void flushPlayer(int64_t player);
 void controlPlayer(int64_t player, double time, double rate, double volume, int muted);
 void closePlayer(int64_t player);
 
+void configureDecoder(int64_t decoder, uintptr_t output, ScoutTrack track, int video,
+                      const char *codec, const uint8_t *config, size_t length);
+void decodeSample(int64_t decoder, ScoutSample sample, const uint8_t *bytes, size_t length);
+void flushDecoder(int64_t decoder);
+void closeDecoder(int64_t decoder);
+
 #ifdef __OBJC__
-@class CALayer;
+@class CALayer, NSString, NSData;
 CALayer *videoLayer(int64_t player, int fit);
+id videoDescription(ScoutTrack t, NSString *codec, NSData *config);
+id audioDescription(ScoutTrack t, NSString *codec, NSData *config);
 #endif

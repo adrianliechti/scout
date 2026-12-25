@@ -86,8 +86,36 @@ void openPlayer(int64_t player, int video, int audio) {
     }
 }
 
-static id videoDescription(ScoutTrack t, NSString *codec, NSData *config) {
-    if (!config.length || t.width < 1 || t.height < 1) return nil;
+// A WebCodecs AVC configuration can omit the coded size. Use the SPS
+// and PPS in the decoder configuration record to get it from Core Media.
+static id avcFormat(NSData *config) {
+    const uint8_t *data = config.bytes;
+    size_t size = config.length;
+    if (size < 7 || data[0] != 1) return nil;
+    int prefix = (data[4] & 3) + 1;
+    const uint8_t *sets[2];
+    size_t lengths[2], offset = 5;
+    for (int kind=0; kind<2; kind++) {
+        if (offset >= size) return nil;
+        int count = data[offset++] & (kind ? 255 : 31);
+        if (!count) return nil;
+        for (int i=0; i<count; i++) {
+            if (size - offset < 2) return nil;
+            size_t n = data[offset] * 256 + data[offset + 1];
+            offset += 2;
+            if (!n || n > size - offset) return nil;
+            if (!i) { sets[kind] = data + offset; lengths[kind] = n; }
+            offset += n;
+        }
+    }
+    CMVideoFormatDescriptionRef format = NULL;
+    CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, 2, sets, lengths, prefix, &format);
+    return CFBridgingRelease(format);
+}
+
+id videoDescription(ScoutTrack t, NSString *codec, NSData *config) {
+    if (!config.length) return nil;
+    if (t.width < 1 || t.height < 1) return [codec hasPrefix:@"avc"] ? avcFormat(config) : nil;
     CMVideoCodecType type;
     NSString *atom;
     if ([codec hasPrefix:@"avc1"] || [codec hasPrefix:@"avc3"]) {
@@ -110,7 +138,7 @@ static id videoDescription(ScoutTrack t, NSString *codec, NSData *config) {
     return CFBridgingRelease(format);
 }
 
-static id audioDescription(ScoutTrack t, NSString *codec, NSData *config) {
+id audioDescription(ScoutTrack t, NSString *codec, NSData *config) {
     AudioStreamBasicDescription desc = {0};
     desc.mSampleRate = t.sampleRate > 0 ? t.sampleRate : 44100;
     desc.mChannelsPerFrame = MAX(t.channels, 1);

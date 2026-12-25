@@ -51,17 +51,20 @@ if $clt; then
     # CoreImage only needs the class declaration. Scout doesn't use OpenGL ES.
     mkdir -p "$out/include/OpenGLES"
     echo '@class EAGLContext;' > "$out/include/OpenGLES/EAGL.h"
-    "$clang" "${flags[@]}" -Wno-incompatible-sysroot -I"$out/include" -c ui/main.m -o "$out/ui.o"
-    "$clang" "${flags[@]}" -Wno-incompatible-sysroot -I"$out/include" -c ui/PageView.m -o "$out/page.o"
-    "$clang" "${flags[@]}" -Wno-incompatible-sysroot -I"$out/include" -c ui/Media.m -o "$out/media.o"
-    ./tools/clt-link.sh "$minimum" "$out/Scout"
+    objects=()
+    for source in ui/*.m; do
+        object="$out/$(basename "$source" .m).o"
+        "$clang" "${flags[@]}" -Wno-incompatible-sysroot -I"$out/include" -c "$source" -o "$object"
+        objects+=("$object")
+    done
+    ./tools/clt-link.sh "$minimum" "$out/Scout" "${objects[@]}"
 else
     if [[ "$platform" == MACCATALYST ]]; then
         flags+=(-F"$sdk/System/iOSSupport/System/Library/Frameworks")
     fi
-    "$clang" "${flags[@]}" ui/main.m ui/PageView.m ui/Media.m "$out/engine.a" -Wl,-dead_strip \
+    "$clang" "${flags[@]}" ui/*.m "$out/engine.a" -Wl,-dead_strip \
         -framework UIKit -framework Foundation -framework CoreFoundation -framework CoreGraphics \
-        -framework AVFoundation -framework CoreMedia -framework VideoToolbox \
+        -framework AVFoundation -framework AVFAudio -framework CoreMedia -framework CoreVideo -framework VideoToolbox \
         -framework QuartzCore -framework Security -o "$out/Scout"
 fi
 xcrun vtool -show-build "$out/Scout" | grep -Eq "platform +$platform$"

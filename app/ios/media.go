@@ -2,9 +2,41 @@ package main
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/adrianliechti/scout/browser"
 )
+
+const maxFramePixels = 4096 * 2304
+
+// Limit native decoder allocations even for configurations supplied by JS.
+// H.264 can supply its dimensions in-band with its first key frame.
+func canDecode(t browser.MediaTrack, vp9, av1 bool) bool {
+	switch t.Kind {
+	case "video":
+		w, h := t.CodedWidth, t.CodedHeight
+		if w < 0 || h < 0 || w > 8192 || h > 8192 || w*h > maxFramePixels {
+			return false
+		}
+		if strings.HasPrefix(t.Codec, "avc1.") || strings.HasPrefix(t.Codec, "avc3.") {
+			return true
+		}
+		if w == 0 || h == 0 {
+			return false
+		}
+		return strings.HasPrefix(t.Codec, "hvc1.") || strings.HasPrefix(t.Codec, "hev1.") ||
+			vp9 && strings.HasPrefix(t.Codec, "vp09.") || av1 && strings.HasPrefix(t.Codec, "av01.")
+	case "audio":
+		if t.Channels < 1 || t.Channels > 8 || t.SampleRate < 8000 || t.SampleRate > 192000 {
+			return false
+		}
+		switch t.Codec {
+		case "mp4a.40.2", "mp3":
+			return true
+		}
+	}
+	return false
+}
 
 // Advertise containers Scout can parse and codecs AVFoundation can play.
 // The same list drives HTMLMediaElement and Media Source Extensions.

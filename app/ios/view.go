@@ -56,10 +56,18 @@ func (v *view) open(screen display, width, height, scale float64, dark bool, d d
 	var host engine.View = v
 	if player, ok := screen.(mediaDisplay); ok {
 		opts.Video, opts.Audio = player.players()
-		host = struct {
+		type playerView struct {
 			*view
 			browser.MediaHost
-		}{v, player}
+		}
+		pv := playerView{v, player}
+		host = pv
+		if codecs, ok := player.(browser.CodecHost); ok {
+			host = struct {
+				playerView
+				browser.CodecHost
+			}{pv, codecs}
+		}
 	}
 	v.browser = browser.New(opts)
 	v.tab = engine.NewTab(v.browser, host, geometry(width, height), width, height, scale, dark, "")

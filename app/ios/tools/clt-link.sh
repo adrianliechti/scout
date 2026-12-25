@@ -12,7 +12,7 @@ xcrun nm -um build/imports/Scout | awk -v folder="$link" '
         sym = $(NF-2)
         if (lib == "libSystem") path[lib] = "/usr/lib/libSystem.B.dylib"
         else if (lib == "libobjc") path[lib] = "/usr/lib/libobjc.A.dylib"
-        else if (lib ~ /^(AVFoundation|CoreMedia|VideoToolbox|CoreFoundation|CoreGraphics|Foundation|QuartzCore|Security|UIKit)$/)
+        else if (lib ~ /^(AVFoundation|AVFAudio|CoreMedia|CoreVideo|VideoToolbox|CoreFoundation|CoreGraphics|Foundation|QuartzCore|Security|UIKit)$/)
             path[lib] = "/System/Library/Frameworks/" lib ".framework/" lib
         else { print "Unexpected import from " lib > "/dev/stderr"; exit 1 }
         symbols[lib] = symbols[lib] (symbols[lib] ? ", " : "") sym
@@ -31,7 +31,7 @@ xcrun nm -um build/imports/Scout | awk -v folder="$link" '
         }
     }'
 xcrun ld -arch arm64 -platform_version ios "$1" "$(xcrun --sdk macosx --show-sdk-version)" \
-    -dead_strip -Z "$out/ui.o" "$out/page.o" "$out/media.o" "$out/engine.a" \
+    -dead_strip -Z "${@:3}" "$out/engine.a" \
     "$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a" \
-    "$link"/{UIKit,Foundation,CoreFoundation,CoreGraphics,QuartzCore,Security,AVFoundation,CoreMedia,VideoToolbox,libobjc,libSystem}.tbd \
+    "$link"/{UIKit,Foundation,CoreFoundation,CoreGraphics,QuartzCore,Security,AVFoundation,AVFAudio,CoreMedia,CoreVideo,VideoToolbox,libobjc,libSystem}.tbd \
     -o "$2"
