@@ -152,9 +152,9 @@ func (x temporalValue) toString(r *Runtime, options Value) Value {
 	f := r.temporalFormat(x.kind, options)
 	if f.step != 1 {
 		if x.kind == temporalZonedDateTime {
-			x = x.inZone(x.instant().roundClock(f.step, f.mode))
+			x = x.inZone(x.instant().roundTime(f.step, f.mode, true))
 		} else {
-			x.temporalTime = x.temporalTime.roundClock(f.step, f.mode)
+			x.temporalTime = x.temporalTime.roundTime(f.step, f.mode, x.kind == temporalInstant)
 			x.checked(r)
 		}
 	}

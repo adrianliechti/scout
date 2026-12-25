@@ -12,8 +12,8 @@ or as a Go library.
 
 - **Its own JavaScript engine.** [`scout/js`](js/README.md) compiles source
   to bytecode, and what runs often to machine code on x86-64 and ARM64
-  (Linux, macOS and Windows). It supports ES2023+ and modules, and passes
-  99.2% of test262 (excluding `intl402` and Temporal). `Intl` formats with
+  (Linux, macOS and Windows). It supports ES2023+, modules and Temporal,
+  and passes over 99% of test262 outside `intl402`. `Intl` formats with
   CLDR locale data the way Chrome does.
 - **Its own WebAssembly runtime.** [`scout/wasm`](wasm) validates modules
   and compiles them to machine code on x86-64 and ARM64 (Linux, macOS and
@@ -608,10 +608,10 @@ CPU and memory that loading and scrolling them take, compared to a run before
 
 - Layout is approximate, so screenshots will not match Chrome's pixel for
   pixel.
-- `Intl` has the Gregorian, Buddhist, Japanese, Persian and ROC calendars
-  only (Islamic, Chinese, Hebrew and the others fall back to Gregorian),
-  and segments words without dictionaries (Chinese, Japanese and Thai
-  text breaks differently from Chrome). No Temporal.
+- Temporal and `Intl` approximate Chinese and Dangi dates outside
+  1800–2199 and Umm al-Qura dates outside 1300–1600 AH. `Intl` segments
+  words without dictionaries, so Chinese, Japanese and Thai text breaks
+  differently from Chrome.
 - WebAssembly is compiled once, when a function is first called, without the
   optimizations that Chrome does later to what runs often. On other systems,
   or with `SCOUT_WASM_INTERPRET=1`, it is interpreted, five to twenty times

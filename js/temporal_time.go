@@ -2,8 +2,10 @@ package js
 
 import (
 	"cmp"
+	"encoding/binary"
 	"math"
 	"math/big"
+	"math/bits"
 	"time"
 )
 
@@ -81,10 +83,16 @@ func (r *Runtime) epochNanos(v Value) temporalTime {
 	if n.IsInt64() {
 		return balanceTime(0, n.Int64())
 	}
-	var days, ns big.Int
 	if n.BitLen() <= 73 {
-		days.DivMod(n, big.NewInt(nsDay), &ns)
-		t := temporalTime{days.Int64(), ns.Int64()}
+		// Divide the magnitude into days and a sub-day remainder.
+		// The high word has at most nine bits, well below the divisor.
+		var buf [16]byte
+		n.FillBytes(buf[:])
+		days, ns := bits.Div64(binary.BigEndian.Uint64(buf[:8]), binary.BigEndian.Uint64(buf[8:]), uint64(nsDay))
+		t := temporalTime{int64(days), int64(ns)}
+		if n.Sign() < 0 {
+			t = t.neg()
+		}
 		if t.validInstant() {
 			return t
 		}
@@ -93,10 +101,17 @@ func (r *Runtime) epochNanos(v Value) temporalTime {
 }
 
 func (a temporalTime) bigNanos() *big.Int {
+	// BigInt results are immutable in JS. Allocate their magnitude
+	// alongside the header, including room for the largest duration.
+	p := new(struct {
+		n     big.Int
+		words [128 / bits.UintSize]big.Word
+	})
+	n := p.n.SetBits(p.words[:])
 	if a.days >= -106751 && a.days <= 106750 {
-		return big.NewInt(a.days*nsDay + a.ns)
+		return n.SetInt64(a.days*nsDay + a.ns)
 	}
-	n := new(big.Int).Mul(big.NewInt(a.days), big.NewInt(nsDay))
+	n.Mul(big.NewInt(a.days), big.NewInt(nsDay))
 	return n.Add(n, big.NewInt(a.ns))
 }
 
@@ -168,21 +183,26 @@ func negateRounding(mode string) string {
 	return mode
 }
 
-// RoundTime and RoundTemporalInstant round within a day, so even a
-// negative epoch uses the positive rounding mode.
-func roundClock(ns, step int64, mode string) int64 {
-	q, rem := ns/step, ns%step
-	if rem != 0 && roundUp(mode, false, cmp.Compare(rem*2, step), q%2 != 0) {
-		q++
-	}
-	return q * step
-}
-
-func (t temporalTime) roundClock(step int64, mode string) temporalTime {
+// Round within the day, treating even a negative epoch as positive
+// for the rounding direction. Instants and durations count increments
+// across midnight. An odd number of steps in a day (e.g. three 8-hour
+// steps) then changes which side of a half-even tie wins.
+func (t temporalTime) roundTime(step int64, mode string, countDays bool) temporalTime {
 	if step == 1 {
 		return t
 	}
-	return balanceTime(t.days, roundClock(t.ns, step, mode))
+	q, rem := t.ns/step, t.ns%step
+	if rem == 0 {
+		return t
+	}
+	odd := q%2 != 0
+	if countDays && mode == "halfEven" && t.days%2 != 0 && nsDay/step%2 != 0 {
+		odd = !odd
+	}
+	if roundUp(mode, false, cmp.Compare(rem*2, step), odd) {
+		q++
+	}
+	return balanceTime(t.days, q*step)
 }
 
 // roundElapsed is for signed time durations. Sub-day steps divide the
@@ -202,12 +222,7 @@ func (t temporalTime) roundElapsed(unit temporalUnit, inc int64, mode string) te
 		}
 		return temporalTime{days: q * inc}
 	}
-	step := unitNS[unit] * inc
-	if mode == "halfEven" && t.days%2 != 0 && nsDay/step%2 != 0 && t.ns%step*2 == step {
-		// An odd number of increments per day flips the parity.
-		return balanceTime(t.days, roundClock(t.ns+step, step, mode)-step)
-	}
-	return t.roundClock(step, mode)
+	return t.roundTime(unitNS[unit]*inc, mode, true)
 }
 
 func (r *Runtime) temporalUnit(v Value) temporalUnit {

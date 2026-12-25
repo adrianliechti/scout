@@ -3,7 +3,10 @@
 // ordinals, distinct from month codes in calendars with leap months.
 package calendar
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // ID is a canonical Unicode calendar type. ISO is the zero value.
 type ID uint8
@@ -146,7 +149,13 @@ func (c ID) YearStart(year int) int64 {
 		// Chaitra 1 is March 22, or March 21 in a Gregorian leap year.
 		return ISODays(year+78, 1, 1) + 80
 	case Persian:
-		return -492268 + 365*(y-1) + div(8*y+21, 33)
+		start := -492268 + 365*(y-1) + div(8*y+21, 33)
+		if year >= int(persianEarlyYears[0]) && year <= int(persianEarlyYears[len(persianEarlyYears)-1]) {
+			if _, early := slices.BinarySearch(persianEarlyYears[:], uint16(year)); early {
+				start--
+			}
+		}
+		return start
 	case UmmAlQura, IslamicCivil, IslamicTBLA:
 		if c == UmmAlQura && year >= 1300 && year <= 1600 {
 			return int64(ummAlQura[year-1300].start)

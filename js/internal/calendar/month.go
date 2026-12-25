@@ -1,7 +1,7 @@
 package calendar
 
 //go:generate node generate.mjs
-//go:generate gofmt -w lunar_data.go
+//go:generate gofmt -w calendar_data.go
 
 // The tables record the start of each year, the count of preceding
 // months, a bit per 30-day month, and the ordinal of the leap month.

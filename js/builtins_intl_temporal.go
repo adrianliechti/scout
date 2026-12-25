@@ -175,7 +175,7 @@ func (r *Runtime) durationLocaleString(d temporalDurationFields, locales, option
 			c.duration = df
 		}
 	}
-	return StringValue(joinIntlParts(df.format(r, d)))
+	return df.formatString(d)
 }
 
 func (r *Runtime) temporalLocaleString(x temporalValue, locales, options Value) Value {
@@ -211,7 +211,10 @@ func (r *Runtime) temporalLocaleString(x temporalValue, locales, options Value) 
 
 func (x temporalValue) localized(f *intl.DateFormatter) Value {
 	var buf [96]byte
-	b := f.AppendFormat(buf[:0], x.formatMillis())
+	return localizedString(f.AppendFormat(buf[:0], x.formatMillis()))
+}
+
+func localizedString(b []byte) Value {
 	for _, c := range b {
 		if c >= 128 {
 			return StringValue(string(b))

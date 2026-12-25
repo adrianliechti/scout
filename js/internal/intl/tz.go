@@ -164,14 +164,26 @@ func metazone(zone string, t time.Time) string {
 	if v == "" {
 		return ""
 	}
-	ts := t.UTC().Format("2006-01-02 15:04")
-	for _, e := range strings.Split(v, ";") {
-		p := strings.Split(e, "|")
-		if len(p) != 3 {
+	// Most zones have only one metazone, without date bounds.
+	var buf [32]byte
+	var ts []byte
+	for e := range strings.SplitSeq(v, ";") {
+		name, bounds, ok := strings.Cut(e, "|")
+		if !ok {
 			continue
 		}
-		if (p[1] == "" || ts >= p[1]) && (p[2] == "" || ts < p[2]) {
-			return p[0]
+		from, to, ok := strings.Cut(bounds, "|")
+		if !ok {
+			continue
+		}
+		if from == "" && to == "" {
+			return name
+		}
+		if ts == nil {
+			ts = t.UTC().AppendFormat(buf[:0], "2006-01-02 15:04")
+		}
+		if (from == "" || string(ts) >= from) && (to == "" || string(ts) < to) {
+			return name
 		}
 	}
 	return ""
