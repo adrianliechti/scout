@@ -395,9 +395,6 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		req.method = http.MethodGet
 	}
 	requests := p.requestStarted()
-	if f.owner != nil {
-		frameLoadOwners.Store(loaderID, f.owner) // an iframe resource of its container (perf_nav.go)
-	}
 	f.fetching++
 	// The fetch destination (a popup's is a document) and the initiating
 	// document (the container's for a child frame's own navigations).
@@ -432,7 +429,6 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		res, err := p.fetchDocument(p.lifetime, req, loaderID)
 		p.tasks.push(l, func() {
 			f.fetching--
-			frameLoadOwners.Delete(loaderID)
 			requests.finished()
 			if superseded() {
 				return

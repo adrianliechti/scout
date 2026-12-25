@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"sync"
 	"time"
 
 	"github.com/adrianliechti/scout/js"
@@ -18,10 +17,6 @@ type navTiming struct {
 	redirectEnd time.Time // the last redirect response
 	responseEnd time.Time
 }
-
-// frameLoadOwners maps the loader ID of an iframe navigation's fetch to the
-// container document, which reports it as an "iframe" resource.
-var frameLoadOwners sync.Map // loaderID -> *Context
 
 // takeNavTiming moves a pending navigation timing of p to c (newContext):
 // the navigation start becomes the document's time origin.

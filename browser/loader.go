@@ -308,7 +308,11 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	if r.referrer != "" && headers.Get("Referer") == "" {
 		headers.Set("Referer", r.referrer)
 	}
-	p.emit(RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, PostData: string(r.body), Type: r.typ, Time: time.Now()})
+	event := RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, PostData: string(r.body), Type: r.typ, Time: time.Now()}
+	if r.nav != nil && r.nav.embedder != nil {
+		event.frameOwnerID = r.nav.embedder.loaderID
+	}
+	p.emit(event)
 
 	responded := false
 	arrived := func(res *resourceResponse) {

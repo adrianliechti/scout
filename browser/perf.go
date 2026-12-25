@@ -123,12 +123,10 @@ func (c *Context) recordResources() {
 		case RequestEvent:
 			in := resourceInitiator(e.Type)
 			if e.LoaderID != loader {
-				// A nested frame's document fetch (perf_nav.go).
-				if o, ok := frameLoadOwners.Load(e.LoaderID); ok && o == c && e.Type == "Document" {
-					in = "iframe"
-				} else {
+				if e.Type != "Document" || e.frameOwnerID == "" || e.frameOwnerID != loader {
 					return
 				}
+				in = "iframe"
 			}
 			if in == "" {
 				return
