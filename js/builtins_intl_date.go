@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/adrianliechti/scout/js/internal/calendar"
 	"github.com/adrianliechti/scout/js/internal/intl"
 )
 
@@ -68,6 +69,11 @@ func (r *Runtime) dateTimeOptions(locales, options Value, required string, zone 
 	const svc = "Intl.DateTimeFormat"
 	r.getStringOption(opts, "localeMatcher", svc, []string{"lookup", "best fit"}, "best fit")
 	cal := r.typeOption(opts, "calendar")
+	if cal != "" {
+		if id, ok := calendar.Parse(cal); ok {
+			cal = id.String()
+		}
+	}
 	ns := r.numberingSystemOption(opts, svc)
 	hour12 := r.getBoolOption(opts, "hour12")
 	hc := r.getStringOption(opts, "hourCycle", svc, []string{"h11", "h12", "h23", "h24"}, "")

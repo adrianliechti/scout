@@ -1,6 +1,7 @@
 package intl
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1313,5 +1314,10 @@ func SupportedValues(key string) []string {
 	if key == "timeZone" {
 		return supportedZones()
 	}
-	return strings.Fields(supp("chrome")["values/"+key])
+	values := strings.Fields(supp("chrome")["values/"+key])
+	if key == "calendar" {
+		// Only include canonical calendars the formatter implements.
+		values = slices.DeleteFunc(values, func(id string) bool { return !SupportedCalendar(id) })
+	}
+	return values
 }

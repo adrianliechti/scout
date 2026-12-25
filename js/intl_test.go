@@ -626,3 +626,15 @@ func TestIntlZoneIdentifiers(t *testing.T) {
 		}
 	}
 }
+
+func TestIntlCalendarNames(t *testing.T) {
+	got := runJS(t, `
+ const calendar = name => new Intl.DateTimeFormat("en",{calendar:name}).resolvedOptions().calendar;
+ const supported=Intl.supportedValuesOf("calendar");
+ [calendar("ISLAMICC"),calendar("ethiopic-amete-alem"),calendar("ISO8601"),
+  supported.includes("islamic-civil"),supported.every(c=>calendar(c)===c)].join()
+ `)
+	if got != "islamic-civil,ethioaa,iso8601,true,true" {
+		t.Fatal(got)
+	}
+}
