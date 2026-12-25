@@ -77,6 +77,9 @@ const (
 	nBackref
 	nBOL
 	nEOL
+	nStartInput // \A
+	nEndInput   // \z
+	nFinalEnd   // \Z, also before a final LineTerminatorSequence
 	nWordB
 	nNotWordB
 	nLook // lookaround
@@ -291,6 +294,19 @@ func (p *parser) parseTerm() *node {
 		p.pos++
 		return &node{kind: nEOL}
 	case '\\':
+		if p.unicode {
+			switch p.peekAt(1) {
+			case 'A':
+				p.pos += 2
+				return &node{kind: nStartInput}
+			case 'z':
+				p.pos += 2
+				return &node{kind: nEndInput}
+			case 'Z':
+				p.pos += 2
+				return &node{kind: nFinalEnd}
+			}
+		}
 		if p.peekAt(1) == 'b' {
 			p.pos += 2
 			return &node{kind: nWordB}

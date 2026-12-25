@@ -23,6 +23,7 @@ const (
 	opGroup            // a: group, b: mark register
 	opBOL              // fMulti
 	opEOL              // fMulti
+	opFinalEnd         // end of input or before its last line terminator
 	opWordB            // fNeg, fExtra
 	opBackref          // a: backref list index; fICase
 	opLook             // a: continuation pc; fNeg; body follows, ends with opLookEnd
@@ -238,6 +239,12 @@ func (c *compiler) genF(n *node, f Flags, back bool, follow *node) {
 			fl |= fICase
 		}
 		c.emit(inst{op: opBackref, fl: fl, a: int32(len(c.brefs) - 1)})
+	case nStartInput:
+		c.emit(inst{op: opBOL})
+	case nEndInput:
+		c.emit(inst{op: opEOL})
+	case nFinalEnd:
+		c.emit(inst{op: opFinalEnd})
 	case nBOL, nEOL:
 		op := opBOL
 		if n.kind == nEOL {
@@ -409,8 +416,8 @@ func (c *compiler) possessive(atom *node, f Flags, follow *node) bool {
 		return false
 	}
 	switch follow.kind {
-	case nEOL:
-		if !f.Multiline {
+	case nEOL, nEndInput:
+		if follow.kind == nEndInput || !f.Multiline {
 			return true
 		}
 		as := c.rangesOf(atom, f)
@@ -721,6 +728,12 @@ func (m *Machine) run(pc, pos int) bool {
 			}
 		case opEOL:
 			if pos == m.n || (in.fl&fMulti != 0 && isLineTerm(m.at(pos))) {
+				pc++
+				continue
+			}
+		case opFinalEnd:
+			if pos == m.n || pos == m.n-1 && isLineTerm(m.at(pos)) ||
+				pos == m.n-2 && m.at(pos) == '\r' && m.at(pos+1) == '\n' {
 				pc++
 				continue
 			}

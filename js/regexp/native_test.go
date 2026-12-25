@@ -242,3 +242,27 @@ func TestNativeMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeBufferBoundaries(t *testing.T) {
+	for _, pattern := range []string{`\Ax\z`, `\Z`, `x*\Z`, `\Z\n`, `(?<=x\Z)`} {
+		re, err := Compile(utf16.Encode([]rune(pattern)), "mu")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := compileNative(re, false)
+		if c == nil {
+			t.Fatalf("could not compile /%s/mu", pattern)
+		}
+		re.code[0].native.Store(c)
+		plain := interpreted(re)
+		var m, p Machine
+		for _, s := range []string{"", "x", "x\n", "x\r", "x\r\n", "\nx", "x\nx", "\nx\n", "x\n\n", "x\r\r", "x\ry"} {
+			for start := 0; start <= len(s); start++ {
+				want := p.Exec(plain, s, nil, start, false, nil)
+				if got := m.Exec(re, s, nil, start, false, nil); !slices.Equal(got, want) {
+					t.Fatalf("/%s/mu on %q at %d: %v, want %v", pattern, s, start, got, want)
+				}
+			}
+		}
+	}
+}
