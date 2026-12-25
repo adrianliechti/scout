@@ -251,13 +251,13 @@ func (r *Runtime) initNumberFormat(ns *Object) {
 	c, ir.numberFormatProto = r.intlClass(ns, "NumberFormat", 0, func(r *Runtime, args []Value, nt *Object) Value {
 		return objVal(r.newNumberFormat(arg(args, 0), arg(args, 1), nt))
 	}, func(r *Runtime, this Value, args []Value) Value {
-		return objVal(r.newNumberFormat(arg(args, 0), arg(args, 1), nil))
+		return r.chainIntlFormat(this, r.realm.intl.numberFormatCtor, r.newNumberFormat(arg(args, 0), arg(args, 1), nil))
 	})
 	ir.numberFormatCtor = c
 	r.supportedLocalesOf(c, intl.SvcNumber)
 	p := ir.numberFormatProto
 	r.defineFunc(p, "resolvedOptions", 0, func(r *Runtime, this Value, args []Value) Value {
-		nf := thisIntl[intlNumberFormat](r, this, "UnwrapNumberFormat")
+		nf := unwrapIntlFormat[intlNumberFormat](r, this, r.realm.intl.numberFormatCtor, "UnwrapNumberFormat")
 		o := nf.o
 		res := r.newPlainObject()
 		r.setData(res, "locale", StringValue(nf.locale))
@@ -302,7 +302,7 @@ func (r *Runtime) initNumberFormat(ns *Object) {
 		return r.partsArray(nf.f.Format(r.toIntlMathValue(arg(args, 0))), nil)
 	})
 	r.defineGetter(p, r.atoms.internGo("format"), "format", func(r *Runtime, this Value, args []Value) Value {
-		nf := thisIntl[intlNumberFormat](r, this, "UnwrapNumberFormat")
+		nf := unwrapIntlFormat[intlNumberFormat](r, this, r.realm.intl.numberFormatCtor, "UnwrapNumberFormat")
 		return r.boundFormat(&nf.bound, 1, func(r *Runtime, v Value) Value {
 			return StringValue(nf.f.FormatString(r.toIntlMathValue(v)))
 		})

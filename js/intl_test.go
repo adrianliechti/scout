@@ -526,3 +526,32 @@ func TestIntlDefaultLocale(t *testing.T) {
 		}
 	}
 }
+
+func TestIntlLegacyFormatters(t *testing.T) {
+	got := runJS(t, `
+  let first;
+  const result=[];
+  for(const C of [Intl.NumberFormat,Intl.DateTimeFormat]){
+    const o=Object.create(C.prototype);
+    const options={timeZone:"UTC"};
+    Object.defineProperty(C,Symbol.hasInstance,{value:()=>false});
+    const wrapper=C.call(o,"en-US",options);
+    const k=Object.getOwnPropertySymbols(o)[0];
+    const d=Object.getOwnPropertyDescriptor(o,k);
+    if(!first)first=k;
+    result.push(wrapper===o,first===k,!d.writable&&!d.configurable&&!d.enumerable,
+     o.format===d.value.format,o.format(0)===new C("en-US",options).format(0),
+     o.resolvedOptions().locale==="en-US");
+    for(const f of [()=>C.call(o),()=>o.formatToParts(0),()=>o.formatRange(0,1)]){
+     try{f();result.push(false)}catch(e){result.push(e instanceof TypeError)}
+    }
+    const original=new C("de-DE");
+    C.call(original,"en-US");
+    result.push(original.resolvedOptions().locale==="de-DE");
+  }
+  [result.length,result.every(Boolean)].join()
+ `)
+	if got != "20,true" {
+		t.Fatal(got)
+	}
+}

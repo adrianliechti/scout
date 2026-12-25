@@ -268,6 +268,39 @@ func (r *Runtime) intlResolve(svc intl.Service, req []string, relevant []string,
 	return intl.ResolveLocale(svc, req, r.defaultLocale(), relevant, supports, options)
 }
 
+// The optional legacy constructor behavior is shared by NumberFormat and
+// DateTimeFormat. One symbol belongs to this realm, even if the constructors
+// were called through another realm or have since been replaced.
+func (ir *intlRealm) fallbackKey(r *Runtime) Atom {
+	if ir.fallbackSym == nil {
+		ir.fallbackSym = r.atoms.newSymbol(NewString("IntlLegacyConstructedSymbol"))
+	}
+	return ir.fallbackSym.atom
+}
+
+func (r *Runtime) chainIntlFormat(this Value, ctor, instance *Object) Value {
+	if !r.ordinaryHasInstance(objVal(ctor), this) {
+		return objVal(instance)
+	}
+	d := dataDesc(objVal(instance), 0)
+	r.definePropertyOrThrow(this.obj(), r.realm.intl.fallbackKey(r), &d)
+	return this
+}
+
+// Only the format getter and resolvedOptions can unwrap a legacy receiver.
+// A real formatter always wins over a fallback on the same object.
+func unwrapIntlFormat[T any](r *Runtime, this Value, ctor *Object, method string) *T {
+	if this.IsObject() {
+		if format, ok := this.obj().internal().(*T); ok {
+			return format
+		}
+		if r.ordinaryHasInstance(objVal(ctor), this) {
+			this = r.get(this.obj(), r.realm.intl.fallbackKey(r), this)
+		}
+	}
+	return thisIntl[T](r, this, method)
+}
+
 // thisIntl returns the internal state of an Intl object of type T, or
 // throws V8's incompatible receiver error.
 func thisIntl[T any](r *Runtime, this Value, method string) *T {
