@@ -210,7 +210,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 		}
 	case OpGlobalDecl:
-		r.globalDeclInstantiation(code.extra.globalDecls[in.a])
+		r.globalDeclInstantiation(code.extra.globalDecls[in.a], regs)
 
 	case OpWithGet:
 		sp--

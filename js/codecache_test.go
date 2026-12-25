@@ -204,3 +204,50 @@ func TestPreparedScript(t *testing.T) {
 		t.Fatal("did not release syntax tree")
 	}
 }
+
+func TestGlobalDeclarationChecks(t *testing.T) {
+	r := New()
+	top := r.Realm()
+	mustRun(t, top, `var touched=false, existing=7;
+        Object.preventExtensions(globalThis)`)
+	for _, src := range []string{
+		"touched=true; var missing;",
+		"function existing(){} var missing;",
+		"var toString;",
+		"eval('touched=true;var missing')",
+		"(0,eval)('touched=true;var missing')",
+	} {
+		if _, err := top.RunScript("", src); err == nil || !strings.Contains(err.Error(), "TypeError") {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+	if v := mustRun(t, top, `var existing; existing===7 && !touched`); v != True {
+		t.Fatal("declaration failure caused side effects")
+	}
+
+	// A script can use a different global environment on each run. Keep
+	// the decision about conditional block functions local to that run.
+	script, err := Compile("", `
+        { function f() { return 42 } seen=f() }
+        { function g() { return 77 } seen+=g() }
+        [seen, typeof f, typeof g].join()
+    `)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ setup, want string }{
+		{"", "119,function,function"},
+		{"let f=1", "119,number,function"},
+		{"let g='old'", "119,function,string"},
+		{"Object.preventExtensions(globalThis)", "119,undefined,undefined"},
+		{"var f;Object.preventExtensions(globalThis)", "119,function,undefined"},
+		{"", "119,function,function"},
+	} {
+		re := r.NewRealm()
+		mustRun(t, re, "var seen;"+tt.setup)
+		v, err := re.Run(script)
+		if err != nil || v.String() != tt.want {
+			t.Errorf("setup %q: %s, %v, want %s", tt.setup, v.String(), err, tt.want)
+		}
+	}
+}

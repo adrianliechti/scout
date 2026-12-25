@@ -165,6 +165,7 @@ func (b *codeBody) mapAtoms(to func(Atom) Atom) {
 	for i, d := range x.globalDecls {
 		c := *d
 		c.vars, c.funcs, c.lexical = list(d.vars), list(d.funcs), list(d.lexical)
+		c.annexB = list(d.annexB)
 		x.globalDecls[i] = &c
 	}
 }

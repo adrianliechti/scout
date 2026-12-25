@@ -1136,7 +1136,7 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 				return // B.3.2.1: F is not a parameter name
 			}
 			declareVar(fd.F.Name.Name)
-			rs.c.annexB[fd] = true
+			rs.c.annexB[fd] = -1
 		}
 	}
 	collectVarNames(f.Body, func(id *parser.Identifier) { declareVar(id.Name) }, annexB)

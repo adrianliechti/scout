@@ -128,11 +128,13 @@ type evalScope struct {
 }
 
 type globalDecl struct {
-	vars    []Atom // var names
-	funcs   []Atom // function names (values assigned by code)
-	lexical []Atom
-	consts  []bool
-	isEval  bool
+	vars      []Atom // var names
+	annexB    []Atom // conditional var bindings for block-level functions
+	annexBase int    // first register holding the corresponding decisions
+	funcs     []Atom // function names (values assigned by code)
+	lexical   []Atom
+	consts    []bool
+	isEval    bool
 }
 
 // funcCode is a compiled function template (QuickJS "function bytecode").
@@ -421,8 +423,9 @@ type compiler struct {
 	module     *moduleInfo
 	handler    bool // the function of sourceInfo.handler was seen
 	// annexB: block-level function declarations hoisted to a var binding
-	// (Annex B.3.2)
-	annexB map[*parser.FuncDecl]bool
+	// (Annex B.3.2). -1 for local vars. Global entries are the register
+	// plus one that says whether the extra binding was allowed.
+	annexB map[*parser.FuncDecl]int
 	// argReads are the reads of arguments.length and arguments[i] that need
 	// no object
 	argReads map[*parser.MemberExpr]bool
@@ -450,7 +453,7 @@ func newCompiler(r *Runtime, prog *parser.Program, src *sourceInfo) *compiler {
 	return &compiler{
 		r: r, prog: prog, src: src,
 		scopes:     map[any]*scope{},
-		annexB:     map[*parser.FuncDecl]bool{},
+		annexB:     map[*parser.FuncDecl]int{},
 		funcStates: map[*parser.Func]*funcState{},
 		classInit:  map[*parser.ClassDef][2]*parser.Func{},
 		defCtors:   map[*parser.ClassDef]*parser.Func{},
@@ -1330,8 +1333,11 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 			gd.vars = append(gd.vars, Atom(fs.atom(id.Name)))
 		}, func(fd *parser.FuncDecl) {
 			if !fs.strict && !fd.F.IsAsync && !fd.F.IsGenerator {
-				gd.vars = append(gd.vars, Atom(fs.atom(fd.F.Name.Name)))
-				c.annexB[fd] = true
+				if len(gd.annexB) == 0 {
+					gd.annexBase = fs.nregs
+				}
+				gd.annexB = append(gd.annexB, Atom(fs.atom(fd.F.Name.Name)))
+				c.annexB[fd] = fs.newReg() + 1
 			}
 		})
 		for _, st := range prog.Body {
@@ -1380,7 +1386,7 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 	fc.isModule = fs.module
 	fc.isEvalCode = fs.isEval
 	fc.isAsync = fs.isAsync
-	if len(gd.vars)+len(gd.funcs)+len(gd.lexical) > 0 {
+	if len(gd.vars)+len(gd.funcs)+len(gd.lexical)+len(gd.annexB) > 0 {
 		x := fc.more()
 		x.globalDecls = append(x.globalDecls, gd)
 		fs.emit(OpGlobalDecl, 0, 0)
@@ -2067,8 +2073,20 @@ func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	case *parser.FuncDecl:
 		// hoisted; Annex B: copy block function value to the var binding
 		if fs.isAnnexBBlockFunc(n, sc) {
-			fs.emitGetName(n.F.Name.Name, sc, false)
-			fs.emitPutName(n.F.Name.Name, fs.annexBVarScope(n, sc))
+			name := n.F.Name.Name
+			if reg := fs.c.annexB[n]; reg > 0 {
+				// The block function still exists when the global binding
+				// is disallowed. Only the copy to that binding is conditional.
+				skip := fs.newLabel()
+				fs.emit(OpGetLoc, int32(reg-1), 0)
+				fs.jump(OpJmpFalse, skip, 0)
+				fs.emitGetName(name, sc, false)
+				fs.emit(OpPutGlobal, fs.atom(name), 0)
+				fs.bind(skip)
+			} else {
+				fs.emitGetName(name, sc, false)
+				fs.emitPutName(name, fs.annexBVarScope(n, sc))
+			}
 		}
 	case *parser.ClassDecl:
 		fs.emitClass(n.C, sc, "")
@@ -2153,7 +2171,7 @@ func (fs *funcState) isAnnexBBlockFunc(n *parser.FuncDecl, sc *scope) bool {
 	if sc == fs.varScope() {
 		return false
 	}
-	return fs.c.annexB[n] && fs.annexBVarScope(n, sc) != nil
+	return fs.c.annexB[n] != 0 && fs.annexBVarScope(n, sc) != nil
 }
 
 func (fs *funcState) annexBVarScope(n *parser.FuncDecl, sc *scope) *scope {

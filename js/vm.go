@@ -1773,7 +1773,7 @@ func (r *Runtime) deleteGlobalVar(key Atom) bool {
 
 // globalDeclInstantiation implements §16.1.7 GlobalDeclarationInstantiation
 // (and the global part of §19.2.1.3 EvalDeclarationInstantiation).
-func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
+func (r *Runtime) globalDeclInstantiation(gd *globalDecl, regs []Value) {
 	g := r.global
 	for _, name := range gd.lexical {
 		if r.globalVar[name] {
@@ -1805,6 +1805,15 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
 			panic(r.newTypeError("cannot define variable '%s'", r.atoms.goString(name)))
 		}
 	}
+	// Check every required var before creating any bindings. An inherited
+	// property is not enough when the global object is non-extensible.
+	if len(gd.vars) > 0 && !r.isExtensible(g) {
+		for _, name := range gd.vars {
+			if !r.hasOwnProperty(g, name) {
+				panic(r.newTypeError("cannot define variable '%s'", r.atoms.goString(name)))
+			}
+		}
+	}
 	for _, name := range gd.funcs {
 		d, ok := r.getOwnProperty(g, name)
 		if !ok || d.Configurable {
@@ -1819,8 +1828,8 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
 			r.globalVar[name] = true
 		}
 	}
-	for _, name := range gd.vars {
-		if !r.hasOwnProperty(g, name) && r.isExtensible(g) {
+	declareVar := func(name Atom) {
+		if !r.hasOwnProperty(g, name) {
 			nd := PropertyDescriptor{Value: Undefined, Writable: true, Enumerable: true, Configurable: gd.isEval,
 				HasValue: true, HasWritable: true, HasEnumerable: true, HasConfigurable: true}
 			r.definePropertyOrThrow(g, name, &nd)
@@ -1828,6 +1837,17 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
 		if !gd.isEval {
 			r.globalVar[name] = true
 		}
+	}
+	// Annex B only creates the extra var if CanDeclareGlobalVar succeeds.
+	for i, name := range gd.annexB {
+		allowed := r.globalLex[name] == nil && (r.isExtensible(g) || r.hasOwnProperty(g, name))
+		regs[gd.annexBase+i] = Bool(allowed)
+		if allowed {
+			declareVar(name)
+		}
+	}
+	for _, name := range gd.vars {
+		declareVar(name)
 	}
 	for i, name := range gd.lexical {
 		b := &globalLexBinding{v: uninit, isConst: gd.consts[i]}

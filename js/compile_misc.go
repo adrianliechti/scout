@@ -200,7 +200,7 @@ func (c *compiler) declareEvalVars(fs *funcState, ev *evalContext, rs *resolver)
 			}
 		}
 		add(fd.F.Name.Name)
-		c.annexB[fd] = true
+		c.annexB[fd] = -1
 	})
 	for _, st := range c.prog.Body {
 		if fd, ok := st.(*parser.FuncDecl); ok {
