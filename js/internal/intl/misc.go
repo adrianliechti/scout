@@ -375,6 +375,21 @@ func (li LocaleInfo) Calendars() []string {
 	return out
 }
 
+// Collations gives an explicit preference, otherwise the collations
+// that the collator accepts for this language.
+func (li LocaleInfo) Collations() []string {
+	if v, ok := li.Tag.Keyword("co"); ok {
+		return []string{v}
+	}
+	var ids []string
+	for _, co := range collations {
+		if co.lang == "" || li.Tag.Lang == co.lang {
+			ids = append(ids, co.id)
+		}
+	}
+	return ids
+}
+
 // HourCycles lists the hour cycles.
 func (li LocaleInfo) HourCycles() []string {
 	return []string{DefaultHourCycle(li.Tag)}

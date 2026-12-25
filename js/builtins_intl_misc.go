@@ -41,7 +41,7 @@ func (r *Runtime) newCollator(locales, options Value, nt *Object) *Object {
 	res := r.intlResolve(intl.SvcCollator, req, []string{"co", "kf", "kn"}, func(k, v string, l *intl.Locale) bool {
 		switch k {
 		case "co":
-			return v == "phonebk" && strings.HasPrefix(l.Name, "de") || v == "emoji" || v == "eor"
+			return l.SupportsCollation(v)
 		case "kf":
 			return v == "upper" || v == "lower" || v == "false"
 		case "kn":
@@ -280,6 +280,7 @@ type intlDisplayNames struct {
 func (r *Runtime) initDisplayNames(ns *Object) {
 	ir := r.realm.intl
 	c, p := r.intlClass(ns, "DisplayNames", 2, func(r *Runtime, args []Value, nt *Object) Value {
+		o := r.ordinaryCreateFromConstructor(nt, r.intlR().displayNamesProto, classObject)
 		req := r.canonicalizeLocaleList(arg(args, 0))
 		opts := r.getOptionsObject(arg(args, 1))
 		const svc = "Intl.DisplayNames"
@@ -294,7 +295,6 @@ func (r *Runtime) initDisplayNames(ns *Object) {
 		dn.fallback = r.getStringOption(opts, "fallback", svc, []string{"code", "none"}, "code")
 		dn.langDisplay = r.getStringOption(opts, "languageDisplay", svc, []string{"dialect", "standard"}, "dialect")
 		dn.d = intl.NewDisplayNames(res.Data, dn.style, dn.typ, dn.langDisplay)
-		o := r.ordinaryCreateFromConstructor(nt, r.intlR().displayNamesProto, classObject)
 		o.extend().internal = dn
 		return objVal(o)
 	}, nil)
@@ -534,25 +534,7 @@ func (r *Runtime) initLocale(ns *Object) {
 		})
 	}
 	info("getCalendars", func(li intl.LocaleInfo) Value { return r.stringArray(li.Calendars()) })
-	info("getCollations", func(li intl.LocaleInfo) Value {
-		if v, ok := li.Tag.Keyword("co"); ok && v != "" {
-			return r.stringArray([]string{v})
-		}
-		c := []string{"emoji", "eor"}
-		switch li.Tag.Lang {
-		case "de":
-			c = []string{"emoji", "eor", "phonebk"}
-		case "zh":
-			c = []string{"emoji", "eor", "pinyin", "stroke", "zhuyin"}
-		case "ar":
-			c = []string{"compat", "emoji", "eor"}
-		case "ja":
-			c = []string{"emoji", "eor", "unihan"}
-		case "ko":
-			c = []string{"emoji", "eor", "searchjl", "unihan"}
-		}
-		return r.stringArray(c)
-	})
+	info("getCollations", func(li intl.LocaleInfo) Value { return r.stringArray(li.Collations()) })
 	info("getHourCycles", func(li intl.LocaleInfo) Value {
 		if v, ok := li.Tag.Keyword("hc"); ok && v != "" {
 			return r.stringArray([]string{v})

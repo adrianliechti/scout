@@ -602,3 +602,53 @@ func ResolveLocale(svc Service, requested []string, def string, relevant []strin
 func LocaleData(t Tag) *Locale {
 	return dataLocale(t.BaseName())
 }
+
+// Keep the identifiers exposed by supportedValuesOf in sync with
+// locale negotiation. The phonebook collation is specific to German.
+var collations = []struct{ id, lang string }{
+	{"emoji", ""}, {"eor", ""}, {"phonebk", "de"},
+}
+
+func (l *Locale) SupportsCollation(id string) bool {
+	for _, co := range collations {
+		if co.id == id {
+			return co.lang == "" || l.lang == co.lang
+		}
+	}
+	return false
+}
+
+// Include historical currencies with names in the bundled CLDR data.
+// XXX represents an unknown currency and has no DisplayNames result.
+var namedCurrencies = sync.OnceValue(func() []string {
+	var codes []string
+	for _, key := range dataLocale("en").keysWithPrefix(catCur, "") {
+		if code, ok := strings.CutSuffix(key, "/displayName"); ok && len(code) == 3 && isAlpha(code) && code != "XXX" {
+			codes = append(codes, code)
+		}
+	}
+	slices.Sort(codes)
+	return codes
+})
+
+// SupportedValues returns the supported identifiers for Intl.supportedValuesOf(key).
+func SupportedValues(key string) []string {
+	switch key {
+	case "collation":
+		ids := make([]string, len(collations))
+		for i, co := range collations {
+			ids[i] = co.id
+		}
+		return ids
+	case "currency":
+		return namedCurrencies()
+	case "timeZone":
+		return supportedZones()
+	}
+	values := strings.Fields(supp("chrome")["values/"+key])
+	if key == "calendar" {
+		// Only include canonical calendars the formatter implements.
+		values = slices.DeleteFunc(values, func(id string) bool { return !SupportedCalendar(id) })
+	}
+	return values
+}

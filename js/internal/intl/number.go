@@ -1,7 +1,6 @@
 package intl
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1307,17 +1306,4 @@ func (f *NumberFormatter) Operands(d Decimal) Operands {
 func IsSanctionedUnit(u string) bool {
 	_, ok := unitCategories[u]
 	return ok
-}
-
-// SupportedValues returns the supported identifiers for Intl.supportedValuesOf(key).
-func SupportedValues(key string) []string {
-	if key == "timeZone" {
-		return supportedZones()
-	}
-	values := strings.Fields(supp("chrome")["values/"+key])
-	if key == "calendar" {
-		// Only include canonical calendars the formatter implements.
-		values = slices.DeleteFunc(values, func(id string) bool { return !SupportedCalendar(id) })
-	}
-	return values
 }

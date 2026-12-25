@@ -638,3 +638,23 @@ func TestIntlCalendarNames(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestIntlSupportedValues(t *testing.T) {
+	if got := runJS(t, `
+  const codes=Intl.supportedValuesOf("currency");
+  const names=new Intl.DisplayNames("en",{type:"currency",fallback:"none"});
+  const colls=Intl.supportedValuesOf("collation");
+  [codes.includes("ADP"),codes.includes("USD"),codes.includes("XXX"),
+    codes.every(s=>typeof names.of(s)==="string"),
+    colls.includes("phonebk"),colls.every(collation=>["en","de"].some(
+       lang=>new Intl.Collator(lang,{collation}).resolvedOptions().collation===collation))].join()
+ `); got != "true,true,false,true,true,true" {
+		t.Fatal(got)
+	}
+	if got := runJS(t, `
+  const nt=new Proxy(function(){},{get(t,k){if(k==="prototype")throw "prototype"}});
+  try{Reflect.construct(Intl.DisplayNames,[{get length(){throw "locales"}}],nt)}catch(e){e}
+ `); got != "prototype" {
+		t.Fatal(got)
+	}
+}
