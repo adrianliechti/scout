@@ -66,7 +66,13 @@ func atomOperand(op Op) (which uint32, ok bool) {
 	return 0, false
 }
 
-func (a Atom) isLocal() bool { return a&(atomIndexBit|atomLocalBit) == atomLocalBit }
+// ofImage says that a is one of an image's names.
+func (a Atom) ofImage() bool { return a&(atomIndexBit|atomLocalBit) == atomLocalBit }
+
+// isNamed says that a runtime may have another atom for the name of a. Those
+// of the global table are no exception: a runtime that met the name before it
+// was in there has its own (atomTable).
+func (a Atom) isNamed() bool { return a&atomIndexBit == 0 && a >= atomFirstDynamic }
 
 // imageOf returns the image of the function fc, which was compiled with the
 // atoms t and has not run yet.
@@ -85,7 +91,7 @@ func newFuncImage(fc *funcCode, t *atomTable) *funcImage {
 	x := &funcImage{body: fc.codeBody, lazy: fc.lazy, frameSize: fc.frameSize, bindThis: fc.bindThis, special: fc.special}
 	index := map[Atom]Atom{}
 	in := func(a Atom) Atom {
-		if !a.isLocal() {
+		if !a.isNamed() {
 			return a
 		}
 		i, ok := index[a]
@@ -106,13 +112,13 @@ func newFuncImage(fc *funcCode, t *atomTable) *funcImage {
 		}
 		switch which {
 		case atomInA:
-			ok = Atom(n.a).isLocal()
+			ok = Atom(n.a).isNamed()
 			n.a = int32(in(Atom(n.a)))
 		case atomInB:
-			ok = Atom(n.b).isLocal()
+			ok = Atom(n.b).isNamed()
 			n.b = int32(in(Atom(n.b)))
 		case atomInB1:
-			if ok = n.b > 0 && Atom(n.b-1).isLocal(); ok {
+			if ok = n.b > 0 && Atom(n.b-1).isNamed(); ok {
 				n.b = int32(in(Atom(n.b-1))) + 1
 			}
 		}
@@ -205,7 +211,7 @@ func (r *Runtime) fillFrom(fc *funcCode, x *funcImage) {
 		atoms[i] = r.atoms.internGo(name)
 	}
 	out := func(a Atom) Atom {
-		if a.isLocal() {
+		if a.ofImage() {
 			return atoms[a&^atomLocalBit]
 		}
 		return a

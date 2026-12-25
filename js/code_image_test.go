@@ -2,6 +2,7 @@ package js
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -204,6 +205,29 @@ func TestCodeImageParallel(t *testing.T) {
 			if s != results[0] || s == "" {
 				t.Errorf("runtime %d: %s\nwant %s", j, s, results[0])
 			}
+		}
+	}
+}
+
+// TestCodeImageNames: a name that all runtimes made from now on have in common
+// has still another atom in one that met it before.
+func TestCodeImageNames(t *testing.T) {
+	defer func(l, s int) { lazyMin, lazyScriptMin = l, s }(lazyMin, lazyScriptMin)
+	lazyMin, lazyScriptMin = 0, 0
+	name := fmt.Sprint("name", rand.Uint64())
+	old := New()
+	if err := old.Global().Set(name, StringValue("of the page")); err != nil {
+		t.Fatal(err)
+	}
+	ShareNames(name)
+	src := fmt.Sprintf("function get() { return typeof %s == 'undefined' ? 'none' : %[1]s } get() //%s", name, strings.Repeat("x", codeCacheMin))
+	for i, r := range []*Runtime{New(), New(), New(), old} {
+		want := "none"
+		if r == old {
+			want = "of the page"
+		}
+		if v, err := r.RunScript("https://image.test/"+name, src); err != nil || v.String() != want {
+			t.Errorf("runtime %d: %v, %v, want %s", i, v, err, want)
 		}
 	}
 }
