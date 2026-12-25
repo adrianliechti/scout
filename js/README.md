@@ -364,9 +364,11 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
 
 It reads the frontmatter (includes, flags, negative phase and type,
 features), runs each test in strict and sloppy mode as required, provides
-`$262` (createRealm, evalScript, detachArrayBuffer, gc, global, IsHTMLDDA;
-not agent), and prints pass rates per area and directory, the largest
-failure clusters and failures by feature. Stage-3 proposals listed in
+`$262` (createRealm, evalScript, detachArrayBuffer, gc, global, IsHTMLDDA,
+agent), and prints pass rates per area and directory, the largest failure
+clusters and failures by feature. Atomics tests run agents concurrently
+in separate runtimes with shared memory. The standalone runner can block
+unless a test specifies `CanBlockIsFalse`. Stage-3 proposals listed in
 `features.txt` are skipped unless `-proposals` is given.
 
 The default run includes Temporal. The 2026-12-20 checkout of test262

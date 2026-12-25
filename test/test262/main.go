@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -236,7 +237,7 @@ func parseMeta(src string) meta {
 	m := meta{flags: map[string]bool{}}
 	i := strings.Index(src, "/*---")
 	j := strings.Index(src, "---*/")
-	if i < 0 || j < i {
+	if i < 0 || j < i+5 {
 		return m
 	}
 	cur := ""
@@ -250,7 +251,9 @@ func parseMeta(src string) meta {
 			m.features = append(m.features, v)
 		}
 	}
-	for _, line := range strings.Split(src[i+5:j], "\n") {
+	// Some tests deliberately use bare CR throughout the file. Leave
+	// script source untouched so Function#toString sees the exact text.
+	for line := range strings.SplitSeq(strings.ReplaceAll(src[i+5:j], "\r", "\n"), "\n") {
 		t := strings.TrimSpace(line)
 		if t == "" {
 			continue
@@ -330,9 +333,6 @@ func runFile(abs string) []Result {
 		if unsupported[f] {
 			return []Result{res("", "skip", "feature "+f)}
 		}
-	}
-	if strings.Contains(t.src, "$262.agent") || t.meta.flags["CanBlockIsTrue"] {
-		return []Result{res("", "skip", "needs $262.agent")}
 	}
 	var modes []string
 	switch {
@@ -443,11 +443,19 @@ func runTest(t *test, mode string) (status, msg string) {
 	}
 
 	rt := js.New()
-	rt.SetCanBlock(false)
+	// The standalone harness can block unless a test explicitly requires
+	// a nonblocking agent. atomicsHelper.js probes wait on the host too.
+	rt.SetCanBlock(!m.flags["CanBlockIsFalse"])
 	re := rt.Realm()
 	var printed []string
-	install262(rt, re, &printed)
-	rt.SetDeadline(time.Now().Add(timeout))
+	host := install262(rt, re, &printed)
+	var agents *agentGroup
+	deadline := time.Now().Add(timeout)
+	if strings.Contains(src, "$262.agent") || slices.Contains(m.includes, "atomicsHelper.js") {
+		agents = newAgentGroup(rt, host, deadline)
+		defer agents.close()
+	}
+	rt.SetDeadline(deadline)
 	defer rt.SetDeadline(time.Time{})
 
 	if mode != "raw" {
@@ -484,8 +492,22 @@ func runTest(t *test, mode string) (status, msg string) {
 	}
 	if err == nil && m.flags["async"] {
 		err = rt.RunJobs()
+		if err == nil && agents != nil {
+			err = agents.main.runUntil(func() bool {
+				for _, p := range printed {
+					if strings.HasPrefix(p, "Test262:AsyncTest") {
+						return true
+					}
+				}
+				return false
+			})
+		}
 	}
-
+	if agents != nil {
+		if status, msg := agents.failure(); status != "" {
+			return status, msg
+		}
+	}
 	var ie *js.InterruptedError
 	if errors.As(err, &ie) {
 		return "timeout", "deadline exceeded"
