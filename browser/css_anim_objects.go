@@ -253,7 +253,7 @@ func (c *Context) jsKeyframes(l *cssAnimListed) js.Value {
 	}
 	es := c.cssStyleOf(l.k.n, l.k.pseudo)
 	base := &cssElemStyle{n: l.k.n, pseudo: l.k.pseudo, matched: es.baseMatched(), parent: es.parent}
-	own := func(prop string) string { return c.cssGet(base, prop) }
+	own := func(prop string) string { return c.cssKeyframeValue(base, prop) }
 	type kf struct {
 		offset float64
 		easing string

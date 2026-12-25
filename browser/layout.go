@@ -156,6 +156,9 @@ func (c *Context) lyAttrOnly(rec *mutationRecord, style bool) bool {
 // (content_visibility.go).
 func (c *Context) layoutTree() *layout.Tree {
 	tree := c.computeLayoutTree()
+	if c.cssSampleScrollAnimations(tree) {
+		tree = c.computeLayoutTree()
+	}
 	ly := c.lyState()
 	for pass := 0; tree != nil && pass < 4 && ly.avStyles; pass++ {
 		sx, sy := c.windowScroll()

@@ -822,13 +822,15 @@ const (
 )
 
 // GradientStop is a color stop at a position (0-1, of 360deg for conic
-// gradients), Pos < 0: unspecified; IsPx: at Px CSS px along the gradient
-// line (resolved when painting).
+// gradients). With IsPx, add Px CSS px along the gradient line to Pos,
+// or evaluate Calc against that line, at paint time. Without IsPx a
+// negative Pos means the position was omitted.
 type GradientStop struct {
 	Color color.NRGBA
 	Pos   float64
 	Px    float64
 	IsPx  bool
+	Calc  *Calc
 }
 
 // Shadow is a box-shadow or text-shadow layer, in CSS px.

@@ -824,6 +824,7 @@ var cssWholeShorthands = map[string][]string{
 	"transition":          {"transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"},
 	"animation": {"animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
 		"animation-direction", "animation-fill-mode", "animation-play-state"},
+	"animation-range":     {"animation-range-start", "animation-range-end"},
 	"background-position": {"background-position-x", "background-position-y"},
 	"white-space":         {"white-space-collapse", "text-wrap-mode"},
 	"text-emphasis":       {"text-emphasis-style", "text-emphasis-color"},

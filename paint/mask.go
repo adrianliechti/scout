@@ -78,6 +78,9 @@ func (p *painter) maskOf(r image.Rectangle, layers []layout.BackgroundLayer, ima
 // mask returns the mask of an effect group's box over r (device pixels),
 // under the box's transform.
 func (p *painter) mask(it *layout.DisplayItem, r image.Rectangle) *image.Alpha {
+	if m := p.verticalMask(it, r); m != nil {
+		return m
+	}
 	run := []layout.DisplayItem{{Kind: layout.ItemMask, Box: it.Box, Xform: it.Xform}}
 	dst, alpha, ls := p.dst, p.alpha, p.maskLayers
 	p.alpha = 1
@@ -92,6 +95,41 @@ func (p *painter) mask(it *layout.DisplayItem, r image.Rectangle) *image.Alpha {
 		}
 	})
 	p.dst, p.alpha, p.maskLayers = dst, alpha, ls
+	return m
+}
+
+// For a vertical fade over a scrollport, every pixel in a row has the
+// same alpha. Paint one column of the gradient at the full box's scale
+// instead of allocating a color image for the box and another per tile.
+func (p *painter) verticalMask(it *layout.DisplayItem, r image.Rectangle) *image.Alpha {
+	b := it.Box
+	if len(b.Style.MaskLayers) != 1 || !it.Xform.IsIdentity() || b.IsInline() || len(b.Pieces()) != 0 {
+		return nil
+	}
+	l := &b.Style.MaskLayers[0]
+	g := l.Gradient
+	if g == nil || g.Radial || g.Conic || g.ToX != 0 || g.Angle != 0 && g.Angle != 180 ||
+		l.Luminance || l.Ref != "" || l.Origin != layout.AreaBorder || l.Clip != layout.AreaBorder ||
+		l.SizeKind != layout.SizeAuto || offset(l.X, 0) != 0 || offset(l.Y, 0) != 0 {
+		return nil
+	}
+	bb := b.BorderBox()
+	box := p.boxRect(b, bb)
+	r = r.Intersect(box)
+	rad := p.boxRadii(b.Style, bb.W, bb.H, allSides)
+	if r.Empty() || box.Dx() > 4096*4096/box.Dy() || !rad.zero() {
+		return nil
+	}
+	column := image.Rect(0, r.Min.Y-box.Min.Y, 1, r.Max.Y-box.Min.Y)
+	stripe := gradientImage(g, box.Dx(), box.Dy(), p.s, column)
+	m := image.NewAlpha(r)
+	for y := range r.Dy() {
+		row := m.Pix[y*m.Stride:][:r.Dx()]
+		row[0] = stripe.Pix[y*stripe.Stride+3]
+		for n := 1; n < len(row); n *= 2 {
+			copy(row[n:], row[:n])
+		}
+	}
 	return m
 }
 

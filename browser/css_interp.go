@@ -337,6 +337,18 @@ func (c *Context) cssInterpolate(es *cssElemStyle, prop, a, b string, p float64)
 	if a == b {
 		return a, true
 	}
+	if strings.HasPrefix(prop, "--") {
+		// Untyped custom properties animate discretely, even when both
+		// endpoints happen to look like numbers or lengths.
+		reg := c.cssRegisteredProperty(prop)
+		if reg == nil || reg.types == nil {
+			return "", false
+		}
+		if reg.syntax == "<integer>" {
+			v := cssLerp(cssParseFloat(a), cssParseFloat(b), p)
+			return cssNumberString(math.Floor(v + 0.5)), true
+		}
+	}
 	switch prop {
 	case "letter-spacing":
 		if a == "normal" {

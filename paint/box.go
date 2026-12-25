@@ -665,12 +665,12 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			} else {
 				tile = mk()
 			}
-		case single:
+		case single && (p.opt.Cache == nil || itw*ith > repaintLimit):
 			// (a gradient over a long page: only what is painted of it)
 			layer = gradientImage(l.Gradient, itw, ith, p.s, ar.Sub(image.Pt(ix0, iy0)))
 			layer.Rect = ar
 		default:
-			tile = p.cache(true).get(gradientKey(l.Gradient, itw, ith), nil, mk)
+			tile = p.cache(true).get(gradientKey(l.Gradient, itw, ith, p.s), nil, mk)
 		}
 		if layer == nil && single && tile.Rect.Dx() == itw && tile.Rect.Dy() == ith {
 			layer = tile.SubImage(ar.Sub(image.Pt(ix0, iy0))).(*image.RGBA)
@@ -1293,20 +1293,7 @@ func gradientImage(g *layout.Gradient, w, h int, scale float64, r image.Rectangl
 			length = 1
 		}
 	}
-	in := g.Stops
-	if !g.Conic {
-		in = append([]layout.GradientStop(nil), g.Stops...)
-		for i := range in {
-			if in[i].IsPx {
-				if length > 0 {
-					in[i].Pos = in[i].Px * scale / length
-				} else {
-					in[i].Pos = 0
-				}
-			}
-		}
-	}
-	stops := resolveStops(in)
+	stops := resolveStops(g.Stops, length/scale)
 	if g.Radial && (rx <= 0 || ry <= 0) {
 		// a degenerate ending shape: the last color everywhere
 		draw.Draw(img, img.Bounds(), image.NewUniform(premul(stops[len(stops)-1].Color)), image.Point{}, draw.Src)
@@ -1439,21 +1426,33 @@ func cornerEllipse(sx, sy, dx, dy float64) (float64, float64) {
 	return q * ry, ry
 }
 
-// resolveStops fills in unspecified stop positions (CSS Images §3.5.3).
-func resolveStops(in []layout.GradientStop) []layout.GradientStop {
+// resolveStops resolves lengths against the gradient line in CSS px,
+// then fills in unspecified stop positions (CSS Images §3.5.3).
+func resolveStops(in []layout.GradientStop, length float64) []layout.GradientStop {
 	if len(in) == 0 {
 		return nil
 	}
 	s := append([]layout.GradientStop(nil), in...)
-	if s[0].Pos < 0 {
+	for i := range s {
+		if s[i].IsPx && length > 0 {
+			if s[i].Calc != nil {
+				s[i].Pos = s[i].Calc.Eval(length) / length
+			} else {
+				s[i].Pos += s[i].Px / length
+			}
+		}
+	}
+	// An explicit length can resolve to a negative position.
+	auto := func(i int) bool { return !s[i].IsPx && s[i].Pos < 0 }
+	if auto(0) {
 		s[0].Pos = 0
 	}
-	if n := len(s) - 1; s[n].Pos < 0 {
+	if n := len(s) - 1; auto(n) {
 		s[n].Pos = 1
 	}
 	maxPos := s[0].Pos
 	for i := range s {
-		if s[i].Pos >= 0 {
+		if !auto(i) {
 			if s[i].Pos < maxPos {
 				s[i].Pos = maxPos
 			}
@@ -1461,11 +1460,11 @@ func resolveStops(in []layout.GradientStop) []layout.GradientStop {
 		}
 	}
 	for i := 1; i < len(s); i++ {
-		if s[i].Pos >= 0 {
+		if !auto(i) {
 			continue
 		}
 		j := i
-		for s[j].Pos < 0 {
+		for auto(j) {
 			j++
 		}
 		a, b := s[i-1].Pos, s[j].Pos

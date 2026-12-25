@@ -88,11 +88,11 @@ func (c *Context) cssComputedValue(n *html.Node, pseudo, name string) string {
 	}
 	c.cssAnimCatchUp(n, false)
 	if st := c.cssState(); !st.pinned {
-		// container queries read the sizes of a current layout
+		// Container queries and scroll timelines read sizes from layout.
 		if len(st.cq.used) == 0 {
 			c.cssStyleOf(n, pseudo) // (the first may)
 		}
-		if len(st.cq.used) > 0 {
+		if len(st.cq.used) > 0 || st.anim != nil && len(st.anim.scroll) > 0 {
 			c.layoutTree()
 		}
 	}
@@ -373,6 +373,27 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 		return cssComputedTransition(get)
 	case "animation":
 		return cssComputedAnimation(get)
+	case "animation-range":
+		start := cssSplitTopCommas(get("animation-range-start"))
+		end := cssSplitTopCommas(get("animation-range-end"))
+		if len(start) != len(end) {
+			return ""
+		}
+		for i, v := range start {
+			first, _, _ := strings.Cut(v, " ")
+			switch first {
+			case "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing":
+				if end[i] == first {
+					continue
+				}
+			default:
+				if end[i] == "normal" || end[i] == "100%" {
+					continue
+				}
+			}
+			start[i] += " " + end[i]
+		}
+		return strings.Join(start, ", ")
 	case "columns":
 		if v := cssJoin(cssUnless(get("column-width"), "auto"), cssUnless(get("column-count"), "auto")); v != "" {
 			return v
@@ -497,7 +518,7 @@ func cssFlowAlign(v string) string {
 // written, where they are not.
 var cssShorthandInitials = map[string]string{
 	"scroll-timeline": "none", "view-timeline": "none", "marker": "none",
-	"offset": "none 0px auto 0deg", "animation-range": "normal",
+	"offset": "none 0px auto 0deg",
 }
 
 // cssInitial returns a property's initial computed value.
@@ -761,6 +782,9 @@ func (c *Context) cssCustom(es *cssElemStyle, name string) (string, bool) {
 		case "inherit", "unset":
 			if ps := c.cssParentStyle(es); ps != nil && (inherits || strings.TrimSpace(raw) == "inherit") {
 				v, valid = c.cssCustom(ps, name)
+				if !inherits {
+					ps.computedVals().given = true
+				}
 				own = false
 			} else {
 				valid = false

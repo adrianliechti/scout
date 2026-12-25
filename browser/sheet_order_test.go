@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -102,6 +103,109 @@ func TestSheetOrder(t *testing.T) {
 				t.Errorf("got  %s\nwant %s", got, tc[2])
 			}
 		})
+	}
+}
+
+// A style preload doesn't apply the sheet or hold up the document. A
+// script after a blocking sheet can still listen for the pending download
+// and turn the hint into a stylesheet when it arrives.
+func TestStylePreload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	var requests atomic.Int32
+	arrive := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html>
+<link id=hint rel=preload as=style href=/more.css>
+<link rel=stylesheet href=/base.css>
+<script>
+window.log = [];
+const link = document.getElementById('hint');
+link.onload = () => {
+  log.push(link.rel + ':' + !!link.sheet + ':' + getComputedStyle(document.documentElement).color);
+  if (link.rel === 'preload') link.rel = 'stylesheet';
+};
+addEventListener('load', () => log.push('page'));
+</script>`)
+		case "/base.css":
+			w.Header().Set("Content-Type", "text/css")
+			fmt.Fprint(w, `:root { color: rgb(1, 2, 3) }`)
+		case "/more.css":
+			requests.Add(1)
+			select {
+			case <-arrive:
+			case <-ctx.Done():
+				return
+			}
+			w.Header().Set("Content-Type", "text/css")
+			fmt.Fprint(w, `:root { color: rgb(4, 5, 6) !important }`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	defer cancel()
+	_, p := newTestPage(t)
+	if err := p.Navigate(ctx, srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	if got := eval(t, p, "log.join()"); got != "page" {
+		t.Errorf("while preloading: %q, want page", got)
+	}
+	close(arrive)
+	if err := p.WaitIdle(ctx, 20*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := eval(t, p, "log.join('|')"), "page|preload:false:rgb(1, 2, 3)|stylesheet:true:rgb(4, 5, 6)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if n := requests.Load(); n != 1 {
+		t.Errorf("style sheet requested %d times, want 1", n)
+	}
+}
+
+// Hints for the same resource share the download. Changing rel before
+// it arrives supersedes the hint's event, and a failed hint fires error.
+func TestStylePreloadEvents(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html><script>
+window.log = [];
+function hint(id, href) {
+  const l = document.createElement('link');
+  l.rel = 'preload';
+  l.href = href;
+  l.onload = l.onerror = e => log.push(id + ':' + e.type + ':' + !!l.sheet);
+  document.head.append(l);
+  l.as = 'style';
+  return l;
+}
+hint('gone', '/a.css').remove();
+hint('hint', '/a.css');
+hint('early', '/a.css').rel = 'stylesheet';
+hint('bad', '/missing.css');
+</script>`)
+		case "/a.css":
+			requests.Add(1)
+			w.Header().Set("Content-Type", "text/css")
+			fmt.Fprint(w, "body { color: green }")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	_, p := newTestPage(t)
+	openSite(t, p, srv.URL)
+	if got, want := eval(t, p, "log.sort().join()"), "bad:error:false,early:load:true,hint:load:false"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if n := requests.Load(); n != 1 {
+		t.Errorf("style sheet requested %d times, want 1", n)
 	}
 }
 

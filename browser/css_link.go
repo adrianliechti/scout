@@ -1,6 +1,6 @@
 package browser
 
-// <link rel=stylesheet> and @import loading.
+// Style sheet links, preloads and @import loading.
 
 import (
 	"bytes"
@@ -18,9 +18,10 @@ import (
 const cssMaxSheetSize = 4 << 20
 
 type cssLinkState struct {
-	sheet *cssSheet
-	href  string // the URL loaded or being loaded
-	fetch *cssFetch
+	sheet   *cssSheet
+	key     string // URL and CORS setting (scriptKey)
+	fetch   *cssFetch
+	preload bool // a hint has no sheet and doesn't block scripts or rendering
 	// a synthetic (fetching disabled) load is pending
 	synthetic bool
 	connected bool
@@ -135,12 +136,14 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		return
 	}
 	u, err := c.resolve(href)
-	if !rel["stylesheet"] {
+	as := strings.TrimSpace(attr(n, "as"))
+	preload := rel["preload"] && !rel["stylesheet"] && !rel["modulepreload"] && strings.EqualFold(as, "style")
+	if !rel["stylesheet"] && !preload {
 		drop()
-		scriptHint := rel["modulepreload"] || (rel["preload"] && strings.EqualFold(strings.TrimSpace(attr(n, "as")), "script"))
+		scriptHint := rel["modulepreload"] || (rel["preload"] && strings.EqualFold(as, "script"))
 		if err == nil && !scriptHint && (rel["preload"] || rel["prefetch"]) { // script hints: linkConnected (scripts.go)
 			want := u.String()
-			c.cssQueueEvent(n, "load", func() bool { return c.isConnected(n) && c.cssLinkURL(n) == want })
+			c.cssQueueEvent(n, "load", func() bool { return st.links[n] == nil && c.isConnected(n) && c.cssLinkURL(n) == want })
 		}
 		return
 	}
@@ -148,7 +151,7 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		drop() // (loaded once it is enabled)
 		return
 	}
-	if t, ok := getAttr(n, "type"); ok && strings.TrimSpace(t) != "" && !strings.EqualFold(strings.TrimSpace(t), "text/css") {
+	if !cssStyleTypeOK(n) || preload && !c.cssMediaTextMatches(attr(n, "media")) {
 		drop()
 		return
 	}
@@ -161,16 +164,21 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		c.cssQueueEvent(n, "error", nil)
 		return
 	}
-	if ls != nil && ls.href == u.String() && (ls.fetch != nil || ls.sheet != nil || ls.synthetic) {
+	cors := scriptCORS(n)
+	key := scriptKey(u, cors)
+	if ls != nil && ls.key == key && ls.preload == preload &&
+		(preload || ls.fetch != nil || ls.sheet != nil || ls.synthetic) {
 		return // same resource: nothing to do (media, title... are read live)
 	}
 	// The current sheet stays until the new resource is processed, which
 	// then reuses the sheet object.
 	var prev *cssSheet
-	if ls != nil {
+	if preload {
+		drop()
+	} else if ls != nil {
 		prev = ls.sheet
 	}
-	ls = &cssLinkState{href: u.String(), connected: true, sheet: prev}
+	ls = &cssLinkState{key: key, connected: true, sheet: prev, preload: preload}
 	st.links[n] = ls
 	if c.cssSkipStylesheets() {
 		// fetching disabled: the load event still fires
@@ -178,15 +186,17 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 		c.cssQueueEvent(n, "load", func() bool { return st.links[n] == ls && c.isConnected(n) })
 		return
 	}
+	c.noteFetched(u.String())
+	if preload {
+		c.cssPreloadEvent(n, ls, c.cssPreload(u, cors))
+		return
+	}
 	// Only a sheet the parser inserted blocks scripts (the replay of an XML
 	// document has no parser that marks its links).
 	parser := c.parsing && (c.mainParser == nil || c.parserLinks.get(n))
-	c.noteFetched(u.String())
-	cors := scriptCORS(n)
-	key := scriptKey(u, cors)
 	f := c.cssPreloads[key]
 	if f != nil {
-		delete(c.cssPreloads, key) // the preload scanner's download
+		delete(c.cssPreloads, key)
 	} else {
 		f = c.cssStartFetch(u, cors, nil, parser)
 	}
@@ -223,19 +233,42 @@ func (c *Context) cssLinkUpdate(n *html.Node) {
 	}()
 }
 
-// cssPreload starts the preload scanner's download of a style sheet with
-// CORS setting cors (scriptCORS), which the first link that asks for it
-// takes.
-func (c *Context) cssPreload(u *url.URL, cors string) {
+// cssPreload shares a download between the preload scanner, style hints
+// and the first stylesheet link with the same URL and CORS setting.
+func (c *Context) cssPreload(u *url.URL, cors string) *cssFetch {
 	if c.cssSkipStylesheets() || c.page == nil {
-		return
+		return nil
 	}
 	if c.cssPreloads == nil {
 		c.cssPreloads = map[string]*cssFetch{}
 	}
-	if key := scriptKey(u, cors); c.cssPreloads[key] == nil {
+	key := scriptKey(u, cors)
+	if c.cssPreloads[key] == nil {
 		c.cssPreloads[key] = c.cssStartFetch(u, cors, nil, true)
 	}
+	return c.cssPreloads[key]
+}
+
+// cssPreloadEvent reports the result without applying the sheet or
+// delaying window.load. The load handler may set rel to stylesheet to
+// take the download. If it already changed, only the new link fires.
+func (c *Context) cssPreloadEvent(n *html.Node, ls *cssLinkState, f *cssFetch) {
+	if f == nil {
+		return
+	}
+	go func() {
+		<-f.done
+		c.post(func() {
+			if c.disposed || c.css.links[n] != ls || !c.isConnected(n) {
+				return
+			}
+			typ := "load"
+			if f.err {
+				typ = "error"
+			}
+			c.fire(n, typ, false, false)
+		})
+	}()
 }
 
 func (c *Context) cssLinkURL(n *html.Node) string {

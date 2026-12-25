@@ -3,6 +3,7 @@ package paint
 import (
 	"container/list"
 	"image"
+	"math"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -26,7 +27,7 @@ type Cache struct {
 // cacheKey identifies an image derived at a size in device pixels.
 type cacheKey struct {
 	from any    // the image or gradient: a pointer; nil with a sig
-	sig  uint64 // SVG.Sig
+	sig  uint64 // SVG.Sig, or a gradient's device scale
 	w, h int
 }
 
@@ -42,6 +43,11 @@ type cacheEntry struct {
 // cacheLimit is the default size of a Cache. Images of a screen at two
 // device pixels per CSS pixel take about 20 MB.
 const cacheLimit = 64 << 20
+
+// A compositor can reuse a gradient or scaled image across tiles and
+// frames. Limit the extra work for a small visible slice to 4 MiB per
+// image. Larger ones are still painted just where they show.
+const repaintLimit = 1 << 20 // pixels
 
 // NewCache returns a cache of up to limit bytes of pixels (0: 64 MiB).
 func NewCache(limit int) *Cache {
@@ -170,4 +176,6 @@ func imageKey(img image.Image, w, h int) (k cacheKey, ok bool) {
 	return cacheKey{from: img, w: w, h: h}, true
 }
 
-func gradientKey(g *layout.Gradient, w, h int) cacheKey { return cacheKey{from: g, w: w, h: h} }
+func gradientKey(g *layout.Gradient, w, h int, scale float64) cacheKey {
+	return cacheKey{from: g, sig: math.Float64bits(scale), w: w, h: h}
+}

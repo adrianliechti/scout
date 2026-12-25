@@ -207,7 +207,13 @@ type cssInvalidator struct {
 	ownDecls bool         // only the declarations of the element change (no selector's result)
 	visits   int          // elements visited to drop styles
 	budget   int
-	slotted  map[*html.Node]bool // the hosts whose children were dropped, and whether they kept their rules (dropSlotted)
+	slotted  map[*html.Node]bool     // the hosts whose children were dropped, and whether they kept their rules (dropSlotted)
+	checked  map[cssAnchorCheck]bool // :has() checks in one change of element states
+}
+
+type cssAnchorCheck struct {
+	element *html.Node
+	anchor  *cssHasAnchor
 }
 
 func (inv *cssInvalidator) record(rec *mutationRecord) {
@@ -662,8 +668,13 @@ type cssHasArgs struct {
 	// :valid, :checked, :placeholder-shown...: form state, which the text
 	// of a textarea or option and the options of a select change too
 	form bool
-	// the element states they read (1<<stateHover...)
-	states uint8
+	// The compounds that read element states (1<<stateHover...).
+	states []cssHasState
+}
+
+type cssHasState struct {
+	mask uint8
+	comp *compoundSel
 }
 
 // collectHas adds the anchors of the :has() of a selector list to the
@@ -685,7 +696,8 @@ func cssCollectHas(l *selectorList, outer *cssHasAnchor, out []cssHasAnchor) []c
 	other := &cssHasAnchor{next: true}
 	for _, cs := range l.sels {
 		for ci, comp := range cs.comps {
-			keys := cssHasKeys(comp)
+			var keys cssHasAnchor
+			keys.addKeys(comp)
 			if ci < len(cs.comps)-1 {
 				keys.next = cs.combs[ci] == '+' || cs.combs[ci] == '~'
 			} else {
@@ -773,10 +785,9 @@ func cssSelReads(cs *complexSel, pc pcKind) bool {
 	return false
 }
 
-// cssHasKeys returns the tag, id, classes and attribute names a compound
+// addKeys collects the tag, id, classes and attribute names a compound
 // requires (lowercased).
-func cssHasKeys(comp *compoundSel) cssHasAnchor {
-	var k cssHasAnchor
+func (k *cssHasAnchor) addKeys(comp *compoundSel) {
 	for i := range comp.simples {
 		switch s := &comp.simples[i]; s.kind {
 		case skType:
@@ -791,9 +802,15 @@ func cssHasKeys(comp *compoundSel) cssHasAnchor {
 			k.attrs = append(k.attrs, strings.ToLower(s.name))
 		case skPseudo:
 			k.host = k.host || s.pc == pcHost || s.pc == pcHostFn || s.pc == pcHostContext
+			// In :where(.group):has(...), only .group elements can
+			// anchor the :has(). With a single alternative its subject
+			// is required, even when it has combinators to its left.
+			if (s.pc == pcWhere || s.pc == pcIs) && s.list != nil && len(s.list.sels) == 1 {
+				comps := s.list.sels[0].comps
+				k.addKeys(comps[len(comps)-1])
+			}
 		}
 	}
-	return k
 }
 
 // add collects what the relative selectors of a :has() read.
@@ -806,6 +823,7 @@ func (h *cssHasArgs) add(l *selectorList) {
 		}
 		for _, comp := range cs.comps {
 			keyed := false
+			var states uint8
 			for i := range comp.simples {
 				switch s := &comp.simples[i]; s.kind {
 				case skType:
@@ -835,7 +853,7 @@ func (h *cssHasArgs) add(l *selectorList) {
 						h.attrState = true // :disabled, :checked, :lang(), :open...: attributes
 					}
 					if g := cssStateOf(s.pc); g >= 0 {
-						h.states |= 1 << g
+						states |= 1 << g
 					}
 					if s.list != nil {
 						h.add(s.list)
@@ -844,6 +862,9 @@ func (h *cssHasArgs) add(l *selectorList) {
 			}
 			if !keyed {
 				h.anyElem = true
+			}
+			if states != 0 {
+				h.states = append(h.states, cssHasState{states, comp})
 			}
 		}
 	}
@@ -914,9 +935,16 @@ func newCSSMutation(rec *mutationRecord) *cssMutation {
 
 // relevant reports whether a mutation may change what an argument of a
 // :has() matches.
-func (h *cssHasArgs) relevant(m *cssMutation) bool {
+func (h *cssHasArgs) relevant(m *cssMutation, target *html.Node) bool {
 	if m.states != 0 {
-		return h.states&m.states != 0
+		// For :has(.button:hover) only a .button changing hover can
+		// matter. Attribute changes are accounted for separately.
+		for _, s := range h.states {
+			if s.mask&m.states != 0 && cssMayMatch(s.comp, target, nil) {
+				return true
+			}
+		}
+		return false
 	}
 	switch m.typ {
 	case "attributes":
@@ -1028,7 +1056,7 @@ func (inv *cssInvalidator) hasAnchors(rec *mutationRecord, m *cssMutation) {
 				if m == nil {
 					m = newCSSMutation(rec)
 				}
-				if a.args.relevant(m) {
+				if a.args.relevant(m, rec.target) {
 					anchors = append(anchors, anchor{a, sc})
 				}
 			}
@@ -1067,6 +1095,20 @@ func (inv *cssInvalidator) hasAnchors(rec *mutationRecord, m *cssMutation) {
 			}
 			if !a.matches(e) {
 				continue
+			}
+			// A single pointer move can flip :hover on two long chains
+			// of ancestors. Each check matches against the final state,
+			// so follow the rules from a given anchor just once. Check
+			// reach and depth first: a later flip may be closer.
+			if m.states != 0 {
+				key := cssAnchorCheck{e, a.cssHasAnchor}
+				if inv.checked[key] {
+					continue
+				}
+				if inv.checked == nil {
+					inv.checked = make(map[cssAnchorCheck]bool)
+				}
+				inv.checked[key] = true
 			}
 			if ix := a.sc.refIndex(); !a.host && !a.sc.stale && !ix.wide[cssRefHas] {
 				for _, l := range a.lists {
