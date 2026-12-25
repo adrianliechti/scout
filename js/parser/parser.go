@@ -61,15 +61,16 @@ type fnCtx struct {
 // Parser is a recursive-descent JavaScript parser.
 type Parser struct {
 	// topLevel marks a direct item of a script or module body.
-	topLevel bool
-	lex      *Lexer
-	tok      Token
-	ahead    [2]Token // the next tokens, if they were looked at
-	nahead   int
-	prevEnd  int
-	prev     Token // the token before tok
-	fni      fniState
-	fniPIFE  bool // the function about to be parsed is compiled eagerly
+	topLevel        bool
+	lex             *Lexer
+	tok             Token
+	ahead           [2]Token // the next tokens, if they were looked at
+	nahead          int
+	prevEnd         int
+	dynamicParamEnd int   // end of the inserted ')' in a Function constructor, or zero
+	prev            Token // the token before tok
+	fni             fniState
+	fniPIFE         bool // the function about to be parsed is compiled eagerly
 	// binParent is the operator whose right operand parseBinary is about
 	// to parse (0 elsewhere)
 	binParent Tok
@@ -119,7 +120,7 @@ const maxDepth = 2000
 func Parse(src string, opts Options) (*Program, error) {
 	var whole []int
 	for {
-		prog, again, err := parse(src, opts, whole)
+		prog, again, err := newParser(src, opts).parse(whole)
 		if again < 0 {
 			return prog, err
 		}
@@ -140,8 +141,8 @@ func newParser(src string, opts Options) *Parser {
 
 // parse is one attempt to parse a program. If it returns again, it has to be
 // parsed once more without dropping anything of the function that is there.
-func parse(src string, opts Options, whole []int) (prog *Program, again int, err error) {
-	p := newParser(src, opts)
+func (p *Parser) parse(whole []int) (prog *Program, again int, err error) {
+	opts := p.opts
 	p.whole = whole
 	again = -1
 	defer func() {
@@ -168,7 +169,7 @@ func parse(src string, opts Options, whole []int) (prog *Program, again int, err
 		isGenerator:    opts.AllowYield,
 	}
 	p.next()
-	prog = &Program{Source: src, File: opts.File, IsModule: opts.Module, lexer: p.lex}
+	prog = &Program{Source: p.lex.src, File: opts.File, IsModule: opts.Module, lexer: p.lex}
 	prog.Body = p.parseDirectivesAndBody(EOF, nil)
 	prog.Strict = p.ctx.strict
 	prog.HasTopLevelAwait = p.tla
@@ -196,9 +197,13 @@ func FunctionSource(params, body, kind string) string {
 // Function constructor, as a program that is their FunctionSource.
 func ParseFunctionParts(params, body, kind string) (*Program, error) {
 	src := FunctionSource(params, body, kind)
-	// Validate the parameter and body separately to reject injection like
-	// params = "){" ... by checking that the parsed function spans the text.
-	prog, err := Parse(src, Options{})
+	// Both boundaries have to be the actual delimiters of this function.
+	// In particular, comments and default expressions in the parameters
+	// cannot consume the start of the body. Check the parameter boundary
+	// in parseFunctionRest and the closing brace here, parsing only once.
+	p := newParser(src, Options{})
+	p.dynamicParamEnd = len(src) - len(" {\n") - len(body) - len("\n})")
+	prog, _, err := p.parse(nil)
 	if err != nil {
 		return nil, err
 	}
@@ -211,13 +216,8 @@ func ParseFunctionParts(params, body, kind string) (*Program, error) {
 		return nil, invalid
 	}
 	fl, ok := es.X.(*FuncLit)
-	if !ok || fl.F.End != len(src)-1 {
+	if !ok || !fl.F.IsDynamic || fl.F.End != len(src)-1 {
 		return nil, invalid
-	}
-	// the body must parse on its own (no "}{" tricks)
-	if _, err := Parse(body, Options{AllowReturn: true, AllowAwait: kind == "async" || kind == "asyncGenerator",
-		AllowYield: kind == "generator" || kind == "asyncGenerator"}); err != nil {
-		return nil, err
 	}
 	return prog, nil
 }
@@ -1402,6 +1402,12 @@ func (p *Parser) parseFunctionRest(start int, name *Identifier, kind FuncKind, i
 	p.expect(LParen)
 	ctx.inParams = true
 	f.Params, f.SimpleParams = p.parseFormalParams()
+	if p.dynamicParamEnd != 0 && saved.parent == nil {
+		if p.prevEnd != p.dynamicParamEnd {
+			p.errorAt(lparen, "invalid function source")
+		}
+		f.IsDynamic = true
+	}
 	ctx.inParams = false
 	switch kind {
 	case FuncGetter:

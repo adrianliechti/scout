@@ -2368,8 +2368,7 @@ func (fs *funcState) emitForIn(n *parser.ForInStmt, sc *scope, labels []string) 
 			inner = fs.enterBlock(n, sc)
 		} else if d.List[0].Init != nil {
 			// Annex B: for (var x = init in obj)
-			fs.emitExpr(d.List[0].Init, sc)
-			fs.emitBindingInit(d.List[0].Target, sc, false)
+			fs.emitVarDecl(d, sc)
 		}
 	}
 	fs.emitExpr(n.Right, inner)

@@ -311,3 +311,26 @@ func TestStrictAssignmentReference(t *testing.T) {
 		}
 	}
 }
+
+func TestFunctionNamesAndConstructorScope(t *testing.T) {
+	for _, tt := range []struct{ src, want string }{
+		{`let x; (x)=function(){};x.name`, ""},
+		{`let x; (x)??=()=>1;x.name`, ""},
+		{`let x; x||=(function(){});x.name`, "x"},
+		{`let x=true ? (()=>0) : class {}; x.name`, ""},
+		{`for(var x=function(){} in {}){} x.name`, "x"},
+		{`const f=Function("return ()=>typeof anonymous"); [f.name,f()()].join()`, "anonymous,undefined"},
+		{`var anonymous=42;Function("return anonymous")()`, "42"},
+		{`let C=Function("return new.target"); [C()===undefined,new C()===C].join()`, "true,true"},
+		{`Function("return (function anonymous(){return typeof anonymous})()")()`, "function"},
+		{`Function("a=(()=>1)()// end","return a// end")()`, "1"},
+		{`let C=Function("a=(function(){return 7})()","return a"); C()`, "7"},
+		{`[Function,(async()=>{}).constructor,(function*(){}).constructor,(async function*(){}).constructor]
+            .every(C=>[["a/*","*/){return 1"],["a){/*","*/return 2"],["a","return 3} ); (function extra(){"],["/*","*/"]]
+            .every(([args,body])=>{try{new C(args,body)}catch(e){return e instanceof SyntaxError}}))`, "true"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %s, want %s", tt.src, got, tt.want)
+		}
+	}
+}

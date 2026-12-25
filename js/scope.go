@@ -1186,7 +1186,7 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 		rs.declareLexicalStmt(st, body, true)
 	}
 	// named function expression binding
-	if f.Name != nil && !f.IsDecl && f.Kind != parser.FuncArrow {
+	if f.Name != nil && !f.IsDecl && !f.IsDynamic && f.Kind != parser.FuncArrow {
 		if f.Name.Name == rs.c.src.handler && !rs.c.handler {
 			rs.c.handler = true
 		} else if sc.get(f.Name.Name) == nil {

@@ -219,10 +219,10 @@ func (fs *funcState) emitExprNamed(e parser.Expr, sc *scope, name string) {
 		elseL := fs.newLabel()
 		end := fs.newLabel()
 		fs.emitJumpIf(n.Test, sc, false, elseL)
-		fs.emitExprNamed(n.Cons, sc, name)
+		fs.emitExpr(n.Cons, sc)
 		fs.jump(OpJmp, end, 0)
 		fs.bind(elseL)
-		fs.emitExprNamed(n.Alt, sc, name)
+		fs.emitExpr(n.Alt, sc)
 		fs.bind(end)
 	case *parser.CallExpr:
 		fs.emitCall(n, sc)
@@ -1107,7 +1107,7 @@ func (fs *funcState) emitSimpleAssign(target, value parser.Expr, at int, sc *sco
 	switch t := target.(type) {
 	case *parser.Identifier:
 		res := fs.emitNameTarget(t.Name, sc, nameAssign)
-		fs.emitExprNamed(value, sc, t.Name)
+		fs.emitExprNamed(value, sc, t.AssignmentName())
 		fs.emitTargetPut(t.Name, res, needValue)
 	case *parser.MemberExpr:
 		fs.emitMemberRef(t, sc, true)
@@ -1150,7 +1150,7 @@ func (fs *funcState) emitLogicalAssign(n *parser.AssignExpr, sc *scope, needValu
 		res := fs.emitNameTarget(t.Name, sc, nameUpdate)
 		skip := fs.newLabel()
 		fs.jump(jop, skip, 0)
-		fs.emitExprNamed(n.Value, sc, t.Name)
+		fs.emitExprNamed(n.Value, sc, t.AssignmentName())
 		fs.emitTargetPut(t.Name, res, true)
 		if len(res.dyn) == 0 {
 			fs.bind(skip)
@@ -1314,7 +1314,7 @@ func (fs *funcState) emitPatternValue(el parser.Expr, sc *scope, decl bool, load
 		res := fs.emitNameTarget(t.Name, sc, use)
 		load()
 		if def != nil {
-			fs.emitDefault(def, sc, t.Name)
+			fs.emitDefault(def, sc, t.AssignmentName())
 		}
 		if decl && len(res.dyn) == 0 {
 			fs.emitInitBinding(t.Name, res.v)
