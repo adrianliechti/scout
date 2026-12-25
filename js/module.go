@@ -65,6 +65,7 @@ const (
 	modLinking
 	modLinked
 	modEvaluating
+	modEvaluatingAsync
 	modEvaluated
 	modErrored
 )
@@ -83,8 +84,11 @@ type moduleRecord struct {
 	meta      *Object
 	// synthetic (host) module exports
 	synthetic map[string]*Cell
-	// evaluation promise for async (TLA) modules
-	evalCap *promiseCapability
+	// Evaluation state (§16.2.1.6.1.3).
+	ancestor  int
+	cycleRoot *moduleRecord
+	async     *asyncModule
+	evalCap   *promiseCapability
 }
 
 // RegisterModule defines a synthetic module whose exports are the given
@@ -349,85 +353,159 @@ func (r *Runtime) exportedNames(m *moduleRecord, seen map[*moduleRecord]bool) []
 	return names
 }
 
-// evaluateModule runs a linked module and its dependencies. It returns a
-// promise when evaluation is asynchronous (top-level await), else nil.
+// evaluateModule runs a linked graph. Only an externally requested root
+// needs a promise. Internal edges are recorded directly so that completing
+// an async module can run its ready parents within the same job.
 func (r *Runtime) evaluateModule(m *moduleRecord) *promiseCapability {
-	if m.synthetic != nil {
-		return nil
+	if m.status == modLinked {
+		var stack []*moduleRecord
+		if exc := r.tryCall(func() { r.innerModuleEvaluation(m, &stack) }); exc != nil {
+			// Only the open components failed. Previously completed components
+			// keep their own result, even if this importer failed.
+			for _, a := range stack {
+				a.status, a.err, a.async = modErrored, exc, nil
+			}
+			panic(exc)
+		}
 	}
-	switch m.status {
-	case modEvaluated, modEvaluating:
-		return m.evalCap
-	case modErrored:
+	if m.cycleRoot != nil {
+		m = m.cycleRoot
+	}
+	if m.status == modErrored {
 		panic(m.err)
 	}
-	m.status = modEvaluating
-	var pending []*promiseCapability
+	if m.status == modEvaluatingAsync && m.evalCap == nil {
+		m.evalCap = r.newNativeCapability()
+	}
+	return m.evalCap
+}
+
+// innerModuleEvaluation visits imports in source order. The stack index
+// doubles as the DFS number, since only open components can be joined.
+// An edge within a cycle waits on the individual member. Once the cycle
+// has closed, an edge into any member waits on its root (§16.2.1.6.1.3).
+func (r *Runtime) innerModuleEvaluation(m *moduleRecord, stack *[]*moduleRecord) {
+	index := len(*stack)
+	m.status, m.ancestor = modEvaluating, index
+	*stack = append(*stack, m)
+	pending := 0
 	for _, req := range m.info.requests {
 		dep := m.requested[req]
-		if exc := r.tryCall(func() {
-			if p := r.evaluateModule(dep); p != nil {
-				pending = append(pending, p)
+		if dep.status == modLinked {
+			r.innerModuleEvaluation(dep, stack)
+		}
+		if dep.status == modEvaluating {
+			m.ancestor = min(m.ancestor, dep.ancestor)
+		} else if dep.cycleRoot != nil {
+			dep = dep.cycleRoot
+		}
+		if dep.status == modErrored {
+			panic(dep.err)
+		}
+		if dep.async != nil {
+			pending++
+			dep.async.parents = append(dep.async.parents, m)
+		}
+	}
+	if pending != 0 || m.code.isAsync {
+		r.moduleOrder++
+		m.async = &asyncModule{pending: pending, order: r.moduleOrder}
+	}
+	if pending == 0 {
+		r.executeModule(m)
+	}
+	if m.ancestor == index {
+		for _, a := range (*stack)[index:] {
+			a.cycleRoot = m
+			if a.async != nil {
+				a.status = modEvaluatingAsync
+			} else {
+				a.status = modEvaluated
 			}
-		}); exc != nil {
-			m.status = modErrored
-			m.err = exc
-			panic(exc)
+		}
+		*stack = (*stack)[:index]
+	}
+}
+
+// asyncModule is retained only while waiting on top-level await or on
+// dependencies. The evaluation order is shared by overlapping graphs.
+type asyncModule struct {
+	order   int
+	pending int
+	parents []*moduleRecord
+}
+
+func (r *Runtime) executeModule(m *moduleRecord) {
+	result := r.runModuleCode(m, r.newClosure(m.code, newCodeInst(m.code), m.cells), Undefined)
+	if m.code.isAsync {
+		r.performPromiseThenNative(result.obj(), func(Value) Value {
+			r.moduleFulfilled(m)
+			return Undefined
+		}, func(v Value) Value {
+			r.moduleRejected(m, r.exception(v))
+			return Undefined
+		})
+	}
+}
+
+func (r *Runtime) moduleRejected(m *moduleRecord, exc *Exception) {
+	if m.async == nil {
+		return // a different dependency already failed
+	}
+	parents := m.async.parents
+	m.status, m.err, m.async = modErrored, exc, nil
+	if m.evalCap != nil {
+		m.evalCap.doReject(r, exc.val)
+	}
+	for _, parent := range parents {
+		r.moduleRejected(parent, exc)
+	}
+}
+
+// gatherAvailableAncestors includes synchronous parents transitively.
+// Modules with their own await release their parents only when they settle.
+func (m *moduleRecord) gatherAvailableAncestors(ready *[]*moduleRecord) {
+	for _, p := range m.async.parents {
+		if p.async == nil || p.cycleRoot.status == modErrored {
+			continue
+		}
+		p.async.pending--
+		if p.async.pending == 0 {
+			*ready = append(*ready, p)
+			if !p.code.isAsync {
+				p.gatherAvailableAncestors(ready)
+			}
 		}
 	}
-	run := func() Value {
-		return r.runModuleCode(m, r.newClosure(m.code, newCodeInst(m.code), m.cells), Undefined)
+}
+
+func (r *Runtime) finishModule(m *moduleRecord) {
+	m.status, m.async = modEvaluated, nil
+	if m.evalCap != nil {
+		m.evalCap.doResolve(r, Undefined)
 	}
-	if len(pending) == 0 && !m.code.isAsync {
-		if exc := r.tryCall(func() { run() }); exc != nil {
-			m.status = modErrored
-			m.err = exc
-			panic(exc)
-		}
-		m.status = modEvaluated
-		return nil
+}
+
+func (r *Runtime) moduleFulfilled(m *moduleRecord) {
+	if m.async == nil {
+		return
 	}
-	// asynchronous evaluation: wait for dependencies, then run
-	m.evalCap = r.newNativeCapability()
-	cap := m.evalCap
-	var step func(i int)
-	fail := func(v Value) {
-		m.status = modErrored
-		m.err = r.exception(v)
-		cap.doReject(r, v)
+	var ready []*moduleRecord
+	m.gatherAvailableAncestors(&ready)
+	r.finishModule(m)
+	if len(ready) > 1 {
+		sort.Slice(ready, func(i, j int) bool { return ready[i].async.order < ready[j].async.order })
 	}
-	step = func(i int) {
-		if i < len(pending) {
-			r.performPromiseThenNative(pending[i].native, func(Value) Value {
-				step(i + 1)
-				return Undefined
-			}, func(v Value) Value {
-				fail(v)
-				return Undefined
-			})
-			return
+	for _, p := range ready {
+		if p.async == nil {
+			continue // an earlier parent threw
 		}
-		var res Value
-		if exc := r.tryCall(func() { res = run() }); exc != nil {
-			fail(exc.val)
-			return
+		if exc := r.tryCall(func() { r.executeModule(p) }); exc != nil {
+			r.moduleRejected(p, exc)
+		} else if !p.code.isAsync {
+			r.finishModule(p)
 		}
-		if res.IsObject() && promiseOf(res.obj()) != nil {
-			r.performPromiseThenNative(res.obj(), func(Value) Value {
-				m.status = modEvaluated
-				cap.doResolve(r, Undefined)
-				return Undefined
-			}, func(v Value) Value {
-				fail(v)
-				return Undefined
-			})
-			return
-		}
-		m.status = modEvaluated
-		cap.doResolve(r, Undefined)
 	}
-	step(0)
-	return cap
 }
 
 // RunModule loads, links and evaluates a module from source. The returned

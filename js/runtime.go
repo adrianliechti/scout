@@ -286,9 +286,10 @@ type realm struct {
 	// globalSites is where recent globals were found (lookupGlobal)
 	globalSites [256]globalSite
 	// made are objects for the literals of compiled code (jit_ahead.go)
-	made      madeObjects
-	globalVar map[Atom]bool
-	modules   map[string]*moduleRecord
+	made        madeObjects
+	globalVar   map[Atom]bool
+	modules     map[string]*moduleRecord
+	moduleOrder int
 	// jobsDisabled drops the realm's jobs (SetJobsEnabled)
 	jobsDisabled bool
 	// callbacksDisabled drops promise reactions and microtasks whose

@@ -286,6 +286,94 @@ func TestModuleCycleReexport(t *testing.T) {
 	}
 }
 
+// A new import must wait for the entire cycle even when the requested
+// module has finished its own evaluation.
+func TestModuleCycleEvaluation(t *testing.T) {
+	for _, tc := range []struct{ name, root, leaf, main, want string }{
+		{"wait", `import "leaf"; log.push("root"); await 0; log.push("done")`,
+			`import "root"; log.push("leaf"); await 0; log.push("ready"); export const v = 1`,
+			`import "root"; import "outside"; log.push("main")`, "leaf,ready,root,done,outside1,main"},
+		{"fulfilled leaf", `import "leaf"; await 0; throw failure`, `import "root"; await 0; export const v = 1`,
+			`import "root"; import "outside";`, "failed,failed"},
+		{"sync leaf", `import "leaf"; throw failure`, `import "root"; export const v = 1`,
+			`import "root";`, "failed,failed"},
+		{"async root", `import "leaf"; await 0; throw failure`, `import "root"; export const v = 1`,
+			`import "root";`, "failed,failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := New()
+			files := map[string]string{"root": tc.root, "leaf": tc.leaf, "main": tc.main,
+				"outside": `import {v} from "leaf"; log.push("outside"+v)`}
+			r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, files[spec], nil })
+			re := r.Realm()
+			mustRun(t, re, `globalThis.log=[]; globalThis.failure=new Error("root failed");`)
+			mustRun(t, re, `(async()=>{
+                try {await import("main")} catch (e) {log.push(e===failure?"failed":"wrong");}
+                try {await import("leaf")} catch (e) {log.push(e===failure?"failed":"wrong");}
+            })()`)
+			if err := r.RunJobs(); err != nil {
+				t.Fatal(err)
+			}
+			if got := mustRun(t, re, `log.join()`).String(); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAsyncModuleParents(t *testing.T) {
+	r := New()
+	re := r.Realm()
+	files := map[string]string{
+		"a":      `import "shared"; log.push("a"); Promise.resolve().then(()=>log.push("job"))`,
+		"b":      `import "shared"; log.push("b")`,
+		"c":      `import "a"; log.push("c")`,
+		"shared": `await 1; log.push("shared")`,
+		"main":   `import "c"; import "b"; log.push("main")`,
+	}
+	r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, files[spec], nil })
+	mustRun(t, re, `globalThis.log=[]; import("main")`)
+	if err := r.RunJobs(); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, re, `log.join()`).String(); got != "shared,a,c,b,main,job" {
+		t.Errorf("evaluation order %q", got)
+	}
+}
+
+// Reject as soon as a dependency fails, even if an earlier one is still
+// pending. An unrelated importer of that dependency can still complete.
+func TestModuleConcurrentEvaluation(t *testing.T) {
+	r := New()
+	re := r.Realm()
+	files := map[string]string{
+		"slow":   `await new Promise(resolve=>globalThis.release=resolve); log.push("slow")`,
+		"bad":    `await 0; throw failure`,
+		"broken": `import "slow"; import "bad"; log.push("broken")`,
+		"other":  `import "slow"; log.push("other")`,
+	}
+	r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, files[spec], nil })
+	mustRun(t, re, `
+     globalThis.failure = Error("bad");
+     globalThis.log = [];
+     import("broken").catch(e=>log.push(e===failure?"failed":"wrong"));
+     import("other").then(()=>log.push("done"));
+ `)
+	if err := r.RunJobs(); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, re, `log.join()`).String(); got != "failed" {
+		t.Errorf("before release: %q", got)
+	}
+	mustRun(t, re, `release()`)
+	if err := r.RunJobs(); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, re, `log.join()`).String(); got != "failed,slow,other,done" {
+		t.Errorf("after release: %q", got)
+	}
+}
+
 func TestModuleRequests(t *testing.T) {
 	reqs, err := ModuleRequests(`import a from "a"; import {b} from "b"; export * from "c"; export {d} from "d"; import "a"; export const x = 1;`)
 	if err != nil {
