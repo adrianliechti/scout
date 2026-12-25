@@ -19,8 +19,7 @@ func (c *Context) cssZoom(es *cssElemStyle) float64 {
 	if es == nil {
 		return 1
 	}
-	es.values()
-	if z := es.vals.zoom; z != 0 {
+	if z := es.computedVals().zoom; z != 0 {
 		return z
 	}
 	z := 1.0

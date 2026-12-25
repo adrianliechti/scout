@@ -53,7 +53,7 @@ func (r *Runtime) borrowRegExp(call int, fn *Object) *Object {
 		if plain {
 			return nf.fn(r, this, args)
 		}
-		*of = objVal(r.newRegExpOf(o.internal().(*regexpData)))
+		*of = objVal(r.newRegExpOf(o.ext))
 		r.popFrame() // (it is not to be seen in stack traces)
 		v := r.call(objVal(fn), this, args...)
 		r.pushNativeFrame(borrowed, this, nil)

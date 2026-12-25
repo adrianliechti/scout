@@ -83,6 +83,7 @@
       }
       if (seenT.has(t)) throw new DOMException('Duplicate object in the transfer list.', 'DataCloneError');
       if (foreignT.has(t) ? N.foreignNative(t, 'transferState') === 'detached' : t instanceof ArrayBuffer ? t.detached : t[detachedSym]) throw new DOMException('An object in the transfer list is detached and could not be transferred.', 'DataCloneError');
+      if (t instanceof ArrayBuffer && !N.arrayBufferTransferable(t)) throw cloneError('ArrayBuffer');
       seenT.add(t);
     }
     // Transfer placeholders: resolved after the value is serialized.
@@ -207,7 +208,7 @@
   // For another realm transferring one of our objects (N.foreignNative):
   // undefined (not transferable), 'detached' or 'ok'; and the move itself.
   N.transferState = (t) => {
-    if (t instanceof ArrayBuffer) return t.detached ? 'detached' : 'ok';
+    if (t instanceof ArrayBuffer) return N.arrayBufferTransferable(t) ? 'ok' : 'detached';
     if (t && typeof t[transferSym] === 'function') return t[detachedSym] ? 'detached' : 'ok';
     return undefined;
   };
@@ -381,19 +382,6 @@
   tag(URLSearchParams, 'URLSearchParams');
   defineGlobal('URLSearchParams', URLSearchParams);
 
-  const blobURLs = new Map();
-  N.blobURLs = blobURLs; // fetch.js resolves blob: URLs through this map
-  {
-    // A blob URL another realm of the browser created (same origin): from
-    // the Go blob URL store (blob_urls.go).
-    const localGet = blobURLs.get.bind(blobURLs);
-    blobURLs.get = (k) => {
-      const b = localGet(k);
-      if (b !== undefined || !N.blobURLLookup) return b;
-      const r = N.blobURLLookup(String(k));
-      return r ? new globalThis.Blob([r.bytes], { type: r.type }) : undefined;
-    };
-  }
   const parseWithBase = N.parseURL; // (url, base)
   class URL {
     #r; // the parsed URL
@@ -417,14 +405,14 @@
     static canParse(url, base) { argsRequired(1, arguments, 'canParse', 'URL'); return parseWithBase(url, base) !== null; }
     static parse(url, base) { argsRequired(1, arguments, 'parse', 'URL'); try { return new URL(url, base); } catch (e) { return null; } }
     static createObjectURL(obj) {
-      const id = 'blob:' + N.parseURL(N.documentURL()).origin + '/' + crypto.randomUUID();
-      blobURLs.set(id, obj);
+      const id = 'blob:' + N.documentOrigin() + '/' + crypto.randomUUID();
       if (N.mediaSourceURL(id, obj)) return id; // a MediaSource, for a media element (media_source.go)
-      const bytes = N.blobBytes && N.blobBytes(obj);
-      if (bytes) N.blobURLRegister(id, bytes, obj.type); // for navigations and loads (blob_urls.go)
+      const data = blobDataOf(obj);
+      if (!data) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+      N.blobURLRegister(id, data.bytes, data.type);
       return id;
     }
-    static revokeObjectURL(id) { id = usv(id); blobURLs.delete(id); N.blobURLRevoke(id); }
+    static revokeObjectURL(id) { N.blobURLRevoke(usv(id)); }
     #apply(component, v) { const r = N.urlSet(this.#now().href, component, usv(v)); if (r) this.#r = r; }
     get href() { return this.#now().href; }
     set href(v) {
@@ -603,6 +591,10 @@
     return r;
   };
   const blobBytesOf = (parts, endings) => {
+    // A Blob's bytes are immutable. Only buffers supplied by the caller
+    // need a defensive copy.
+    if (parts.length === 1 && blobData.has(parts[0])) return blobData.get(parts[0]).bytes;
+    const limit = N.maxBlobBytes;
     const chunks = [];
     let len = 0;
     for (const p of parts) {
@@ -610,8 +602,9 @@
       if (typeof p === 'string') b = new Uint8Array(N.utf8Encode(endings === 'native' ? p.replace(/\r\n?/g, '\n') : p));
       else if (blobData.has(p)) b = blobData.get(p).bytes;
       else b = bufferBytes(p);
-      chunks.push(b);
       len += b.length;
+      if (len > limit) throw new RangeError('Blob is too large to store in memory');
+      chunks.push(b);
     }
     if (chunks.length === 1 && typeof parts[0] === 'string') return chunks[0];
     const out = new Uint8Array(len);
@@ -619,11 +612,21 @@
     for (const c of chunks) { out.set(c, o); o += c.length; }
     return out;
   };
-  const makeBlob = (proto, bytes, type) => {
+  const blobWithData = (proto, data) => {
     const b = Object.create(proto);
-    blobData.set(b, { bytes, type });
+    blobData.set(b, data);
     return b;
   };
+  const makeBlob = (proto, bytes, type) => blobWithData(proto, { bytes, type });
+  // OPFS can return a File much larger than the part the caller needs.
+  // Keep slices as ranges until a consumer requests the actual bytes.
+  const diskData = (read, offset, size, type) => ({
+    __proto__: null, read, offset, size, type,
+    get bytes() { return new Uint8Array(read(offset, size)); },
+  });
+  const onDisk = d => Object.hasOwn(d, 'read');
+  const blobSize = d => onDisk(d) ? d.size : d.bytes.length;
+  const copyBytes = d => onDisk(d) ? d.bytes : d.bytes.slice();
   class Blob {
     constructor(parts = undefined, options = undefined) {
       if (parts === blobInternal) { blobData.set(this, options); return; }
@@ -631,11 +634,11 @@
       const o = blobOptions(options, 'Blob', false);
       blobData.set(this, { bytes: blobBytesOf(list, o.endings), type: blobType(o.type) });
     }
-    get size() { return blobOf(this, 'size').bytes.length; }
+    get size() { return blobSize(blobOf(this, 'size')); }
     get type() { return blobOf(this, 'type').type; }
     slice(start = undefined, end = undefined, contentType = undefined) {
-      const { bytes } = blobOf(this, 'slice');
-      const size = bytes.length;
+      const d = blobOf(this, 'slice');
+      const size = blobSize(d);
       const rel = (x, def) => {
         if (x === undefined) return def;
         let n = Math.trunc(Number(x)) || 0;
@@ -643,19 +646,35 @@
       };
       const from = rel(start, 0), to = rel(end, size);
       const type = contentType === undefined ? '' : blobType(String(contentType));
-      return makeBlob(Blob.prototype, bytes.slice(from, Math.max(to, from)), type);
+      if (onDisk(d)) return blobWithData(Blob.prototype, diskData(d.read, d.offset + from, Math.max(0, to - from), type));
+      const bytes = d.bytes;
+      const data = from === 0 && to === size ? bytes : bytes.slice(from, Math.max(to, from));
+      return makeBlob(Blob.prototype, data, type);
     }
     text() {
       try { return Promise.resolve(new TextDecoder().decode(blobOf(this, 'text').bytes)); } catch (e) { return Promise.reject(e); }
     }
     arrayBuffer() {
-      try { return Promise.resolve(blobOf(this, 'arrayBuffer').bytes.slice().buffer); } catch (e) { return Promise.reject(e); }
+      try { return Promise.resolve(copyBytes(blobOf(this, 'arrayBuffer')).buffer); } catch (e) { return Promise.reject(e); }
     }
     bytes() {
-      try { return Promise.resolve(blobOf(this, 'bytes').bytes.slice()); } catch (e) { return Promise.reject(e); }
+      try { return Promise.resolve(copyBytes(blobOf(this, 'bytes'))); } catch (e) { return Promise.reject(e); }
     }
-    stream() { return N.streamFromBytes(blobOf(this, 'stream').bytes); }
-    [cloneSym]() { const d = blobOf(this, 'clone'); return makeBlob(Blob.prototype, d.bytes, d.type); }
+    stream() {
+      const d = blobOf(this, 'stream');
+      if (!onDisk(d)) return N.streamFromBytes(d.bytes);
+      let pos = 0;
+      return new (N.global('ReadableStream'))({
+        type: 'bytes',
+        pull(controller) {
+          const count = Math.min(65536, d.size - pos);
+          if (count) controller.enqueue(new Uint8Array(d.read(d.offset + pos, count)));
+          pos += count;
+          if (pos === d.size) controller.close();
+        },
+      });
+    }
+    [cloneSym]() { return blobWithData(Blob.prototype, blobOf(this, 'clone')); }
   }
   tag(Blob, 'Blob');
   defineGlobal('Blob', Blob);
@@ -678,7 +697,7 @@
     get webkitRelativePath() { const f = fileData.get(this); if (!f) throw new TypeError('Illegal invocation'); return f.relativePath || ''; }
     [cloneSym]() {
       const d = blobOf(this, 'clone'), f = fileData.get(this);
-      const c = makeBlob(File.prototype, d.bytes, d.type);
+      const c = blobWithData(File.prototype, d);
       fileData.set(c, { ...f });
       return c;
     }
@@ -691,6 +710,11 @@
   N.makeFile = (bytes, name, type, lastModified, relativePath) => {
     const f = makeBlob(File.prototype, bytes, blobType(type));
     fileData.set(f, { name, lastModified, relativePath });
+    return f;
+  };
+  N.makeDiskFile = (read, size, name, type, lastModified) => {
+    const f = blobWithData(File.prototype, diskData(read, 0, size, blobType(type)));
+    fileData.set(f, { name, lastModified });
     return f;
   };
 

@@ -37,7 +37,16 @@ import (
 	"github.com/adrianliechti/scout/layout"
 )
 
-const cssFrameMs = 1000.0 / 60
+const cssFrameRate = 60
+const cssFrameMs = 1000.0 / cssFrameRate
+
+func cssFrameNumber(ms float64) float64 {
+	return math.Floor(ms * cssFrameRate / 1000)
+}
+
+func cssFrameTime(n float64) float64 {
+	return math.Round(n*cssFrameMs*1000) / 1000
+}
 
 // cssAnimState is a document's animations and transitions.
 type cssAnimState struct {
@@ -97,7 +106,7 @@ func (c *Context) cssAnims() *cssAnimState {
 // task: a script reading styles in a loop sees one time, and a layout that
 // takes longer than a frame does not invalidate itself.
 func (c *Context) cssAnimFrame() float64 {
-	t := math.Round(math.Floor(c.now()/cssFrameMs)*cssFrameMs*1000) / 1000
+	t := cssFrameTime(cssFrameNumber(c.now()))
 	p := c.page
 	if p == nil {
 		return t
@@ -493,8 +502,7 @@ func (c *Context) cssAnimApply(st *cssState, es, old *cssElemStyle) {
 	}
 	base, now := c.cssAnimSample(a, k, ae, es)
 	if base.vals == nil {
-		es.values()
-		base.vals = es.vals
+		base.vals = es.computedVals()
 	}
 	if trans || len(a.trans[k]) > 0 {
 		c.cssTransCheck(es, old, base, ae, now)
@@ -1109,12 +1117,12 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 	directions := cssAnimList(prop("animation-direction"))
 	fills := cssAnimList(prop("animation-fill-mode"))
 	states := cssAnimList(prop("animation-play-state"))
-	easings := cssSplitTopCommas(prop("animation-timing-function"))
+	easings := cssCommaParts(prop("animation-timing-function"))
 	var timelines, starts, ends []string
 	if s := prop("animation-timeline"); strings.Contains(s, "scroll(") {
 		timelines = cssAnimList(s)
-		starts = cssSplitTopCommas(prop("animation-range-start"))
-		ends = cssSplitTopCommas(prop("animation-range-end"))
+		starts = cssCommaParts(prop("animation-range-start"))
+		ends = cssCommaParts(prop("animation-range-end"))
 	}
 	pick := func(list []string, i int) string {
 		if len(list) == 0 {
@@ -1127,7 +1135,7 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 	changed := false
 	for i, name := range names {
 		name = cssAnimName(name)
-		if name == "" || name == "none" {
+		if name == "" {
 			continue
 		}
 		rule := c.cssKeyframesRule(root, name)
@@ -1328,7 +1336,7 @@ func (c *Context) cssKeyframesRule(root *html.Node, name string) *cssRule {
 	for r := root; r != nil; {
 		ks := c.cssScopeFor(r).keyframes
 		for i := len(ks) - 1; i >= 0; i-- {
-			if cssAnimName(ks[i].name) == name {
+			if ks[i].name == name {
 				return ks[i]
 			}
 		}
@@ -1418,7 +1426,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 		// a paused animation fires the events of the phase it is held in
 		ph := tm.phase(l, false)
 		if !an.started && ph != cssPhaseBefore {
-			c.cssAnimTimer(an, 0, func() {
+			c.cssAnimTimer(an, now, 0, func() {
 				an.started = true
 				c.cssAnimEvent(k, "animationstart", an.name, math.Max(-tm.delay, 0)/1000)
 				if ph == cssPhaseAfter {
@@ -1427,7 +1435,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 				}
 			})
 		} else if an.started && ph == cssPhaseAfter {
-			c.cssAnimTimer(an, 0, func() {
+			c.cssAnimTimer(an, now, 0, func() {
 				an.ended = true
 				c.cssAnimEvent(k, "animationend", an.name, tm.elapsedEnd())
 			})
@@ -1440,7 +1448,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 	}
 	if !an.started {
 		elapsedStart := math.Max(-tm.delay, 0)
-		c.cssAnimTimer(an, math.Max(tm.delay-l, 0)/rate, func() {
+		c.cssAnimTimer(an, now, math.Max(tm.delay-l, 0)/rate, func() {
 			an.started = true
 			c.cssAnimEvent(k, "animationstart", an.name, elapsedStart/1000)
 			c.cssAnimReschedule(k, an)
@@ -1451,7 +1459,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 	if tm.duration > 0 && c.cssAnimWantsIteration() {
 		n := math.Max(an.iter, math.Floor((l-tm.delay)/tm.duration)) + 1
 		if next := n * tm.duration; next < active {
-			c.cssAnimTimer(an, math.Max(tm.delay+next-l, 0)/rate, func() {
+			c.cssAnimTimer(an, now, math.Max(tm.delay+next-l, 0)/rate, func() {
 				// (iterations shorter than the timer's delay go by unsaid)
 				l, _ := an.eff.local(c.cssAnimFrame())
 				an.iter = math.Max(n, math.Min(math.Floor((l-tm.delay)/tm.duration), math.Ceil(tm.iterations)-1))
@@ -1466,19 +1474,51 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 	if math.IsInf(tm.iterations, 1) {
 		return
 	}
-	c.cssAnimTimer(an, math.Max(tm.delay+active-l, 0)/rate, func() {
+	c.cssAnimTimer(an, now, math.Max(tm.delay+active-l, 0)/rate, func() {
 		an.ended = true
 		c.cssAnimEvent(k, "animationend", an.name, tm.elapsedEnd())
 	})
 }
 
-func (c *Context) cssAnimTimer(an *cssAnimation, ms float64, fn func()) {
+// CSS calculations may produce infinities. Bound computed times to the
+// largest whole second that fits in a timer, and saturate waits separately:
+// delays and repeated durations can add up to more than that.
+const cssMaxSeconds = float64(math.MaxInt64 / int64(time.Second))
+
+func cssTimerDelay(ms float64) time.Duration {
+	if !(ms > 0) {
+		return 0
+	}
+	ns := ms * float64(time.Millisecond)
+	if ns >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return time.Duration(ns)
+}
+
+// Events must observe the frame that reaches the requested local time.
+// A wall-clock timer alone can fire between frames, leaving a short
+// animation running in its own animationend handler.
+func cssAnimWait(frame, ms, now float64) time.Duration {
+	if !(ms > 0) {
+		return 0
+	}
+	n := cssFrameNumber(frame + ms)
+	if cssFrameTime(n)-frame < ms {
+		n++
+	}
+	// now() advances in tenths of a millisecond. Wake at the first
+	// clock reading that exposes this frame.
+	return cssTimerDelay((math.Ceil(n*10000/cssFrameRate) - now*10) / 10)
+}
+
+func (c *Context) cssAnimTimer(an *cssAnimation, frame, ms float64, fn func()) {
 	f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 		an.timer = 0
 		fn()
 		return js.Undefined, nil
 	})
-	an.timer = c.addTimer(f, time.Duration(ms*float64(time.Millisecond)), false, nil)
+	an.timer = c.addTimer(f, cssAnimWait(frame, ms, c.now()), false, nil)
 }
 
 // cssAnimEvent fires an animation event at the element (also for its
@@ -1501,7 +1541,7 @@ func (c *Context) cssKeyframeNames(root *html.Node) map[string]bool {
 	out := map[string]bool{}
 	for r := root; r != nil; {
 		for _, k := range c.cssScopeFor(r).keyframes {
-			out[cssAnimName(k.name)] = true
+			out[k.name] = true
 		}
 		h := c.shadowHosts.get(r)
 		if h == nil {
@@ -1513,28 +1553,27 @@ func (c *Context) cssKeyframeNames(root *html.Node) map[string]bool {
 }
 
 func cssAnimList(s string) []string {
-	var out []string
-	for _, p := range strings.Split(s, ",") {
-		out = append(out, strings.TrimSpace(p))
+	if strings.ContainsAny(s, "\\\"(") {
+		return cssCommaParts(s)
 	}
-	return out
+	parts := strings.Split(s, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts
 }
 
-// cssSplitTopCommas splits a list at its top-level commas (easing
-// functions have commas inside).
-func cssSplitTopCommas(s string) []string {
-	var out []string
-	for _, part := range cssSplitCommas(cssParseComponents(s)) {
-		out = append(out, cssSerializeValues(cssTrimWS(part)))
-	}
-	return out
-}
-
-// cssAnimName unquotes a keyframes name.
+// cssAnimName decodes a serialized animation name. The bare keyword
+// none is distinct from the string "none", a valid keyframes name.
 func cssAnimName(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
-		return s[1 : len(s)-1]
+	if s == "none" {
+		return ""
+	}
+	if strings.ContainsAny(s, "\\\"'") {
+		vals := cssParseComponents(s)
+		if len(vals) == 1 && (vals[0].isToken(tkIdent) || vals[0].isToken(tkString)) {
+			return vals[0].tok.value
+		}
 	}
 	return s
 }
@@ -1694,7 +1733,7 @@ func (c *Context) cssTransCheck(es, old, base *cssElemStyle, ae *cssAnimElem, no
 		props:     cssAnimList(c.cssGet(after, "transition-property")),
 		durations: cssAnimList(c.cssGet(after, "transition-duration")),
 		delays:    cssAnimList(c.cssGet(after, "transition-delay")),
-		easings:   cssSplitTopCommas(c.cssGet(after, "transition-timing-function")),
+		easings:   cssCommaParts(c.cssGet(after, "transition-timing-function")),
 		behaviors: cssAnimList(c.cssGet(after, "transition-behavior")),
 	}
 	pick := func(l []string, i int) string {
@@ -2044,8 +2083,8 @@ func (c *Context) cssTransCandidates(es, before, base *cssElemStyle, list *cssTr
 	}
 	addBlock := func(b *cssDeclBlock) {
 		for _, e := range b.longhands() {
-			if e.shorthand != "" {
-				for _, l := range cssTransLonghands(e.shorthand) {
+			if e.pending != nil {
+				for _, l := range cssTransLonghands(e.pending.name) {
 					add(l)
 				}
 				continue
@@ -2108,8 +2147,8 @@ func (c *Context) cssInheritedChanges(bp, np *cssElemStyle) []string {
 	set := func(b *cssDeclBlock) {
 		for _, e := range b.longhands() {
 			note(e.name)
-			if e.shorthand != "" {
-				for _, l := range cssTransLonghands(e.shorthand) {
+			if e.pending != nil {
+				for _, l := range cssTransLonghands(e.pending.name) {
 					note(l)
 				}
 			}
@@ -2261,7 +2300,7 @@ func (c *Context) cssTransSchedule(k cssStyleKey, t *cssTransition) {
 		}
 		return js.Undefined, nil
 	})
-	t.timer = c.addTimer(f, time.Duration(wait*float64(time.Millisecond)), false, nil)
+	t.timer = c.addTimer(f, cssTimerDelay(wait), false, nil)
 }
 
 // cssTransCancel removes a running transition (transitioncancel).

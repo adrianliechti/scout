@@ -11,6 +11,23 @@ import (
 	"github.com/adrianliechti/scout/layout/layouttest"
 )
 
+// Pages commonly add a few more rows between successive frames.
+func BenchmarkCloneGrowing(b *testing.B) {
+	tree := &layout.Tree{Root: new(layout.Box)}
+	children := make([]*layout.Box, 2200)
+	for i := range children {
+		children[i] = &layout.Box{Parent: tree.Root}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		var copy *layout.Tree
+		for n := 2000; n <= len(children); n += 10 {
+			tree.Root.Children = children[:n]
+			copy, _ = tree.Clone(nil, copy)
+		}
+	}
+}
+
 // TestClone checks that a copy of a tree keeps its boxes as they were
 // while the tree is laid out again, and that it has the nodes Clone gives.
 func TestClone(t *testing.T) {
@@ -65,6 +82,38 @@ func TestClone(t *testing.T) {
 	}
 }
 
+// A nested inline formatting context can run while its parent's text
+// is still being measured. Neither can borrow the other's segments.
+func TestInlineScratchReuse(t *testing.T) {
+	root, st := layouttest.Parse(`<div style="width:195px"><span style="float:right">X</span>
+		abc <span>אבג <b>office</b> xyz</span>
+		<span style="display:inline-block;max-width:100px">nested
+			<span style="direction:rtl">שלום 12</span> and <i>more words</i></span>
+		<b id=tail>some text</b> at the end</div>`)
+	opt := layout.Options{ViewportWidth: 400, ViewportHeight: 600}
+	tree := layout.Layout(root, st, opt)
+	tail := layouttest.Find(root, "tail").FirstChild
+	changed := map[*html.Node]bool{}
+	for n := tail; n != nil; n = n.Parent {
+		changed[n] = true
+	}
+	for _, text := range []string{"new", strings.Repeat("wrap me ", 300), "אבג", "some text"} {
+		old, _ := tree.Clone(nil, nil)
+		want := layout.Layout(root, st, opt)
+		tail.Data = text
+		tree = layout.Relayout(tree, root, st, func(n *html.Node) bool { return changed[n] }, opt)
+		if diff := layout.Diff(tree, layout.Layout(root, st, opt)); diff != "" {
+			t.Fatalf("after editing text: %s", diff)
+		}
+		// The clone doesn't keep the node index (Diff compares that
+		// too), so compare it with a clone of the original layout.
+		wantOld, _ := want.Clone(nil, nil)
+		if diff := layout.Diff(old, wantOld); diff != "" {
+			t.Fatalf("previous frame changed: %s", diff)
+		}
+	}
+}
+
 // TestCloneReuse checks that a copy that takes the memory of one before is
 // the same as one that doesn't, whatever the copy before was of, and that
 // neither has any of the tree's own memory.
@@ -94,6 +143,13 @@ func TestCloneReuse(t *testing.T) {
 			}
 		}
 		walk(tr.Root, 0)
+		for _, it := range tr.DisplayList() {
+			var node *html.Node
+			if it.Box != nil {
+				node = it.Box.Node
+			}
+			fmt.Fprintf(&out, "item %d %p %d %v %v\n", it.Kind, node, it.Frag, it.Clip, it.Xform)
+		}
 		return out.String()
 	}
 	opt := layout.Options{ViewportWidth: 150, ViewportHeight: 600}

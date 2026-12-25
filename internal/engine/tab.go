@@ -1,5 +1,4 @@
-// Package engine drives the tabs of the Scout apps (app/desktop, app/web):
-// each tab's page, its compositor and its web inspector.
+// Package engine drives the pages, compositors and web inspectors in Scout's apps.
 package engine
 
 import (
@@ -14,6 +13,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -282,6 +282,23 @@ func (t *Tab) Close() {
 	})
 }
 
+// Done closes when the tab stops, including after a failure. The window
+// can drop its surface and offer to reload this tab in a fresh page.
+func (t *Tab) Done() <-chan struct{} { return t.done }
+
+// guard is deferred by each goroutine driving the tab. A panic in one
+// must end the other two and release the page as well.
+func (t *Tab) guard() {
+	if v := recover(); v != nil {
+		log.Printf("scout: tab %s failed: %v\n%s", t.page.ID, v, debug.Stack())
+		t.Close()
+	}
+}
+
+// ExitFullscreen is a browser control. It also works when a page has
+// hidden its own controls or canceled key events.
+func (t *Tab) ExitFullscreen() { t.post(func() { t.do((*browser.Context).ExitFullscreen) }) }
+
 // Repaint starts a new compositor generation if the view lost its images.
 func (t *Tab) Repaint() {
 	t.full.Store(true)
@@ -481,9 +498,7 @@ func (t *Tab) SessionHistory(forward bool) []HistoryItem {
 
 // Stop stops loading the document.
 func (t *Tab) Stop() {
-	t.post(func() {
-		t.do(func(c *browser.Context) { _, _ = c.CallFunction("function () { window.stop() }", js.Undefined) })
-	})
+	t.post(t.page.StopLoading)
 }
 
 // Reload reloads the page, or retries the navigation its error page is for.
@@ -563,6 +578,22 @@ func (t *Tab) MouseMove(x, y float64, buttons int) {
 	t.move = &mouseMove{x, y, buttons}
 	t.mu.Unlock()
 	t.signal(t.wake)
+}
+
+// Tap delivers one touch in viewport CSS pixels. Report the field that actually
+// received focus, including when a label or click handler moved it.
+func (t *Tab) Tap(x, y float64, keyboard func(string)) {
+	t.post(func() {
+		var kind string
+		if t.do(func(c *browser.Context) {
+			c.Tap(x, y)
+			if !c.Disposed() {
+				kind = c.TextInputType()
+			}
+		}) {
+			keyboard(kind)
+		}
+	})
 }
 
 // MouseDown and MouseUp press and release button (0 left, 1 middle, 2
@@ -753,11 +784,11 @@ func (t *Tab) signal(ch chan struct{}) {
 
 // do runs fn on the page's event loop, if the page has a document, and
 // reports whether fn returned. fn runs before the tasks that the page has
-// queued (Page.DoFirst). The window's input and frames thus get through
+// queued (Page.DoInput). The window's input and frames thus get through
 // while the page is busy. When the page closes first, do returns at once
 // while fn may run still, later: what fn sets is not to be read then.
 func (t *Tab) do(fn func(c *browser.Context)) bool {
-	return t.page.DoFirst(func(c *browser.Context) {
+	return t.page.DoInput(func(c *browser.Context) {
 		if c != nil {
 			fn(c)
 		}
@@ -777,9 +808,13 @@ func (t *Tab) url() string {
 // The input goroutine
 
 func (t *Tab) drive() {
+	defer t.guard()
 	for {
 		select {
 		case <-t.done:
+			return
+		case <-t.page.Done():
+			t.Close()
 			return
 		case fn := <-t.tasks:
 			t.applyPending()
@@ -875,6 +910,10 @@ func (t *Tab) onEvent(ev browser.Event) {
 		if ev.Context == nil || ev.Context.Frame() == t.page.TopFrame() {
 			t.navs++
 		}
+	case browser.FrameEvent:
+		if ev.Kind == browser.FrameAborted && ev.Frame == t.page.TopFrame() {
+			t.signal(t.relocate)
+		}
 	case browser.ContextMenuEvent:
 		t.menuEvent = &ev // (during the mouse input, in mouse)
 	case browser.WindowOpenEvent:
@@ -932,6 +971,7 @@ const (
 // page's event loop, which a busy page holds, on a goroutine of its own:
 // the frames go on meanwhile.
 func (t *Tab) locate() {
+	defer t.guard()
 	defer t.icon.stop()
 	tick := time.NewTicker(locationInterval)
 	defer tick.Stop()
@@ -947,6 +987,7 @@ func (t *Tab) locate() {
 }
 
 func (t *Tab) paint() {
+	defer t.guard()
 	comp := t.page.NewCompositor(func() { t.signal(t.repaint) }) // images loaded
 	t.page.OnFrame(func() { t.signal(t.framed) })
 	before := func(c *browser.Context) {
@@ -981,6 +1022,11 @@ func (t *Tab) paint() {
 		t.mu.Unlock()
 		full := t.full.Swap(false)
 		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Canvases: true, Full: full, Before: before, Window: t.window, Visual: visual})
+		if errors.Is(err, browser.ErrCompositorFailed) {
+			log.Printf("scout: tab %s: %v", t.page.ID, err)
+			t.Close()
+			return
+		}
 		if full && (err != nil || f.Deferred) {
 			t.full.Store(true)
 		}
@@ -988,6 +1034,8 @@ func (t *Tab) paint() {
 			s := t.scrollState(&f)
 			if !sent || f.Changed() || s.PageScrolled || s.WheelCanceled || !sameMetrics(&last, &f) {
 				t.view.ShowFrame(f, s)
+				comp.ReleaseFrame(f)
+				f.Tiles, f.Contents = nil, nil
 				last, sent = f, true
 				changed = time.Now()
 			}
@@ -1040,7 +1088,7 @@ func (t *Tab) window() (x, y float64, scrolled bool) {
 // sameMetrics reports whether two frames tell the window the same sizes
 // and colors, and whether there is more to come.
 func sameMetrics(a, b *browser.CompositorFrame) bool {
-	return a.More == b.More && a.Width == b.Width && a.Height == b.Height && a.ViewportWidth == b.ViewportWidth &&
+	return a.More == b.More && a.Fullscreen == b.Fullscreen && a.Width == b.Width && a.Height == b.Height && a.ViewportWidth == b.ViewportWidth &&
 		a.ViewportHeight == b.ViewportHeight && a.UserScrollX == b.UserScrollX &&
 		a.UserScrollY == b.UserScrollY && a.Background == b.Background && a.Scale == b.Scale
 }

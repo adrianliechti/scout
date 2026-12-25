@@ -3,6 +3,7 @@ package js
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -149,7 +150,7 @@ type globalLexBinding struct {
 // Runtime is a JavaScript agent: it owns the atom table, the job
 // (microtask) queue, the call stack and the interrupt state, and hosts one or
 // more realms (see Realm). A Runtime must not be used concurrently from
-// several goroutines (except Interrupt).
+// several goroutines (except Interrupt and InterruptPending).
 type Runtime struct {
 	// *realm is the current realm (the realm of the running function, or
 	// the realm entered by the embedder). Its fields (intrinsics, global
@@ -163,7 +164,8 @@ type Runtime struct {
 	imageRuntime *Runtime
 	code         codeCache      // compiled scripts and modules (codecache.go)
 	evals        codeCache      // compiled code of eval and new Function
-	tz           *time.Location // the local time zone of Date (nil: time.Local)
+	tz           *time.Location // the local time zone of Date, Temporal and Intl (nil: time.Local)
+	localZone    *temporalZone  // last Temporal.Now zone
 	locale       string         // the default locale of Intl ("": en-US)
 	localeFmt    localeCaches   // builtins_intl.go
 	rootShape    *Shape
@@ -175,6 +177,8 @@ type Runtime struct {
 	childRoots side.Map[*Shape]
 	// conformBuf is Object.Conform's scratch space.
 	conformBuf []conformItem
+	// lazyBufs holds cleared code buffers for the next first call.
+	lazyBufs []codeBufs
 	// spreadArgs is where spreadNative has the arguments.
 	spreadArgs []Value
 	// spareIter are the records of loops that have ended, for the next ones.
@@ -205,22 +209,22 @@ type Runtime struct {
 	interrupted atomic.Bool
 	canBlock    bool // [[CanBlock]]: Atomics.wait may block (SetCanBlock)
 	interruptV  atomic.Value
-	randState   uint64
 	startTime   time.Time
 	apiDepth    int // nesting of embedder calls into JavaScript
 	protoEpoch  uint32
 	shared      atomic.Pointer[sharedCache]
 
 	// host hooks
-	moduleLoader     ModuleLoader
-	moduleFetcher    ModuleFetcher
-	rejectionTracker func(p *Object, op int)
-	importMeta       func(m *moduleRecord, meta *Object)
-	codeGeneration   func(re *Realm, src string) error // SetCodeGeneration
-	importScheduler  func(re *Realm, cont func())
-	errorReporter    func(err error)
-	noAutoJobs       bool
-	filling          *LazyGroup // being built (lazy_group.go)
+	moduleLoader        ModuleLoader
+	moduleFetcher       ModuleFetcher
+	moduleSourceFetcher ModuleSourceFetcher
+	rejectionTracker    func(p *Object, op int)
+	importMeta          func(m *moduleRecord, meta *Object)
+	codeGeneration      func(re *Realm, src string) error // SetCodeGeneration
+	importScheduler     func(re *Realm, cont func())
+	errorReporter       func(err error)
+	noAutoJobs          bool
+	filling             *LazyGroup // being built (lazy_group.go)
 
 	// misc state
 	inPrepareStack bool
@@ -238,6 +242,7 @@ type Runtime struct {
 	inbox          *runtimeInbox
 	callPool       [][]Call
 	nativeFrames   [][]frame
+	asyncFrames    []*frame   // cleared frames of completed async bodies
 	framePool      []*frame   // the frames of ordinary calls, by depth
 	jit            jitState   // (jit.go)
 	optim          optimState // of the optimizer (opt.go)
@@ -277,17 +282,20 @@ type realm struct {
 	global    *Object
 	thisValue *Object // [[GlobalThisValue]] (nil: the global object)
 	globalLex map[Atom]*globalLexBinding
+	randState uint64 // Math.random has a distinct sequence in each realm
 	// globalSites is where recent globals were found (lookupGlobal)
 	globalSites [256]globalSite
 	// made are objects for the literals of compiled code (jit_ahead.go)
-	made      madeObjects
-	globalVar map[Atom]bool
-	modules   map[string]*moduleRecord
+	made        madeObjects
+	globalVar   map[Atom]bool
+	modules     map[string]*moduleRecord
+	moduleOrder int
 	// jobsDisabled drops the realm's jobs (SetJobsEnabled)
 	jobsDisabled bool
 	// callbacksDisabled drops promise reactions and microtasks whose
 	// callback is a script function of the realm (SetCallbacksEnabled)
-	callbacksDisabled bool
+	callbacksDisabled     bool
+	dynamicImportDisabled bool
 	// legacyRE holds the legacy RegExp static properties (RegExp.$1, …)
 	legacyRE       legacyRegExp
 	regexpLiterals [64]regexpLiteral
@@ -320,6 +328,7 @@ type realm struct {
 	asyncGeneratorFunctionProto                                      *Object
 	asyncIteratorProto, asyncFromSyncIteratorProto                   *Object
 	promiseProto, promiseCtor                                        *Object
+	temporalProto                                                    [numTemporalKinds]*Object
 	regexpProto, regexpCtor, dateProto                               *Object
 	regexpInstShape, regexpProtoShape, regexpCtorShape               *Shape
 	regexpResultShape                                                *Shape // of what exec returns
@@ -907,9 +916,15 @@ func (r *Runtime) receiverTypeName(this Value) string {
 			return n // a static method's class
 		}
 	}
-	if gs, ok := o.internal().(*genState); ok && gs.fr != nil && gs.fr.fnObj != nil {
-		if n := r.functionNameOf(gs.fr.fnObj); n != "" {
-			return n // (V8 takes the function for its constructor)
+	if gs, ok := o.internal().(*genState); ok {
+		f := gs.completedFn
+		if gs.fr != nil {
+			f = gs.fr.fnObj
+		}
+		if f != nil {
+			if n := r.functionNameOf(f); n != "" {
+				return n // (V8 takes the function for its constructor)
+			}
 		}
 	}
 	dataProp := func(key Atom) (Value, bool) { return r.dataPropNoSideEffects(o, key) }
@@ -1229,6 +1244,10 @@ func (r *Runtime) Interrupt(v any) {
 	r.interrupted.Store(true)
 }
 
+// InterruptPending reports whether an interrupt has been requested. Workers
+// may poll it concurrently, leaving CheckInterrupt to the runtime's goroutine.
+func (r *Runtime) InterruptPending() bool { return r.interrupted.Load() }
+
 // ClearInterrupt resets a pending interrupt.
 func (r *Runtime) ClearInterrupt() {
 	r.interrupted.Store(false)
@@ -1288,7 +1307,10 @@ func (r *Runtime) callObj(f *Object, this Value, args []Value) Value {
 	switch fi := f.internal().(type) {
 	case *closure:
 		if f.flags&objClassCtor != 0 {
-			panic(r.newTypeError("Class constructor %s cannot be invoked without 'new'", fi.code.name))
+			// [[Call]] enters the class's realm before the class check.
+			r.inRealm(fi.realm, func() {
+				panic(r.newTypeError("Class constructor %s cannot be invoked without 'new'", fi.code.name))
+			})
 		}
 		return r.callClosure(f, fi, this, args, nil)
 	case *nativeFunc:
@@ -1456,7 +1478,12 @@ func (r *Runtime) getPrototypeFromConstructor(newTarget *Object, def *Object) *O
 	if p.IsObject() {
 		return p.obj()
 	}
-	if re := realmOf(newTarget); re != nil && re != r.realm && def != nil {
+	// Reading prototype can revoke the new target, even through a bound function.
+	re, revoked := functionRealm(newTarget)
+	if revoked {
+		panic(r.newTypeError("cannot perform operation on a revoked proxy"))
+	}
+	if re != nil && re != r.realm && def != nil {
 		if o := r.intrinsicIn(re, def); o != nil {
 			return o // the default of the constructor's realm
 		}
@@ -1502,7 +1529,9 @@ func (r *Runtime) intrinsicIn(re *realm, def *Object) *Object {
 func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarget *Object) Value {
 	code := c.code
 	if code.isDerived {
+		// [[Construct]] validates the return value after restoring the caller.
 		res := r.callClosure(f, c, uninit, args, newTarget)
+		r.checkDerivedResult(res)
 		return res
 	}
 	this := r.createThis(newTarget)
@@ -1532,8 +1561,10 @@ func (r *Runtime) initFrame(fr *frame, f *Object, c *closure, this Value, args, 
 	fr.fnObj, fr.clo, fr.code, fr.inst = f, c, code, c.inst
 	fr.buf, fr.regs, fr.stack = buf, buf[:code.nlocals:code.nlocals], buf[code.nlocals:]
 	fr.this, fr.args = this, args
-	if code.ncells > 0 {
+	if int(code.ncells) > cap(fr.cells) {
 		fr.cells = make([]*Cell, code.ncells)
+	} else {
+		fr.cells = fr.cells[:code.ncells]
 	}
 	copy(fr.regs, args[:min(int(code.nparams), len(args))])
 }
@@ -1662,6 +1693,7 @@ type job struct {
 	arg   Value
 	realm *realm
 	kind  jobKind
+	index uint32 // input number for jobElement
 }
 
 type jobKind uint8
@@ -1670,6 +1702,7 @@ const (
 	jobFunc      jobKind = iota // what is a *func()
 	jobFulfilled                // what is a reaction of a promise fulfilled with arg
 	jobRejected                 // ... rejected with arg
+	jobElement                  // what is a *combinator with a fulfilled input
 	// what is a promise:
 	jobFollow           // it becomes what the promise arg does
 	jobFollowed         // it is resolved with arg
@@ -1765,33 +1798,40 @@ func (r *Runtime) objectRealm(o *Object) *realm {
 	return r.realm
 }
 
-// realmOf implements GetFunctionRealm (§7.3.24); nil for non-functions and
-// revoked proxies.
+// realmOf is the non-throwing form of GetFunctionRealm, used by jobs
+// and the host API. A revoked proxy has no available realm there.
 func realmOf(o *Object) *realm {
 	if o != nil {
 		if c := o.closure(); c != nil {
 			return c.realm
 		}
 	}
+	re, _ := functionRealm(o)
+	return re
+}
+
+// functionRealm also reports revocation for operations that propagate
+// the abrupt completion of GetFunctionRealm (§7.3.24).
+func functionRealm(o *Object) (re *realm, revoked bool) {
 	for depth := 0; o != nil && depth < 10000; depth++ {
 		switch d := o.internal().(type) {
 		case *closure:
-			return d.realm
+			return d.realm, false
 		case *nativeFunc:
-			return d.realm
+			return d.realm, false
 		case *boundFunc:
 			o = d.target
 			continue
 		case *proxyData:
 			if d.handler == nil {
-				return nil
+				return nil, true
 			}
 			o = d.target
 			continue
 		}
-		return nil
+		return nil, false
 	}
-	return nil
+	return nil, false
 }
 
 // RunJobs runs pending microtasks until the queue is empty. Exceptions
@@ -1857,6 +1897,8 @@ func (r *Runtime) runJob(j job) {
 	switch j.kind {
 	case jobFunc:
 		(*(*func())(j.what))()
+	case jobElement:
+		(*combinator)(j.what).settled(r, int(j.index), j.arg, true)
 	case jobFollow:
 		r.follow((*Object)(j.what), j.arg.obj())
 	case jobFollowed, jobFollowedRejected:
@@ -2020,8 +2062,10 @@ var (
 
 // random returns a pseudo-random float64 in [0, 1) (xorshift64*).
 func (r *Runtime) random() float64 {
-	if r.randState == 0 {
-		r.randState = uint64(time.Now().UnixNano()) | 1
+	// Simultaneously created pages can share the same wall clock tick.
+	// xorshift64* requires a nonzero seed.
+	for r.randState == 0 {
+		r.randState = rand.Uint64()
 	}
 	x := r.randState
 	x ^= x >> 12

@@ -139,6 +139,8 @@ type loopNotes struct {
 	// stores are the places in the frame that it stores to, again those to
 	// which it does something else than the value that they had before.
 	stores, again map[int]bool
+	loseFresh     bool // a loop entry object can escape or change shape
+	fields        []loopField
 }
 
 type loopVar struct {
@@ -339,7 +341,7 @@ func infoOf(fc *funcCode) *codeInfo {
 
 func newInfo(fc *funcCode) *codeInfo {
 	c := &jitCompiler{jitFunc: jitFunc{fc: fc}}
-	if !c.analyze() {
+	if !c.analyzeStack() {
 		return nil
 	}
 	in := &codeInfo{leader: c.leader, depth: c.depth}
@@ -915,6 +917,7 @@ func (b *builder) merge(edges []edge, pc int32) edge {
 	for i := range e.stack {
 		one(&e.stack[i], func(e *edge) *value { return e.stack[i] })
 	}
+	fresh := joinFresh(edges, one)
 	froms := make([]*block, len(edges))
 	cold := true
 	for i := range edges {
@@ -954,11 +957,24 @@ func (b *builder) merge(edges []edge, pc int32) edge {
 				f.home[i] = nil
 			}
 		}
-		f.fresh = f.fresh.both(x.facts.fresh)
 	}
+	f.fresh = fresh
 	for _, m := range meet {
 		for _, v := range m.vs {
 			f.leak(v)
+		}
+	}
+	// A discarded object can still make its contents visible. In
+	// particular, a field may have been added on only one branch.
+	if len(f.fresh) > 0 {
+		for i := range edges {
+			for o, x := range edges[i].facts.fresh {
+				if f.fresh[o] == nil {
+					for _, v := range x.vals {
+						f.leak(v)
+					}
+				}
+			}
 		}
 	}
 	e.facts = f
@@ -1065,6 +1081,7 @@ func (b *builder) openLoop(r *region) {
 		x.typ = t
 		types[i], entry[i] = t, b.coerceLoop(v, t, i)
 	}
+	initial := b.enterObjects(l, entry)
 	h := b.cur
 	l.before = h
 	b.loop = l
@@ -1087,10 +1104,19 @@ func (b *builder) openLoop(r *region) {
 		}
 	}
 	l.phis = slices.Clone(l.head.ins)
+	for i, v := range initial {
+		k := notes.fields[i]
+		o := k.object(l)
+		x := *b.facts.fresh[o]
+		x.vals = slices.Clone(x.vals)
+		p := b.onePhi(repFloat, []*value{v})
+		p.loop = l
+		x.vals[k.slot] = p
+		b.setFresh(o, &x)
+	}
 	f := b.facts.clone()
-	f.fresh = nil // (it may not be true of the next iteration)
 	for k := range f.mem {
-		if notes.kills.has(k.place2) {
+		if notes.kills.has(k.place2) && (k.what == memSlot || f.fresh[k.base.owner()] == nil) {
 			delete(f.mem, k)
 		}
 	}
@@ -1204,6 +1230,9 @@ func (b *builder) closeLoop(r *region) {
 		}
 		l.phis[k].args = append(l.phis[k].args, v)
 		k++
+	}
+	if len(l.facts.fresh) > 0 && !b.closeObjects(l) {
+		notes.loseFresh, b.again = true, true
 	}
 	b.add(&value{op: oPoll})
 	l.latch = b.cur
@@ -1373,7 +1402,7 @@ func (s *state) gone(i int) bool {
 // see them there. Of a function in place these are its operands, and what
 // stack traces show; and for exceptions the variables of the function that has
 // the handler.
-func (b *builder) materialize() {
+func (b *builder) materialize(call bool) {
 	s := b.stateNow()
 	first := 0
 	if b.fr.up != nil {
@@ -1395,8 +1424,17 @@ func (b *builder) materialize() {
 			}
 		}
 	}
+	// An ordinary call returns to this code. A local, unshared
+	// object is invisible to the callee unless passed as an operand.
+	// An exception handler can resume in the interpreter, however.
+	if t := b.fr.info.tries; t != nil && t[b.pc] != nil {
+		call = false
+	}
 	for i := first; i < len(s.vals); i++ {
 		if v := s.vals[i]; v != nil && !s.gone(i) {
+			if call && i >= int(b.fr.fc.nparams) && i < len(b.locals) && b.facts.fresh[v.made()] != nil {
+				continue
+			}
 			b.storeHome(b.fr.at+i, v)
 		}
 	}
@@ -1657,7 +1695,14 @@ func (b *builder) load(v *value, base, index *value, scale uint8, off int64, at 
 		k.index = index.plain()
 	}
 	if x := b.facts.mem[k]; x != nil {
-		return b.best(x)
+		// A memory guard returns its base. The value it established
+		// (e.g. the prototype after a method lookup) is in aux.
+		if x.op != oGuardMem {
+			return b.best(x)
+		}
+		if x.cc == 64 && v.op == oLoadPtr {
+			return b.address(x.aux, nil)
+		}
 	}
 	b.loadTo(v, base, index, scale, off, at)
 	b.add(v)
@@ -1698,6 +1743,12 @@ func (b *builder) loadValue(base, index *value, scale uint8, off int64, at place
 	}
 	if x := b.facts.mem[k]; x != nil {
 		return b.best(x)
+	}
+	// A field can be known even if its stores were in distinct blocks.
+	if at.what == memSlot {
+		if obj := b.facts.fresh[base.owner()]; obj != nil && uint64(at.key) < uint64(len(obj.vals)) {
+			return b.best(obj.vals[at.key])
+		}
 	}
 	wrong := b.site().notes&noteKind != 0 && b.site().n < 3
 	var v *value
@@ -1805,7 +1856,7 @@ func (b *builder) shaped(o *value, s *Shape) *value {
 // memIs has the code go on only if the bits at base+off are is.
 func (b *builder) memIs(base *value, off int32, size uint8, is int64, at place2, note uint8) *value {
 	k := memKey2{at, base.plain(), nil, int64(off)}
-	if x := b.facts.mem[k]; x != nil && x.aux == is {
+	if x := b.facts.mem[k]; x != nil && x.op == oGuardMem && x.cc == size && x.aux == is {
 		return x
 	}
 	v := &value{op: oGuardMem, args: []*value{base}, imm: int64(off), aux: is, cc: size, rep: repPtr, at: at, state: b.stateNow(), note: note}

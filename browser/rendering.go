@@ -150,7 +150,8 @@ func (c *Context) runFrame() {
 		r.running = r.running[:0]
 	}
 	c.observeLayout()
-	c.endGLFrame() // webgl.go
+	c.endGLFrame()  // webgl.go
+	c.endGPUFrame() // webgpu_canvas.go
 	if f := c.page.onFrame.Load(); f != nil && c.worker == nil {
 		(*f)()
 	}
@@ -188,7 +189,7 @@ func (p *Page) visibility() string {
 // visibility is the visibilityState of the document d: one that is not
 // shown in a frame is hidden.
 func (c *Context) visibility(d *html.Node) string {
-	if d != c.doc {
+	if d != c.doc || c.unloadHidden || c.disposed {
 		return "hidden"
 	}
 	return c.page.visibility()
@@ -208,6 +209,9 @@ func (p *Page) setHidden(hidden bool) {
 		return
 	}
 	p.hidden.Store(hidden)
+	if hidden && p.ctx != nil && p.ctx.fullscreenElement() != nil {
+		p.ctx.ExitFullscreen()
+	}
 	p.hiddenGen++
 	p.closePopup()
 	var docs []*Context
@@ -247,6 +251,9 @@ func (p *Page) setHidden(hidden bool) {
 		return
 	}
 	p.throttleTimers(false)
+	if p.ctx != nil {
+		p.ctx.startPrefetch()
+	}
 	for _, c := range append(docs, p.worldContexts(docs)...) {
 		if r := &c.rendering; !c.disposed && (r.pending() || r.observing.on || len(r.observing.lazy) > 0) {
 			c.queueFrame(time.Time{})

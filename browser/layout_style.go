@@ -375,6 +375,17 @@ func lyDisplay(v string) layout.Display {
 	return layout.DisplayBlock
 }
 
+// Reuse the physical longhand names in shorthand order. These
+// properties are read for every box, including ones with no borders.
+var (
+	lyMargins          = [4]string(cssBlockExpansion("margin"))
+	lyPaddings         = [4]string(cssBlockExpansion("padding"))
+	lyBorderStyleNames = [4]string(cssBlockExpansion("border-style"))
+	lyBorderWidths     = [4]string(cssBlockExpansion("border-width"))
+	lyBorderColors     = [4]string(cssBlockExpansion("border-color"))
+	lyCornerRadii      = [4]string(cssShorthandLonghands("border-radius"))
+)
+
 var lyBorderStyles = map[string]layout.BorderStyle{"none": layout.BorderNone, "hidden": layout.BorderHidden,
 	"solid": layout.BorderSolid, "dotted": layout.BorderDotted, "dashed": layout.BorderDashed, "double": layout.BorderDouble,
 	"groove": layout.BorderGroove, "ridge": layout.BorderRidge, "inset": layout.BorderInset, "outset": layout.BorderOutset}
@@ -414,12 +425,12 @@ func lyAlign(v string, def layout.Align) layout.Align {
 // to a layout style.
 func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layout.Style {
 	c := s.c
-	reads, zoom := c.viewReads, s.zoom
+	reads, zoom := c.unitReads, s.zoom
 	s.zoom = c.cssZoom(es)
 	defer func() {
 		s.zoom = zoom
-		if c.viewReads != reads {
-			es.ofView("")
+		if c.unitReads != reads {
+			es.ofUnits("", c.unitReads.since(reads))
 		}
 	}()
 	get := func(p string) string {
@@ -431,14 +442,16 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 		return v
 	}
-	st := layout.NewStyle()
-	st.Display = lyDisplay(get("display"))
+	display := lyDisplay(get("display"))
 	if pseudo == layout.PickerIndicator && !isDateInput(n) && !s.overruled(es, "display") {
-		st.Display = layout.DisplayListItem
+		display = layout.DisplayListItem
 	}
-	if st.Display == layout.DisplayNone {
+	if display == layout.DisplayNone {
 		return nil
 	}
+	es.computedVals().forLayout(es.matched)
+	st := layout.NewStyle()
+	st.Display = display
 	if st.Display == layout.DisplayFlowRoot || st.Display == layout.DisplayInlineBlock {
 		if spec, _, _ := c.cssSpecified(es, "display"); spec != "" {
 			st.LineClamp = c.cssLineClamp(es, strings.ToLower(spec))
@@ -505,10 +518,10 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	st.MaxHeight = length("max-height")
 	// a table part of a table that collapses its borders
 	collapsing := st.Display >= layout.DisplayTable && st.Display <= layout.DisplayTableColumn && get("border-collapse") == "collapse"
-	for i, side := range [4]string{"top", "right", "bottom", "left"} {
-		st.Margin[i] = length("margin-" + side)
-		st.Padding[i] = length("padding-" + side)
-		bs := lyBorderStyles[get("border-"+side+"-style")]
+	for i := range lyMargins {
+		st.Margin[i] = length(lyMargins[i])
+		st.Padding[i] = length(lyPaddings[i])
+		bs := lyBorderStyles[get(lyBorderStyleNames[i])]
 		if collapsing {
 			// a collapsed border draws inset as ridge and outset as
 			// groove (CSS 2.1 §17.6.3)
@@ -521,18 +534,18 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 		st.BorderSt[i] = bs
 		if bs > layout.BorderHidden {
-			st.Border[i] = s.line(get("border-" + side + "-width"))
+			st.Border[i] = s.line(get(lyBorderWidths[i]))
 		}
-		st.BorderCol[i] = lyColor(get("border-" + side + "-color"))
-		if bs >= layout.BorderGroove && bs <= layout.BorderOutset && !collapsing && c.lyBorderCurrentColor(es, "border-"+side+"-color") {
+		st.BorderCol[i] = lyColor(get(lyBorderColors[i]))
+		if bs >= layout.BorderGroove && bs <= layout.BorderOutset && !collapsing && c.lyBorderCurrentColor(es, lyBorderColors[i]) {
 			// Blink paints a groove, ridge, inset or outset border whose
 			// color is currentcolor in the shades of #eeeeee, whatever
 			// the text's color (not a collapsed table border)
 			st.BorderCol[i] = color.NRGBA{0xee, 0xee, 0xee, 0xff}
 		}
 	}
-	for i, corner := range [4]string{"top-left", "top-right", "bottom-right", "bottom-left"} {
-		v := get("border-" + corner + "-radius")
+	for i, prop := range lyCornerRadii {
+		v := get(prop)
 		if v == "" || v == "0px" {
 			continue
 		}
@@ -580,6 +593,11 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.AspectRatio = lyRatio(ar)
 		st.AspectRatioAuto = strings.HasPrefix(ar, "auto ")
 	}
+	st.WritingMode = lyWritingModes[get("writing-mode")]
+	inlineSize := layout.ContainSizeW
+	if st.WritingMode.Vertical() {
+		inlineSize = layout.ContainSizeH
+	}
 	for _, v := range strings.Fields(get("contain")) {
 		switch v {
 		case "layout":
@@ -593,12 +611,17 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		case "size":
 			st.Contain |= layout.ContainSizeW | layout.ContainSizeH
 		case "inline-size":
-			st.Contain |= layout.ContainSizeW
+			st.Contain |= inlineSize
 		}
 	}
+	// Query units depend on the container. Keep the contents from
+	// feeding back into the size of the very axis they query.
 	for _, v := range strings.Fields(get("container-type")) {
-		if v == "size" || v == "inline-size" {
-			st.Contain |= layout.ContainSizeQuery
+		switch v {
+		case "size":
+			st.Contain |= layout.ContainSizeQuery | layout.ContainSizeW | layout.ContainSizeH
+		case "inline-size":
+			st.Contain |= layout.ContainSizeQuery | inlineSize
 		}
 	}
 	st.RubyUnder = get("ruby-position") == "under"
@@ -785,7 +808,6 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.TextOverflow = 1
 	}
 	st.Color = lyColor(get("color"))
-	st.WritingMode = lyWritingModes[get("writing-mode")]
 	switch get("text-orientation") {
 	case "upright":
 		st.TextOrientation = layout.OrientUpright
@@ -1192,13 +1214,10 @@ func (c *Context) chosenColors(es *cssElemStyle, n *html.Node) (bg, fg color.NRG
 
 var authorStyledControlProps = func() []string {
 	ps := []string{"background-color", "background-image"}
-	for _, side := range []string{"top", "right", "bottom", "left"} {
-		ps = append(ps, "border-"+side+"-width", "border-"+side+"-style", "border-"+side+"-color")
+	for i := range lyBorderWidths {
+		ps = append(ps, lyBorderWidths[i], lyBorderStyleNames[i], lyBorderColors[i])
 	}
-	for _, c := range []string{"top-left", "top-right", "bottom-right", "bottom-left"} {
-		ps = append(ps, "border-"+c+"-radius")
-	}
-	return ps
+	return append(ps, lyCornerRadii[:]...)
 }()
 
 // size returns width or height without layout (the computed value).
@@ -1476,9 +1495,8 @@ func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 		}
 		st.ControlText = v
 	case "select":
-		opts := c.selectOptions(n)
-		if i := c.selectedIndex(n); i >= 0 && i < len(opts) {
-			st.ControlText = strings.Join(strings.Fields(textContent(opts[i])), " ")
+		if _, o := c.firstSelectedOption(n); o != nil {
+			st.ControlText = strings.Join(strings.Fields(textContent(o)), " ")
 		}
 	}
 }
@@ -2109,11 +2127,13 @@ func (s *lyStyler) position(es *cssElemStyle, v string, fs float64) layout.Lengt
 
 // gradient parses a computed linear, radial or conic gradient.
 func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Gradient {
-	vals := cssTrimWS(cssParseComponents(v))
-	if len(vals) != 1 || !vals[0].fn {
+	// v is already a serialized, computed image. Only the function name
+	// is needed here: the arguments are read by lySplitComma below.
+	name, argsText, found := strings.Cut(strings.TrimSpace(v), "(")
+	if !found || !strings.HasSuffix(argsText, ")") {
 		return nil
 	}
-	name := strings.ToLower(strings.TrimPrefix(vals[0].tok.value, "-webkit-"))
+	name = strings.TrimPrefix(strings.ToLower(name), "-webkit-")
 	g := &layout.Gradient{Angle: 180}
 	switch name {
 	case "linear-gradient":
@@ -2130,34 +2150,56 @@ func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Grad
 	default:
 		return nil
 	}
-	inner := v[strings.IndexByte(v, '(')+1 : strings.LastIndexByte(v, ')')]
-	args := lySplitComma(inner)
+	args := lySplitComma(argsText[:len(argsText)-1])
 	// A computed gradient keeps currentcolor, including in color-mix().
 	// Its used color belongs to the element painting the gradient.
 	current := lyColor(s.c.cssGet(es, "color"))
+	var space cssColorSpace
+	var hue cssHueMethod
+	var explicit bool
+	var colors *cssGradientColors
 	for i, a := range args {
 		f := lyFields(a)
 		if len(f) == 0 {
 			continue
 		}
-		col, isColor := cssParseColorNRGBA(f[0], current)
+		value, isColor := cssParsePaintColor(f[0], current)
 		if i == 0 && !isColor {
+			f, space, hue, explicit = lyGradientGeometry(f)
 			switch {
 			case g.Radial:
 				s.radialShape(es, g, f, fs)
 			case g.Conic:
 				s.conicShape(es, g, f, fs)
 			default:
-				g.Angle, g.ToX, g.ToY = lyGradientAngle(lyDropInterpolation(f))
+				g.Angle, g.ToX, g.ToY = lyGradientAngle(f)
 			}
 			continue
 		}
 		if !isColor {
 			continue
 		}
+		if colors == nil && (space != csSRGB || !explicit && !value.legacy) {
+			if !explicit {
+				space = csOklab
+			}
+			colors = &cssGradientColors{space: space, hue: hue, stops: make([]cssColor, 0, len(args))}
+			for _, stop := range g.Stops {
+				colors.stops = append(colors.stops, cssPaintColor(stop.Color).toForInterpolation(space))
+			}
+			g.Colors = colors
+		}
+		col := value.nrgba()
 		positions := f[1:]
 		if len(positions) > 2 {
 			positions = positions[:2]
+		}
+		if colors != nil {
+			color := value.toForInterpolation(space)
+			colors.stops = append(colors.stops, color)
+			if len(positions) == 2 {
+				colors.stops = append(colors.stops, color)
+			}
 		}
 		if len(positions) == 0 {
 			g.Stops = append(g.Stops, layout.GradientStop{Color: col, Pos: -1})
@@ -2181,25 +2223,33 @@ func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Grad
 	return g
 }
 
-// lyDropInterpolation removes a color interpolation method ("in oklab").
-func lyDropInterpolation(f []string) []string {
+// lyGradientGeometry separates an optional interpolation method from
+// the geometry of an already computed gradient.
+func lyGradientGeometry(f []string) ([]string, cssColorSpace, cssHueMethod, bool) {
 	for i, t := range f {
-		if t == "in" {
-			out := append([]string(nil), f[:i]...)
-			j := i + 2
-			if j < len(f) && strings.HasSuffix(f[j], "hue") {
-				j++
-			}
-			return append(out, f[min(j, len(f)):]...)
+		if t != "in" || i+1 >= len(f) {
+			continue
 		}
+		space, ok := cssColorSpaceByName(f[i+1], false)
+		hue := hueShorter
+		j := i + 2
+		if j+1 < len(f) && f[j+1] == "hue" {
+			for k, h := range cssHueMethodNames {
+				if f[j] == h {
+					hue = cssHueMethod(k)
+					break
+				}
+			}
+			j += 2
+		}
+		return append(f[:i], f[j:]...), space, hue, ok
 	}
-	return f
+	return f, csSRGB, hueShorter, false
 }
 
 // radialShape parses a radial gradient's first argument: shape, size and
 // position.
 func (s *lyStyler) radialShape(es *cssElemStyle, g *layout.Gradient, f []string, fs float64) {
-	f = lyDropInterpolation(f)
 	var lens []layout.Length
 	explicitShape := false
 	for i := 0; i < len(f); i++ {
@@ -2238,7 +2288,6 @@ func (s *lyStyler) radialShape(es *cssElemStyle, g *layout.Gradient, f []string,
 // conicShape parses a conic gradient's first argument: from angle and
 // position.
 func (s *lyStyler) conicShape(es *cssElemStyle, g *layout.Gradient, f []string, fs float64) {
-	f = lyDropInterpolation(f)
 	for i := 0; i < len(f); i++ {
 		switch f[i] {
 		case "from":
@@ -2573,6 +2622,8 @@ func (s *lyStyler) clipShape(es *cssElemStyle, v string, fs float64, radius [4]l
 			switch strings.ToLower(t.tok.value) {
 			case "border-box", "stroke-box", "view-box":
 				box = layout.AreaBorder
+			case "half-border-box":
+				box = layout.AreaHalfBorder
 			case "padding-box":
 				box = layout.AreaPadding
 			case "content-box", "fill-box":
@@ -2601,11 +2652,13 @@ func (s *lyStyler) clipShape(es *cssElemStyle, v string, fs float64, radius [4]l
 // basicShape maps a basic shape function (CSS Shapes 1 §3.1); xywh() and
 // rect() become the inset() they compute to.
 func (s *lyStyler) basicShape(es *cssElemStyle, f *cssValue, fs float64) *layout.ClipShape {
+	name := strings.ToLower(f.tok.value)
+	if name == "shape" {
+		return s.shapeOutline(es, f, fs)
+	}
 	var args []cssValue
-	for _, a := range f.children {
-		if !a.isWS() {
-			args = append(args, a)
-		}
+	if name != "polygon" && name != "path" {
+		args = cssFilterArgs(f)
 	}
 	length := func(v *cssValue) (layout.Length, bool) {
 		l, ok := s.lengthVal(es, v, fs)
@@ -2624,7 +2677,7 @@ func (s *lyStyler) basicShape(es *cssElemStyle, f *cssValue, fs float64) *layout
 	position := func(vals []cssValue) ([2]layout.Length, bool) {
 		return s.shapePosition(es, vals, fs)
 	}
-	switch strings.ToLower(f.tok.value) {
+	switch name {
 	case "circle", "ellipse":
 		g := &layout.ClipShape{Kind: layout.ShapeCircle, RXKind: layout.ClosestSide, RYKind: layout.ClosestSide, Center: center}
 		if strings.EqualFold(f.tok.value, "ellipse") {
@@ -2738,46 +2791,163 @@ func (s *lyStyler) basicShape(es *cssElemStyle, f *cssValue, fs float64) *layout
 		}
 		return g
 	case "polygon", "path":
-		g := &layout.ClipShape{Kind: layout.ShapePolygon}
-		parts := cssSplitCommas(f.children)
-		if len(parts) == 0 {
+		values, radius, evenOdd, ok := cssPathArgs(f.children)
+		if !ok {
 			return nil
 		}
-		if p := cssTrimWS(parts[0]); len(p) == 1 && (p[0].isIdent("evenodd") || p[0].isIdent("nonzero")) {
-			g.EvenOdd = p[0].isIdent("evenodd")
-			parts = parts[1:]
-		}
-		if strings.EqualFold(f.tok.value, "path") {
-			if len(parts) != 1 {
+		if name == "path" {
+			if radius != nil || len(values) != 1 || !values[0].isToken(tkString) {
 				return nil
 			}
-			p := cssTrimWS(parts[0])
-			if len(p) != 1 || !p[0].isToken(tkString) {
+			return &layout.ClipShape{Kind: layout.ShapePath, EvenOdd: evenOdd, Path: values[0].tok.value}
+		}
+		g := &layout.ClipShape{Kind: layout.ShapePolygon, EvenOdd: evenOdd}
+		if radius != nil {
+			if g.RX, ok = length(radius); !ok {
 				return nil
 			}
-			g.Kind, g.Path = layout.ShapePath, p[0].tok.value
-			return g
 		}
-		for _, part := range parts {
-			var xy []cssValue
-			for _, v := range part {
-				if !v.isWS() {
-					xy = append(xy, v)
+		// Count first so even large polygons need just the slice of
+		// coordinates, without temporary lists of tokens per point.
+		n := 1
+		for i := range values {
+			if values[i].isToken(tkComma) {
+				n++
+			}
+		}
+		g.Points = make([][2]layout.Length, n)
+		point, axis := 0, 0
+		for i := range values {
+			v := &values[i]
+			switch {
+			case v.isWS():
+			case v.isToken(tkComma):
+				if axis != 2 {
+					return nil
 				}
+				point++
+				axis = 0
+			default:
+				if axis == 2 {
+					return nil
+				}
+				if g.Points[point][axis], ok = length(v); !ok {
+					return nil
+				}
+				axis++
 			}
-			if len(xy) != 2 {
-				return nil
-			}
-			x, ok1 := length(&xy[0])
-			y, ok2 := length(&xy[1])
-			if !ok1 || !ok2 {
-				return nil
-			}
-			g.Points = append(g.Points, [2]layout.Length{x, y})
+		}
+		if axis != 2 {
+			return nil
 		}
 		return g
 	}
 	return nil
+}
+
+// Leave the percentages in shape() unresolved until the clip is painted.
+// The outline has no links back to the style tree or its document.
+func (s *lyStyler) shapeOutline(es *cssElemStyle, f *cssValue, fs float64) *layout.ClipShape {
+	parts, even := cssShapeCommands(f)
+	if parts == nil {
+		return nil
+	}
+	start, ok := s.shapePosition(es, parts[0], fs)
+	if !ok {
+		return nil
+	}
+	out := &layout.ShapeOutline{Start: start, Commands: make([]layout.ShapeCommand, len(parts)-1)}
+	for i, part := range parts[1:] {
+		cmd, ok := cssReadShapeCommand(part)
+		if !ok {
+			return nil
+		}
+		op := &out.Commands[i]
+		op.Relative = cmd.by
+		if cmd.kind == "close" {
+			op.Verb = 'Z'
+			continue
+		}
+		switch cmd.kind {
+		case "hline", "vline":
+			if len(cmd.end) != 1 {
+				return nil
+			}
+			axis := 0
+			op.Verb = 'H'
+			if cmd.kind == "vline" {
+				axis = 1
+				op.Verb = 'V'
+			}
+			v := &cmd.end[0]
+			if v.isToken(tkIdent) {
+				switch strings.ToLower(v.tok.value) {
+				case "left", "top", "x-start", "y-start":
+					op.End[axis] = layout.Pct(0)
+				case "center":
+					op.End[axis] = layout.Pct(50)
+				case "right", "bottom", "x-end", "y-end":
+					op.End[axis] = layout.Pct(100)
+				default:
+					return nil
+				}
+			} else if op.End[axis], ok = s.lengthVal(es, v, fs); !ok {
+				return nil
+			}
+			continue
+		case "move":
+			op.Verb = 'M'
+		case "line":
+			op.Verb = 'L'
+		case "curve":
+			op.Verb = 'Q'
+			if len(cmd.controls[1]) != 0 {
+				op.Verb = 'C'
+			}
+		case "smooth":
+			op.Verb = 'T'
+			if len(cmd.controls[0]) != 0 {
+				op.Verb = 'S'
+			}
+		case "arc":
+			op.Verb = 'A'
+			op.Large, op.Sweep = cmd.size == "large", cmd.sweep == "cw"
+			op.Circular = len(cmd.radii) == 1
+			for j := range cmd.radii {
+				if op.Control[0][j], ok = s.lengthVal(es, &cmd.radii[j], fs); !ok {
+					return nil
+				}
+			}
+			if cmd.angle != nil {
+				if op.Angle, ok = cssAngleOnly(cmd.angle); !ok {
+					return nil
+				}
+			}
+		default:
+			return nil
+		}
+		if op.End, ok = s.shapePosition(es, cmd.end, fs); !ok {
+			return nil
+		}
+		for j, cp := range cmd.controls {
+			if len(cp) == 0 {
+				break
+			}
+			pt, origin, ok := cssControlOrigin(cp)
+			if !ok {
+				return nil
+			}
+			if op.Control[j], ok = s.shapePosition(es, pt, fs); !ok {
+				return nil
+			}
+			if origin == "end" {
+				op.Anchor[j] = layout.ShapeEnd
+			} else if origin == "start" || origin == "" && cmd.by {
+				op.Anchor[j] = layout.ShapeStart
+			}
+		}
+	}
+	return &layout.ClipShape{Kind: layout.ShapePath, Outline: out, EvenOdd: even}
 }
 
 // shapePosition maps a basic shape's <position> (1 to 4 values).

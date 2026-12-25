@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/internal/codec/animation"
-	"github.com/adrianliechti/scout/layout"
 )
 
 // Playback belongs to the document, one clock per source URL. All uses
@@ -60,27 +59,4 @@ func (ly *lyState) signImage(h *sigHash, url string) {
 	if a := ly.animations[url]; a != nil {
 		h.u64(uint64(a.index))
 	}
-}
-
-// A document background may come from either the root or the body.
-func canvasImages(ly *lyState, t *layout.Tree) uint64 {
-	if len(ly.animations) == 0 {
-		return 0
-	}
-	var h sigHash
-	sign := func(b *layout.Box) {
-		for _, l := range b.Style.BgLayers {
-			if p := ly.animations[l.URL]; p != nil {
-				h.u64(uint64(p.index + 1))
-			}
-		}
-	}
-	sign(t.Root)
-	for _, b := range t.Root.Children {
-		if b.Node != nil && b.Node.Data == "body" {
-			sign(b)
-			break
-		}
-	}
-	return h.h
 }

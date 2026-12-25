@@ -134,10 +134,10 @@ func (c *compiler) lookaheadOf(n *node, f Flags) *lookahead {
 // character has two units.)
 func (c *compiler) starts(n *node, f Flags, limit int) (units []firstInfo, all, never bool) {
 	switch n.kind {
-	case nEmpty, nEOL, nWordB, nNotWordB, nLook:
+	case nEmpty, nEOL, nEndInput, nFinalEnd, nWordB, nNotWordB, nLook:
 		return nil, true, false
-	case nBOL:
-		return nil, true, !f.Multiline
+	case nBOL, nStartInput:
+		return nil, true, n.kind == nStartInput || !f.Multiline
 	case nAny:
 		cl := newClass(c.charTest(n, f), false)
 		return []firstInfo{{set: cl.lo, high: true}}, true, false
@@ -479,10 +479,10 @@ func (a *firstInfo) union(b firstInfo) {
 
 func (c *compiler) firstOf(n *node, f Flags) firstInfo {
 	switch n.kind {
-	case nEmpty, nEOL, nWordB, nNotWordB, nLook:
+	case nEmpty, nEOL, nEndInput, nFinalEnd, nWordB, nNotWordB, nLook:
 		return firstInfo{null: true}
-	case nBOL:
-		if f.Multiline {
+	case nBOL, nStartInput:
+		if n.kind == nBOL && f.Multiline {
 			return firstInfo{null: true}
 		}
 		// only matches at index 0, which Regexp.begin is for

@@ -376,6 +376,18 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 		old.made != madeIn(parent) || bd.reused[old] {
 		return nil
 	}
+	if parent.kind == kInline && old.isBlockLevelInFlow() {
+		// splitInline will lift this block out of its inline parents.
+		// Intrinsic sizes (e.g. a percentage-height image in a
+		// picture) can depend on that outer block's style.
+		p := parent.Parent
+		for p != nil && p.kind == kInline {
+			p = p.Parent
+		}
+		if p == nil || old.Parent == nil || old.Parent.Style != p.Style {
+			return nil
+		}
+	}
 	if old.fsSrc != nil {
 		// the box of a fieldset or in a drawing: made from its computed
 		// style (fieldset.go, foreign.go)
@@ -851,11 +863,11 @@ func (b *Box) inFlowInline() bool {
 func splitInline(ib *Box) []*Box {
 	var out []*Box
 	cur := ib
-	first := true
 	children := ib.origChildren()
 	newPiece := func() {
-		c := &Box{Node: ib.Node, Style: ib.Style, Pseudo: ib.Pseudo, kind: kInline, inlineLevel: true, cont: ib}
-		cur = c
+		cur.noEnd = true
+		cur = &Box{Node: ib.Node, Style: ib.Style, Pseudo: ib.Pseudo, kind: kInline, inlineLevel: true, cont: ib, noStart: true}
+		out = append(out, cur)
 	}
 	out = append(out, cur)
 	for _, c := range children {
@@ -863,14 +875,11 @@ func splitInline(ib *Box) []*Box {
 		case c.isBlockLevelInFlow():
 			out = append(out, c)
 			newPiece()
-			out = append(out, cur)
-			first = false
 		case c.kind == kInline && containsBlock(c):
 			for _, p := range splitInline(c) {
 				if p.isBlockLevelInFlow() {
 					out = append(out, p)
 					newPiece()
-					out = append(out, cur)
 				} else {
 					cur.add(p)
 				}
@@ -878,17 +887,6 @@ func splitInline(ib *Box) []*Box {
 		default:
 			cur.add(c)
 		}
-	}
-	_ = first
-	var pieces []*Box
-	for _, p := range out {
-		if p.kind == kInline && (p == ib || p.cont == ib) {
-			pieces = append(pieces, p)
-		}
-	}
-	for i, p := range pieces {
-		p.noStart = i > 0
-		p.noEnd = i < len(pieces)-1
 	}
 	return out
 }

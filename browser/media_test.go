@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -319,11 +320,75 @@ func TestMediaPreloadNone(t *testing.T) {
 	if got := eval(t, p, `[v.networkState, v.readyState].join()`); got != "1,0" {
 		t.Errorf("suspended: %s", got)
 	}
+	if got := eval(t, p, "v.currentSrc"); got != ms.URL+"/faststart.mp4" {
+		t.Errorf("selected source: %s", got)
+	}
 	eval(t, p, `v.play(); 0`)
 	waitFor(t, p, `log.includes('v:playing')`, "true")
 	if got := eval(t, p, `v.duration`); got != "1" {
 		t.Errorf("duration after play: %s", got)
 	}
+}
+
+func TestMediaExplicitLoad(t *testing.T) {
+	ms := newMediaServer(t)
+	p := newMediaPage(t)
+	// A custom player replaces a placeholder and waits for canplay to
+	// call play(). It never clears the original preload hint.
+	loadHTML(t, p, mediaLog+`<video id=v preload=none><source id=s></video>`)
+	eval(t, p, `v.oncanplay = () => v.play(); s.src = '`+ms.URL+`/av.mp4'; v.load(); 0`)
+	waitFor(t, p, `log.includes('v:playing')`, "true")
+
+	// A new URL restores the hint. Changing the hint resumes the fetch.
+	before := ms.hits.Load()
+	eval(t, p, `log = []; v.oncanplay = null; v.src = '`+ms.URL+`/faststart.mp4'; 0`)
+	waitFor(t, p, `log.includes('v:suspend')`, "true")
+	if ms.hits.Load() != before {
+		t.Error("load() overrode preload on a later resource")
+	}
+	eval(t, p, `v.preload = 'metadata'`)
+	waitFor(t, p, `v.readyState`, "4")
+	if got := eval(t, p, `v.paused`); got != "true" {
+		t.Error("preloading started playback")
+	}
+
+	// Source selection has not yet run when play() is called here.
+	eval(t, p, `log=[]; v.preload = 'none'; v.src = '`+ms.URL+`/av.mp4'; v.play(); 0`)
+	waitFor(t, p, `log.includes('v:playing')`, "true")
+}
+
+func TestMediaFailedCandidate(t *testing.T) {
+	stuck := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(stuck.Close)
+	ms := newMediaServer(t)
+	b := New(Options{Video: ChromeVideo, Audio: ChromeAudio, NavigationTimeout: 350 * time.Millisecond})
+	t.Cleanup(b.Close)
+	p := b.NewPage()
+	p.SetRequestFilter(func(r RequestInfo) error {
+		if r.URL.Path == "/blocked.mp4" {
+			return ErrBlocked
+		}
+		return nil
+	})
+	loadHTML(t, p, mediaLog+`<video id=v preload=none>
+<source id=blocked src="`+ms.URL+`/blocked.mp4">
+<source id=slow src="`+stuck.URL+`/stalled.mp4">
+<source id=good src="`+ms.URL+`/av.mp4">
+</video>`)
+	eval(t, p, "v.play(); 0")
+	waitFor(t, p, `log.includes('v:playing')`, "true")
+	if got := eval(t, p, `log.filter(e => e.endsWith(':error')).join()`); got != "blocked:error,slow:error" {
+		t.Errorf("source errors: %s", got)
+	}
+	if got := eval(t, p, "v.currentSrc"); got != ms.URL+"/av.mp4" {
+		t.Errorf("selected source: %s", got)
+	}
+	// An explicit src has no alternatives. Report failure to the page
+	// so its own player can move on.
+	eval(t, p, `log=[]; v.src='`+stuck.URL+`/stalled.mp4'; v.play().catch(e => window.failed=e.name); 0`)
+	waitFor(t, p, `log.includes('v:error') && window.failed`, "NotSupportedError")
 }
 
 func TestMediaLoadAndRemove(t *testing.T) {
@@ -430,9 +495,61 @@ func (h *fakeHost) player() (int, []MediaTrack, [][]MediaSample, []MediaPlayback
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, tr := range h.opened {
-		return id, tr, h.samples[id], append([]MediaPlayback(nil), h.playback[id]...), h.flushes[id], h.closed[id]
+		return id, tr, append([][]MediaSample(nil), h.samples[id]...), append([]MediaPlayback(nil), h.playback[id]...), h.flushes[id], h.closed[id]
 	}
 	return 0, nil, nil, nil, 0, false
+}
+
+type visibilityHost struct {
+	*fakeHost
+	watch chan func(bool)
+}
+
+func (h *visibilityHost) WatchVideo(_ int, visible func(bool)) {
+	if visible != nil {
+		visible(false)
+	}
+	h.watch <- visible
+}
+
+func TestMediaOffscreen(t *testing.T) {
+	ms := newMediaServer(t)
+	for _, action := range []string{"show", "unmute"} {
+		t.Run(action, func(t *testing.T) {
+			h := &visibilityHost{newFakeHost(), make(chan func(bool), 2)}
+			p := newMediaPage(t)
+			p.SetMediaHost(h)
+			loadHTML(t, p, mediaLog+`<video id=v muted autoplay src="`+ms.URL+`/av.mp4"></video>`)
+			waitFor(t, p, `log.includes('v:playing')`, "true")
+			visible := <-h.watch
+			// The feed primes the first half second. The element's clock
+			// and its events continue without rendering the rest.
+			waitFor(t, p, "v.currentTime > 0.55", "true")
+			_, _, samples, _, _, _ := h.player()
+			if len(samples) != 2 || len(samples[0]) == 0 || len(samples[0]) >= 25 {
+				t.Fatal("offscreen feed did not stop after priming")
+			}
+			if action == "show" {
+				visible(true)
+			} else {
+				eval(t, p, "v.muted = false")
+			}
+			waitFor(t, p, "log.includes('v:ended')", "true")
+			_, _, samples, _, flushes, _ := h.player()
+			if flushes != 2 || len(samples[0]) == 0 || !samples[0][0].Preroll || len(samples[1]) == 0 {
+				t.Fatalf("resumed without seeking both tracks, flushes=%d", flushes)
+			}
+			eval(t, p, "v.removeAttribute('src'); v.load(); 0")
+			select {
+			case update := <-h.watch:
+				if update != nil {
+					t.Fatal("expected player to unregister")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("video still watched after close")
+			}
+		})
+	}
 }
 
 func TestMediaHost(t *testing.T) {
@@ -566,6 +683,127 @@ func TestMediaVideoLayer(t *testing.T) {
 	}
 	if !shown {
 		t.Errorf("the playing video doesn't show its frames")
+	}
+}
+
+// A long feed can exhaust the ordinary document or fixed layer budget.
+// The last player's menu must still paint above its native video surface.
+func TestMediaVideoOverlays(t *testing.T) {
+	ms := newMediaServer(t)
+	for _, position := range []string{"absolute", "fixed"} {
+		t.Run(position, func(t *testing.T) {
+			p, _ := newHostPage(t)
+			var body strings.Builder
+			body.WriteString(`<style>video,button {position:` + position + `;top:0;left:0;width:240px;height:120px}
+				button {background:#32ca45;border:0;height:48px;z-index:2}</style>`)
+			for range maxVideoLayers {
+				fmt.Fprintf(&body, `<video src="%s/av.mp4"></video>`, ms.URL)
+			}
+			body.WriteString(`<button id=menu onclick="this.style.background='red'"></button>`)
+			loadHTML(t, p, body.String())
+			waitFor(t, p, `Array.from(document.querySelectorAll('video')).every(v=>v.readyState===4)`, "true")
+			comp := p.NewCompositor(nil)
+			w := newTestWindow(t)
+			for i, want := range []color.RGBA{{0x32, 0xca, 0x45, 255}, {255, 0, 0, 255}} {
+				if i == 1 {
+					eval(t, p, `document.elementFromPoint(30,20).click();0`)
+				}
+				f, err := comp.Frame(CompositeOptions{Scale: 1, Full: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.apply(f)
+				// Only what the window draws above the last opaque video can show.
+				above := *w
+				count := 0
+				for i, l := range w.layers {
+					if l.Kind == VideoLayer {
+						count++
+						above.layers = w.layers[i+1:]
+					}
+				}
+				if count != maxVideoLayers {
+					t.Fatalf("got %d videos, want %d", count, maxVideoLayers)
+				}
+				if got := above.compose(0, 0).RGBAAt(30, 20); got != want {
+					t.Errorf("menu color above video = %v, want %v", got, want)
+				}
+			}
+		})
+	}
+}
+
+// A layout during a scroll must keep the movie, its clip and its controls
+// together. The window applies the sticky offset to all three.
+func TestMediaStickyVideo(t *testing.T) {
+	ms := newMediaServer(t)
+	for _, embed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("iframe=%t", embed), func(t *testing.T) {
+			p, _ := newHostPage(t)
+			player := `<video id=v controls src='` + ms.URL + `/av.mp4' style='display:block;width:320px;height:200px'></video>`
+			ready := "v.readyState"
+			if embed {
+				player = `<iframe id=f style="display:block;width:320px;height:200px;border:0" srcdoc="<body style='margin:0'>` + player + `"></iframe>`
+				ready = "f.contentDocument.getElementById('v').readyState"
+			}
+			loadHTML(t, p, `<body style="margin:0;height:5000px"><div style="height:100px"></div>
+<div style="position:sticky;top:15px;width:300px;height:180px;overflow:hidden">`+player+`</div></body>`)
+			waitFor(t, p, ready, "4")
+			comp := p.NewCompositor(nil)
+			for _, y := range []int{0, 320, 65} {
+				eval(t, p, fmt.Sprintf("window.scrollTo(0,%d);0", y))
+				g, err := comp.Frame(CompositeOptions{Scale: 1, Full: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var movie, overlay bool
+				for _, l := range g.Layers {
+					switch l.Kind {
+					case VideoLayer:
+						movie = true
+						v := l.Video
+						_, dy := l.Sticky.Offset(0, float64(y))
+						if !v.Show || !v.Stuck || v.Fixed || v.Rect.Y != 100 || v.Clip != (layout.Rect{Y: 100, W: 300, H: 180}) || v.Rect.Y+dy-float64(y) != max(15, 100-float64(y)) {
+							t.Errorf("scroll %d: misplaced player %+v, offset %g", y, v, dy)
+						}
+					case StickyLayer:
+						overlay = movie
+					}
+				}
+				if !movie || !overlay {
+					t.Errorf("scroll %d: video layer %v, controls above it %v", y, movie, overlay)
+				}
+			}
+		})
+	}
+}
+
+func TestMediaScrolledOutOfView(t *testing.T) {
+	ms := newMediaServer(t)
+	p, _ := newHostPage(t)
+	loadHTML(t, p, `<body style="margin:0"><div id=sc style="height:150px;overflow:auto">
+<video id=v src="`+ms.URL+`/av.mp4" style="display:block;width:320px;height:200px"></video>
+<div style="height:900px"></div></div></body>`)
+	waitFor(t, p, "v.readyState", "4")
+	comp := p.NewCompositor(nil)
+	for _, y := range []int{0, 100, 240, 0} {
+		eval(t, p, fmt.Sprintf("sc.scrollTop=%d", y))
+		g, err := comp.Frame(CompositeOptions{Scale: 1, Full: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, l := range g.Layers {
+			if l.Kind == VideoLayer {
+				found = true
+				if v := l.Video; v.Show != (y < 200) || v.Clip.H != float64(max(0, min(150, 200-y))) {
+					t.Errorf("scroll %d: %+v", y, v)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing video layer")
+		}
 	}
 }
 

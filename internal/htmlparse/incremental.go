@@ -1,6 +1,7 @@
 package htmlparse
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -26,10 +27,19 @@ type Hooks struct {
 	Remove     func(parent, n *Node)
 	AppendText func(n *Node, s string)
 	AddAttrs   func(n *Node, attrs []Attribute)
+	// FlushText ends a run of character tokens, even when the tree
+	// builder will ignore the following tag and emit no mutation.
+	FlushText func()
 	// FormAssociate associates a form-associated element the parser just
 	// inserted with the form of the form element pointer (it need not be
 	// the element's ancestor: <table><form><tr><td><input>).
 	FormAssociate func(n, form *Node)
+	// ShouldYield can shorten a budgeted pump for pending input. A
+	// synchronous pump (e.g. document.write) always runs to its boundary.
+	ShouldYield func() bool
+	// SkipScriptText is for a scanner that never executes scripts. Drop
+	// script text instead of building text nodes and report its byte count.
+	SkipScriptText func(int)
 }
 
 func (p *parser) appendChild(parent, n *Node) {
@@ -75,9 +85,13 @@ func (p *parser) reparentChildren(dst, src *Node) {
 	}
 }
 
-// skipLF drops the newline that follows a <pre>, <listing> or <textarea>
-// start tag. It reports whether the whole token is dropped.
-func (p *parser) skipLF() bool {
+// The tokenizer exposes </> as an empty comment for Raw callers. The
+// tree builder sees no token at all, including when waiting to drop the
+// newline after a <pre>, <listing> or <textarea> start tag.
+func (p *parser) ignoreToken() bool {
+	if p.tok.Type == CommentToken && string(p.tokenizer.Raw()) == "</>" {
+		return true
+	}
 	if !p.ignoreLF {
 		return false
 	}
@@ -93,28 +107,57 @@ func (p *parser) skipLF() bool {
 // far is exhausted but more may follow.
 var errNeedMore = errors.New("htmlparse: need more input")
 
+// A streaming scanner can release ordinary script data as it arrives.
+// Retain the start of a possible closing tag across reads. From <!--
+// onward the tokenizer may be in an escaped state, so keep that input
+// for readScript to resume with all of its original context.
+func (z *Tokenizer) skipScriptPrefix() int {
+	b := z.buf[z.raw.start:z.raw.end]
+	if i := bytes.Index(b, []byte("<!--")); i >= 0 {
+		b = b[:i]
+	}
+	if i := bytes.LastIndexByte(b, '<'); i >= 0 && len(b)-i <= len("</script") {
+		b = b[:i]
+	}
+	z.raw.start += len(b)
+	z.data.start = z.raw.start
+	return len(b)
+}
+
 // feed is the unread input of an incremental parser. ips are the insertion
 // points of the scripts running (innermost last): reads stop at the
 // innermost one, and input written by the running script goes there.
 type feed struct {
 	buf    []byte
+	start  int // buf[start:] is unread; reuse the prefix at script boundaries
 	ips    []int
-	closed bool // the input ends after buf
+	closed bool // the input ends after buf and source
+
+	// A complete document is borrowed read-only. Only script writes
+	// and tokenizer lookahead are in the mutable buffer in front of it.
+	source []byte
+	next   int // source[next:] follows buf[start:]
+	floor  int // last insertion point in the source
 }
 
 func (f *feed) Read(b []byte) (int, error) {
-	end := len(f.buf)
+	end := len(f.buf) - f.start
 	if k := len(f.ips); k > 0 && f.ips[k-1] < end {
 		end = f.ips[k-1]
 	}
 	if end == 0 {
-		if f.closed && len(f.ips) == 0 && len(f.buf) == 0 {
+		if f.closed && len(f.ips) == 0 {
+			if f.next < len(f.source) {
+				n := copy(b, f.source[f.next:])
+				f.next += n
+				return n, nil
+			}
 			return 0, io.EOF
 		}
 		return 0, errNeedMore
 	}
-	n := copy(b, f.buf[:end])
-	f.buf = f.buf[n:]
+	n := copy(b, f.buf[f.start:f.start+end])
+	f.start += n
 	for i := range f.ips {
 		if f.ips[i] -= n; f.ips[i] < 0 {
 			f.ips[i] = 0
@@ -123,20 +166,52 @@ func (f *feed) Read(b []byte) (int, error) {
 	return n, nil
 }
 
+func (f *feed) write(s string) {
+	f.beforeWrite(len(s))
+	f.buf = append(f.buf, s...)
+}
+
+func (f *feed) beforeWrite(n int) {
+	if f.source != nil {
+		// An append outside a script after Close. Preserve the input
+		// order. Source positions end with the original stream.
+		f.buf = append(f.buf, f.source[f.next:]...)
+		f.source = nil
+	}
+	// Reclaim consumed input as new chunks arrive.
+	if f.start > len(f.buf)/2 && n > cap(f.buf)-len(f.buf) {
+		f.buf = f.buf[:copy(f.buf, f.buf[f.start:])]
+		f.start = 0
+	}
+}
+
+// gap makes room at or before the innermost insertion point. The usual
+// case is putting tokenizer lookahead back at the front of the feed.
+// Leave the rest of the document where it is, even for a large page with
+// hundreds of scripts.
+func (f *feed) gap(ip, size int) []byte {
+	old := f.buf[f.start:]
+	if size <= f.start {
+		f.start -= size
+		copy(f.buf[f.start:], old[:ip])
+	} else {
+		f.start = 0
+		f.buf = make([]byte, len(old)+size)
+		copy(f.buf, old[:ip])
+		copy(f.buf[ip+size:], old[ip:])
+	}
+	for i := range f.ips {
+		f.ips[i] += size
+	}
+	return f.buf[f.start+ip : f.start+ip+size]
+}
+
 // insert adds input at the innermost insertion point, or at the end.
 func (f *feed) insert(s string) {
-	k := len(f.ips)
-	if k == 0 {
-		f.buf = append(f.buf, s...)
-		return
-	}
-	ip := f.ips[k-1]
-	b := make([]byte, 0, len(f.buf)+len(s))
-	f.buf = append(append(append(b, f.buf[:ip]...), s...), f.buf[ip:]...)
-	for i := range f.ips {
-		if f.ips[i] >= ip {
-			f.ips[i] += len(s)
-		}
+	if k := len(f.ips); k > 0 {
+		copy(f.gap(f.ips[k-1], len(s)), s)
+	} else {
+		f.write(s)
 	}
 }
 
@@ -152,13 +227,13 @@ func (z *Tokenizer) suspend(rawTag string) bool {
 		switch rawTag {
 		case "":
 			// A '<' that may start a tag, comment or doctype.
-			if i := strings.LastIndexByte(string(b), '<'); i >= 0 {
+			if i := bytes.LastIndexByte(b, '<'); i >= 0 {
 				if i+1 == len(b) || isMarkupStart(b[i+1]) {
 					cut = i
 				}
 			}
 			// A character reference that more input may extend.
-			if i := strings.LastIndexByte(string(b[:cut]), '&'); i >= 0 && cut-i <= 40 && isRefTail(b[i+1:cut]) {
+			if i := bytes.LastIndexByte(b[:cut], '&'); i >= 0 && cut-i <= 40 && isRefTail(b[i+1:cut]) {
 				cut = i
 			}
 		case "plaintext":
@@ -166,11 +241,11 @@ func (z *Tokenizer) suspend(rawTag string) bool {
 			cut = 0 // script data waits for its end tag (its escape states)
 		default:
 			// RCDATA and RAWTEXT end at an end tag: text before a '<' is final.
-			if i := strings.LastIndexByte(string(b), '<'); i >= 0 {
+			if i := bytes.LastIndexByte(b, '<'); i >= 0 {
 				cut = i
 			}
 			if rawTag == "textarea" || rawTag == "title" {
-				if i := strings.LastIndexByte(string(b[:cut]), '&'); i >= 0 && cut-i <= 40 && isRefTail(b[i+1:cut]) {
+				if i := bytes.LastIndexByte(b[:cut], '&'); i >= 0 && cut-i <= 40 && isRefTail(b[i+1:cut]) {
 					cut = i
 				}
 			}
@@ -215,10 +290,7 @@ func (z *Tokenizer) unread(f *feed) {
 	if len(rest) == 0 {
 		return
 	}
-	f.buf = append(append([]byte(nil), rest...), f.buf...)
-	for i := range f.ips {
-		f.ips[i] += len(rest)
-	}
+	copy(f.gap(0, len(rest)), rest)
 	z.buf = z.buf[:z.raw.end]
 }
 
@@ -229,6 +301,28 @@ type Parser struct {
 	done  bool
 	pause bool // (Pause)
 	err   error
+}
+
+// NewDocumentParser starts with the complete, immutable input of a
+// document. Speculative copies can share the unread tail. Document.write
+// can still insert at the current parser insertion point.
+func NewDocumentParser(hooks *Hooks, scripting bool, source []byte) *Parser {
+	ps := NewParser(hooks, scripting)
+	ps.f.source = source
+	ps.f.closed = true
+	return ps
+}
+
+// SourceTagEnd returns the byte offset just after the current start tag
+// in the original document. Tags inserted by a script have no position
+// there, including input still waiting when the script finished running.
+func (ps *Parser) SourceTagEnd() (int, bool) {
+	f, z := ps.f, ps.p.tokenizer
+	if f.source == nil || len(f.ips) != 0 || z.tt != StartTagToken && z.tt != SelfClosingTagToken {
+		return 0, false
+	}
+	end := f.next - (len(f.buf) - f.start) - (len(z.buf) - z.raw.end)
+	return end, end-(z.raw.end-z.raw.start) >= f.floor
 }
 
 // NewParser returns an incremental parser for a document.
@@ -276,12 +370,12 @@ func NewFragmentParser(context *Node, hooks *Hooks, scripting bool) (*Parser, er
 	root := &Node{Type: ElementNode, DataAtom: atom.Html, Data: atom.Html.String()}
 	p.doc.AppendChild(root)
 	p.oe = nodeStack{root}
-	if context.DataAtom == atom.Template {
+	if context.Namespace == "" && context.DataAtom == atom.Template {
 		p.templateStack = append(p.templateStack, inTemplateIM)
 	}
 	p.resetInsertionMode()
 	for n := context; n != nil; n = n.Parent {
-		if n.Type == ElementNode && n.DataAtom == atom.Form {
+		if n.Type == ElementNode && n.Namespace == "" && n.DataAtom == atom.Form {
 			p.form = n
 			break
 		}
@@ -297,7 +391,15 @@ func (ps *Parser) Document() *Node { return ps.p.doc }
 func (ps *Parser) Root() *Node { return ps.p.doc.FirstChild }
 
 // Write adds input at the end.
-func (ps *Parser) Write(s string) { ps.f.buf = append(ps.f.buf, s...) }
+func (ps *Parser) Write(s string) { ps.f.write(s) }
+
+// WriteBytes copies a network chunk into the input without first
+// allocating a string. The caller can immediately reuse the buffer.
+func (ps *Parser) WriteBytes(b []byte) {
+	f := ps.f
+	f.beforeWrite(len(b))
+	f.buf = append(f.buf, b...)
+}
 
 // Close ends the input.
 func (ps *Parser) Close() { ps.f.closed = true }
@@ -311,8 +413,12 @@ func (ps *Parser) Err() error { return ps.err }
 // EnterScript sets an insertion point right after the script end tag just
 // parsed: Insert adds input there and Pump stops there, until LeaveScript.
 func (ps *Parser) EnterScript() {
-	ps.p.tokenizer.unread(ps.f)
-	ps.f.ips = append(ps.f.ips, 0)
+	f := ps.f
+	ps.p.tokenizer.unread(f)
+	if f.source != nil && len(f.ips) == 0 {
+		f.floor = max(f.floor, f.next-(len(f.buf)-f.start))
+	}
+	f.ips = append(f.ips, 0)
 }
 
 // LeaveScript removes the insertion point of EnterScript.
@@ -346,13 +452,21 @@ func (ps *Parser) PumpLimit(max int) (script *Node, paused bool) {
 	}()
 	ps.pause = false
 	for count := 0; !ps.done; count++ {
-		if max > 0 && count >= max {
+		if max > 0 && (count >= max || count != 0 && count%64 == 0 &&
+			p.hooks != nil && p.hooks.ShouldYield != nil && p.hooks.ShouldYield()) {
 			return nil, true
 		}
-		n := p.oe.top()
+		n := p.adjustedCurrentNode()
 		p.tokenizer.AllowCDATA(n != nil && n.Namespace != "")
 		rawTag := p.tokenizer.rawTag
 		p.tokenizer.Next()
+		if rawTag == "script" && p.tokenizer.tt == TextToken && p.hooks != nil && p.hooks.SkipScriptText != nil {
+			if p.tokenizer.err != errNeedMore {
+				p.hooks.SkipScriptText(len(p.tokenizer.Raw()))
+				continue
+			}
+			p.hooks.SkipScriptText(p.tokenizer.skipScriptPrefix())
+		}
 		if p.tokenizer.err == errNeedMore && !p.tokenizer.suspend(rawTag) {
 			return nil, false
 		}
@@ -363,8 +477,11 @@ func (ps *Parser) PumpLimit(max int) (script *Node, paused bool) {
 		if p.tok.Type == ErrorToken {
 			ps.done = true
 		}
-		if p.skipLF() {
+		if p.ignoreToken() {
 			continue
+		}
+		if p.tok.Type != TextToken && p.hooks != nil && p.hooks.FlushText != nil {
+			p.hooks.FlushText()
 		}
 		p.parseCurrentToken()
 		if s := p.scriptEnded; s != nil {
@@ -398,9 +515,10 @@ func (ps *Parser) Speculate(hooks *Hooks) *Parser {
 	}
 	p := ps.p
 	z := p.tokenizer
-	input := make([]byte, 0, len(z.buf)-z.raw.end+len(ps.f.buf))
-	input = append(append(input, z.buf[z.raw.end:]...), ps.f.buf...)
-	f := &feed{buf: input, closed: true}
+	rest := ps.f.buf[ps.f.start:]
+	input := make([]byte, 0, len(z.buf)-z.raw.end+len(rest))
+	input = append(append(input, z.buf[z.raw.end:]...), rest...)
+	f := &feed{buf: input, closed: true, source: ps.f.source, next: ps.f.next, floor: ps.f.floor}
 
 	doc := &Node{Type: DocumentNode}
 	m := map[*Node]*Node{p.doc: doc}

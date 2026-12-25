@@ -270,7 +270,7 @@ type restyler struct {
 	elems         map[*html.Node]*Style // new styles of elements (for text runs)
 	root          *html.Node            // a display: contents root element
 	rootStyle     *Style                // and the new style of its box
-	counts        struct{ frags, lines, texts, children, markers int }
+	counts        struct{ frags, lines, texts, children, markers, results int }
 
 	// copying
 	n        int // boxes copied
@@ -278,6 +278,7 @@ type restyler struct {
 	frags    []Frag
 	lines    []Line
 	texts    []textData
+	results  []result
 	children []*Box
 	markers  []Marker
 	marks    []*Style            // the markers' new styles
@@ -437,6 +438,9 @@ func (r *restyler) restyle(b *Box, pold, pnew, pbase *Style) bool {
 	r.counts.frags += len(b.Frags)
 	r.counts.lines += len(b.Lines)
 	r.counts.children += len(b.Children)
+	if b.cur != nil {
+		r.counts.results++
+	}
 	if b.text != nil {
 		r.counts.texts++
 	}
@@ -460,6 +464,7 @@ func (r *restyler) copyTree() *Tree {
 	r.frags = make([]Frag, 0, r.counts.frags)
 	r.lines = make([]Line, 0, r.counts.lines)
 	r.texts = make([]textData, 0, r.counts.texts)
+	r.results = make([]result, 0, r.counts.results)
 	r.children = make([]*Box, 0, r.counts.children)
 	r.markers = make([]Marker, 0, r.counts.markers)
 	r.firsts = map[*Box]*Box{}
@@ -473,6 +478,7 @@ func (r *restyler) copyTree() *Tree {
 	lc := *t.lc
 	lc.t = nt
 	lc.fm = maps.Clone(t.lc.fm)
+	lc.results = nil
 	nt.lc = &lc
 	return nt
 }
@@ -487,6 +493,10 @@ func (r *restyler) copyBox(b, parent *Box) *Box {
 	r.moved = r.moved || b.transformed() && !b.Style.sameTransform(nb.Style)
 	if b.Node != nil && r.t.boxes[b.Node] == b {
 		r.index[b.Node] = nb
+	}
+	if b.cur != nil {
+		r.results = append(r.results, *b.cur)
+		nb.cur = &r.results[len(r.results)-1]
 	}
 	if len(b.earlier) > 0 {
 		nb.earlier = slices.Clone(b.earlier)
@@ -695,7 +705,8 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 		}
 		seen[x] = true
 		n, est = x, s.Style(x)
-		boxes := t.Boxes(n)
+		var buf [1]*Box
+		boxes := t.appendBoxes(buf[:0], n)
 		if len(boxes) == 0 {
 			if est != nil && est.Display == DisplayContents {
 				return nil // its text runs and pseudo-elements are in an ancestor's box
@@ -732,6 +743,26 @@ func (t *Tree) RestyleNodes(s Styler, nodes []*html.Node, same SameLayouts) *Tre
 				sources = append(sources, source{b, ms})
 			}
 			region(b, est, est)
+		}
+		if len(boxes) > 1 {
+			// splitInline lifts in-flow blocks out of the inline. A
+			// block ::before or ::after now lies between two pieces,
+			// outside the regions walked above.
+			for i, name := range pseudoNames(n) {
+				if name == "" || boxes[0].pseudoSt[i] == nil {
+					continue
+				}
+				b := t.PseudoBox(n, name)
+				if b == nil || !b.isBlockLevelInFlow() {
+					continue
+				}
+				if ps == nil {
+					return nil
+				}
+				st := ps.PseudoStyle(n, name)
+				set(b, st)
+				region(b, st, st)
+			}
 		}
 		if !ok {
 			return nil
@@ -774,7 +805,7 @@ func (t *Tree) Reposition() *Tree {
 // shallow returns another Tree with t's boxes, without t's display list.
 func (t *Tree) shallow() *Tree {
 	nt := *t
-	nt.paint = nil
+	nt.takeDisplayBuffer(t)
 	lc := *t.lc
 	lc.t = &nt
 	nt.lc = &lc

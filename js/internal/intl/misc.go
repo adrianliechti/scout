@@ -343,11 +343,37 @@ func (d *DisplayNames) compose(name string, rest Tag) string {
 // LocaleInfo answers Intl.Locale's info getters.
 type LocaleInfo struct{ Tag Tag }
 
+// A Unicode region override or subdivision has a two-letter or
+// three-digit region followed by one to four alphanumeric characters.
+func (li LocaleInfo) subdivision(key string) string {
+	code, ok := li.Tag.Keyword(key)
+	if !ok || len(code) < 3 {
+		return ""
+	}
+	n := 2
+	if !isAlpha(code[:2]) {
+		if !isDigit(code[:3]) {
+			return ""
+		}
+		n = 3
+	}
+	if len(code) > n+4 || !isAlnum(code[n:]) {
+		return ""
+	}
+	return Canonicalize(Tag{Lang: "und", Region: strings.ToUpper(code[:n])}).Region
+}
+
 func (li LocaleInfo) region() string {
+	if r := li.subdivision("rg"); r != "" {
+		return r
+	}
 	if li.Tag.Region != "" {
 		return li.Tag.Region
 	}
-	if m, ok := maximizeTag(li.Tag); ok {
+	if r := li.subdivision("sd"); r != "" {
+		return r
+	}
+	if m, ok := maximizeTag(li.Tag); ok && m.Region != "" {
 		return m.Region
 	}
 	return "001"
@@ -375,17 +401,39 @@ func (li LocaleInfo) Calendars() []string {
 	return out
 }
 
+// Collations gives an explicit preference, otherwise the collations
+// that the collator accepts for this language.
+func (li LocaleInfo) Collations() []string {
+	if v, ok := li.Tag.Keyword("co"); ok {
+		return []string{v}
+	}
+	var ids []string
+	for _, co := range collations {
+		if co.lang == "" || li.Tag.Lang == co.lang {
+			ids = append(ids, co.id)
+		}
+	}
+	return ids
+}
+
 // HourCycles lists the hour cycles.
 func (li LocaleInfo) HourCycles() []string {
-	return []string{DefaultHourCycle(li.Tag)}
+	t := li.Tag
+	t.Region = li.region()
+	return []string{DefaultHourCycle(t)}
 }
 
 // NumberingSystems lists the numbering systems.
 func (li LocaleInfo) NumberingSystems() []string {
-	if v, ok := li.Tag.Keyword("nu"); ok && v != "" {
+	if v, ok := li.Tag.Keyword("nu"); ok {
 		return []string{v}
 	}
-	return []string{DefaultNumberingSystem(LocaleData(li.Tag))}
+	l := LocaleData(li.Tag)
+	def := DefaultNumberingSystem(l)
+	if native := l.get(catNum, "otherNumberingSystems/native"); native != def && IsNumberingSystem(native) {
+		return []string{def, native}
+	}
+	return []string{def}
 }
 
 // TimeZones lists the time zones of the locale's region (nil without one).
@@ -403,20 +451,36 @@ func (li LocaleInfo) TimeZones() []string {
 	return out
 }
 
-// TextDirection is "rtl" or "ltr".
+// TextDirection returns the default direction of the explicit or likely
+// script. The empty string denotes an unknown or unwritten direction.
 func (li LocaleInfo) TextDirection() string {
-	t := li.Tag
-	script := t.Script
+	script := li.Tag.Script
 	if script == "" {
-		if m, ok := maximizeTag(t); ok {
-			script = m.Script
-		}
+		script = Maximize(li.Tag).Script
 	}
+	// The RTL field of CLDR common/properties/scriptMetadata.txt.
 	switch script {
-	case "Arab", "Hebr", "Thaa", "Syrc", "Nkoo", "Adlm", "Rohg", "Mand", "Samr", "Mend":
+	case "Aran", "Syre", "Syrj", "Syrn": // Arabic and Syriac script variants
 		return "rtl"
+	case "Adlm", "Arab", "Armi", "Avst", "Chrs", "Cprt", "Elym", "Gara",
+		"Hatr", "Hebr", "Hung", "Khar", "Lydi", "Mand", "Mani", "Mend",
+		"Merc", "Mero", "Narb", "Nbat", "Nkoo", "Orkh", "Ougr", "Palm",
+		"Phli", "Phlp", "Phnx", "Prti", "Rohg", "Samr", "Sarb", "Sidt",
+		"Sogd", "Sogo", "Syrc", "Thaa", "Yezi":
+		return "rtl"
+	case "", "Zyyy", "Zinh", "Zzzz", "Zxxx", "Brai":
+		return ""
+	case "Latn", "Cyrl", "Grek", "Hans", "Hant", "Hani", "Hang", "Kore", "Jpan", "Deva":
+		return "ltr"
 	}
-	return "ltr"
+	// A well-formed script subtag need not represent a known script.
+	if script >= "Qaaa" && script <= "Qabx" {
+		return ""
+	}
+	if _, ok := dataLocale("en").lookup(catRegion, "s/"+script); ok {
+		return "ltr"
+	}
+	return ""
 }
 
 var dayNum = map[string]int{"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 7}

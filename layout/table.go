@@ -1540,5 +1540,5 @@ func shiftContentInline(b *Box, d float64) {
 // may be reused in a table after (Relayout).
 func (b *Box) placed() {
 	b.baseline, b.firstBL, b.hasBaseline, b.hasFirstBL = 0, 0, false, false
-	b.hDef, b.laidOut, b.endStrut = false, false, strut{}
+	b.hDef, b.cur, b.endStrut = false, nil, strut{}
 }

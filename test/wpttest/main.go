@@ -7,8 +7,8 @@
 //	./wpt serve --config test/wpttest/serve-config.json --no-websocket-h3
 //
 // That config binds to 127.0.0.1 and skips the server's subdomain check, so
-// no hosts file is needed: this runner dials every *.web-platform.test host
-// on 127.0.0.1 itself and trusts WPT's test CA for HTTPS.
+// no hosts file is needed. This runner dials the valid WPT hosts on
+// 127.0.0.1 itself and trusts WPT's test CA for HTTPS.
 //
 // Results are collected the way wptrunner does it: the runner serves its own
 // /resources/testharnessreport.js, which turns off testharness's output and
@@ -132,6 +132,7 @@ type testCase struct {
 func main() {
 	dir := flag.String("dir", os.Getenv("WPT_DIR"), "WPT checkout with MANIFEST.json (or set WPT_DIR)")
 	dirs := flag.String("dirs", strings.Join(defaultDirs, ","), "comma-separated test directories to run")
+	all := flag.Bool("all", false, "run all browser testharness and Test262 pages, including intl (overrides -dirs)")
 	filter := flag.String("run", "", "only run tests whose URL matches this regexp")
 	skip := flag.String("skip", "", "skip tests whose URL matches this regexp")
 	withIntl := flag.Bool("intl", false, "include internationalization and RTL tests")
@@ -140,6 +141,7 @@ func main() {
 	jsonOut := flag.String("json", "", "write a wptreport.json to this file")
 	list := flag.Bool("list", false, "list the selected tests and exit")
 	verbose := flag.Bool("v", false, "print every test and failing subtest")
+	offset := flag.Int("offset", 0, "skip this many selected URLs before applying -n")
 	limit := flag.Int("n", 0, "run at most this many tests (0: all)")
 	host := flag.String("host", "web-platform.test", "the WPT server's browser_host")
 	summary := flag.Bool("summary", false, "print the summary of the wptreport.json files given as arguments and exit")
@@ -148,6 +150,10 @@ func main() {
 	memProfile := flag.String("memprofile", "", "debug: write a heap profile (after a GC) at the end of the run to this file")
 	useWebDriver := flag.Bool("webdriver", true, "run tests that use testdriver.js in WebDriver sessions, which perform its commands")
 	flag.Parse()
+	if *offset < 0 || *limit < 0 || *jobs < 1 {
+		fmt.Fprintln(os.Stderr, "wpttest: -offset and -n must be non-negative and -j must be positive")
+		os.Exit(2)
+	}
 	// Sixteen browsers make a lot of garbage between collections: a soft
 	// limit keeps the runner's heap from growing to twice its live size.
 	if os.Getenv("GOMEMLIMIT") == "" {
@@ -162,7 +168,7 @@ func main() {
 		fatal(err)
 	}
 
-	tests, err := loadManifest(filepath.Join(root, "MANIFEST.json"))
+	tests, err := loadManifest(filepath.Join(root, "MANIFEST.json"), *all || *summary)
 	if err != nil {
 		fatal(err)
 	}
@@ -188,16 +194,18 @@ func main() {
 	var selected []testCase
 	nIntl, nScope := 0, 0
 	for _, t := range tests {
-		if !hasAnyPrefix(t.path, inc) {
-			continue
-		}
-		if hasAnyPrefix(t.path, outOfScope) {
-			nScope++
-			continue
-		}
-		if !*withIntl && isIntl(t.url) {
-			nIntl++
-			continue
+		if !*all {
+			if !hasAnyPrefix(t.path, inc) {
+				continue
+			}
+			if hasAnyPrefix(t.path, outOfScope) {
+				nScope++
+				continue
+			}
+			if !*withIntl && isIntl(t.url) {
+				nIntl++
+				continue
+			}
 		}
 		if runRE != nil && !runRE.MatchString(t.url) || skipRE != nil && skipRE.MatchString(t.url) {
 			continue
@@ -216,6 +224,7 @@ func main() {
 			selected = append(selected, testCase{path: p, url: u, testdrive: bytes.Contains(src, []byte("/resources/testdriver.js"))})
 		}
 	}
+	selected = selected[min(*offset, len(selected)):]
 	if *limit > 0 && len(selected) > *limit {
 		selected = selected[:*limit]
 	}
@@ -254,6 +263,7 @@ func main() {
 		ViewportWidth:     800,
 		ViewportHeight:    600,
 		LoadImages:        true,
+		LoadFonts:         true,
 	}})
 	defer wd.Close()
 
@@ -329,7 +339,7 @@ func main() {
 // minus the jsshell and ShadowRealm scopes, which browsers do not run, and
 // the WebSocket-over-HTTP/3 variants, which need wpt serve's optional QUIC
 // server.
-func loadManifest(path string) ([]testCase, error) {
+func loadManifest(path string, includeTest262 bool) ([]testCase, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%w (generate it with ./wpt manifest)", err)
@@ -388,9 +398,17 @@ func loadManifest(path string) ([]testCase, error) {
 		}
 		return nil
 	}
-	if raw, ok := m.Items["testharness"]; ok {
-		if err := walk("", raw); err != nil {
-			return nil, err
+	// WPT serves Test262 as generated testharness pages. Use the manifest
+	// URL for each one, not the path of its JavaScript source.
+	kinds := []string{"testharness"}
+	if includeTest262 {
+		kinds = append(kinds, "test262")
+	}
+	for _, kind := range kinds {
+		if raw, ok := m.Items[kind]; ok {
+			if err := walk("", raw); err != nil {
+				return nil, err
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].url < out[j].url })
@@ -437,14 +455,22 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 			res.Message = ptr(fmt.Sprintf("panic: %v", r))
 		}
 	}()
+	logger := slog.New(slog.DiscardHandler)
+	if verbose {
+		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	}
 	b := browser.New(browser.Options{
+		// Each test gets a fresh private cache, including its workers and
+		// frames. Cache modes and resource reuse need the HTTP cache.
+		Cache:             browser.MemoryCache(),
 		NavigationTimeout: timeout + 5*time.Second,
 		ScriptTimeout:     timeout,
 		Transport:         transport,
-		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:            logger,
 		ViewportWidth:     800,
 		ViewportHeight:    600,
 		LoadImages:        true,
+		LoadFonts:         true,
 	})
 	defer b.Close()
 	p := b.NewPage()
@@ -485,33 +511,42 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 	// do runs fn on the page's event loop, giving up after wait: a page
 	// whose scripts keep the loop busy must not block the runner.
 	do := func(wait time.Duration, fn func(c *browser.Context)) bool {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_ = p.Do(fn)
-		}()
+		done := make(chan error, 1)
+		go func() { done <- p.Do(fn) }()
 		select {
-		case <-done:
-			return true
+		case err := <-done:
+			return err == nil
 		case <-time.After(wait):
 			return false
 		}
 	}
 	collect := func() string {
 		var s string
-		do(time.Second, func(c *browser.Context) {
+		if !do(time.Second, func(c *browser.Context) {
 			if v, err := c.Evaluate("typeof window.__wptResults === 'string' ? window.__wptResults : ''"); err == nil {
 				s = v.String()
 			}
-		})
+		}) {
+			// The page task may still run after the deadline. Only read
+			// its result after Do confirms the task has finished.
+			return ""
+		}
 		return s
 	}
 	deadline := time.Now().Add(timeout)
 	timedOut := false
 	for {
 		select {
+		case <-p.Done():
+			// A closed page will never run another collection task.
+			res.Status, res.Message = "ERROR", ptr("page closed before reporting results")
+			if p.Crashed() {
+				res.Status, res.Message = "CRASH", ptr("page event loop failed before reporting results")
+			}
+			res.Subtests = []subtest{}
+			return
 		case err := <-committed:
-			if err != nil {
+			if err != nil && !p.Closed() {
 				res.Status = "ERROR"
 				res.Message = ptr("navigate: " + err.Error())
 				return
@@ -568,7 +603,7 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 	}
 }
 
-// newTransport dials every WPT host on 127.0.0.1, trusts WPT's CA and
+// newTransport dials valid WPT hosts on 127.0.0.1, trusts WPT's CA and
 // serves the runner's testharnessreport.js. Other hosts do not resolve, so
 // tests cannot reach the internet.
 func newTransport(root, host string) (http.RoundTripper, error) {
@@ -594,8 +629,12 @@ func newTransport(root, host string) (http.RoundTripper, error) {
 			}
 			return dialer.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
 		},
-		TLSClientConfig:     &tls.Config{RootCAs: pool},
-		ForceAttemptHTTP2:   true,
+		TLSClientConfig:   &tls.Config{RootCAs: pool},
+		ForceAttemptHTTP2: true,
+		// This transport is shared across tests. Bound simultaneous sockets
+		// as well as idle ones so pages issuing hundreds of fetches at once
+		// do not overflow the local server's listen queue.
+		MaxConnsPerHost:     64,
 		MaxIdleConnsPerHost: 64,
 		IdleConnTimeout:     30 * time.Second,
 	}
@@ -603,6 +642,11 @@ func newTransport(root, host string) (http.RoundTripper, error) {
 }
 
 func isWPTHost(h, host string) bool {
+	// WPT's serve.py explicitly puts these subdomains in not_subdomains.
+	// Tests rely on a DNS failure even when the parent domain is valid.
+	if strings.HasPrefix(h, "nonexistent.") || strings.Contains(h, ".nonexistent.") {
+		return false
+	}
 	return h == "localhost" || h == "127.0.0.1" || h == host || strings.HasSuffix(h, "."+host) ||
 		h == "not-"+host || strings.HasSuffix(h, ".not-"+host)
 }

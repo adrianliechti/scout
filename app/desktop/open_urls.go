@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,7 +18,9 @@ import (
 type openedDocuments struct{ files sync.Map }
 
 func (d *openedDocuments) allowed(raw string) bool {
-	_, ok := d.files.Load(raw)
+	// A fragment such as #page=2 is a location in the same document.
+	file, _, _ := strings.Cut(raw, "#")
+	_, ok := d.files.Load(file)
 	return ok
 }
 
@@ -42,11 +45,12 @@ func (l *windowLinks) take() []string {
 	}
 }
 
-// openURLs runs on the native event thread. Queue a whole batch for the
-// chosen window, including while its web view is still starting up.
+// Queue a batch from a native event or file picker for the chosen
+// window, including while its web view is still starting up.
 func (a *app) openURLs(window string, urls []string) {
 	for _, raw := range urls {
 		if u, err := url.Parse(raw); err == nil && u.Scheme == "file" {
+			u.Fragment, u.RawFragment = "", ""
 			a.documents.files.Store(u.String(), true)
 		}
 	}

@@ -70,3 +70,29 @@ func TestFilters(t *testing.T) {
 		t.Errorf("only %d patterns had a lookahead", filters)
 	}
 }
+
+func TestBufferBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		source, flags, input string
+		want                 []int
+	}{
+		{`\A.\z`, "mu", "😀", []int{0, 2}},
+		{`\Ax`, "mu", "\nx", nil},
+		{`x\z`, "mv", "x\n", nil},
+		{`\Z`, "u", "x\r\n", []int{1, 1}},
+		{`\Z`, "v", "x\n\n", []int{2, 2}},
+		{`\Z`, "mu", "x\ny\u2028", []int{3, 3}},
+		{`\Z`, "u", "", []int{0, 0}},
+		{`x\r\Z\n`, "u", "x\r\n", []int{0, 3}},
+		{`(?<=x\Z).`, "sv", "x\u2029", []int{1, 2}},
+		{`\A\Z\z`, "m", "AZz", []int{0, 3}},
+	} {
+		re, err := Compile(utf16.Encode([]rune(tc.source)), tc.flags)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := re.Match(utf16.Encode([]rune(tc.input)), 0, false, nil); !slices.Equal(tc.want, got) {
+			t.Errorf("/%s/%s on %q: %v, want %v", tc.source, tc.flags, tc.input, got, tc.want)
+		}
+	}
+}

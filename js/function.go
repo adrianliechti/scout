@@ -2,6 +2,7 @@ package js
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -395,9 +396,10 @@ func (r *Runtime) initFunction() {
 	r.setOwn(fp, symHasInstance, objVal(f), 0)
 	r.hasInstance = f
 	// %ThrowTypeError%
-	tte := r.newNativeFunc("", 0, func(r *Runtime, this Value, args []Value) Value {
+	throwRestricted := func(r *Runtime, this Value, args []Value) Value {
 		panic(r.newTypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))
-	})
+	}
+	tte := r.newNativeFunc("", 0, throwRestricted)
 	r.preventExtensions(tte)
 	tte.shape = r.rootShape
 	tte.slots = nil
@@ -406,16 +408,20 @@ func (r *Runtime) initFunction() {
 	r.throwTypeErrorFn = tte
 	// caller and arguments: V8's accessors, which answer for sloppy
 	// functions (a permitted extension, §17.1) and throw for the others.
-	for _, key := range []Atom{atomCaller, atomArguments} {
-		key := key
+	for _, key := range []Atom{atomArguments, atomCaller} {
 		name := r.atoms.goString(key)
 		get := r.newNativeFunc("get "+name, 0, func(r *Runtime, this Value, args []Value) Value {
-			if v, ok := r.sloppyFuncProp(this, key); ok {
-				return v
+			if f := legacyFunction(this); f != nil {
+				return r.sloppyFuncProp(f, key)
 			}
-			panic(r.newTypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))
+			return throwRestricted(r, this, args)
 		})
-		set := r.newNativeFunc("set "+name, 1, func(r *Runtime, this Value, args []Value) Value { return Undefined })
+		set := r.newNativeFunc("set "+name, 1, func(r *Runtime, this Value, args []Value) Value {
+			if legacyFunction(this) == nil {
+				return throwRestricted(r, this, args)
+			}
+			return Undefined
+		})
 		r.setOwnAccessor(fp, key, get, set, propConfigurable)
 	}
 
@@ -479,7 +485,30 @@ func (r *Runtime) functionToString(f *Object) string {
 }
 
 func nativeFunctionString(name string) string {
+	// The optional name in NativeFunction must be a PropertyName. For
+	// non-identifiers (e.g. RegExp's legacy $& getter), use a computed
+	// string key without changing the function's observable name.
+	key := name
+	if strings.HasPrefix(name, "get ") || strings.HasPrefix(name, "set ") {
+		key = name[4:]
+	}
+	if key != "" && !nativePropertyName(key) {
+		name = name[:len(name)-len(key)] + "[" + strconv.Quote(key) + "]"
+	}
 	return "function " + name + "() { [native code] }"
+}
+
+func nativePropertyName(s string) bool {
+	// Keep the well-known symbol names supplied by the builtins.
+	if strings.HasPrefix(s, "[Symbol.") && strings.HasSuffix(s, "]") {
+		s = s[len("[Symbol.") : len(s)-1]
+	}
+	for i, c := range s {
+		if i == 0 && !parser.IsIDStart(c) || i != 0 && !parser.IsIDPart(c) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // createListFromArrayLike implements §7.3.19.
@@ -489,9 +518,10 @@ func (r *Runtime) createListFromArrayLike(v Value) []Value {
 	}
 	o := v.obj()
 	if !o.isExotic() && o.flags&objFastArray != 0 && (o.class == classArray || o.class == classArguments) {
-		if o.class == classArray || int(r.toLength(r.get(o, atomLength, v))) == len(o.arr) {
-			out := make([]Value, len(o.arr))
-			for i, x := range o.arr {
+		if o.class == classArray || int(r.toLength(r.get(o, atomLength, v))) == len(o.elements()) {
+			elems := o.elements()
+			out := make([]Value, len(elems))
+			for i, x := range elems {
 				if x.isEmpty() {
 					x = r.get(o, indexAtom(uint32(i)), v)
 				}

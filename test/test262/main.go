@@ -6,7 +6,8 @@
 //
 // It reads each test's frontmatter (includes, flags, negative, features),
 // runs it in a fresh runtime in sloppy and/or strict mode, or as a module,
-// and prints pass rates per directory and the largest failure clusters.
+// and reports both test files and individual runs. A file passes only if
+// every required mode passes. Skipped files count toward the file total.
 // The test262 checkout is only read; none of its tooling is run.
 package main
 
@@ -72,7 +73,7 @@ func main() {
 	out := flag.String("out", "", "write JSON results to this file")
 	clusters := flag.Int("clusters", 40, "failure clusters to print")
 	worker := flag.Bool("worker", false, "internal: run test paths read from stdin")
-	proposals := flag.Bool("proposals", false, "run tests of stage 3 proposals too")
+	proposals := flag.Bool("proposals", false, "include proposal tests listed in features.txt")
 	flag.Parse()
 	if root == "" {
 		fmt.Fprintln(os.Stderr, "test262: -dir or TEST262_DIR required")
@@ -102,6 +103,7 @@ func main() {
 		})
 	}
 	sort.Strings(paths)
+	paths = slices.Compact(paths)
 
 	start := time.Now()
 	results := make([][]Result, len(paths))
@@ -140,17 +142,45 @@ func main() {
 		}()
 	}
 	wg.Wait()
-	var all []Result
-	for _, rs := range results {
-		all = append(all, rs...)
-	}
+	all := slices.Concat(results...)
 	if *out != "" {
 		b, _ := json.Marshal(all, wire.Encode, jsontext.WithIndent(" "))
 		if err := os.WriteFile(*out, b, 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
 	}
+	if len(results) > 0 {
+		pass, fail, skip := fileTotals(results)
+		fmt.Printf("%d/%d files passed (%s including skips), %d failed, %d skipped\n",
+			pass, len(results), passRate(pass, len(results)), fail, skip)
+	}
 	report(all, *clusters, time.Since(start))
+}
+
+// fileTotals weights each file once, regardless of how many modes it
+// needs. A crash, timeout or other error outweighs a skip or pass.
+func fileTotals(files [][]Result) (pass, fail, skip int) {
+	for _, modes := range files {
+		failed, skipped := len(modes) == 0, false
+		for _, r := range modes {
+			switch r.Status {
+			case "pass":
+			case "skip":
+				skipped = true
+			default:
+				failed = true
+			}
+		}
+		switch {
+		case failed:
+			fail++
+		case skipped:
+			skip++
+		default:
+			pass++
+		}
+	}
+	return
 }
 
 // ---------------------------------------------------------------------------
@@ -237,7 +267,7 @@ func parseMeta(src string) meta {
 	m := meta{flags: map[string]bool{}}
 	i := strings.Index(src, "/*---")
 	j := strings.Index(src, "---*/")
-	if i < 0 || j < i {
+	if i < 0 || j < i+5 {
 		return m
 	}
 	cur := ""
@@ -251,7 +281,9 @@ func parseMeta(src string) meta {
 			m.features = append(m.features, v)
 		}
 	}
-	for _, line := range strings.Split(src[i+5:j], "\n") {
+	// Some tests deliberately use bare CR throughout the file. Leave
+	// script source untouched so Function#toString sees the exact text.
+	for line := range strings.SplitSeq(strings.ReplaceAll(src[i+5:j], "\r", "\n"), "\n") {
 		t := strings.TrimSpace(line)
 		if t == "" {
 			continue
@@ -331,9 +363,6 @@ func runFile(abs string) []Result {
 		if unsupported[f] {
 			return []Result{res("", "skip", "feature "+f)}
 		}
-	}
-	if strings.Contains(t.src, "$262.agent") || t.meta.flags["CanBlockIsTrue"] {
-		return []Result{res("", "skip", "needs $262.agent")}
 	}
 	var modes []string
 	switch {
@@ -444,11 +473,19 @@ func runTest(t *test, mode string) (status, msg string) {
 	}
 
 	rt := js.New()
-	rt.SetCanBlock(false)
+	// The standalone harness can block unless a test explicitly requires
+	// a nonblocking agent. atomicsHelper.js probes wait on the host too.
+	rt.SetCanBlock(!m.flags["CanBlockIsFalse"])
 	re := rt.Realm()
 	var printed []string
-	install262(rt, re, &printed)
-	rt.SetDeadline(time.Now().Add(timeout))
+	host := install262(rt, re, &printed)
+	var agents *agentGroup
+	deadline := time.Now().Add(timeout)
+	if strings.Contains(src, "$262.agent") || slices.Contains(m.includes, "atomicsHelper.js") {
+		agents = newAgentGroup(rt, host, deadline)
+		defer agents.close()
+	}
+	rt.SetDeadline(deadline)
 	defer rt.SetDeadline(time.Time{})
 
 	if mode != "raw" {
@@ -485,8 +522,22 @@ func runTest(t *test, mode string) (status, msg string) {
 	}
 	if err == nil && m.flags["async"] {
 		err = rt.RunJobs()
+		if err == nil && agents != nil {
+			err = agents.main.runUntil(func() bool {
+				for _, p := range printed {
+					if strings.HasPrefix(p, "Test262:AsyncTest") {
+						return true
+					}
+				}
+				return false
+			})
+		}
 	}
-
+	if agents != nil {
+		if status, msg := agents.failure(); status != "" {
+			return status, msg
+		}
+	}
 	var ie *js.InterruptedError
 	if errors.As(err, &ie) {
 		return "timeout", "deadline exceeded"
@@ -570,6 +621,28 @@ func bucket(p string) string {
 	return p
 }
 
+// Report file and mode percentages with enough precision to see a
+// handful of failures in a full run. Reserve 100% for a clean pass.
+func passRate(passed, total int) string {
+	switch {
+	case total == 0:
+		return "n/a"
+	case passed == total:
+		return "100%"
+	case passed == 0:
+		return "0%"
+	}
+	p := 100 * float64(passed) / float64(total)
+	switch {
+	case p > 99.999:
+		return ">99.999%"
+	case p < 0.001:
+		return "<0.001%"
+	default:
+		return fmt.Sprintf("%.3f%%", p)
+	}
+}
+
 func report(all []Result, nclusters int, elapsed time.Duration) {
 	type count struct{ pass, fail, skip int }
 	byBucket := map[string]*count{}
@@ -577,9 +650,9 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 	var total count
 	clusters := map[string][]Result{}
 	for _, r := range all {
-		for _, key := range []string{bucket(r.Path), topLevel(r.Path)} {
+		for i, key := range []string{bucket(r.Path), topLevel(r.Path)} {
 			m := byBucket
-			if key == topLevel(r.Path) {
+			if i == 1 {
 				m = top
 			}
 			c := m[key]
@@ -610,16 +683,11 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 			clusters[msg] = append(clusters[msg], r)
 		}
 	}
-	pct := func(c *count) float64 {
-		if c.pass+c.fail == 0 {
-			return 0
-		}
-		return 100 * float64(c.pass) / float64(c.pass+c.fail)
-	}
-	fmt.Printf("test262: %d runs in %v: %d pass, %d fail, %d skipped (%.1f%%)\n", len(all), elapsed.Round(time.Second), total.pass, total.fail, total.skip, pct(&total))
+	pct := func(c *count) string { return passRate(c.pass, c.pass+c.fail) }
+	fmt.Printf("test262: %d runs in %v: %d pass, %d fail, %d skipped (%s of executed runs)\n", len(all), elapsed.Round(time.Second), total.pass, total.fail, total.skip, pct(&total))
 	var core count
 	for _, r := range all {
-		if strings.HasPrefix(r.Path, "test/intl402") || slices.Contains(r.Features, "Temporal") || r.Status == "skip" {
+		if strings.HasPrefix(r.Path, "test/intl402") || r.Status == "skip" {
 			continue
 		}
 		if r.Status == "pass" {
@@ -628,7 +696,10 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 			core.fail++
 		}
 	}
-	fmt.Printf("excluding intl402 and Temporal: %d/%d (%.1f%%)\n\n", core.pass, core.pass+core.fail, pct(&core))
+	if core.pass+core.fail > 0 && core.pass+core.fail < total.pass+total.fail {
+		fmt.Printf("excluding intl402: %d/%d (%s)\n", core.pass, core.pass+core.fail, pct(&core))
+	}
+	fmt.Println()
 	print := func(title string, m map[string]*count) {
 		fmt.Println(title)
 		keys := make([]string, 0, len(m))
@@ -638,7 +709,7 @@ func report(all []Result, nclusters int, elapsed time.Duration) {
 		sort.Strings(keys)
 		for _, k := range keys {
 			c := m[k]
-			fmt.Printf("  %-60s %6d/%-6d %5.1f%%  (skip %d)\n", k, c.pass, c.pass+c.fail, pct(c), c.skip)
+			fmt.Printf("  %-60s %6d/%-6d %8s  (skip %d)\n", k, c.pass, c.pass+c.fail, pct(c), c.skip)
 		}
 		fmt.Println()
 	}

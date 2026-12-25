@@ -34,7 +34,7 @@ func (r *Runtime) initIterators() {
 				cap.doResolve(r, Undefined)
 				return
 			}
-			res := r.call(m, this, Undefined)
+			res := r.call(m, this)
 			p := r.promiseResolve(r.promiseCtor, res)
 			onOK := r.newNativeFunc("", 1, func(r *Runtime, _ Value, _ []Value) Value { return Undefined })
 			r.performPromiseThen(p.obj(), objVal(onOK), Undefined, cap)
@@ -58,6 +58,8 @@ func (r *Runtime) initIterators() {
 		if st.done {
 			return Undefined, stepDone
 		}
+		// The length getter can reenter next on this iterator.
+		i := st.index
 		o := st.obj.obj()
 		var n int
 		if o.class == classTypedArray {
@@ -69,19 +71,18 @@ func (r *Runtime) initIterators() {
 		} else {
 			n = int(r.toLength(r.get(o, atomLength, st.obj)))
 		}
-		if st.index >= n {
+		if i >= n {
 			st.done = true
 			return Undefined, stepDone
 		}
-		i := st.index
-		st.index++
+		st.index = i + 1
 		switch st.kind {
 		case iterKindKeys:
 			return Number(float64(i)), stepValue
 		case iterKindValues:
-			return r.get(o, r.indexKey(uint32(i)), st.obj), stepValue
+			return r.get(o, r.keyOf(int64(i)), st.obj), stepValue
 		}
-		v := r.get(o, r.indexKey(uint32(i)), st.obj)
+		v := r.get(o, r.keyOf(int64(i)), st.obj)
 		return objVal(r.newArrayFrom([]Value{Number(float64(i)), v})), stepValue
 	})
 	r.setOwn(aip, symToStringTag, StringValue("Array Iterator"), propConfigurable)
@@ -196,12 +197,16 @@ func (r *Runtime) asyncFromSyncContinuation(result *Object, cap *promiseCapabili
 	exc := r.tryCall(func() {
 		done = toBoolean(r.get(result, atomDone, objVal(result)))
 		value = r.get(result, atomValue, objVal(result))
-		vp = r.promiseResolveIntrinsic(value)
 	})
 	if exc != nil {
-		if !done && closeOnRejection && vp == nil {
-			// value retrieval failed: close the iterator only when the
-			// promise resolution failed
+		cap.doReject(r, exc.val)
+		return
+	}
+	// Only an abrupt PromiseResolve, not a failed read of done or value,
+	// closes the still-open synchronous iterator here.
+	if exc = r.tryCall(func() { vp = r.promiseResolveIntrinsic(value) }); exc != nil {
+		if !done && closeOnRejection {
+			r.iteratorCloseQuiet(it)
 		}
 		cap.doReject(r, exc.val)
 		return
@@ -554,6 +559,48 @@ func (r *Runtime) initIteratorHelpers() {
 			}
 			acc = callClose(u, f, acc, v, Number(float64(n)))
 			n++
+		}
+	})
+	r.defineFunc(ip, "join", 1, func(r *Runtime, this Value, args []Value) Value {
+		if !this.IsObject() {
+			panic(r.newTypeError("Iterator.prototype.join called on non-object"))
+		}
+		// Coercion errors close the receiver, including when the separator
+		// throws before we read next. Errors from next itself propagate.
+		it := iterRecord{iter: this.obj()}
+		convert := func(v Value) (s *String) {
+			if v.IsString() {
+				return v.str()
+			}
+			if exc := r.tryCall(func() { s = r.toString(v) }); exc != nil {
+				r.iteratorCloseQuiet(&it)
+				panic(exc)
+			}
+			return s
+		}
+		sep := asciiString(",")
+		if v := arg(args, 0); !v.IsUndefined() {
+			sep = convert(v)
+		}
+		it.next = r.get(it.iter, atomNext, this)
+		var b stringBuilder
+		write := func(s *String) {
+			if s.Len() > maxStringLength-b.len() {
+				argError(this, r.newRangeError("Invalid string length"))
+			}
+			b.writeString(s)
+		}
+		for first := true; ; first = false {
+			v, ok := r.iterStep(&it)
+			if !ok {
+				return strVal(b.String())
+			}
+			if !first {
+				write(sep)
+			}
+			if !v.IsNullish() {
+				write(convert(v))
+			}
 		}
 	})
 	r.defineFunc(ip, "toArray", 0, func(r *Runtime, this Value, args []Value) Value {

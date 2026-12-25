@@ -214,4 +214,7 @@ func (c *Context) fileTick(m *mediaState) {
 	if m.fs != nil {
 		c.fsPump(m.fs)
 	}
+	if m.hls != nil {
+		c.hlsPump(m)
+	}
 }

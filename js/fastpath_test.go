@@ -234,3 +234,148 @@ s.length + " " + h`)
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+func TestVariableLengthTypedArrays(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`const a = new Int32Array(1); String([a.with(-0.5, 42)[0], Reflect.has(a, "-0")])`, "42,false"},
+		{`const b = new ArrayBuffer(4, {maxByteLength:8});
+			const a = new Int8Array(b,0,4);
+			const result = [Reflect.preventExtensions(a),Reflect.preventExtensions(new Int8Array(b,0,0))];
+			b.resize(0); result.push(Reflect.preventExtensions(a)); b.resize(4);
+			String([...result, a.length, Reflect.isExtensible(a)])`, "false,false,false,4,true"},
+		{`const b = new SharedArrayBuffer(4,{maxByteLength:8});
+			String([Reflect.preventExtensions(new Int8Array(b,0,4)), Reflect.preventExtensions(new Int8Array(b))])`, "true,false"},
+		{`const log = [], target = new Proxy(function Target(){}, {get() {log.push('get'); return null;}});
+			for (const C of [ArrayBuffer,SharedArrayBuffer]) {
+				try { Reflect.construct(C,[2,{maxByteLength:1}],target); }
+				catch(e) { log.push(e.name); }
+				Reflect.construct(C,[1,{maxByteLength:1}],target);
+			}
+			String(log)`, "RangeError,get,RangeError,get"},
+	} {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.src, got, tc.want)
+		}
+	}
+}
+
+// Warm the specialized push paths before adding a setter to the prototype.
+func TestArrayInheritedIndex(t *testing.T) {
+	got := runJS(t, `
+		function push(a, v) { return a.push(v); }
+		const a = [], b = [];
+		for (let i=0; i<1000; i++) {
+			push(a,i); a.pop();
+			push(b,i); b.pop();
+		}
+		let calls = 0, receiver;
+		Object.defineProperty(Array.prototype, "0", {
+			set(v) { calls += v; receiver = this; }, configurable:true
+		});
+		try {
+			for (let i=0; i<1000; i++) { push(a,1); a.length = 0; }
+			push(a, 2);
+		} finally { delete Array.prototype[0]; }
+		[calls, receiver === a, a.length, 0 in a].join()`)
+	if got != "1002,true,1,false" {
+		t.Fatal(got)
+	}
+}
+
+func TestArrayObservableOrder(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"sort holes", `
+			const log=[];
+			const a=new Proxy({1:3,length:3},{
+				has(t,k){ log.push("has"+k); return k in t; },
+				deleteProperty(t,k){ log.push("del"+k); return delete t[k]; }
+			});
+			Array.prototype.sort.call(a);
+			log.join()`, "has0,has1,has2,del1,del2"},
+		{"single item", `
+			const a = {length:1, get 0(){throw Error("read index")}};
+			Array.prototype.sort.call(a) === a`, "true"},
+		{"sort snapshot", `
+			const a=[3,,undefined,2,1];
+			const b=a.toSorted((x,y)=>{ a.length=0; return x-y });
+			[b.join(":"), 3 in b, 4 in b, a.length].join()`, "1:2:3::,true,true,0"},
+		{"inherited", `
+			let a = [1,,3], b, c;
+			Object.prototype[1] = 2;
+			try { b = a.concat(); c = a.slice(); }
+			finally { delete Object.prototype[1]; }
+			b.join("") + ":" + c.join("")`, "123:123"},
+		{"reverse", `
+			let a = {get 0(){delete this[1]; return 3}, 1:4, length:2};
+			Array.prototype.reverse.call(a);
+			[0 in a, a[1]].join()`, "false,3"},
+		{"reentrant length", `
+			const a = [1,2];
+			const n = {valueOf() { Object.defineProperty(a,"length",{writable:false}); return 1; }};
+			[Reflect.defineProperty(a,"length",{value:n}), a.length].join()`, "false,2"},
+		{"reentrant next", `
+			let seen, iter = Array.prototype.keys.call({get length() {
+				if (seen === undefined) { seen = -1; seen = iter.next().value; }
+				return 2;
+			}});
+			[iter.next().value, seen, iter.next().value].join()`, "0,0,1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runJS(t, tc.src); got != tc.want {
+				t.Errorf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestURIProcessing(t *testing.T) {
+	r := New()
+	plain := NewString("https://example.test/#ok?abc=123")
+	if r.uriEncode(plain, &uriSafe) != plain || r.uriDecode(plain, "") != plain {
+		t.Fatal("unmodified URI was copied")
+	}
+	for _, tt := range []struct{ src, want string }{
+		{`decodeURI("x%20%2f%EF%BF%BD%3F%23%40z")`, "x %2f\uFFFD%3F%23%40z"},
+		{`decodeURIComponent("%ef%bf%bd%2F%3f%23%40")`, "\uFFFD/?#@"},
+		{`encodeURIComponent("Café 中 \u{1F49A} /")`, "Caf%C3%A9%20%E4%B8%AD%20%F0%9F%92%9A%20%2F"},
+		{`decodeURI("a\uD800%20%F0%9F%92%9A\uDC00").length`, "6"},
+		{`["%", "%0", "%0g", "%80", "%C0%AF", "%E0%80%80", "%ED%A0%80", "%F4%90%80%80", "%EF%BF", "%EF%BF%00"].every(s =>
+            [decodeURI, decodeURIComponent].every(fn => {try {fn(s)} catch(e){return e instanceof URIError}}))`, "true"},
+		{`["\ud800","\ud800a","\udc00"].every(s =>
+            [encodeURI, encodeURIComponent].every(fn => {try {fn(s)} catch(e){return e instanceof URIError}}))`, "true"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %q, want %q", tt.src, got, tt.want)
+		}
+	}
+}
+
+func TestDecimalRounding(t *testing.T) {
+	// Include ties that round down with round-to-even, a negative scale,
+	// carries that change notation, and the representable value just below
+	// the mathematical 10^-21.
+	for _, tt := range []struct{ src, want string }{
+		{"(1.25).toFixed(1)", "1.3"},
+		{"(-1.75).toFixed(1)", "-1.8"},
+		{"(1.005).toFixed(2)", "1.00"},
+		{"(-0).toFixed(2)", "0.00"},
+		{"(-0.004).toFixed(2)", "-0.00"},
+		{"(125).toExponential(1)", "1.3e+2"},
+		{"(1251).toExponential(1)", "1.3e+3"},
+		{"(1249).toExponential(1)", "1.2e+3"},
+		{"(-0).toExponential()", "0e+0"},
+		{"(9.99).toExponential(1)", "1.0e+1"},
+		{"(1050).toPrecision(2)", "1.1e+3"},
+		{"(1e-21).toPrecision(16)", "9.999999999999999e-22"},
+		{"(0.00000099999).toPrecision(2)", "0.0000010"},
+		{"(-0).toPrecision(3)", "0.00"},
+		{"Number.MIN_VALUE.toPrecision(2)", "4.9e-324"},
+		{"Number.MAX_VALUE.toPrecision(2)", "1.8e+308"},
+		{"(1e23).toPrecision(100).length", "101"},
+		{"(-1e20).toFixed(100).length", "123"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %q, want %q", tt.src, got, tt.want)
+		}
+	}
+}

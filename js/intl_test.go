@@ -526,3 +526,265 @@ func TestIntlDefaultLocale(t *testing.T) {
 		}
 	}
 }
+
+func TestIntlLegacyFormatters(t *testing.T) {
+	got := runJS(t, `
+  let first;
+  const result=[];
+  for(const C of [Intl.NumberFormat,Intl.DateTimeFormat]){
+    const o=Object.create(C.prototype);
+    const options={timeZone:"UTC"};
+    Object.defineProperty(C,Symbol.hasInstance,{value:()=>false});
+    const wrapper=C.call(o,"en-US",options);
+    const k=Object.getOwnPropertySymbols(o)[0];
+    const d=Object.getOwnPropertyDescriptor(o,k);
+    if(!first)first=k;
+    result.push(wrapper===o,first===k,!d.writable&&!d.configurable&&!d.enumerable,
+     o.format===d.value.format,o.format(0)===new C("en-US",options).format(0),
+     o.resolvedOptions().locale==="en-US");
+    for(const f of [()=>C.call(o),()=>o.formatToParts(0),()=>o.formatRange(0,1)]){
+     try{f();result.push(false)}catch(e){result.push(e instanceof TypeError)}
+    }
+    const original=new C("de-DE");
+    C.call(original,"en-US");
+    result.push(original.resolvedOptions().locale==="de-DE");
+  }
+  [result.length,result.every(Boolean)].join()
+ `)
+	if got != "20,true" {
+		t.Fatal(got)
+	}
+}
+
+func TestIntlContextualCase(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`"I\u0323\u0307".toLocaleLowerCase("az")`, "i\u0323"},
+		{`"I\u0301\u0307".toLocaleLowerCase("tr")`, "\u0131\u0301\u0307"},
+		{`"J\u0323\u0301".toLocaleLowerCase("lt-LT")`, "j\u0307\u0323\u0301"},
+		{`"i\u{101fd}\u0307".toLocaleUpperCase("lt")`, "I\U000101fd"},
+		{`"I\ud800\u0307".toLocaleLowerCase("tr")==="\u0131\ud800\u0307"`, "true"},
+		{`"I\udfffI".toLocaleLowerCase("az")==="\u0131\udfff\u0131"`, "true"},
+		{`"Istanbul".toLocaleLowerCase("tr-TR")`, "ıstanbul"},
+		{`"i\u0307".toLocaleUpperCase("en-US")`, "I\u0307"},
+	} {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
+func TestDurationFormatFields(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`new Intl.DurationFormat("en",{style:"digital"}).resolvedOptions().hoursDisplay`, "always"},
+		{`new Intl.DurationFormat("en",{style:"digital",hoursDisplay:"auto"}).format({seconds:2})`, "00:02"},
+		{`new Intl.DurationFormat("en",{hours:"numeric",minutesDisplay:"auto",secondsDisplay:"auto",fractionalDigits:0}).format({hours:1,milliseconds:1})`, "1:00:00"},
+		{`new Intl.DurationFormat("en",{hours:"numeric",minutesDisplay:"auto",secondsDisplay:"auto"}).format({seconds:0})`, "0"},
+		{`new Intl.DurationFormat("en",{style:"digital",minutesDisplay:"auto",secondsDisplay:"auto",hoursDisplay:"auto"}).format({seconds:0})`, ""},
+		{`new Intl.DurationFormat("en",{style:"digital"}).format({minutes:-1,nanoseconds:-1})`, "-0:01:00.000000001"},
+		{`new Intl.DurationFormat("en",{style:"digital"}).format({seconds:10000000,nanoseconds:1})`, "0:00:10000000.000000001"},
+		{`new Intl.DurationFormat("en").formatToParts({hours:3,minutes:2}).map(p=>"source" in p?"wrong":p.unit||"-").join()`, "hour,hour,hour,-,minute,minute,minute"},
+		{`new Intl.DurationFormat("en",{style:"digital"}).formatToParts({hours:3,minutes:2}).map(p=>"source" in p?"wrong":p.unit||"-").join()`, "hour,-,minute,-,second"},
+		{`[{hours:"numeric",minutes:"long"},{minutes:"2-digit",milliseconds:"short"},{milliseconds:"numeric",millisecondsDisplay:"always"}].every(o=>{try{new Intl.DurationFormat("en",o);return false}catch(e){return e instanceof RangeError}})`, "true"},
+	} {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
+func TestDurationClockMatchesParts(t *testing.T) {
+	got := runJS(t, `
+ const values = [
+     {hours: 2}, {minutes: -3}, {seconds: 1, nanoseconds: 999},
+     {days: -5, hours: -1, milliseconds: -11},
+     {seconds: 9007199254740991, milliseconds: 234, microseconds: 567, nanoseconds: 891},
+ ];
+ ["en", "de", "bn", "fa", "ar-EG", "fi", "zh-u-nu-hanidec"].every(locale =>
+     [{style: "digital"}, {style: "digital", hoursDisplay: "auto", fractionalDigits: 7},
+      {minutes: "numeric", secondsDisplay: "auto", fractionalDigits: 0}].every(opts => {
+         const fmt = new Intl.DurationFormat(locale, opts);
+         return values.every(d => fmt.format(d) === fmt.formatToParts(d).map(p => p.value).join(""));
+     }))
+ `)
+	if got != "true" {
+		t.Fatal(got)
+	}
+}
+
+func TestIntlZoneIdentifiers(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`["aSia/kOlkata","Asia/Calcutta","Etc/GMT","eTc/uTc","us/pacific","+0515","-00"].map(timeZone=>new Intl.DateTimeFormat("en",{timeZone}).resolvedOptions().timeZone).join()`, "Asia/Kolkata,Asia/Calcutta,Etc/GMT,Etc/UTC,US/Pacific,+05:15,+00:00"},
+		{`(() => {try {new Intl.DateTimeFormat("en",{timeZone:"Europe/İstanbul"})} catch(e){return e.name}})()`, "RangeError"},
+		{`["en","de","fr"].every(locale=>{
+     const show=timeZone=>new Intl.DateTimeFormat(locale,{timeZone,hour:"numeric",timeZoneName:"long"}).format(1738500000000);
+     return show("Asia/Kolkata")===show("Asia/Calcutta")&&show("US/Pacific")===show("America/Los_Angeles");
+   })`, "true"},
+		{`(() => {const z=Intl.supportedValuesOf("timeZone");return z.includes("UTC")&&z.includes("Etc/GMT+12")&&z.includes("Etc/GMT-14")&&!z.includes("Etc/GMT-0")&&z.every((x,i)=>!i||z[i-1]<x)})()`, "true"},
+	} {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
+func TestIntlCalendarNames(t *testing.T) {
+	got := runJS(t, `
+ const calendar = name => new Intl.DateTimeFormat("en",{calendar:name}).resolvedOptions().calendar;
+ const supported=Intl.supportedValuesOf("calendar");
+ [calendar("ISLAMICC"),calendar("ethiopic-amete-alem"),calendar("ISO8601"),
+  supported.includes("islamic-civil"),supported.every(c=>calendar(c)===c)].join()
+ `)
+	if got != "islamic-civil,ethioaa,iso8601,true,true" {
+		t.Fatal(got)
+	}
+}
+
+func TestIntlSupportedValues(t *testing.T) {
+	if got := runJS(t, `
+  const codes=Intl.supportedValuesOf("currency");
+  const names=new Intl.DisplayNames("en",{type:"currency",fallback:"none"});
+  const colls=Intl.supportedValuesOf("collation");
+  [codes.includes("ADP"),codes.includes("USD"),codes.includes("XXX"),
+    codes.every(s=>typeof names.of(s)==="string"),
+    colls.includes("phonebk"),colls.every(collation=>["en","de"].some(
+       lang=>new Intl.Collator(lang,{collation}).resolvedOptions().collation===collation))].join()
+ `); got != "true,true,false,true,true,true" {
+		t.Fatal(got)
+	}
+	if got := runJS(t, `
+  const nt=new Proxy(function(){},{get(t,k){if(k==="prototype")throw "prototype"}});
+  try{Reflect.construct(Intl.DisplayNames,[{get length(){throw "locales"}}],nt)}catch(e){e}
+ `); got != "prototype" {
+		t.Fatal(got)
+	}
+}
+
+func TestLocaleRegionPreference(t *testing.T) {
+	got := runJS(t, `
+ const info = l => {
+    let loc = new Intl.Locale(l);
+    return JSON.stringify([loc.getCalendars(), loc.getHourCycles(), loc.getWeekInfo()]);
+ };
+ [info("fa-JP-u-sd-inka-rg-thzzzz")===info("fa-TH"),
+  info("fa-JP-u-sd-inka")===info("fa-JP"), info("fa-u-sd-inka")===info("fa-IN"),
+  info("de-CH-u-rg-inzzzz-extra")===info("de-CH"),
+  new Intl.Locale("en",{firstDayOfWeek:0}).getWeekInfo().firstDay,
+  new Intl.Locale("en",{firstDayOfWeek:1n}).firstDayOfWeek,
+  new Intl.Locale("hi").getNumberingSystems().includes("deva"),
+  new Intl.Locale("en-u-nu").getNumberingSystems()[0]===""].join()
+ `)
+	if got != "true,true,true,true,7,mon,true,true" {
+		t.Fatal(got)
+	}
+}
+
+func TestLocaleTextDirection(t *testing.T) {
+	got := runJS(t, `
+  ["en","ar","en-Hebr","ar-Latn","ur-Aran","abcdefgh","und-Zyyy","en-Qaaq"].map(tag=>{
+    const info=new Intl.Locale(tag).getTextInfo();
+    return Object.hasOwn(info,"direction")?String(info.direction):"missing";
+  }).join()
+ `)
+	if got != "ltr,rtl,rtl,ltr,rtl,undefined,undefined,undefined" {
+		t.Fatal(got)
+	}
+}
+
+func TestLocaleTagAliases(t *testing.T) {
+	got := runJS(t, `
+	 const rejected = f => { try { f() } catch(e) { return e instanceof RangeError } };
+	 const tags = ["sgn-GR","hy-arevela","en-aaland","ja-Latn-heploc-hepburn",
+		 "de-t-iw-m0-names-k0-qwertz","en-u-ka-yes","en-t-m0-true"];
+	 [Intl.getCanonicalLocales(tags).join(),new Intl.Locale("und-Armn-SU",{language:"ru"}),
+	  new Intl.Locale("cel-gaulish",{language:"fr"}),
+	  rejected(()=>new Intl.Locale("en",{language:"sa-vaidika"})),
+	  rejected(()=>new Intl.Locale("de-t-en-emodeng-emodeng")),
+	  rejected(()=>new Intl.Locale("en-KR"))].join("|")
+	`)
+	if got != "gss,hy,en-AX,ja-Latn-alalc97,de-t-he-k0-qwertz-m0-prprname,en-u-ka-yes,en-t-m0-true|ru-Armn-AM|fr|true|true|true" {
+		t.Fatal(got)
+	}
+}
+
+func TestIntlTimePatternPreferences(t *testing.T) {
+	got := runJS(t, `
+	 const cycle = (locale, options) => new Intl.DateTimeFormat(locale,
+	   {...options,timeZone:"UTC"}).resolvedOptions().hourCycle;
+	 const time = new Intl.DateTimeFormat("en-US-u-nu-arab",
+	   {second:"numeric",fractionalSecondDigits:3,timeZone:"UTC"});
+	 [cycle("ja",{hour:"numeric",hour12:true}),cycle("en",{timeStyle:"short",hourCycle:"h11"}),
+	  cycle("en",{timeStyle:"medium",hourCycle:"h24"}),time.format(6789)].join()
+	`)
+	if got != "h11,h11,h24,٦٫٧٨٩" {
+		t.Fatal(got)
+	}
+}
+
+func TestDateRangePartsAndPrecision(t *testing.T) {
+	got := runJS(t, `
+	 const date = new Intl.DateTimeFormat("en-US",
+	   {month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
+	 const time = new Intl.DateTimeFormat("en-US",
+	   {minute:"numeric",second:"numeric",fractionalSecondDigits:2,timeZone:"UTC"});
+	 const a = Date.UTC(2019,0,3), b = Date.UTC(2019,0,5);
+	 [date.formatRangeToParts(a,b).filter(p=>p.source!=="shared")
+	       .map(p=>p.value+"="+p.source).join(),
+	  time.formatRange(221,228)===time.format(221),
+	  time.formatRangeToParts(221,233).filter(p=>p.type==="fractionalSecond")
+	       .map(p=>p.value+"="+p.source).join()].join("|")
+	`)
+	if got != "3=startRange,5=endRange|true|22=startRange,23=endRange" {
+		t.Fatal(got)
+	}
+}
+
+func TestIntlNumberFormattingBounds(t *testing.T) {
+	got := runJS(t, `
+	  const n = new Intl.NumberFormat("en", {useGrouping:false});
+	  const fmt = n.format;
+	  const input = new Intl.NumberFormat("en",{style:"unit",unit:"percent"});
+	  let read = false, currency = "";
+	  try { new Intl.NumberFormat("en",{style:"currency", get unit(){read=true;return "abc"}}) }
+	  catch(e) { currency=e.name }
+	  const max = new Intl.NumberFormat("en",{style:"currency",currency:"JPY",notation:"engineering"}).resolvedOptions();
+	  [fmt("1e309")===fmt(Infinity),fmt("1.79e308")!==fmt(Infinity),
+	   fmt("-1e-"+"9".repeat(100)),fmt("0e"+"9".repeat(100)),fmt("0x+1"),fmt("1e+-1"),
+	   fmt("\ufeff9007199254740993 "),fmt("\x851"),fmt(10n**310n).length,
+	   input.formatToParts(12).at(-1).type,currency,read,max.maximumFractionDigits].join()
+	`)
+	if got != "true,true,-0,0,NaN,NaN,9007199254740993,NaN,311,unit,TypeError,false,3" {
+		t.Fatal(got)
+	}
+}
+
+func TestIntlPluralNumericInputs(t *testing.T) {
+	got := runJS(t, `
+	  const fr = new Intl.PluralRules("fr",{notation:"compact",compactDisplay:"long"});
+	  const en = new Intl.PluralRules("en",{maximumFractionDigits:0,roundingMode:"ceil"});
+	  const ru = new Intl.PluralRules("ru");
+	  [fr.resolvedOptions().compactDisplay,fr.select(1500000),fr.select(1n),
+	   en.select("1.0000000000000001"),en.select("-1.0000000000000001"),
+	   ru.select(100000000000000000001n),ru.selectRange(1n,2)===ru.selectRange(1,2)].join()
+	`)
+	if got != "long,many,one,other,one,one,true" {
+		t.Fatal(got)
+	}
+}
+
+func TestJapaneseEraReform(t *testing.T) {
+	got := runJS(t, `
+	  const dtf = calendar => new Intl.DateTimeFormat("en",
+	    {calendar,era:"long",year:"numeric",timeZone:"UTC"});
+	  const gregorian = dtf("gregory"), japanese = dtf("japanese");
+	  const parts = (f,d) => f.formatToParts(d)
+	    .filter(p=>p.type==="era"||p.type==="year").map(p=>p.value).join(" ");
+	  const before = [-100,1850,1872].every(y => {
+	    const d = Date.UTC(y,11,31);
+	    return parts(japanese,d)===parts(gregorian,d)
+	  });
+	  [before,parts(japanese,Date.UTC(1873,0,1)),parts(japanese,Date.UTC(2019,4,1))].join()
+	`)
+	if got != "true,6 Meiji,1 Reiwa" {
+		t.Fatal(got)
+	}
+}

@@ -73,6 +73,10 @@
     };
     const record = (v) => {
       if (MessagePort_ && v instanceof MessagePort_) return portRecord(v);
+      if (N.hasRun('canvas.js')) {
+        const surface = N.offscreenSurface(v);
+        if (surface) return ['C', surface, v.width, v.height];
+      }
       if (N.realmCloneSym && typeof v[N.realmCloneSym] === 'function') {
         const h = v[N.realmCloneSym]();
         return ['H', String(h.type), enc(h.data)];
@@ -144,6 +148,9 @@
         case 'M': { const m = (made[i] = new Map()); rec[1].forEach((k, j) => m.set(dec(k), dec(rec[2][j]))); return m; }
         case 'S': { const s = (made[i] = new Set()); rec[1].forEach((x) => s.add(dec(x))); return s; }
         case 'B': return (made[i] = rec[1]);
+        case 'C':
+          N.global('OffscreenCanvas'); // load the local canvas implementation
+          return (made[i] = N.offscreenFromSurface(rec[1], rec[2], rec[3]));
         case 'V': {
           const C = viewCtors[rec[1]];
           if (!C) break;
@@ -209,13 +216,6 @@
     N.dispatchTrusted(G, new MessageEvent_('connect', { data: '', ports: [port], source: port }));
   };
 
-  // A blob URL of this realm, for a worker's script or importScripts().
-  N.blobLookup = (u) => {
-    const b = N.blobURLs && N.blobURLs.get(String(u).replace(/#.*$/, ''));
-    if (!b || !(b instanceof Blob_)) return null;
-    return { bytes: blobBuffer(b), type: b.type };
-  };
-
   // ---------------------------------------------------------------- Worker
   const workerIds = new WeakMap();
   const idOf = (w) => {
@@ -243,16 +243,14 @@
     if (u.protocol !== 'data:' && u.protocol !== 'blob:' && u.origin !== ownOrigin()) {
       throw new DOMException_(`Failed to construct '${what}': Script at '${u.href}' cannot be accessed from origin '${ownOrigin()}'.`, 'SecurityError');
     }
-    // A blob URL resolves now: revoking it right after is fine.
-    const blob = u.protocol === 'blob:' ? N.blobLookup(u.href) : undefined;
-    return { href: u.href, type, name, blob };
+    return { href: u.href, type, name };
   };
   class Worker extends EventTarget {
     constructor(scriptURL, options = undefined) {
       if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
       super();
       const a = workerArgs('Worker', scriptURL, options);
-      workerIds.set(this, N.workerNew(this, a.href, a.type, a.name, a.blob));
+      workerIds.set(this, N.workerNew(this, a.href, a.type, a.name));
     }
     postMessage(message, transfer = undefined) {
       const id = idOf(this);
@@ -277,7 +275,7 @@
       const ch = new G.MessageChannel();
       const { transferred } = serialize(ch.port2, [ch.port2]);
       sharedPorts.set(this, ch.port1);
-      N.sharedWorkerConnect(this, a.href, a.type, a.name, a.blob, encodeCloned(transferred[0], transferred));
+      N.sharedWorkerConnect(this, a.href, a.type, a.name, encodeCloned(transferred[0], transferred));
     }
     get port() {
       const p = sharedPorts.get(this);
@@ -421,7 +419,6 @@
   });
 
   // importScripts(...urls): fetch all, then run each in order.
-  const blobOf = (u) => { const b = N.blobLookup(u); return b ? new TextDecoder().decode(b.bytes) : null; };
   Object.defineProperty(WGS, 'importScripts', {
     value: function importScripts(...urls) {
       if (info.type === 'module') throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
@@ -431,12 +428,8 @@
         }
       });
       for (const u of list) {
-        let src = u.startsWith('blob:') ? blobOf(u) : null;
-        if (src === null) {
-          if (u.startsWith('blob:')) throw new DOMException_(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${u}' failed to load.`, 'NetworkError');
-          src = N.importScriptFetch(u);
-        }
-        N.workerRunScript(src, u);
+        const fetched = N.importScriptFetch(u);
+        N.workerRunScript(fetched.text, fetched.url, fetched.base || "");
       }
     },
     writable: true, configurable: true, enumerable: true,
@@ -459,18 +452,6 @@
       'cancelAnimationFrame', 'webkitURL']) {
       try { delete G[k]; } catch (e) { /* keep */ }
     }
-  }
-
-  // Blob URLs of the worker's owner are fetchable here too.
-  const blobs = N.blobURLs;
-  if (blobs && typeof N.ownerBlob === 'function') {
-    const get = blobs.get.bind(blobs), has = blobs.has.bind(blobs);
-    const fromOwner = (k) => {
-      const b = N.ownerBlob(String(k));
-      return b ? new Blob_([b.bytes], { type: b.type }) : undefined;
-    };
-    blobs.get = (k) => (has(k) ? get(k) : fromOwner(k));
-    blobs.has = (k) => has(k) || fromOwner(k) !== undefined;
   }
 
   define(G, 'WorkerGlobalScope', WorkerGlobalScope);

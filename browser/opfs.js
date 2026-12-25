@@ -15,7 +15,7 @@
     Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
   const illegal = () => { throw new TypeError('Illegal constructor'); };
   const KEY = Symbol('fs');
-  const DOMException_ = DOMException, File_ = File, Blob_ = Blob, Promise_ = Promise;
+  const DOMException_ = DOMException, Blob_ = Blob, Promise_ = Promise;
   const encoder = new TextEncoder();
   const dedicated = typeof DedicatedWorkerGlobalScope === 'function' && G instanceof DedicatedWorkerGlobalScope;
 
@@ -271,7 +271,9 @@
       return later(() => {
         const r = N.opfsFile(s.path);
         if (failed(r)) throw failure(r);
-        return new File_([r[0]], s.path[s.path.length - 1], { type: r[2], lastModified: r[1] });
+        const name = s.path[s.path.length - 1];
+        if (typeof r[0] === 'function') return N.makeDiskFile(r[0], r[3], name, r[2], r[1]);
+        return N.makeFile(new Uint8Array(r[0]), name, r[2], r[1], '');
       });
     },
     move(destination, name) {
@@ -329,7 +331,10 @@
         if (!a) throw new TypeError('Illegal invocation');
         if (!a.closed) { a.closed = true; N.opfsSyncClose(a.id); }
       },
-      flush() { ast(this, 'flush'); },
+      flush() {
+        const e = N.opfsSyncFlush(ast(this, 'flush').id);
+        if (failed(e)) throw failure(e);
+      },
       getSize() {
         const r = N.opfsSyncSize(ast(this, 'getSize').id);
         if (failed(r)) throw failure(r);

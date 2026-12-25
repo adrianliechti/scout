@@ -99,7 +99,7 @@ func cssDppx(v *cssValue) (float64, bool) {
 	if !ok || cl.kind() != "resolution" {
 		return 0, false
 	}
-	x, _ := cl.eval(func(float64, string) (float64, bool) { return 0, false })
+	x, _ := cl.eval(nil)
 	return max(x, 0), true
 }
 

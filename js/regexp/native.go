@@ -789,8 +789,8 @@ func (c *nativeCompiler) firstAt(pc int, depth int) units {
 		}
 	case opMark, opGroup, opBOL, opWordB, opRepInit, opRepBody:
 		return c.firstAt(pc+1, depth+1)
-	case opEOL:
-		if in.fl&fMulti == 0 {
+	case opEOL, opFinalEnd:
+		if in.op == opEOL && in.fl&fMulti == 0 {
 			return units{}
 		}
 		return c.only(lineEnds...)
@@ -894,7 +894,7 @@ func (c *nativeCompiler) mark(in *inst) {
 					undo = false
 					break find
 				}
-			case opMark, opChar, opCharCP, opClass, opAny, opString, opBOL, opEOL, opWordB:
+			case opMark, opChar, opCharCP, opClass, opAny, opString, opBOL, opEOL, opFinalEnd, opWordB:
 			default:
 				break find
 			}
@@ -988,6 +988,20 @@ func (c *nativeCompiler) inst(pc int) int {
 			break
 		}
 		a.Br64(masm.EQ, rCur, rEnd, ok)
+		c.testSet(c.only(lineEnds...), 0, c.fail)
+		a.Bind(ok)
+	case opFinalEnd:
+		ok, one := a.NewLabel(), a.NewLabel()
+		a.Sub(rT0, rEnd, rCur)
+		a.Br64Imm(masm.EQ, rT0, 0, ok)
+		a.Br64Imm(masm.EQ, rT0, c.size, one)
+		a.Br64Imm(masm.NE, rT0, 2*c.size, c.fail)
+		c.load(rT0, 0)
+		a.Br32Imm(masm.NE, rT0, '\r', c.fail)
+		c.load(rT0, 1)
+		a.Br32Imm(masm.NE, rT0, '\n', c.fail)
+		a.Jmp(ok)
+		a.Bind(one)
 		c.testSet(c.only(lineEnds...), 0, c.fail)
 		a.Bind(ok)
 	case opWordB:

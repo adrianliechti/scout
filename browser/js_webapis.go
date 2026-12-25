@@ -4,8 +4,6 @@ import (
 	"net/url"
 	"strings"
 
-	"golang.org/x/net/html/atom"
-
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
@@ -275,13 +273,4 @@ func (c *Context) htmlInsertionContext(parent *html.Node) (ctx, target *html.Nod
 		}
 	}
 	return parent, parent
-}
-
-// parseContextFor returns a detached stand-in for context element n that
-// the parser accepts: XML and null-namespace elements parse like a div.
-func parseContextFor(n *html.Node) *html.Node {
-	if n.Namespace != "" && n.Namespace != "svg" && n.Namespace != "math" {
-		return &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
-	}
-	return &html.Node{Type: html.ElementNode, Data: n.Data, DataAtom: atom.Lookup([]byte(n.Data)), Namespace: n.Namespace}
 }

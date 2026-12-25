@@ -93,3 +93,121 @@ func TestPromisesLikeV8(t *testing.T) {
 		}
 	}
 }
+
+func TestPromiseTryIdentity(t *testing.T) {
+	r := New()
+	v, err := r.RunScript("try.js", `
+		const events = [];
+		class P extends Promise {
+			constructor(f) {events.push("new"); super(f)}
+		}
+		const p = Promise.resolve(1), q=P.resolve(2);
+		events.length=0;
+		events.push(Promise.try(()=>p)===p, P.try(()=>q)===q);
+		P.try(()=>{events.push("called");return 3});
+		events.join()
+	`)
+	if err != nil || v.String() != "true,true,called,new" {
+		t.Fatalf("Promise.try: %v (%v)", v, err)
+	}
+}
+
+func TestPromiseCombinatorIteratorClose(t *testing.T) {
+	r := New()
+	_, err := r.RunScript("close.js", `
+		let outcomes = [], closed = 0;
+		class Bad extends Promise { static resolve(v) {throw v} }
+		const iter = {
+			[Symbol.iterator]() {return this;},
+			next() {return {value:"original", done:false}},
+			return() {closed++; throw "ignored"}
+		};
+		for (let name of ["all","race","any","allSettled"]) {
+			Bad[name](iter).catch(e=>outcomes.push(e));
+		}
+		iter.next = () => { throw "step"; };
+		Bad.all(iter).catch(e=>outcomes.push(e));
+		const prototype=Object.getPrototypeOf([][Symbol.iterator]());
+		class Mutating extends Promise {
+			static resolve() {
+				prototype.return = function() { outcomes.push(this.next().value); return {}; };
+				throw "last";
+			}
+		}
+		Mutating.race([1,2]).catch(e => outcomes.push(e));
+		delete prototype.return;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "4:2,original,original,original,original,step,last"
+	if got, err := r.RunScript("outcomes.js", "closed+':'+outcomes.join()"); err != nil || got.String() != want {
+		t.Fatalf("got %v (%v), want %s", got, err, want)
+	}
+}
+
+func TestKeyedPromiseCombinators(t *testing.T) {
+	rt := New()
+	if _, err := rt.RunScript("inputs", `
+ let log=[], sym=Symbol("s"), finish;
+ let wait=new Promise(resolve=>{finish=resolve});
+ const src={get first(){delete this.deleted;this.late=1;return wait},deleted:0,["__proto__"]:7,[sym]:3};
+ Object.defineProperty(src,"hidden",{get(){throw Error("hidden")}})
+ Promise.allKeyed(src).then(o=>{
+   log.push([Object.getPrototypeOf(o)===null,Reflect.ownKeys(o).map(String).join(":"),o.first,o.__proto__,o[sym]].join("/"));
+ });
+ Promise.allSettledKeyed({err:Promise.reject(9),ok:8}).then(o=>log.push(o.err.reason+"-"+o.ok.value));
+ finish(6);
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, rt.Realm(), "log.join()").String(); got != "9-8,true/first:__proto__:Symbol(s)/6/7/3" {
+		t.Fatal(got)
+	}
+}
+
+func TestPromiseCombinatorInputLengthChanges(t *testing.T) {
+	rt := New()
+	if _, err := rt.RunScript("inputs", `
+ let log=[];
+ class P extends Promise {
+  static resolve(x){
+   if(x===1) grow.push(2);
+   if(x===3) shrink.length=1;
+   return super.resolve(x)
+  }
+ }
+ const grow=[1],shrink=[3,4,5];
+ P.all(grow).then(a=>log.push(a.join(".")));
+ P.all(shrink).then(a=>log.push(a.join(".")));
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, rt.Realm(), "log.join()").String(); got != "1.2,3" {
+		t.Fatal(got)
+	}
+}
+
+func TestPromiseCombinatorThenChanges(t *testing.T) {
+	rt := New()
+	if _, err := rt.RunScript("test", `
+let log=[], orig=Promise.prototype.then;
+const left=Promise.resolve(0), a=[left,1,2];
+Object.defineProperty(a,1,{ get(){
+  Promise.prototype.then=function(f,g){ log.push("then");return orig.call(this,f,g) };
+  return 1
+}});
+const result=Promise.all(a);
+Promise.prototype.then=orig;
+Promise.resolve().then(()=>log.push("tick")).then(()=>log.push("tick2"));
+result.then(xs=>log.push(xs.join("")));
+Promise.any([Promise.reject(1),4]).then(x=>log.push(x));
+Promise.race([Promise.resolve(5),6]).then(x=>log.push(x));
+Promise.allSettled([0,Promise.reject(7)]).then(xs=>log.push(xs[1].reason));
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, rt.Realm(), "log.join()").String(); got != "then,then,tick,012,tick2,4,5,7" {
+		t.Fatal(got)
+	}
+}

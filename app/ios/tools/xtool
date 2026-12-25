@@ -1,0 +1,23 @@
+#!/bin/bash
+# Keep the release local to this checkout. xtool manages its own credentials
+# in the user's account, outside build/ and the project.
+set -euo pipefail
+version=1.26.0
+sha256=19f1a14f029c3df798c9b203779c67cfb87eafe6191ad89fa8d8f2155da28329
+root=$(cd "$(dirname "$0")/.." && pwd)
+dir="$root/build/tools"
+app="$dir/xtool.app"
+if [[ ! -d "$app" ]]; then
+    mkdir -p "$dir"
+    tmp=$(mktemp -d "$dir/xtool.XXXXXX")
+    trap 'find "$tmp" -depth -delete' EXIT
+    curl -fLsS --retry 3 "https://github.com/xtool-org/xtool/releases/download/$version/xtool.app.zip" -o "$tmp/xtool.zip"
+    (cd "$tmp" && echo "$sha256  xtool.zip" | shasum -a 256 --check - >&2)
+    ditto -x -k "$tmp/xtool.zip" "$tmp"
+    spctl --assess --type execute "$tmp/xtool.app"
+    mv "$tmp/xtool.app" "$app"
+    find "$tmp" -depth -delete
+    trap - EXIT
+fi
+codesign --verify --strict -R='anchor apple generic and identifier "sh.xtool.XToolMac" and certificate leaf[subject.OU] = "25MTNC334J"' "$app"
+exec "$app/Contents/Resources/bin/xtool" "$@"

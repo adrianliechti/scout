@@ -59,7 +59,7 @@ func (t *Transform) upper(s string, i, n int, c rune, buf []rune) []rune {
 		return append(buf, unicode.ToUpper(c))
 	case c == 'i' && turkic(t.Lang):
 		return append(buf, 0x130)
-	case c == 0x307 && language(t.Lang, "lt") && afterSoftDotted(s[:i]):
+	case c == 0x307 && language(t.Lang, "lt") && unicode.Is(unicode.Soft_Dotted, previousBase(s[:i])):
 		return buf
 	case (c >= 0x370 && c < 0x400 || c >= 0x1f00 && c < 0x2000 || c >= 0x300 && c < 0x346) && language(t.Lang, "el"):
 		if out, ok := greekUpper(s, i, n, c, buf); ok {
@@ -93,18 +93,18 @@ func (t *Transform) lower(s string, i, n int, c rune, buf []rune) []rune {
 		switch {
 		case c == 0x130:
 			return append(buf, 'i')
-		case c == 'I' && strings.HasPrefix(s[i+n:], "\u0307"):
+		case c == 'I' && nextAbove(s[i+n:]) == 0x307:
 			return append(buf, 'i')
 		case c == 'I':
 			return append(buf, 0x131)
-		case c == 0x307 && strings.HasSuffix(s[:i], "I"):
+		case c == 0x307 && previousBase(s[:i]) == 'I':
 			return buf
 		}
 	case language(t.Lang, "lt"):
 		// (the dot stays under an accent)
 		switch c {
 		case 'I', 'J', 0x12e:
-			if r, _ := utf8.DecodeRuneInString(s[i+n:]); CombiningClass(r) == 230 {
+			if nextAbove(s[i+n:]) != 0 {
 				return append(buf, unicode.ToLower(c), 0x307)
 			}
 		case 0xcc:
@@ -216,19 +216,33 @@ func finalSigmaAt(s string, i, n int) bool {
 	return true
 }
 
-// afterSoftDotted reports whether s ends with a letter whose dot goes
-// under an accent, and marks beside it.
-func afterSoftDotted(s string) bool {
-	for len(s) > 0 {
-		r, n := utf8.DecodeLastRuneInString(s)
-		s = s[:len(s)-n]
-		if cc := CombiningClass(r); cc == 0 {
-			return unicode.Is(unicode.Soft_Dotted, r)
-		} else if cc == 230 {
-			return false
+// Unicode SpecialCasing context rules consider the next above mark up
+// to the next starter, skipping intervening marks in other positions.
+func nextAbove(s string) rune {
+	for _, r := range s {
+		switch CombiningClass(r) {
+		case 0:
+			return 0
+		case 230:
+			return r
 		}
 	}
-	return false
+	return 0
+}
+
+// previousBase finds the preceding starter unless an above mark intervenes.
+func previousBase(s string) rune {
+	for len(s) > 0 {
+		r, n := utf8.DecodeLastRuneInString(s)
+		switch CombiningClass(r) {
+		case 0:
+			return r
+		case 230:
+			return 0
+		}
+		s = s[:len(s)-n]
+	}
+	return 0
 }
 
 // greekUpper appends the capitals of Greek text: without accents and

@@ -13,7 +13,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 	consts := code.consts
 	stack := fr.stack
 	regs := fr.regs
-	strict := code.strict
+	strict := in.strict
 	switch in.op {
 	case OpNop, OpDebugger:
 	case OpPop:
@@ -186,6 +186,20 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		}
 		sp--
 		c.v = stack[sp]
+	case OpResolveGlobal:
+		key := Atom(in.a)
+		b, i := r.lookupGlobal(key)
+		stack[sp] = Undefined
+		if b == nil && i < 0 && !r.hasProperty(r.global, key) {
+			stack[sp] = uninit
+		}
+		sp++
+	case OpCheckGlobal:
+		sp--
+		if stack[sp-1].isUninit() {
+			panic(r.newReferenceError("%s is not defined", r.atoms.goString(Atom(in.a))))
+		}
+		stack[sp-1] = stack[sp]
 	case OpGetGlobal:
 		stack[sp] = r.getGlobal(Atom(in.a), false)
 		sp++
@@ -210,7 +224,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 		}
 	case OpGlobalDecl:
-		r.globalDeclInstantiation(code.extra.globalDecls[in.a])
+		r.globalDeclInstantiation(code.extra.globalDecls[in.a], regs)
 
 	case OpWithGet:
 		sp--
@@ -220,27 +234,37 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			sp++
 			pc = int(in.b)
 		}
-	case OpWithGetRef:
+	case OpWithGetRef, OpWithResolve:
 		sp--
 		obj := stack[sp].obj()
 		if r.withHas(obj, Atom(in.a)) {
-			if obj.class == classVarObject {
+			if in.op == OpWithGetRef && obj.class == classVarObject {
 				stack[sp] = Undefined
-			} else {
-				stack[sp] = objVal(obj)
 			}
-			stack[sp+1] = r.withGetValue(obj, Atom(in.a), strict)
-			sp += 2
+			sp++
+			if in.op == OpWithGetRef || in.c != 0 {
+				stack[sp] = r.withGetValue(obj, Atom(in.a), strict)
+				sp++
+			}
 			pc = int(in.b)
 		}
 	case OpWithPut:
 		sp--
-		obj := stack[sp].obj()
-		if r.withHas(obj, Atom(in.a)) {
-			sp--
-			if !r.set(obj, Atom(in.a), stack[sp], objVal(obj)) && strict {
-				panic(r.setFailure(obj, Atom(in.a)))
+		if base := stack[sp-1]; base.IsUndefined() {
+			stack[sp-1] = stack[sp]
+		} else if base.isUninit() {
+			panic(r.newReferenceError("%s is not defined", r.atoms.goString(Atom(in.a))))
+		} else {
+			obj, key := base.obj(), Atom(in.a)
+			// SetMutableBinding checks the property again on the original
+			// object. It does not look at unscopables or outer scopes.
+			if !r.hasProperty(obj, key) && strict {
+				panic(r.newReferenceError("%s is not defined", r.atoms.goString(key)))
 			}
+			if !r.set(obj, key, stack[sp], base) && strict {
+				panic(r.setFailure(obj, key))
+			}
+			sp--
 			pc = int(in.b)
 		}
 	case OpWithDelete:
@@ -374,8 +398,12 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			panic(r.newTypeError("Cannot convert undefined or null to object"))
 		}
 		stack[sp-1] = Bool(r.deleteRef(obj, r.toPropertyKey(stack[sp]), strict))
+	case OpSuperCtor:
+		stack[sp-1] = ObjectValue(r.getPrototypeOf(stack[sp-1].obj()))
 	case OpSuperBase:
 		stack[sp-1] = objVal(r.superObject(stack[sp-2], stack[sp-1], Atom(in.a)))
+	case OpSuperRef:
+		stack[sp-2] = ObjectValue(r.superBase(stack[sp-3], stack[sp-2]))
 	case OpGetSuper:
 		sp -= 2
 		stack[sp-1] = r.getSuper(stack[sp-1], stack[sp], stack[sp+1])
@@ -384,7 +412,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		stack[sp-1] = r.getSuper(stack[sp-2], stack[sp-1], stack[sp])
 	case OpPutSuper:
 		sp -= 4
-		r.putSuper(stack[sp], stack[sp+1], stack[sp+2], stack[sp+3])
+		r.putSuper(stack[sp], stack[sp+1], stack[sp+2], stack[sp+3], strict)
 	case OpGetPrivate:
 		sp--
 		stack[sp-1] = r.getPrivate(stack[sp-1], stack[sp], &fr.inst.caches[in.b])
@@ -435,14 +463,14 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		sp++
 	case OpArrayPush:
 		sp--
-		a := stack[sp-1].obj()
+		a := stack[sp-1].obj().dense()
 		a.arr = appendElem(a.arr, stack[sp])
 	case OpArrayHole:
-		a := stack[sp-1].obj()
+		a := stack[sp-1].obj().dense()
 		a.arr = appendElem(a.arr, empty)
 	case OpArraySpread:
 		sp--
-		a := stack[sp-1].obj()
+		a := stack[sp-1].obj().dense()
 		a.arr = r.spread(a.arr, stack[sp], in.a == 1, func() string { return r.exprRefText(in.b, consts) })
 	case OpObjectLit:
 		n := int(in.a)
@@ -559,7 +587,14 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		if !fn.IsObject() || fn.obj().flags&objCallable == 0 {
 			r.throwNotFunction(fn, in.b, consts)
 		}
-		res := r.callObj(fn.obj(), stack[base], stack[base+2:sp])
+		var res Value
+		if in.c < 0 && fn.obj() == r.regexpExecFn && Trace == nil {
+			r.pushNativeFrame(fn.obj(), stack[base], nil)
+			res = r.localExec(fr, in.c, stack[base], stack[base+2:sp])
+			r.popFrame()
+		} else {
+			res = r.callObj(fn.obj(), stack[base], stack[base+2:sp])
+		}
 		for i := base + 1; i < sp; i++ {
 			stack[i] = Undefined
 		}
@@ -719,7 +754,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			pc = int(in.b)
 			break
 		}
-		list := v.obj().arr
+		list := v.obj().elements()
 		if had := list; hasHoles(had[:min(n, len(had))]) || in.c != 0 && hasHoles(had) {
 			pc = int(in.b)
 			break
@@ -1050,7 +1085,23 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		stack[sp] = objVal(r.getTemplateObject((*templateSite)(consts[in.a].p)))
 		sp++
 	case OpRegExp:
-		stack[sp] = objVal(r.newRegExpFromLiteral(consts[in.a].str(), consts[in.b].str()))
+		ext := r.regexpLiteralExt(consts[in.a].str(), consts[in.b].str())
+		// Optimized exits have a fixed continuation. Only advance past
+		// the following call when execution resumes at the returned PC.
+		if fr.opt == 0 && !fr.inPlace && fr.inl == 0 && pc < len(code.code) && Trace == nil && len(r.frames)+2 < r.maxDepth {
+			switch code.code[pc].op {
+			case OpCall:
+				if next, ok := r.matchLiteral(stack[:sp], code.code[pc], ext); ok {
+					return pc + 1, next
+				}
+			case OpGetField2:
+				if v, ok := r.literalMethod(fr, code.code[pc:], ext); ok {
+					stack[sp] = v
+					return pc + 3, sp + 1
+				}
+			}
+		}
+		stack[sp] = objVal(r.newRegExpOf(ext))
 		sp++
 	case OpImportMeta:
 		stack[sp] = r.importMetaFor(fr)
@@ -1114,10 +1165,13 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		ds := (*disposeStack)(regs[in.a].p)
 		if in.b == 1 {
 			sp--
-			stack[sp] = r.disposeResourcesAsync(ds, stack[sp], true)
-		} else {
-			stack[sp] = r.disposeResourcesAsync(ds, Undefined, false)
+			ds.suppress(r, stack[sp])
 		}
+		v, more := ds.next(r)
+		if !more {
+			ds.rethrow(r)
+		}
+		regs[in.c], stack[sp] = v, Bool(more)
 		sp++
 	default:
 		panic(r.newErrorException(errInternal, "invalid opcode %s", []any{in.op}))

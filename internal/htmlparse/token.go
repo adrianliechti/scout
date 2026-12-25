@@ -970,16 +970,60 @@ func (z *Tokenizer) readTag(saveAttr bool) {
 		z.raw.end--
 		z.readTagAttrKey()
 		z.readTagAttrVal()
-		// Save pendingAttr if saveAttr and that attribute has a non-empty key, and the key hasn't been seen before.
-		key := string(lower(bytes.Clone(z.buf[z.pendingAttr[0].start:z.pendingAttr[0].end])))
-		if saveAttr && z.pendingAttr[0].start != z.pendingAttr[0].end && !z.attrNames[key] {
+		if key := z.pendingAttr[0]; saveAttr && key.start != key.end && !z.duplicateAttr(key) {
 			z.attr = append(z.attr, z.pendingAttr)
-			z.attrNames[key] = true
 		}
 		if z.skipWhiteSpace(); z.err != nil {
 			break
 		}
 	}
+}
+
+// Most tags have few attributes. Compare their names in the input,
+// folding ASCII case without changing Raw. Use an index on large tags
+// so duplicate detection stays linear.
+func (z *Tokenizer) duplicateAttr(key span) bool {
+	if len(z.attr) < 8 {
+		name := z.buf[key.start:key.end]
+		for _, pair := range z.attr {
+			if k := pair[0]; equalAttrName(name, z.buf[k.start:k.end]) {
+				return true
+			}
+		}
+		return false
+	}
+	name := func(s span) string {
+		return string(lower(bytes.Clone(z.buf[s.start:s.end])))
+	}
+	if len(z.attrNames) == 0 {
+		if z.attrNames == nil {
+			z.attrNames = make(map[string]bool)
+		}
+		for _, pair := range z.attr {
+			z.attrNames[name(pair[0])] = true
+		}
+	}
+	k := name(key)
+	if z.attrNames[k] {
+		return true
+	}
+	z.attrNames[k] = true
+	return false
+}
+
+func equalAttrName(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i, c := range a {
+		if c != b[i] {
+			x := c | 0x20
+			if x < 'a' || x > 'z' || x != b[i]|0x20 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // readTagName sets z.data to the "div" in "<div k=v>". The reader (z.raw.end)
@@ -1265,6 +1309,15 @@ var (
 	replacement = []byte("\ufffd")
 )
 
+// Token, TagName and TagAttr can use the tokenizer's buffer directly
+// unless a NUL needs replacing with a longer sequence.
+func replaceNUL(s []byte) []byte {
+	if bytes.IndexByte(s, 0) < 0 {
+		return s
+	}
+	return bytes.ReplaceAll(s, nul, replacement)
+}
+
 // Text returns the unescaped text of a text, comment or doctype token. The
 // contents of the returned slice may change on the next call to Next.
 func (z *Tokenizer) Text() []byte {
@@ -1292,7 +1345,7 @@ func (z *Tokenizer) TagName() (name []byte, hasAttr bool) {
 	if z.data.start < z.data.end {
 		switch z.tt {
 		case StartTagToken, EndTagToken, SelfClosingTagToken:
-			s := bytes.ReplaceAll(z.buf[z.data.start:z.data.end], nul, replacement)
+			s := replaceNUL(z.buf[z.data.start:z.data.end])
 			z.data.start = z.raw.end
 			z.data.end = z.raw.end
 			return lower(s), z.nAttrReturned < len(z.attr)
@@ -1310,8 +1363,8 @@ func (z *Tokenizer) TagAttr() (key, val []byte, moreAttr bool) {
 		case StartTagToken, SelfClosingTagToken:
 			x := z.attr[z.nAttrReturned]
 			z.nAttrReturned++
-			key = bytes.ReplaceAll(z.buf[x[0].start:x[0].end], nul, replacement)
-			val = bytes.ReplaceAll(z.buf[x[1].start:x[1].end], nul, replacement)
+			key = replaceNUL(z.buf[x[0].start:x[0].end])
+			val = replaceNUL(z.buf[x[1].start:x[1].end])
 			return lower(key), unescape(convertNewlines(val), true), z.nAttrReturned < len(z.attr)
 		}
 	}
@@ -1330,6 +1383,9 @@ func (z *Tokenizer) Token() Token {
 		t.Data = string(z.Text())
 	case StartTagToken, SelfClosingTagToken, EndTagToken:
 		name, moreAttr := z.TagName()
+		if moreAttr {
+			t.Attr = make([]Attribute, 0, len(z.attr)-z.nAttrReturned)
+		}
 		for moreAttr {
 			var key, val []byte
 			key, val, moreAttr = z.TagAttr()
@@ -1366,9 +1422,8 @@ func NewTokenizer(r io.Reader) *Tokenizer {
 // The input is assumed to be UTF-8 encoded.
 func NewTokenizerFragment(r io.Reader, contextTag string) *Tokenizer {
 	z := &Tokenizer{
-		r:         r,
-		buf:       make([]byte, 0, 4096),
-		attrNames: make(map[string]bool),
+		r:   r,
+		buf: make([]byte, 0, 4096),
 	}
 	if contextTag != "" {
 		// Per the "Parsing HTML Fragments" portion of the spec:

@@ -15,6 +15,17 @@ import (
 // fast connection (lazyLoadingImageMarginPx4G).
 const lazyImageMargin = 1250
 
+// imageInLastViewport tests the last painted geometry with the current
+// scroll offset, without forcing layout for an attribute mutation.
+func (c *Context) imageInLastViewport(n *html.Node) bool {
+	if c.ly == nil || c.ly.last == nil || c.ly.last.tree == nil || !c.isConnected(n) {
+		return false
+	}
+	last := c.ly.last
+	b := last.tree.Box(n)
+	return b != nil && c.imageDistance(b, last.vw, last.vh) == 0
+}
+
 // watchLazyImage waits for the viewport to come near img n, by the frames'
 // look at the layout (observe.go).
 func (c *Context) watchLazyImage(n *html.Node) {
@@ -66,7 +77,7 @@ func (c *Context) startLazyImage(n *html.Node, st *imgState) {
 	}
 	st.deferred = false
 	if u, err := url.Parse(st.url); err == nil {
-		c.imgFetch(n, st, u)
+		c.imgFetch(n, st, u, false)
 	}
 }
 

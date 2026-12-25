@@ -30,11 +30,44 @@ func sameAsFresh(t *testing.T, c *Context) bool {
 		t.Fatal(err)
 	}
 	c.layoutCache = nil
+	c.lyState().full = true // the incremental pass could reuse the same boxes
 	b, err := c.screenshot(ScreenshotOptions{Scale: 1}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return a.Bounds() == b.Bounds() && bytes.Equal(a.Pix, b.Pix)
+}
+
+func TestLayoutRestyledSplitInline(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+		span::before, span::after { content:"generated"; display:block; border:1px solid }
+	</style><p>one <span id=split>two</span> three</p>`)
+	if err := p.Do(func(c *Context) {
+		n := findByID(c.doc, "split")
+		if got := len(c.layoutTree().Boxes(n)); got != 3 {
+			t.Errorf("got %d pieces of the inline, want 3", got)
+		}
+		before, _ := layoutCounts(c)
+		if _, err := c.Evaluate(`split.style.color = "green"`); err != nil {
+			t.Error(err)
+		}
+		tree := c.layoutTree()
+		for _, name := range []string{"before", "after"} {
+			b := tree.PseudoBox(n, name)
+			if b == nil || b.Style.Color.G != 128 || len(b.Children) != 1 || b.Children[0].Style.Color.G != 128 {
+				t.Errorf("::%s or its generated text did not change color", name)
+			}
+		}
+		if after, _ := layoutCounts(c); after != before {
+			t.Error("a color change recomputed the layout")
+		}
+		if !sameAsFresh(t, c) {
+			t.Error("paint differs from a new layout")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // hoverOver moves the mouse to the middle of the element of id.

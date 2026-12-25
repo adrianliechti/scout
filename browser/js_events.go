@@ -1085,6 +1085,9 @@ func (c *Context) dispatchOverride(target *js.Object, ev *js.Object, override *j
 		return true
 	}
 	es.dispatching = true
+	if es.trusted && es.typ == "click" {
+		c.page.clicked = true
+	}
 	if es.timeStamp == 0 {
 		es.timeStamp = c.now()
 	}
@@ -1484,26 +1487,29 @@ func (c *Context) dispatchErrorEvent(msg string, errVal js.Value) {
 // exception at file:line:col. It reports whether the event was not canceled
 // (the error then goes to the console).
 func (c *Context) dispatchErrorEventAt(msg string, errVal js.Value, file string, line, col int) bool {
-	if c.realmIfMade == nil || c.windowIfMade == nil || c.inErrorDispatch {
+	if c.realmIfMade == nil || c.windowIfMade == nil {
 		return true
 	}
-	c.inErrorDispatch = true
-	defer func() { c.inErrorDispatch = false }()
 	if file == "" && line == 0 {
 		file = c.url.String() // nowhere better (an unnamed script's errors say "")
 	}
-	ev := c.newEventObject("ErrorEvent", "error", false, true)
-	c.setEventField(ev, "message", "Uncaught "+msg)
-	c.setEventField(ev, "error", errVal)
-	c.setEventField(ev, "filename", file)
-	c.setEventField(ev, "lineno", line)
-	c.setEventField(ev, "colno", col)
-	if !c.dispatch(c.window(), ev) {
-		return false
+	// An exception thrown inside onerror must not reenter the same
+	// handler. In a dedicated worker it still reaches the owner.
+	if !c.inErrorDispatch {
+		c.inErrorDispatch = true
+		defer func() { c.inErrorDispatch = false }()
+		ev := c.newEventObject("ErrorEvent", "error", false, true)
+		c.setEventField(ev, "message", "Uncaught "+msg)
+		c.setEventField(ev, "error", errVal)
+		c.setEventField(ev, "filename", file)
+		c.setEventField(ev, "lineno", line)
+		c.setEventField(ev, "colno", col)
+		if !c.dispatch(c.window(), ev) {
+			return false
+		}
 	}
 	if c.worker != nil {
-		// Not handled in a worker: it reaches the Worker object (worker.go).
-		c.worker.uncaughtError("Uncaught "+msg, file, line, col)
+		c.worker.uncaughtError(msg, file, line, col)
 	}
 	return true
 }
@@ -1549,6 +1555,8 @@ func v8Message(m string) string {
 
 // ---------------------------------------------------------------------------
 // Event handler IDL attributes (onclick, onload, ...)
+
+var touchEventHandlers = []string{"touchstart", "touchmove", "touchend", "touchcancel"}
 
 var globalEventHandlers = strings.Fields(`abort auxclick beforeinput beforematch beforetoggle blur cancel canplay
 canplaythrough change click close contextlost contextmenu contextrestored copy cuechange cut dblclick drag dragend

@@ -2,6 +2,7 @@
 59	width: calc(sibling-index() * 10px) => calc(sibling-index() * 10px) | 10px | true
 60	width: calc(sibling-count() * 10px) => calc(sibling-count() * 10px) | 30px | true
 80	width: random(1px, 1px) => random(1px, 1px) | 1px | true
+81	width: inherit(--w) => inherit(--w) | 13px | true
 91	width: calc(1px * (2em / 1px)) => calc(2em * 1px / 1px) | 40px | true
 92	width: calc(infinity * 1px) => calc(infinity * 1px) | 33554432px | true
 97	height: 2cap => 2cap | 26.4844px | true

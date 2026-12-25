@@ -79,7 +79,7 @@ func (t *textBefore) object(b *Box) bool {
 // prepared returns the processed and measured text of a text box, the one
 // of its last layout while its source, style and the text before it, which
 // it is added to, hold.
-func (lc *lctx) prepared(b *Box, before *textBefore) *textData {
+func (d *ifcData) prepared(lc *lctx, b *Box, before *textBefore) *textData {
 	src := b.textString()
 	td := b.text
 	if td == nil {
@@ -91,11 +91,20 @@ func (lc *lctx) prepared(b *Box, before *textBefore) *textData {
 		return td
 	}
 	td.src, td.st, td.before = src, b.Style, *before
-	td.out, td.segs, td.breaks = processText(src, b.Style, before)
+	td.out, td.segs, td.breaks = processText(src, b.Style, before, d.segs)
+	// Keep only the finished segments on the box. Clones may still be
+	// using them when we next prepare this text. For long runs transfer
+	// the whole buffer instead of copying it or keeping it in the pool.
+	if cap(td.segs) <= 256 {
+		d.segs = td.segs[:0]
+		td.segs = slices.Clone(td.segs)
+	} else {
+		d.segs = nil
+	}
 	td.after = *before
 	td.m = lc.metrics(b.Style)
 	if len(td.segs) > 0 {
-		td.end = measureSegs(td.out, td.segs, td.m, b.Style, 0)
+		td.end = d.measureSegs(td.out, td.segs, td.m, b.Style, 0)
 	}
 	return td
 }
@@ -181,7 +190,8 @@ type seg struct {
 // processText collapses and transforms the white space of src for style st
 // and splits it into segments. before is the text before it, to which it
 // is added. breaks reports whether a line may break between the two.
-func processText(src string, st *Style, before *textBefore) (text string, segs []seg, breaks bool) {
+func processText(src string, st *Style, before *textBefore, buf []seg) (text string, segs []seg, breaks bool) {
+	segs = buf[:0]
 	if st.TextSecurity != 0 && src != "" {
 		// (spaces and line breaks are characters to hide, too)
 		mode := st.breakMode()
@@ -198,7 +208,7 @@ func processText(src string, st *Style, before *textBefore) (text string, segs [
 		}
 		before.mode, before.space = mode, false
 		before.marked = len(MaskText(src[:min(before.mark, len(src))], st.TextSecurity))
-		return out, []seg{{end: len(out), wordEnd: len(out), srcEnd: len(src), srcWordEnd: len(src)}}, breaks
+		return out, append(segs, seg{end: len(out), wordEnd: len(out), srcEnd: len(src), srcWordEnd: len(src)}), breaks
 	}
 	ws := st.WhiteSpace
 	collapse := ws.collapsesSpaces()
@@ -389,7 +399,7 @@ func IconWidth(f *font.Font, word string, size float64) float64 {
 // measureSegs sets the widths of the segments of text, which is in context
 // ctx. It returns the end
 // of the last before it is rounded, less the rounded one.
-func measureSegs(text string, segs []seg, m *fmetrics, st *Style, ctx font.Context) (end float64) {
+func (d *ifcData) measureSegs(text string, segs []seg, m *fmetrics, st *Style, ctx font.Context) (end float64) {
 	if IconLigatures(st, text) {
 		// an icon font's ligature: a glyph per word (1em while the font
 		// is not loaded)
@@ -422,7 +432,8 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style, ctx font.Conte
 	}
 	// a ligature joins characters only within a segment's word: never
 	// across a soft wrap opportunity (Style.ShapeEnd)
-	run := st.NewRun(m.f, m.size)
+	d.run = st.NewRun(m.f, m.size)
+	run := &d.run
 	run.SetContext(ctx, text)
 	vert := uprightText(st)
 	// with line-height normal, the fallback fonts text uses extend the
@@ -439,7 +450,7 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style, ctx font.Conte
 			var n int
 			var w float64
 			if vert {
-				n, w = verticalCluster(&run, st, text[pos:end])
+				n, w = verticalCluster(run, st, text[pos:end])
 			} else {
 				n, w = run.Cluster(text[pos:end])
 			}
@@ -497,7 +508,7 @@ func measureSegs(text string, segs []seg, m *fmetrics, st *Style, ctx font.Conte
 // later because its last glyph kerns with the first of the text of item b
 // right after it. As in Chrome, texts of different elements are set as one
 // when their fonts and spacing are the same.
-func kernAcross(a, b *item) float64 {
+func (d *ifcData) kernAcross(a, b *item) float64 {
 	st, bs := a.box.Style, b.box.Style
 	if st != bs && !st.sameFont(bs) || uprightText(st) || combined(st) || st.IconFont {
 		return 0
@@ -512,12 +523,12 @@ func kernAcross(a, b *item) float64 {
 	if c == '\t' || c == '\n' || strongRTL(c) || strongRTL(next) {
 		return 0
 	}
-	run := st.NewRun(a.m.f, a.m.size)
-	if !run.Kerns() {
+	d.run = st.NewRun(a.m.f, a.m.size)
+	if !d.run.Kerns() {
 		return 0
 	}
-	run.Cluster(a.text[len(text)-n:])
-	return run.KernOf(next)
+	d.run.Cluster(a.text[len(text)-n:])
+	return d.run.KernOf(next)
 }
 
 // sameFont reports whether text of the two styles is set the same.

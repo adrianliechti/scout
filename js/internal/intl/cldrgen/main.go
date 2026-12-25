@@ -9,8 +9,8 @@
 // DIR holds the cldr-json packages of CLDR 48.1, the version of the ICU
 // 78 that Chrome 158 ships (npm pack cldr-core@48.1.0 and likewise
 // cldr-numbers-full, cldr-dates-full, cldr-localenames-full,
-// cldr-misc-full, cldr-units-full, cldr-bcp47, cldr-cal-buddhist-full,
-// cldr-cal-persian-full and cldr-cal-japanese-full, each unpacked into
+// cldr-misc-full, cldr-units-full, cldr-bcp47 and cldr-cal-<name>-full
+// for each of the calendars listed below, each unpacked into
 // a directory of its name). chrome.json records what Chrome's ICU ships
 // besides (probe.js writes it): the locales each Intl service has, the
 // locales they fall back to, and the lists of Intl.supportedValuesOf.
@@ -137,6 +137,22 @@ var categories = []category{
 		{"cldr-localenames-full", "scripts", []string{"localeDisplayNames", "scripts"}, "s/", nil},
 		{"cldr-localenames-full", "localeDisplayNames", []string{"localeDisplayNames"}, "", keepLDN}}},
 	{"list", []catFile{{"cldr-misc-full", "listPatterns", []string{"listPatterns"}, "", nil}}},
+	{"cal", calendarFiles()},
+}
+
+// Keep the extra calendars in a separate section. Formatting ordinary
+// dates need not decompress their month and era names or patterns.
+func calendarFiles() []catFile {
+	var files []catFile
+	for _, name := range []string{"chinese", "coptic", "dangi", "ethiopic", "hebrew", "indian", "islamic", "roc"} {
+		files = append(files, catFile{"cldr-cal-" + name + "-full", "ca-" + name, []string{"dates", "calendars", name}, name + "/", keepCalendar})
+	}
+	return files
+}
+
+func keepCalendar(loc, key string) bool {
+	return keepEras(loc, key) || strings.HasPrefix(key, "months/") ||
+		strings.HasPrefix(key, "monthPatterns/") || strings.HasPrefix(key, "cyclicNameSets/years/")
 }
 
 // keepEras keeps what the Buddhist and Japanese calendars add to the

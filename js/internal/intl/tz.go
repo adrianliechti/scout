@@ -1,11 +1,65 @@
 package intl
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+//go:generate go run zonegen.go
+
+// ZoneIdentifier recovers the IANA spelling of a name without replacing
+// it with the target of a link. Matching is ASCII case-insensitive.
+func ZoneIdentifier(name string) (string, bool) {
+	i, ok := slices.BinarySearchFunc(zoneIDs[:], name, func(a, b string) int {
+		for i := range min(len(a), len(b)) {
+			x, y := a[i], b[i]
+			if 'A' <= x && x <= 'Z' {
+				x += 'a' - 'A'
+			}
+			if 'A' <= y && y <= 'Z' {
+				y += 'a' - 'A'
+			}
+			if x != y {
+				return int(x) - int(y)
+			}
+		}
+		return len(a) - len(b)
+	})
+	if !ok {
+		return "", false
+	}
+	return zoneIDs[i], true
+}
+
+// DateTimeZone keeps the IANA identifier supplied to DateTimeFormat.
+// Offset zones are normalized to ±HH:MM. Named zones are matched using
+// ASCII case folding only, just as for Temporal.
+func DateTimeZone(name string) (string, bool) {
+	if name == "UTC" {
+		return "UTC", true
+	}
+	if off, ok := ParseOffsetZone(name); ok {
+		return formatOffsetZone(off), true
+	}
+	return ZoneIdentifier(name)
+}
+
+// The ICU city list excludes UTC and the primary, fixed-offset Etc
+// zones. Etc/GMT itself and the signed zero forms are links to UTC.
+var supportedZones = sync.OnceValue(func() []string {
+	ids := strings.Fields(supp("chrome")["values/timeZone"])
+	ids = append(ids, "UTC")
+	for _, id := range zoneIDs {
+		if (strings.HasPrefix(id, "Etc/GMT+") || strings.HasPrefix(id, "Etc/GMT-")) && id[len("Etc/GMT+"):] != "0" {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+})
 
 // Time zones: identifiers as ICU (and V8) report them, and their
 // localized names (UTS #35, Time Zone Names).
@@ -137,14 +191,26 @@ func metazone(zone string, t time.Time) string {
 	if v == "" {
 		return ""
 	}
-	ts := t.UTC().Format("2006-01-02 15:04")
-	for _, e := range strings.Split(v, ";") {
-		p := strings.Split(e, "|")
-		if len(p) != 3 {
+	// Most zones have only one metazone, without date bounds.
+	var buf [32]byte
+	var ts []byte
+	for e := range strings.SplitSeq(v, ";") {
+		name, bounds, ok := strings.Cut(e, "|")
+		if !ok {
 			continue
 		}
-		if (p[1] == "" || ts >= p[1]) && (p[2] == "" || ts < p[2]) {
-			return p[0]
+		from, to, ok := strings.Cut(bounds, "|")
+		if !ok {
+			continue
+		}
+		if from == "" && to == "" {
+			return name
+		}
+		if ts == nil {
+			ts = t.UTC().AppendFormat(buf[:0], "2006-01-02 15:04")
+		}
+		if (from == "" || string(ts) >= from) && (to == "" || string(ts) < to) {
+			return name
 		}
 	}
 	return ""
@@ -260,7 +326,7 @@ func (z tzNames) name(zone string, t time.Time, ch byte, n int) string {
 	long := n >= 4
 	switch ch {
 	case 'O':
-		return z.gmt(offSec, long, false)
+		return z.gmt(offSec, long, zone == "+00:00")
 	case 'z':
 		kind := "standard"
 		if dst {
@@ -278,7 +344,7 @@ func (z tzNames) name(zone string, t time.Time, ch byte, n int) string {
 				return v
 			}
 		}
-		return z.gmt(offSec, long, false)
+		return z.gmt(offSec, long, zone == "+00:00")
 	case 'v':
 		width := "short"
 		if long {
@@ -307,9 +373,9 @@ func (z tzNames) name(zone string, t time.Time, ch byte, n int) string {
 		if loc := z.location(zone); loc != "" {
 			return loc
 		}
-		return z.gmt(offSec, long, false)
+		return z.gmt(offSec, long, zone == "+00:00")
 	}
-	return z.gmt(offSec, long, false)
+	return z.gmt(offSec, long, zone == "+00:00")
 }
 
 // observesDST reports whether t's zone has daylight saving time at t

@@ -1,0 +1,53 @@
+version: '3'
+
+tasks:
+  default:
+    cmds:
+      - task: build
+
+  build:
+    desc: Build Scout for arm64 iPhones and iPads in build/Scout.ipa
+    cmds:
+      - ./tools/build.sh device
+
+  preview:
+    desc: Run the UIKit app on an Apple silicon Mac using Mac Catalyst
+    cmds:
+      - ./tools/build.sh preview
+      - open -n build/preview/Scout.app
+
+  login:
+    desc: Configure xtool with an App Store Connect team key
+    interactive: true
+    cmds:
+      - ./tools/xtool auth login --mode key
+
+  devices:
+    desc: List iPhones and iPads connected over USB
+    cmds:
+      - ./tools/xtool devices --usb --no-wait
+
+  install:
+    desc: Build, sign and install Scout on a USB device
+    interactive: true
+    env:
+      UDID: '{{.UDID}}'
+    cmds:
+      - ./tools/device.sh install
+
+  launch:
+    desc: Launch installed Scout on devices with debug services available
+    interactive: true
+    env:
+      UDID: '{{.UDID}}'
+    cmds:
+      - ./tools/device.sh launch
+
+  test:
+    desc: Test Scout's iOS browser and compositor on the host
+    env:
+      SCOUT_JS_COMPILE: never
+      SCOUT_WASM_INTERPRET: '1'
+    cmds:
+      - go vet ./...
+      - go test ./...

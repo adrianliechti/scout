@@ -128,11 +128,23 @@ const (
 
 // Normalize returns s in normalization form "NFC", "NFD", "NFKC" or "NFKD".
 func Normalize(s []rune, form string) []rune {
+	return NormalizeBuffer(s, form, nil)
+}
+
+// NormalizeBuffer is Normalize with optional scratch space. The result
+// may alias either s or scratch. Their backing stores must be distinct.
+func NormalizeBuffer(s []rune, form string, scratch []rune) []rune {
 	compat := form == "NFKC" || form == "NFKD"
 	compose := form == "NFC" || form == "NFKC"
 	quick := true
+	// Below the first combining mark all sequences are already NFC.
+	// Compatibility and decomposed forms need to consider Latin-1.
+	limit := rune(0xa0)
+	if form == "NFC" {
+		limit = 0x300
+	}
 	for _, c := range s {
-		if c >= 0xa0 { // nothing below U+00A0 decomposes or combines
+		if c >= limit {
 			quick = false
 			break
 		}
@@ -142,7 +154,10 @@ func Normalize(s []rune, form string) []rune {
 	}
 	load()
 	// decompose
-	out := make([]rune, 0, len(s))
+	out := scratch[:0]
+	if cap(out) < len(s) {
+		out = make([]rune, 0, len(s))
+	}
 	for _, c := range s {
 		if c >= sBase && c < sBase+sCount {
 			si := c - sBase

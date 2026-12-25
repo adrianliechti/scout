@@ -315,7 +315,7 @@ func TestBiDiOnlySession(t *testing.T) {
 	}
 	c.event("browsingContext.contextCreated", func(p map[string]any) bool { return p["context"] == id })
 
-	c.call("browsingContext.navigate", map[string]any{"context": id, "url": s.URL + "/", "wait": "interactive"})
+	first := c.call("browsingContext.navigate", map[string]any{"context": id, "url": s.URL + "/", "wait": "interactive"})
 	realm := c.event("script.realmCreated", func(p map[string]any) bool {
 		return p["context"] == id && strings.HasPrefix(str(p["origin"]), "http://")
 	})
@@ -366,7 +366,16 @@ func TestBiDiOnlySession(t *testing.T) {
 	_, v = remote(evalIn(c, id, "window.preloaded")["result"])
 	eq(t, "preload", v, "yes")
 
+	c.fail("browsingContext.traverseHistory", map[string]any{"context": id, "delta": -10}, "no such history entry")
+	c.call("browsingContext.traverseHistory", map[string]any{"context": id, "delta": 0})
+	_, v = remote(evalIn(c, id, "document.title")["result"])
+	eq(t, "after zero delta", v, "Second")
 	c.call("browsingContext.traverseHistory", map[string]any{"context": id, "delta": -1})
+	// BiDi queues a traversal. Wait for its document, ignoring the
+	// earlier load of this same URL still in the event queue.
+	c.event("browsingContext.load", func(p map[string]any) bool {
+		return p["context"] == id && p["url"] == s.URL+"/" && p["navigation"] != first["navigation"]
+	})
 	_, v = remote(evalIn(c, id, "document.title")["result"])
 	eq(t, "after back", v, "Test Page")
 

@@ -83,10 +83,6 @@ func (c *Clipping) Under(o *Clipping) bool {
 	return true
 }
 
-type paintList struct {
-	items []DisplayItem
-}
-
 type clipInfo struct {
 	r     Rect
 	ok    bool
@@ -122,29 +118,61 @@ type plBuilder struct {
 	outlined []*Box
 }
 
-// DisplayList returns the document's display items in paint order.
+// takeDisplayBuffer transfers the storage of a consumed tree, never the
+// items: they refer to its old boxes, clips and transforms. Clear once
+// even if there are several layout changes between paints.
+func (t *Tree) takeDisplayBuffer(prev *Tree) {
+	t.paint, prev.paint = prev.paint, nil
+	t.paintValid, prev.paintValid = false, false
+	if cap(t.paint) > max(1024, 4*prev.painted) {
+		t.paint = nil // a much larger page was replaced
+		return
+	}
+	clear(t.paint)
+	t.paint = t.paint[:0]
+}
+
+// DisplayList returns the document's display items in paint order. They
+// belong to the tree and cannot be retained after it has been consumed by
+// a Relayout, Restyle or Reposition.
 func (t *Tree) DisplayList() []DisplayItem {
 	if t == nil || t.Root == nil {
 		return nil
 	}
-	if t.paint == nil {
+	if !t.paintValid {
 		clips := clipBufs.Get().(*[]clipInfo)
-		pb := &plBuilder{clips: (*clips)[:0], root: t.Root}
-		if t.painted > 0 {
-			pb.items = make([]DisplayItem, 0, t.painted+t.painted/16+8)
+		pb := &plBuilder{clips: (*clips)[:0], root: t.Root, items: t.paint[:0]}
+		if cap(pb.items) == 0 {
+			// Most boxes contribute at least one item on first paint.
+			n := t.painted
+			if n == 0 {
+				n = len(t.boxes)
+			}
+			if n > 0 {
+				pb.items = make([]DisplayItem, 0, n+n/8+8)
+			}
 		}
-		pb.computeClips(t.Root, &clipInfo{xf: Identity}, &clipInfo{xf: Identity}, &clipInfo{xf: Identity})
+		pb.addClip(clipInfo{xf: Identity}) // 0: the viewport
+		pb.computeClips(t.Root, 0, 0, 0)
 		pb.stackingContext(t.Root)
-		t.paint, t.painted = &paintList{items: pb.items}, len(pb.items)
+		t.paint, t.painted, t.paintValid = pb.items, len(pb.items), true
 		clear(pb.clips) // (their boxes)
 		*clips = pb.clips
 		clipBufs.Put(clips)
 	}
-	return t.paint.items
+	return t.paint
 }
 
 // clipBufs holds the clips of a display list built before, for the next.
 var clipBufs = sync.Pool{New: func() any { return new([]clipInfo) }}
+
+// Boxes with no new clipping or transform share their ancestor's entry.
+// Indices stay valid when appending to the clip buffer grows it.
+func (pb *plBuilder) addClip(c clipInfo) int32 {
+	i := int32(len(pb.clips))
+	pb.clips = append(pb.clips, c)
+	return i
+}
 
 // computeClips records the clip of each box: the intersection of the
 // clipping padding boxes of the ancestors in its containing block chain
@@ -152,26 +180,29 @@ var clipBufs = sync.Pool{New: func() any { return new([]clipInfo) }}
 // containing block, a fixed one all of them but those of its containing
 // block, if not the viewport), and its own clip or clip-path. abs and fix
 // are the clips for absolutely and fixed positioned descendants.
-func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
-	c := *flow
+func (pb *plBuilder) computeClips(b *Box, flow, abs, fix int32) {
+	c := flow
 	switch b.Style.Position {
 	case PositionAbsolute:
-		c = *abs
+		c = abs
 	case PositionFixed:
-		c = *fix // the viewport's, or a transformed (filtered...) ancestor's
+		c = fix // the viewport's, or a transformed (filtered...) ancestor's
 	}
 	if b.top {
-		c = clipInfo{xf: Identity}
-	}
-	if b.transformed() {
-		c.xf = b.ownXform().Then(c.xf)
+		c = 0
 	}
 	// clip and clip-path clip the box itself and its descendants
-	if r, ok := b.ownClip(); ok {
-		c.clip(b, r, false)
+	if transformed := b.transformed(); transformed || b.Style.ClipKind != ClipNone {
+		x := pb.clips[c]
+		if transformed {
+			x.xf = b.ownXform().Then(x.xf)
+		}
+		if r, ok := b.ownClip(); ok {
+			x.clip(b, r, false)
+		}
+		c = pb.addClip(x)
 	}
-	b.clip = int32(len(pb.clips))
-	pb.clips = append(pb.clips, c)
+	b.clip = c
 	if len(b.Children) == 0 {
 		return
 	}
@@ -187,24 +218,26 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix *clipInfo) {
 		if !cy {
 			r.Y, r.H = -1e9, 2e9
 		}
-		cc.clip(b, r, b.Style.HasRadius() && cx && cy)
+		x := pb.clips[c]
+		x.clip(b, r, b.Style.HasRadius() && cx && cy)
+		cc = pb.addClip(x)
 	}
 	ca, cf := abs, fix
 	if st := b.Style; st.ClipKind == ClipInset || st.ClipShape != nil || st.ClipRef != "" || len(st.MaskLayers) > 0 {
-		ca, cf = &c, &c // a mask is a clip of all in the box, under those of the box
+		ca, cf = c, c // a mask is a clip of all in the box, under those of the box
 	}
 	if b.containsAbs() || b == pb.root {
-		ca = &cc // b is its absolutely positioned descendants' containing block
-	} else if ca.xf != cc.xf {
-		x := *ca
-		x.xf = cc.xf
-		ca = &x
+		ca = cc // b is its absolutely positioned descendants' containing block
+	} else if ca != cc && pb.clips[ca].xf != pb.clips[cc].xf {
+		x := pb.clips[ca]
+		x.xf = pb.clips[cc].xf
+		ca = pb.addClip(x)
 	}
 	if b.containsFixed() && b != pb.root {
-		cf = &cc // and its fixed positioned descendants'
+		cf = cc // and its fixed positioned descendants'
 	}
 	for _, ch := range b.Children {
-		pb.computeClips(ch, &cc, ca, cf)
+		pb.computeClips(ch, cc, ca, cf)
 	}
 }
 

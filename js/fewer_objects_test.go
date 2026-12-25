@@ -78,6 +78,27 @@ func TestFewerObjects(t *testing.T) {
 				1 instanceof A, 1 instanceof N, T(() => ({}) instanceof N), T(() => ({}) instanceof (() => {})), T(() => 1 instanceof {}), 's' instanceof S,
 				[] instanceof Array, Object.create(null) instanceof Object, (() => {}) instanceof Function, Object instanceof Object].join();
 		})()`, "true,false,true,true,true,false,false,false,false,TypeError,TypeError,TypeError,true,true,false,true,true"},
+		{"object slots and array elements", `(() => {
+			function make(x, ...args) {
+				const pair = { x, y: args[0] }, a = [x, pair, ...args];
+				const b = new Array(args.length), c = new Array(pair, x);
+				b[1] = a[3];
+				return [pair.x, pair.y, a.length, b.length, 0 in b, b[1], c[0] === a[1], c[1]].join();
+			}
+			return make(3, 4, 5);
+		})()`, "3,4,4,2,false,5,true,3"},
+		{"dense elements to indexed properties", `(() => {
+			const a = [1, 2, 3], it = a.values();
+			const first = it.next().value;
+			Object.defineProperty(a, '1', { get() { return 7; } });
+			a[100000] = 8;
+			return [first, it.next().value, it.next().value, a.length, a[100000]].join();
+		})()`, "1,7,3,100001,8"},
+		{"Array subclass", `(() => {
+			class A extends Array {}
+			const a = new A('x'), b = new A(2), c = new A(1, 2, 3);
+			return [a instanceof A, a[0], 0 in b, b.length, c instanceof A, c.pop(), c.length].join();
+		})()`, "true,x,false,2,true,3,2"},
 		{"arrays that grow", `(() => {
 			const a = [], b = [], c = [];
 			for (let i = 0; i < 9; i++) { a.push(i); if (i < 2) b.push(i, i); }
@@ -133,7 +154,7 @@ func TestOrderedMap(t *testing.T) {
 		m := newOrderedMap()
 		want := map[int]int{}
 		order := []int{}
-		check := func(when string) {
+		checkTable := func(m *orderedMap, when string) {
 			t.Helper()
 			if int(m.size) != len(want) {
 				t.Fatalf("%d keys, %s: size %d, want %d", n, when, m.size, len(want))
@@ -159,6 +180,14 @@ func TestOrderedMap(t *testing.T) {
 				}
 				at++
 			}
+		}
+		check := func(when string) {
+			t.Helper()
+			checkTable(m, when)
+			copy := m.clone()
+			checkTable(copy, when+" (copy)")
+			copy.clear()
+			checkTable(m, when+" (after clearing copy)")
 		}
 		set := func(i, v int) {
 			if _, in := want[i]; !in {
@@ -214,5 +243,50 @@ func TestOrderedMap(t *testing.T) {
 		if e := c.next(); e == nil || e.value.Float() != 1 {
 			t.Error("an iterator goes on after clear")
 		}
+	}
+}
+
+func TestSetDifferenceSnapshot(t *testing.T) {
+	got := runJS(t, `
+ const s=new Set(Array.from({length:128},(_,i)=>i)), seen=[];
+ const diff=s.difference({
+   size:128,
+   keys(){throw Error("wrong branch")},
+   has(k){
+     if(!seen.length){s.clear();s.add(999)}
+     seen.push(k);
+     return k<125;
+   }
+ });
+ [seen.length,seen.every((v,i)=>i===v),...diff,...s].join()
+ `)
+	if got != "128,true,125,126,127,999" {
+		t.Fatal(got)
+	}
+}
+
+func TestSetMembershipMethods(t *testing.T) {
+	got := runJS(t, `
+ const key={}, s=new Set([0,NaN,"x",4n,key]), a=new Set(s);
+ const map=new Map([...s].map(x=>[x,false]));
+ let log=[];
+ const ok=s.isSubsetOf(map) && !s.isDisjointFrom(map) && s.difference(a).size===0 && s.intersection(map).size===5;
+ Object.defineProperties(a,{
+   has:{configurable:true,get(){log.push("has");return Set.prototype.has}},
+   keys:{get(){log.push("keys");Object.defineProperty(this,"has",{value(){return false}});return Set.prototype.keys}}
+ });
+ const captured=s.isSubsetOf(a);
+ const changed=s.intersection(a).size;
+ map.has=new Proxy(Map.prototype.has,{apply(fn,recv,args){
+   log.push(recv===map && args.length===1);return args[0]===key
+ }});
+ const custom=s.difference(map);
+ let wrong=false;
+ map.has=Set.prototype.has;
+ try{s.isSubsetOf(map)}catch(e){wrong=e instanceof TypeError}
+ [ok,captured,changed,custom.size,!custom.has(key),wrong,log.join(":")].join()
+ `)
+	if got != "true,true,0,4,true,true,has:keys:keys:true:true:true:true:true" {
+		t.Fatal(got)
 	}
 }

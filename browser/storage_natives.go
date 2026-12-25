@@ -133,11 +133,23 @@ func (c *Context) installStorageNatives(n *js.Object) {
 		return str(backend().opfsMove(pathArg(call, 0), pathArg(call, 1), call.String(2))), nil
 	})
 	set("opfsFile", func(call *js.Call) (js.Value, error) {
-		data, mod, typ, e := backend().opfsFile(pathArg(call, 0))
+		snap, e := backend().opfsSnapshot(pathArg(call, 0))
 		if e != "" {
 			return str(e), nil
 		}
-		return toValue(vm, []any{vm.NewArrayBuffer(data).Value(), float64(mod.UnixMilli()), typ}), nil
+		var body js.Value
+		if snap.data.id == "" {
+			body = vm.NewArrayBuffer(snap.data.mem).Value()
+		} else {
+			body = newFn(vm, "read", func(call *js.Call) (js.Value, error) {
+				data, e := snap.read(num(call, 0), num(call, 1))
+				if e != "" {
+					return js.Undefined, js.DOMException(e, "The file has changed or cannot be read.")
+				}
+				return vm.NewArrayBuffer(data).Value(), nil
+			})
+		}
+		return toValue(vm, []any{body, float64(snap.modified.UnixMilli()), snap.typ, float64(snap.data.size)}), nil
 	})
 	// An open writable or sync handle ends with the document that opened
 	// it, as Chrome closes them with their context.
@@ -192,10 +204,14 @@ func (c *Context) installStorageNatives(n *js.Object) {
 		}
 		return js.Number(float64(size)), nil
 	})
+	set("opfsSyncFlush", func(call *js.Call) (js.Value, error) {
+		return str(backend().opfsSyncFlush(num(call, 0))), nil
+	})
 	set("opfsSyncClose", func(call *js.Call) (js.Value, error) {
 		backend().opfsSyncClose(num(call, 0))
 		return js.Undefined, nil
 	})
+	_ = n.Set("opfsQuota", js.Int(opfsQuota))
 	set("opfsUsage", func(call *js.Call) (js.Value, error) {
 		s := backend()
 		if s == nil {

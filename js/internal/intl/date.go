@@ -2,17 +2,20 @@ package intl
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/adrianliechti/scout/js/internal/calendar"
 )
 
 // DateOptions are the requested options of an Intl.DateTimeFormat after
 // ECMA-402's option processing.
 type DateOptions struct {
-	Calendar        string // gregory, buddhist, japanese, persian, roc
+	Calendar        string // Unicode calendar type
 	NumberingSystem string
-	TimeZone        string // canonical zone ID or offset zone
+	TimeZone        string // IANA identifier or offset zone
 	HourCycle       string // h11 h12 h23 h24, "" for the locale's
 	Hour12          int    // 0 unset, 1 false, 2 true
 
@@ -33,31 +36,39 @@ type DateFormatter struct {
 	digits    []string
 	ns        string
 	gen       *generator
-	calPrefix string
-	tz        tzNames
-	sym       symbols
-	lang      string
-	iv        *intervalData // interval patterns, set up on first use
+	calendarData
+	cal  calendar.ID
+	tz   tzNames
+	sym  symbols
+	lang string
+	iv   *intervalData // interval patterns, set up on first use
 }
 
-// CalendarPrefix is the data prefix of a calendar ("" for gregory).
-func calendarPrefix(cal string) string {
-	switch cal {
-	case "buddhist", "japanese", "persian":
-		return cal + "/"
-	case "roc":
-		return ""
+// Calendar-specific patterns and names fall back to the Gregorian
+// category. The Hijri variants differ in arithmetic but share CLDR data.
+type calendarData struct {
+	calCat    cat
+	calPrefix string
+}
+
+func calendarOf(c calendar.ID) calendarData {
+	switch c {
+	case calendar.ISO, calendar.Gregorian:
+		return calendarData{catDate, ""}
+	case calendar.Buddhist, calendar.Japanese, calendar.Persian:
+		return calendarData{catDate, c.String() + "/"}
+	case calendar.IslamicCivil, calendar.IslamicTBLA, calendar.UmmAlQura:
+		return calendarData{catCalendar, "islamic/"}
+	case calendar.EthioAA:
+		return calendarData{catCalendar, "ethiopic/"}
 	}
-	return ""
+	return calendarData{catCalendar, c.String() + "/"}
 }
 
 // SupportedCalendar reports whether the formatter implements a calendar.
 func SupportedCalendar(cal string) bool {
-	switch cal {
-	case "gregory", "buddhist", "japanese", "persian", "roc", "iso8601":
-		return true
-	}
-	return false
+	c, ok := calendar.Parse(cal)
+	return ok && c.String() == cal
 }
 
 // DefaultCalendar is the preferred calendar of a locale's region.
@@ -114,9 +125,9 @@ func hourChar(hc string) byte {
 	return 'j'
 }
 
-// preferredHour is the locale's preferred hour character (CLDR
-// timeData for its region).
-func preferredHour(t Tag) byte {
+// hourPreferences returns the preferred hour symbol and the allowed
+// alternatives, in order of preference for the region (CLDR timeData).
+func hourPreferences(t Tag) (byte, string) {
 	region := t.Region
 	if region == "" {
 		if m, ok := maximizeTag(t); ok {
@@ -131,11 +142,11 @@ func preferredHour(t Tag) byte {
 	if !ok {
 		v = td["001"]
 	}
-	_, pref, _ := strings.Cut(v, "|")
+	allowed, pref, _ := strings.Cut(v, "|")
 	if pref == "" {
-		return 'H'
+		return 'H', allowed
 	}
-	return pref[0]
+	return pref[0], allowed
 }
 
 // DefaultHourCycle is the locale's hour cycle.
@@ -143,7 +154,12 @@ func DefaultHourCycle(t Tag) string {
 	if hc, ok := t.Keyword("hc"); ok && hc != "" {
 		return hc
 	}
-	switch preferredHour(t) {
+	pref, _ := hourPreferences(t)
+	return cycleOf(pref)
+}
+
+func cycleOf(c byte) string {
+	switch c {
 	case 'h':
 		return "h12"
 	case 'K':
@@ -168,24 +184,35 @@ func NewDateFormatter(loc *Locale, tag string, o DateOptions) *DateFormatter {
 	sk := "symbols-numberSystem-%s/"
 	f.sym = symbols{decimal: loc.numKey(f.ns, sk+"decimal")}
 	f.zone = LoadZone(o.TimeZone)
+	// Look up localized names under the CLDR spelling. Keep the original
+	// IANA link for the rules and for Intl's resolvedOptions.
+	if o.TimeZone != "UTC" && (o.TimeZoneName != "" || o.TimeStyle == "long" || o.TimeStyle == "full") {
+		if key, ok := CanonicalZone(o.TimeZone); ok {
+			f.O.TimeZone = key
+		}
+	}
 	f.tz = tzNames{loc, f.num}
-	f.calPrefix = calendarPrefix(o.Calendar)
+	f.cal, _ = calendar.Parse(o.Calendar)
+	f.calendarData = calendarOf(f.cal)
 	hcTag := t
 	hcTag.UKeys = nil
-	pref := preferredHour(hcTag)
-	f.gen = newGenerator(loc, f.calPrefix, pref, f.sym.decimal)
+	pref, allowed := hourPreferences(hcTag)
+	f.gen = newGenerator(loc, f.calendarData, pref, f.sym.decimal)
 	// the hour cycle the options ask for
 	hc := o.HourCycle
 	if o.Hour12 != 0 {
-		def := DefaultHourCycle(hcTag)
-		if o.Hour12 == 2 {
-			if def != "h11" && def != "h12" {
-				def = "h12"
+		hc = cycleOf(pref)
+		if o.Hour12 == 2 && pref != 'K' && pref != 'h' {
+			hc = "h12"
+			if i := strings.IndexAny(allowed, "Kh"); i >= 0 {
+				hc = cycleOf(allowed[i])
 			}
-		} else if def != "h23" && def != "h24" {
-			def = "h23"
+		} else if o.Hour12 == 1 && pref != 'H' && pref != 'k' {
+			hc = "h23"
+			if i := strings.IndexAny(allowed, "Hk"); i >= 0 {
+				hc = cycleOf(allowed[i])
+			}
 		}
-		hc = def
 	}
 	if o.DateStyle != "" || o.TimeStyle != "" {
 		// V8 gives style patterns the locale's hour cycle too
@@ -263,7 +290,7 @@ func replaceHourCycle(p, hc string) string {
 
 func (f *DateFormatter) calKey(key string) string {
 	if f.calPrefix != "" {
-		if v, ok := f.loc.lookup(catDate, f.calPrefix+key); ok {
+		if v, ok := f.loc.lookup(f.calCat, f.calPrefix+key); ok {
 			return v
 		}
 	}
@@ -298,12 +325,12 @@ func (f *DateFormatter) stylePattern(hc string) string {
 			b.WriteRune(c)
 		}
 	}
-	return f.gen.BestPattern(b.String())
+	return replaceHourCycle(f.gen.BestPattern(b.String()), hc)
 }
 
 func (f *DateFormatter) styleGlue(style string) string {
 	if f.calPrefix != "" {
-		if v, ok := f.loc.lookup(catDate, f.calPrefix+"dateTimeFormats-atTime/standard/"+style); ok {
+		if v, ok := f.loc.lookup(f.calCat, f.calPrefix+"dateTimeFormats-atTime/standard/"+style); ok {
 			return v
 		}
 	}
@@ -316,14 +343,22 @@ func stripAltPattern(p string) string { return p }
 // with ASCII spaces, as V8 does for web compatibility.
 var spaces = strings.NewReplacer("\u202f", " ", "\u2009", " ")
 
+// Most fields (digits, punctuation and ASCII names) need no conversion.
+// The two spaces both start with 0xe2 in UTF-8.
+func dateSpaces(s string) string {
+	if strings.IndexByte(s, 0xe2) < 0 {
+		return s
+	}
+	return spaces.Replace(s)
+}
+
 // fields are the calendar fields of an instant in the formatter's zone.
 type fields struct {
 	t                                   time.Time
-	era, year, month, day, weekday      int // month 1-12, weekday 0 = Sunday
-	relatedYear                         int
+	era, year, month, day, weekday      int // month 1-13, weekday 0 = Sunday
+	leapMonth                           bool
 	hour, minute, second, ms, offsetSec int
 	dst                                 bool
-	extYear                             int // the proleptic Gregorian year
 }
 
 // FieldsAt breaks a time value down in the formatter's zone and calendar.
@@ -335,7 +370,6 @@ func (f *DateFormatter) fieldsAt(ms float64) fields {
 	_, fl.offsetSec = t.Zone()
 	fl.dst = t.IsDST()
 	y, m, d := t.Date()
-	fl.extYear = y
 	fl.year, fl.month, fl.day = y, int(m), d
 	fl.weekday = int(t.Weekday())
 	fl.hour, fl.minute, fl.second = t.Clock()
@@ -344,76 +378,66 @@ func (f *DateFormatter) fieldsAt(ms float64) fields {
 	if y <= 0 {
 		fl.era, fl.year = 0, 1-y
 	}
-	switch f.O.Calendar {
-	case "buddhist":
+	switch f.cal {
+	case calendar.ISO, calendar.Gregorian:
+	case calendar.Buddhist:
 		fl.era, fl.year = 0, y+543
-	case "roc":
+	case calendar.ROC:
 		if y > 1911 {
 			fl.era, fl.year = 1, y-1911
 		} else {
 			fl.era, fl.year = 0, 1912-y
 		}
-	case "japanese":
+	case calendar.Japanese:
 		fl.era, fl.year = japaneseEra(y, int(m), d)
-	case "persian":
-		py, pm, pd := persianFromGregorian(y, int(m), d)
-		fl.era, fl.year, fl.month, fl.day = 0, py, pm, pd
+	default:
+		date := f.cal.Date(calendar.ISODays(y, int(m), d))
+		fl.month, fl.day = date.Month, date.Day
+		era, year := f.cal.Era(date)
+		fl.era, fl.year = 0, year
+		switch f.cal {
+		case calendar.Chinese, calendar.Dangi:
+			fl.year = date.Year
+			code := f.cal.MonthCode(date.Year, date.Month)
+			fl.month, fl.leapMonth = max(code, -code), code < 0
+		case calendar.Hebrew:
+			// CLDR reserves slot 6 for Adar I and uses a distinct
+			// spelling for slot 7 (Adar II) in leap years.
+			if f.cal.MonthsInYear(date.Year) == 13 {
+				fl.leapMonth = date.Month == 7
+			} else if date.Month >= 6 {
+				fl.month++
+			}
+		case calendar.Coptic, calendar.Ethiopic, calendar.IslamicCivil, calendar.IslamicTBLA, calendar.UmmAlQura:
+			if era == "am" || era == "bh" {
+				fl.era = 1
+			}
+		}
 	}
 	return fl
 }
 
-var japaneseEras = []struct {
-	era     int
-	y, m, d int
-}{{236, 2019, 5, 1}, {235, 1989, 1, 8}, {234, 1926, 12, 25}, {233, 1912, 7, 30}, {232, 1868, 9, 8}}
-
+// japaneseEra uses the same calendar boundaries as Temporal. CLDR
+// stores the five modern Japanese eras at indices 232 through 236.
+// Dates before 1873 use the Gregorian era and year.
 func japaneseEra(y, m, d int) (int, int) {
-	for _, e := range japaneseEras {
-		if y > e.y || y == e.y && (m > e.m || m == e.m && d >= e.d) {
-			return e.era, y - e.y + 1
-		}
+	era, year := calendar.Japanese.Era(calendar.Date{Year: y, Month: m, Day: d})
+	switch era {
+	case "reiwa":
+		return 236, year
+	case "heisei":
+		return 235, year
+	case "showa":
+		return 234, year
+	case "taisho":
+		return 233, year
+	case "meiji":
+		return 232, year
+	case "bce":
+		return 0, year
+	default:
+		return 1, year
 	}
-	return 232, y - 1868 + 1
-}
-
-// persianFromGregorian converts with ICU's arithmetic Persian calendar
-// (the 33-year cycle).
-func persianFromGregorian(y, m, d int) (int, int, int) {
-	jd := julianDay(y, m, d)
-	// days since 1 Farvardin 1 AP (March 19, 622 Julian = JD 1948320.5)
-	days := jd - 1948320
-	year := 1 + floorDivI(33*days+3, 12053)
-	farvardin1 := 365*(year-1) + floorDivI(8*year+21, 33)
-	dayOfYear := days - farvardin1 // 0-based
-	var month int
-	if dayOfYear < 216 {
-		month = dayOfYear / 31
-	} else {
-		month = (dayOfYear - 6) / 30
-	}
-	var dom int
-	if month < 6 {
-		dom = dayOfYear - month*31
-	} else {
-		dom = dayOfYear - (month*30 + 6)
-	}
-	return year, month + 1, dom + 1
-}
-
-func floorDivI(a, b int) int {
-	q := a / b
-	if a%b != 0 && (a < 0) != (b < 0) {
-		q--
-	}
-	return q
-}
-
-// julianDay is the Julian day number of a proleptic Gregorian date.
-func julianDay(y, m, d int) int {
-	a := (14 - m) / 12
-	yy := y + 4800 - a
-	mm := m + 12*a - 3
-	return d + (153*mm+2)/5 + 365*yy + floorDivI(yy, 4) - floorDivI(yy, 100) + floorDivI(yy, 400) - 32045
 }
 
 func (f *DateFormatter) num(n int, width int) string {
@@ -435,7 +459,7 @@ func (f *DateFormatter) num(n int, width int) string {
 	return b.String()
 }
 
-var monthKeys = []string{"", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
+var monthKeys = []string{"", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"}
 var dayKeys = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 
 func widthKey(n int) string {
@@ -456,7 +480,7 @@ func (f *DateFormatter) name(kind, ctx, width, key string) string {
 	try := func(c, w string) (string, bool) {
 		k := kind + "/" + c + "/" + w + "/" + key
 		if f.calPrefix != "" {
-			if v, ok := f.loc.lookup(catDate, f.calPrefix+k); ok {
+			if v, ok := f.loc.lookup(f.calCat, f.calPrefix+k); ok {
 				return v, true
 			}
 		}
@@ -482,26 +506,46 @@ func (f *DateFormatter) name(kind, ctx, width, key string) string {
 
 // FormatToParts formats a time value.
 func (f *DateFormatter) Format(ms float64) []Part {
-	return f.formatPattern(f.Pattern, f.fieldsAt(ms))
+	return f.formatPattern(f.Pattern, f.fieldsAt(ms), "")
 }
 
 // FormatString formats a time value to a string.
 func (f *DateFormatter) FormatString(ms float64) string {
-	return joinParts(f.Format(ms))
+	var buf [96]byte
+	return string(f.AppendFormat(buf[:0], ms))
 }
 
-func (f *DateFormatter) formatPattern(pattern string, fl fields) []Part {
-	var out []Part
+// AppendFormat formats directly into the caller's buffer without
+// materializing a list of parts.
+func (f *DateFormatter) AppendFormat(dst []byte, ms float64) []byte {
+	f.walkPattern(f.Pattern, f.fieldsAt(ms), func(_, v string) {
+		dst = append(dst, v...)
+	})
+	return dst
+}
+
+func (f *DateFormatter) formatPattern(pattern string, fl fields, source string) []Part {
+	var buf [16]Part
+	return slices.Clone(f.appendPattern(buf[:0], pattern, fl, source))
+}
+
+func (f *DateFormatter) appendPattern(out []Part, pattern string, fl fields, source string) []Part {
+	start := len(out)
+	f.walkPattern(pattern, fl, func(typ, val string) {
+		if n := len(out); typ == "literal" && n > start && out[n-1].Type == "literal" {
+			out[n-1].Value += val
+		} else {
+			out = append(out, Part{Type: typ, Value: val, Source: source})
+		}
+	})
+	return out
+}
+
+func (f *DateFormatter) walkPattern(pattern string, fl fields, emit func(string, string)) {
 	lit := func(s string) {
-		if s == "" {
-			return
+		if s != "" {
+			emit("literal", dateSpaces(s))
 		}
-		s = spaces.Replace(s)
-		if n := len(out); n > 0 && out[n-1].Type == "literal" {
-			out[n-1].Value += s
-			return
-		}
-		out = append(out, Part{Type: "literal", Value: s})
 	}
 	hasMinute := strings.ContainsRune(pattern, 'm')
 	hasSecond := strings.ContainsRune(pattern, 's')
@@ -541,14 +585,8 @@ func (f *DateFormatter) formatPattern(pattern string, fl fields) []Part {
 		if typ == "" {
 			continue
 		}
-		val = spaces.Replace(val)
-		if typ == "literal" {
-			lit(val)
-			continue
-		}
-		out = append(out, Part{Type: typ, Value: val})
+		emit(typ, dateSpaces(val))
 	}
-	return out
 }
 
 func (f *DateFormatter) field(c byte, n int, fl fields, hasMinute, hasSecond bool) (string, string) {
@@ -561,13 +599,13 @@ func (f *DateFormatter) field(c byte, n int, fl fields, hasMinute, hasSecond boo
 			w = "eraNarrow"
 		}
 		k := "eras/" + w + "/" + strconv.Itoa(fl.era)
+		if f.cal == calendar.Japanese && fl.era <= 1 {
+			return "era", f.loc.get(catDate, k)
+		}
 		if f.calPrefix != "" {
-			if v, ok := f.loc.lookup(catDate, f.calPrefix+k); ok {
+			if v, ok := f.loc.lookup(f.calCat, f.calPrefix+k); ok {
 				return "era", v
 			}
-		}
-		if f.O.Calendar == "roc" {
-			return "era", rocEra(f, fl.era, w)
 		}
 		return "era", f.loc.get(catDate, k)
 	case 'y', 'Y', 'u':
@@ -576,16 +614,33 @@ func (f *DateFormatter) field(c byte, n int, fl fields, hasMinute, hasSecond boo
 		}
 		return "year", f.num(fl.year, n)
 	case 'r':
-		return "relatedYear", f.num(fl.extYear, n)
+		return "relatedYear", f.num(fl.year, n)
+	case 'U':
+		// 1984 was year one of the sexagenary cycle.
+		key := strconv.Itoa(((fl.year-1984)%60+60)%60 + 1)
+		return "yearName", f.name("cyclicNameSets/years", "format", widthKey(n), key)
 	case 'M', 'L':
-		if n <= 2 {
-			return "month", f.num(fl.month, n)
-		}
 		ctx := "format"
 		if c == 'L' {
 			ctx = "stand-alone"
 		}
-		return "month", f.name("months", ctx, widthKey(n), monthKeys[fl.month])
+		width := widthKey(n)
+		var month string
+		if n <= 2 {
+			month = f.num(fl.month, n)
+			ctx, width = "numeric", "all"
+		} else {
+			key := monthKeys[fl.month]
+			if fl.leapMonth && f.cal == calendar.Hebrew {
+				key += "-yeartype-leap"
+			}
+			month = f.name("months", ctx, width, key)
+		}
+		if fl.leapMonth && f.cal != calendar.Hebrew {
+			pattern := f.calKey("monthPatterns/" + ctx + "/" + width + "/leap")
+			month = strings.Replace(pattern, "{0}", month, 1)
+		}
+		return "month", month
 	case 'd':
 		return "day", f.num(fl.day, n)
 	case 'E', 'c', 'e':
@@ -657,14 +712,6 @@ func (f *DateFormatter) num0(s string) string {
 		b.WriteString(f.digits[s[i]-'0'])
 	}
 	return b.String()
-}
-
-func rocEra(f *DateFormatter, era int, w string) string {
-	// CLDR's roc eras: 0 "Before R.O.C.", 1 "Minguo"
-	if era == 1 {
-		return "Minguo"
-	}
-	return "B.R.O.C."
 }
 
 // flexibleDayPeriod picks a "B" day period by CLDR's day period rules.

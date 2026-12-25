@@ -40,11 +40,21 @@ func laterPage(t *testing.T, gate func()) *Page {
 // TestCompositorCanvasLater has the page draw on while a frame waits for the
 // GPU to deliver what it shows.
 func TestCompositorCanvasLater(t *testing.T) {
+	t.Run("canvas", func(t *testing.T) { testCompositorCanvasLater(t, false) })
+	t.Run("fixed backdrop", func(t *testing.T) { testCompositorCanvasLater(t, true) })
+}
+
+func testCompositorCanvasLater(t *testing.T, backdrop bool) {
 	gate := make(chan struct{}, 100)
 	waits := make(chan struct{}, 100)
 	p := laterPage(t, func() { waits <- struct{}{}; <-gate })
+	defer close(gate)
 	p.SetViewport(420, 330)
-	loadHTML(t, p, `<!DOCTYPE html><body style="margin:0"><canvas id=c width=80 height=60 style="width:300px;height:240px"></canvas><script>
+	overlay := ""
+	if backdrop {
+		overlay = `<div style="position:fixed;top:10px;left:10px;width:40px;height:40px;backdrop-filter:blur(3px)"></div>`
+	}
+	loadHTML(t, p, `<!DOCTYPE html><body style="margin:0"><canvas id=c width=80 height=60 style="width:300px;height:240px"></canvas>`+overlay+`<script>
 		const gl = c.getContext('webgl', {premultipliedAlpha: false});
 		let drawn = 0;
 		function draw(x) { gl.clearColor(x / 255, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); drawn = x }</script>`)
@@ -101,10 +111,21 @@ func TestCompositorCanvasLater(t *testing.T) {
 		if r.err != nil {
 			t.Fatal(r.err)
 		}
-		if len(r.f.Contents) != 1 || r.f.Contents[0].Image == nil {
+		want := 1
+		if backdrop {
+			want++
+		}
+		if len(r.f.Contents) != want || r.f.Contents[0].Image == nil {
 			t.Fatalf("a frame has %d contents", len(r.f.Contents))
 		}
-		return int(r.f.Contents[0].Image.RGBAAt(5, 5).R)
+		red := int(r.f.Contents[0].Image.RGBAAt(5, 5).R)
+		if backdrop {
+			im := r.f.Contents[1].Image
+			if got := int(im.RGBAAt(im.Rect.Dx()/2, im.Rect.Dy()/2).R); got != red {
+				t.Errorf("backdrop shows %d, canvas shows %d", got, red)
+			}
+		}
+		return red
 	}
 	for i := 0; !almostBusy(); i++ {
 		if i > 30 {
@@ -116,7 +137,7 @@ func TestCompositorCanvasLater(t *testing.T) {
 		if r.err != nil {
 			t.Fatal(r.err)
 		}
-		if len(r.f.Contents) > 0 {
+		if len(r.f.Contents) > 0 && !backdrop {
 			t.Fatal("a frame did not wait for the GPU")
 		}
 	}
@@ -217,6 +238,9 @@ func TestCompositorCanvasLayer(t *testing.T) {
 		{"in a translucent box", `<div style="opacity:.5;background:#cde">text` + fmt.Sprintf(canvas, "") + `<b>text</b></div>`, draw, "dcd", []string{`c.parentNode.style.opacity = .8`}},
 		{"filtered", fmt.Sprintf(canvas, "filter:invert(1)"), draw, "d", nil},
 		{"under a backdrop filter", fmt.Sprintf(canvas, "") + `<div style="position:absolute;left:20px;top:30px;width:120px;height:50px;backdrop-filter:blur(3px)"></div>`, draw, "d", nil},
+		{"under a fixed backdrop", fmt.Sprintf(canvas, "") + `<div style="position:fixed;left:20px;top:30px;width:120px;height:50px;backdrop-filter:blur(3px)"></div>`, draw, "dcf", []string{`scrollTo(0, 25)`, `c.style.marginLeft='250px'`, `c.style.marginLeft='0'`, `c.style.display='none'`}},
+		{"fixed backdrop webgl read later", fmt.Sprintf(canvas, "position:fixed;left:0;top:0") + `<div style="position:fixed;left:50px;top:50px;width:100px;height:50px;backdrop-filter:blur(3px)"></div>`, gl, "dcf", []string{`c.style.opacity='.4'`, `scrollTo(0, 70)`}},
+		{"two fixed backdrops", fmt.Sprintf(canvas, "position:fixed;left:0;top:0") + `<div style="position:fixed;left:20px;top:20px;width:40px;height:40px;backdrop-filter:blur(3px)"></div><div style="position:fixed;right:150px;top:20px;width:40px;height:40px;backdrop-filter:blur(3px)"></div>`, draw, "dcff", nil},
 		{"blended", `<div style="background:#aaf">` + fmt.Sprintf(canvas, "mix-blend-mode:multiply") + `</div>`, draw, "d", nil},
 		{"contained", fmt.Sprintf(canvas, "object-fit:contain"), draw, "d", nil},
 		{"small", `<canvas id=c width=60 height=50></canvas>`, draw, "d", nil},

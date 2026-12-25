@@ -154,19 +154,43 @@ type sfntTable struct {
 // aligned and zero-padded, with their checksums and the head table's
 // checkSumAdjustment.
 func buildSFNT(flavor uint32, tables []sfntTable) []byte {
+	out, err := packTables(flavor, tables)
+	if err != nil {
+		webFontFail(err)
+	}
+	return out
+}
+
+func packTables(flavor uint32, tables []sfntTable) ([]byte, error) {
+	return packSFNT(flavor, tables,
+		func(t sfntTable) (uint32, int64) { return t.tag, int64(len(t.data)) },
+		func(t sfntTable, dst []byte) bool { return copy(dst, t.data) == len(dst) })
+}
+
+// packSFNT gives each table its final place before reading any data.
+// Installed fonts can read straight from a collection into that space.
+func packSFNT[T any](flavor uint32, tables []T, info func(T) (uint32, int64), read func(T, []byte) bool) ([]byte, error) {
 	n := len(tables)
 	if n == 0 || n > maxWebFontTables {
-		webFontFail(errWebFontData)
+		return nil, errWebFontData
 	}
-	slices.SortFunc(tables, func(a, b sfntTable) int { return cmp.Compare(a.tag, b.tag) })
-	size := 12 + 16*n
+	slices.SortFunc(tables, func(a, b T) int {
+		x, _ := info(a)
+		y, _ := info(b)
+		return cmp.Compare(x, y)
+	})
+	size := int64(12 + 16*n)
+	var last uint32
 	for i, t := range tables {
-		if i > 0 && t.tag == tables[i-1].tag {
-			webFontFail(errWebFontData)
+		tag, length := info(t)
+		if i > 0 && tag == last {
+			return nil, errWebFontData
 		}
-		if size += (len(t.data) + 3) &^ 3; size > maxWebFontSize {
-			webFontFail(errWebFontSize)
+		last = tag
+		if length < 0 || length > maxWebFontSize-size {
+			return nil, errWebFontSize
 		}
+		size += (length + 3) &^ 3
 	}
 	out := make([]byte, size)
 	be := binary.BigEndian
@@ -179,18 +203,21 @@ func buildSFNT(flavor uint32, tables []sfntTable) []byte {
 	off, head := 12+16*n, -1
 	var sum uint32
 	for i, t := range tables {
-		copy(out[off:], t.data)
-		if t.tag == sfntTag("head") && len(t.data) >= 12 {
+		tag, length := info(t)
+		if !read(t, out[off:off+int(length)]) {
+			return nil, errWebFontData
+		}
+		if tag == sfntTag("head") && length >= 12 {
 			head = off
 			be.PutUint32(out[off+8:], 0) // checkSumAdjustment
 		}
-		end := off + (len(t.data)+3)&^3
+		end := off + (int(length)+3)&^3
 		c := sfntChecksum(out[off:end])
 		rec := out[12+16*i:]
-		be.PutUint32(rec, t.tag)
+		be.PutUint32(rec, tag)
 		be.PutUint32(rec[4:], c)
 		be.PutUint32(rec[8:], uint32(off))
-		be.PutUint32(rec[12:], uint32(len(t.data)))
+		be.PutUint32(rec[12:], uint32(length))
 		sum += c
 		off = end
 	}
@@ -198,7 +225,7 @@ func buildSFNT(flavor uint32, tables []sfntTable) []byte {
 		sum += sfntChecksum(out[:12+16*n])
 		be.PutUint32(out[head+8:], 0xb1b0afba-sum)
 	}
-	return out
+	return out, nil
 }
 
 // sfntChecksum sums big-endian 32-bit words of 4-byte aligned data.

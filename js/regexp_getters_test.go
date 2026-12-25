@@ -33,3 +33,18 @@ func TestRegExpFastAfterGetters(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyRegExpReadOnly(t *testing.T) {
+	got := mustRun(t, New().Realm(), `
+		/(b)/.test("abc");
+		for (const k of ["$1", "$9", "$&", "lastMatch", "lastParen", "leftContext", "rightContext"]) {
+			if (Object.getOwnPropertyDescriptor(RegExp, k).set !== undefined ||
+				Reflect.set(RegExp, k, "changed")) throw Error(k);
+		}
+		RegExp.input = "input";
+		[RegExp.$_, RegExp.$1, RegExp.leftContext, RegExp.rightContext].join(",")
+	`)
+	if got.String() != "input,b,a,c" {
+		t.Fatal(got)
+	}
+}

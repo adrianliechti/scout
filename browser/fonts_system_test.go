@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/layout/font"
+	"github.com/adrianliechti/scout/layout/layouttest"
 )
+
+func init() { layouttest.UseReferenceFonts() }
 
 // TestSystemFonts sets text in fonts that are installed, with
 // Options.SystemFonts, in a process of its own: scout looks for them once.

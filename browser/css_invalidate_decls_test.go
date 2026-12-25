@@ -117,8 +117,6 @@ walk(document.documentElement); return out.join('\n') })()`
 		t.Run(fmt.Sprint(shard), func(t *testing.T) {
 			t.Parallel()
 			_, p := newTestPage(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Second)
-			defer cancel()
 			for seed := shard + 1; seed <= seeds; seed += shards {
 				r := rand.New(rand.NewPCG(seed, 11))
 				pick := func(vs []string) string { return vs[r.IntN(len(vs))] }
@@ -142,9 +140,7 @@ walk(document.documentElement); return out.join('\n') })()`
 				var body, shadow strings.Builder
 				tree(&body, 0)
 				tree(&shadow, 3)
-				if err := p.SetContent(ctx, `<!DOCTYPE html><style>`+style+`</style><body>`+body.String()+`</body>`); err != nil {
-					t.Fatal(err)
-				}
+				loadHTML(t, p, `<!DOCTYPE html><style>`+style+`</style><body>`+body.String()+`</body>`)
 				setup := fmt.Sprintf(`globalThis.all = () => { const l = [document.documentElement, document.body], w = (r) => { for (const e of r.querySelectorAll('*')) { if (e.localName == 'style') continue; l.push(e); if (e.shadowRoot) w(e.shadowRoot) } }; w(document.body); return l };
 for (const e of document.querySelectorAll('x-s')) e.attachShadow({ mode: 'open' }).innerHTML = %q; 0`, `<style>`+style+` `+shadowRules+`</style><div class=a><slot class=b></slot></div>`+strings.ReplaceAll(shadow.String(), "x-s", "p"))
 				steps := []string{setup}
@@ -393,4 +389,45 @@ func TestCSSViewportRandom(t *testing.T) {
 		}
 		return ""
 	})
+}
+
+// Mix frequently absent properties with more names than the small
+// per-element cache holds. A declaration can change an inherited value
+// without changing any of the rules matched by the descendant.
+func TestCSSMissingCustomProperties(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<style>
+		#leaf {width:var(--v0, 15px); height:var(--v64, 24px)}
+		#leaf::before {content:var(--label,"missing")}
+	</style><div id="outer"><div id="middle"><div id="leaf"></div></div></div>`)
+	expect(t, p, `
+		const outerStyle=document.querySelector("#outer").style;
+		const middleStyle=document.querySelector("#middle").style;
+		const leafEl=document.querySelector("#leaf");
+		const style=getComputedStyle(leafEl), before=getComputedStyle(leafEl,"::before");
+		const names=Array.from({length:65},(_,i)=>"--v"+i);
+		const inspect=()=>[style.width,style.height,before.content,...names.map(n=>style.getPropertyValue(n)).filter(Boolean)].join("|");
+		inspect()
+	`, `15px|24px|"missing"`)
+	expect(t, p, `outerStyle.setProperty("--v17","17px"); inspect()`, `15px|24px|"missing"|17px`)
+	expect(t, p, `outerStyle.removeProperty("--v17"); inspect()`, `15px|24px|"missing"`)
+	expect(t, p, `
+		outerStyle.setProperty("--v0","32px");
+		outerStyle.setProperty("--v17","19px");
+		outerStyle.setProperty("--v64","41px");
+		outerStyle.setProperty("--label",'"present"');
+		inspect()
+	`, `32px|41px|"present"|32px|19px|41px`)
+	expect(t, p, `
+		middleStyle.setProperty("--v0","initial");
+		middleStyle.setProperty("--v64","54px");
+		outerStyle.removeProperty("--v17");
+		outerStyle.removeProperty("--label");
+		inspect()
+	`, `15px|54px|"missing"|54px`)
+	expect(t, p, `outerStyle.cssText="";middleStyle.cssText="";inspect()`, `15px|24px|"missing"`)
+	expect(t, p, `
+		CSS.registerProperty({ name:"--v17", syntax:"<length>", inherits:true, initialValue:"12px" });
+		inspect()
+	`, `15px|24px|"missing"|12px`)
 }

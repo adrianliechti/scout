@@ -332,7 +332,7 @@ func (in *instancer) run(version uint32) ([]byte, error) {
 	if gpos := in.t["GPOS"]; gpos != nil {
 		out["GPOS"] = in.applyPosVariations(gpos, in.t["GDEF"])
 	}
-	return sfntFromTables(version, out), nil
+	return packInstance(version, out)
 }
 
 // tupleFactors appends the per-axis scalars of a tuple's region (start and
@@ -879,62 +879,13 @@ func (in *instancer) applyCvar(c, cvt []byte) []byte {
 	return cvt
 }
 
-// sfntFromTables writes an sfnt of the tables: the table records sorted by
-// tag, each table 4-byte aligned, with checksums.
-func sfntFromTables(version uint32, tables map[string][]byte) []byte {
-	tags := make([]string, 0, len(tables))
-	size := 0
+// packInstance writes the tables of an instance as a standalone font.
+func packInstance(version uint32, tables map[string][]byte) ([]byte, error) {
+	dir := make([]sfntTable, 0, len(tables))
 	for tag, t := range tables {
 		if len(tag) == 4 {
-			tags = append(tags, tag)
-			size += (len(t) + 3) &^ 3
+			dir = append(dir, sfntTable{sfntTag(tag), t})
 		}
 	}
-	slices.Sort(tags)
-	n := len(tags)
-	out := make([]byte, 12+16*n, 12+16*n+size)
-	binary.BigEndian.PutUint32(out[0:], version)
-	binary.BigEndian.PutUint16(out[4:], uint16(n))
-	es := 0
-	for 2<<es <= n {
-		es++
-	}
-	binary.BigEndian.PutUint16(out[6:], uint16(16<<es))
-	binary.BigEndian.PutUint16(out[8:], uint16(es))
-	binary.BigEndian.PutUint16(out[10:], uint16(16*n-16<<es))
-	head := -1
-	for i, tag := range tags {
-		t := tables[tag]
-		off := len(out)
-		out = append(out, t...)
-		out = append(out, make([]byte, (4-len(t)&3)&3)...)
-		if tag == "head" && len(t) >= 12 {
-			head = off
-			binary.BigEndian.PutUint32(out[off+8:], 0)
-		}
-		rec := 12 + 16*i
-		copy(out[rec:], tag)
-		binary.BigEndian.PutUint32(out[rec+4:], sfntWordSum(out[off:off+(len(t)+3)&^3]))
-		binary.BigEndian.PutUint32(out[rec+8:], uint32(off))
-		binary.BigEndian.PutUint32(out[rec+12:], uint32(len(t)))
-	}
-	if head >= 0 {
-		binary.BigEndian.PutUint32(out[head+8:], 0xb1b0afba-sfntWordSum(out))
-	}
-	return out
-}
-
-// sfntWordSum sums b, padded to whole words, as big-endian words.
-func sfntWordSum(b []byte) uint32 {
-	var s uint32
-	for len(b) >= 4 {
-		s += u32(b, 0)
-		b = b[4:]
-	}
-	if len(b) > 0 {
-		var w [4]byte
-		copy(w[:], b)
-		s += u32(w[:], 0)
-	}
-	return s
+	return packTables(version, dir)
 }

@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +172,52 @@ f rgb(1, 1, 1) rgb(4, 4, 4) 0.5 15px`},
 	}
 }
 
+// A container can resize without crossing a breakpoint. Its children
+// keep their styles until an answer changes, even across several resizes.
+func TestCSSContainerBreakpoints(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+	#box { container-type: inline-size; font-size: 10px; width: 100px }
+	#item { height: 10px }
+	@container (min-width: 20em) { #item { height: 20px } }
+	@container (width > 300px) { #item::before { content: "wide" } }
+	</style><div id=box><div id=item></div></div>`)
+	p.Do(func(c *Context) {
+		n := findByID(c.doc, "item")
+		c.layoutTree()
+		for _, tc := range []struct {
+			width  int
+			keep   bool
+			height float64
+			wide   bool
+		}{{120, true, 10, false}, {150, true, 10, false}, {200, false, 20, false},
+			{300, true, 20, false}, {320, false, 20, true}, {330, true, 20, true},
+			{150, false, 10, false}} {
+			was := c.cssStyleOf(n, "")
+			c.Evaluate(fmt.Sprintf("box.style.width = '%dpx'", tc.width))
+			_, _, _, h := c.Box(n)
+			kept := c.cssStyleOf(n, "") == was
+			wide := c.cssComputedValue(n, "before", "content") == `"wide"`
+			if kept != tc.keep || h != tc.height || wide != tc.wide {
+				t.Errorf("width %d: kept %v, height %g, wide %v, want %v, %g, %v", tc.width, kept, h, wide, tc.keep, tc.height, tc.wide)
+			}
+		}
+	})
+}
+
+// A length reads the size itself even if all conditions still match.
+func TestCSSContainerLengthAndQuery(t *testing.T) {
+	testCSSInvalidation(t, `<!doctype html><style>
+	#box { container-type: inline-size; width: 200px }
+	@container (min-width: 100px) { #item { width: 50cqw } }
+	</style><div id=box><div id=item></div></div>`, nil, []cssEvalCase{
+		{`item.offsetWidth`, "100"},
+		{`box.style.width = "240px"; item.offsetWidth`, "120"},
+		{`box.style.display = "none"; getComputedStyle(item).width`, "auto"},
+		{`box.style.display = ""; item.offsetWidth`, "120"},
+	})
+}
+
 // Sheets that change places decide the same elements in another order.
 func TestCSSSheetsReordered(t *testing.T) {
 	_, p := newTestPage(t)
@@ -190,5 +237,130 @@ for (const order of [[0, 1, 2], [2, 0, 1], [1, 2, 0], [0, 2, 1], [0, 1], [1, 0],
 return out.join(', ') })()`)
 	if want := "3 1px 3px, 2 1px 3px, 1 1px 3px, 2 1px 3px, 2 1px auto, 1 1px auto, 2 1px 3px"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// A carousel can size the media inside each slide in cqw. Its width
+// must not feed back into the flex base on each forced layout.
+func TestCSSContainerIntrinsicSize(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+	body { margin: 0 }
+	#row { display: flex; width: 800px }
+	#row > div { container-type: inline-size; flex: 0 0 auto }
+	#fallback { contain-intrinsic-width: 140px }
+	#row p { margin: 0; width: 80cqw; height: 22px }
+	#both { container-type: size; display: inline-block; contain-intrinsic-size: 80px 34px }
+	#both div { width: 260px; height: 70px }
+	#vertical { container-type: inline-size; writing-mode: vertical-rl; display: inline-block; contain-intrinsic-height: 42px }
+	#vertical div { width: 35px; height: 120px }
+	</style>
+	<div id=row><div id=slide><p></p></div><div id=fallback><p></p></div></div>
+	<div id=both><div></div></div>
+	<div id=vertical><div></div></div>`)
+	got := eval(t, p, `(() => {
+	 const size = n => n.offsetWidth + 'x' + n.offsetHeight
+	 const out = [slide, fallback, fallback.firstChild, both, vertical].map(size)
+	 for (let i = 0; i < 8; i++) out.push(slide.offsetWidth)
+	 slide.style.width = '210px'
+	 out.push(size(slide.firstChild))
+	 return out.join(' ')
+	})()`)
+	if want := "0x22 140x22 112x22 80x34 35x42 0 0 0 0 0 0 0 0 168x22"; got != want {
+		t.Fatalf("container sizes %q, want %q", got, want)
+	}
+}
+
+// cqw depends only on width. A query on the other axis can still
+// change the style, but only if its result changes.
+func TestCSSContainerUnitAxes(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+	#box { container-type: size; width: 200px; height: 100px }
+	#item { width: 20cqw; height: 20px }
+	@container (height >= 140px) { #item { height: 30px } }
+	</style><div id=box><div id=item></div></div>`)
+	p.Do(func(c *Context) {
+		n := findByID(c.doc, "item")
+		c.layoutTree()
+		for _, tc := range []struct {
+			decl          string
+			keep          bool
+			width, height float64
+		}{
+			{"height='115px'", true, 40, 20},
+			{"height='140px'", false, 40, 30},
+			{"height='170px'", true, 40, 30},
+			{"width='250px'", false, 50, 30},
+			{"height='80px'", false, 50, 20},
+		} {
+			old := c.cssStyleOf(n, "")
+			if _, err := c.Evaluate("box.style." + tc.decl); err != nil {
+				t.Error(err)
+				return
+			}
+			_, _, w, h := c.Box(n)
+			same := c.cssStyleOf(n, "") == old
+			if same != tc.keep || w != tc.width || h != tc.height {
+				t.Errorf("%s kept %v, size %gx%g, want %v %gx%g", tc.decl, same, w, h, tc.keep, tc.width, tc.height)
+			}
+		}
+	})
+}
+
+// The query's logical axes use the container's writing mode. A length
+// like cqi uses the element's. Physical axes may find different ancestors.
+func TestCSSContainerWritingModes(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+	body { margin:0 }
+	#outer { container-type: size; width: 500px; height: 400px }
+	#q { container-type: inline-size; width: 150px; height: 200px; writing-mode: vertical-rl }
+	#x { width: 10cqw; height: 10cqh; margin-left: 10cqi; margin-top: 10cqb; padding-left: 10cqmin; padding-right: 10cqmax }
+	@container (height: 200px) { #x { left: 1px } }
+	@container (width: 500px) { #x { top: 1px } }
+	@container (inline-size: 200px) { #x { right: 1px } }
+	@container (block-size: 400px) { #x { bottom: 1px } }
+	</style><div id=outer><div id=q><div id=x></div></div></div>`)
+	got := eval(t, p, `(() => {
+	 const read = () => {
+	 const c = getComputedStyle(x)
+	 return [c.width,c.height,c.marginLeft,c.marginTop,c.paddingLeft,c.paddingRight,c.left,c.top,c.right,c.bottom].join(' ')
+	 }
+	 const r = [read()]
+	 x.style.writingMode = "horizontal-tb"
+	 r.push(read())
+	 q.style.containerType = "size"
+	 r.push(read())
+	 return r.join('|')
+	})()`)
+	want := "50px 20px 20px 50px 20px 50px 1px 1px 1px 1px|" +
+		"50px 20px 50px 20px 20px 50px 1px 1px 1px 1px|" +
+		"15px 20px 15px 20px 15px 20px 1px auto 1px auto"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestCSSContainerFirstRead(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+	.outer { container-type: size; width: 300px; height: 250px }
+	#inner { container-type: size; width: 200px; height: 150px }
+	</style><div class=outer><div id=inner><div id=item></div></div></div>`)
+	got := eval(t, p, `(() => {
+		item.style.margin = "10cqw"
+		const style = getComputedStyle(item)
+		const out = [style.marginLeft]
+		item.style.width = "10cqw"
+		item.style.height = "10cqh"
+		for (const display of ["inline", "table", "table-cell", "contents", "none", "block"]) {
+			inner.style.display = display
+			out.push(style.width + "," + style.height)
+		}
+		return out.join(" ")
+	})()`)
+	if want := "20px 30px,25px 30px,25px 30px,25px 30px,25px 30px,25px 20px,15px"; got != want {
+		t.Fatalf("first read and display changes %q, want %q", got, want)
 	}
 }

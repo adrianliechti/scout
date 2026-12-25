@@ -686,6 +686,11 @@ func (d *textDecoder) reset() {
 // decode decodes p; flush ends the stream. ok is false on an error in fatal
 // mode.
 func (d *textDecoder) decode(p []byte, flush, fatal bool) (string, bool) {
+	// Stylesheets and complete UTF-8 responses are normally valid.
+	// A chunk in the middle of a code point still needs the state machine.
+	if d.kind == "utf-8" && d.needed == 0 && utf8.Valid(p) {
+		return string(p), true
+	}
 	var sb strings.Builder
 	bad := false
 	emitErr := func() {

@@ -19,6 +19,7 @@ import (
 // these in the app, alongside the equivalent DOM overlays in canvas mode.
 type overlays struct {
 	link          string
+	exitNotice    bool
 	highlight     *devtools.Highlight
 	status, label caption
 	boxes         [4]bool
@@ -64,7 +65,11 @@ func (n *nativePage) caption(c *caption, id uint64, text string, width int) shel
 
 func (n *nativePage) appendOverlays(order []shell.Layer) []shell.Layer {
 	w, h := n.bounds.Dx(), n.bounds.Dy()
-	if n.link != "" {
+	if n.exitNotice {
+		l := n.caption(&n.status, math.MaxUint64, "Press Esc to exit fullscreen", w)
+		l.Bounds = l.Bounds.Add(image.Pt((w-l.Bounds.Dx())/2, n.pixel(24)))
+		order = append(order, l)
+	} else if n.link != "" {
 		l := n.caption(&n.status, math.MaxUint64, n.link, w*65/100)
 		l.Bounds = l.Bounds.Add(image.Pt(n.pixel(6), h-l.Bounds.Dy()-n.pixel(6)))
 		order = append(order, l)

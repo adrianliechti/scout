@@ -170,7 +170,8 @@ func IsIDStart(r rune) bool {
 	if r < 0x80 {
 		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '$' || r == '_'
 	}
-	return unicode.IsLetter(r) || unicode.Is(unicode.Nl, r) || unicode.Is(unicode.Other_ID_Start, r)
+	// U+2E2F (VERTICAL TILDE) is the only letter in Pattern_Syntax.
+	return r != 0x2e2f && (unicode.IsLetter(r) || unicode.Is(unicode.Nl, r) || unicode.Is(unicode.Other_ID_Start, r))
 }
 
 // IsIDPart reports whether r can continue an identifier.

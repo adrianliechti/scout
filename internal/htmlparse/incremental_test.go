@@ -37,6 +37,77 @@ func parseChunks(src []string) (*Node, error) {
 	return ps.Document(), ps.Err()
 }
 
+func TestFragmentCDATA(t *testing.T) {
+	const src = "<![CDATA[x]]>y<![CDATA[z]]>"
+	for _, tc := range []struct{ ns, tag, want string }{
+		{"svg", "title", "xyz"},
+		{"svg", "path", "xyz"},
+		{"svg", "template", "xyz"},
+		{"math", "mn", "xyz"},
+		{"", "div", "<!--[CDATA[x]]-->y<!--[CDATA[z]]-->"},
+	} {
+		ctx := &Node{Type: ElementNode, Namespace: tc.ns, Data: tc.tag, DataAtom: atom.Lookup([]byte(tc.tag))}
+		nodes, err := ParseFragment(strings.NewReader(src), ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		for _, n := range nodes {
+			got += render(t, n)
+		}
+		if got != tc.want {
+			t.Errorf("whole fragment in %s = %q, want %q", tc.tag, got, tc.want)
+		}
+		ps, err := NewFragmentParser(ctx, nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range chars(src) {
+			ps.Write(s)
+			ps.Pump()
+		}
+		ps.Close()
+		ps.Pump()
+		if got, want := render(t, ps.Root()), "<html>"+tc.want+"</html>"; got != want {
+			t.Errorf("streamed fragment in %s = %q, want %q", tc.tag, got, want)
+		}
+	}
+}
+
+func TestTemplateFragmentForms(t *testing.T) {
+	ctx := &Node{Type: ElementNode, Data: "template", DataAtom: atom.Template}
+	nodes, err := ParseFragment(strings.NewReader("<form><form><div>a</form>b"), ctx)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("fragment: %v, %d nodes", err, len(nodes))
+	}
+	if got, want := render(t, nodes[0]), "<form><form><div>a</div></form>b</form>"; got != want {
+		t.Errorf("template content = %q, want %q", got, want)
+	}
+}
+
+func TestEmptyEndTagDoesNotSplitText(t *testing.T) {
+	doc, err := parseChunks(chars("<head>\n  </>\n  <title>x</title></head><pre></>\nx</pre>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := render(t, doc), "<html><head>\n  \n  <title>x</title></head><body><pre>x</pre></body></html>"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func BenchmarkIncrementalTextRuns(b *testing.B) {
+	const chunk = "<![CDATA[0123456789abcdef]]>"
+	src := []byte("<svg>" + strings.Repeat(chunk, 4096) + "</svg>")
+	b.ReportAllocs()
+	for b.Loop() {
+		p := NewDocumentParser(&Hooks{}, true, src)
+		p.Pump()
+		if err := p.Err(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func chars(s string) []string {
 	var out []string
 	for _, r := range s {
@@ -92,6 +163,14 @@ func TestHtml5libIncremental(t *testing.T) {
 				bad++
 				t.Logf("%s %q: %v", filepath.Base(f), src, err)
 				continue
+			}
+			doc := NewDocumentParser(nil, true, []byte(src))
+			for doc.Pump() != nil {
+				doc.EnterScript()
+				doc.LeaveScript()
+			}
+			if err := doc.Err(); err != nil || render(t, want) != render(t, doc.Document()) {
+				t.Errorf("%s %q: document parser differs: %v", filepath.Base(f), src, err)
 			}
 			if w, g := render(t, want), render(t, got); w != g {
 				bad++
@@ -257,4 +336,183 @@ func datCases(t *testing.T, path string) []datCase {
 		out = append(out, datCase{data: sections["#data"], doc: doc, scripting: !off})
 	}
 	return out
+}
+
+// Keep both an outer write and the tail of the network input pending.
+func TestScriptInsertionPoints(t *testing.T) {
+	for _, extra := range []string{"", strings.Repeat("x", 10000)} {
+		ps := NewParser(nil, true)
+		ps.Write("<body>start<script>1</script>end")
+		if ps.Pump() == nil {
+			t.Fatal("missing outer script")
+		}
+		ps.EnterScript()
+		ps.Insert("a<script>2</script>b")
+		ps.Insert("c")
+		ps.Write("!")
+		ps.Close()
+		if ps.Pump() == nil {
+			t.Fatal("missing inner script")
+		}
+		ps.EnterScript()
+		ps.Insert("[" + extra)
+		ps.Insert("]")
+		if s := ps.Pump(); s != nil || ps.Done() {
+			t.Fatal("read past inner insertion point")
+		}
+		ps.LeaveScript()
+		if s := ps.Pump(); s != nil || ps.Done() {
+			t.Fatal("read past outer insertion point")
+		}
+		ps.Insert("d")
+		ps.LeaveScript()
+		if s := ps.Pump(); s != nil || !ps.Done() || ps.Err() != nil {
+			t.Fatalf("incomplete parse: %v", ps.Err())
+		}
+		want := "<html><head></head><body>start<script>1</script>a<script>2</script>[" + extra + "]bcdend!</body></html>"
+		if got := render(t, ps.Document()); got != want {
+			t.Fatalf("input order lost, got %.120q (%d bytes)", got, len(got))
+		}
+	}
+}
+
+func BenchmarkParserScriptHandoffs(b *testing.B) {
+	src := strings.Repeat("<script>0</script>", 128) + strings.Repeat("tail ", 100000)
+	b.SetBytes(int64(len(src)))
+	b.ReportAllocs()
+	for b.Loop() {
+		p := NewParser(nil, true)
+		p.Write(src)
+		p.Close()
+		n := 0
+		for p.Pump() != nil {
+			p.EnterScript()
+			p.LeaveScript()
+			n++
+		}
+		if n != 128 || p.Err() != nil {
+			b.Fatal(n, p.Err())
+		}
+	}
+}
+
+// A scanner and the parser consume the same immutable bytes. Their
+// mutable lookahead and markup inserted by scripts must remain private.
+func TestDocumentSource(t *testing.T) {
+	const a = "<body><script>outer()</script>"
+	const inserted = "<script>inner()</script><i>x</i>"
+	tail := "<b>déjà</b>" + strings.Repeat("long tail ", 5000) + "<q>end</q>"
+	src := []byte(a + tail)
+	var p *Parser
+	got := map[string]int{}
+	p = NewDocumentParser(&Hooks{Insert: func(_, n, _ *Node) {
+		if off, ok := p.SourceTagEnd(); ok && n.Type == ElementNode {
+			got[n.Data] = off
+		}
+	}}, true, src)
+	if p.Pump() == nil {
+		t.Fatal("missing first script")
+	}
+	p.EnterScript()
+	scan := p.Speculate(nil)
+	p.Insert(inserted)
+	if p.Pump() == nil {
+		t.Fatal("missing inserted script")
+	}
+	p.EnterScript()
+	p.Insert("<u>nested</u>")
+	p.LeaveScript()
+	// The rest of the inserted input is still pending at this point.
+	p.LeaveScript()
+	for _, ps := range []*Parser{scan, p} {
+		if ps.Pump() != nil || !ps.Done() || ps.Err() != nil {
+			t.Fatalf("incomplete parse: %v", ps.Err())
+		}
+	}
+	if !strings.Contains(render(t, p.Document()), "inner()</script><u>nested</u><i>x</i><b>déjà") ||
+		strings.Contains(render(t, scan.Document()), "inner()") || string(src) != a+tail {
+		t.Fatalf("document or scanner input changed: %.150q, %.150q", render(t, p.Document()), render(t, scan.Document()))
+	}
+	for _, name := range []string{"script", "b", "q"} {
+		tag := "<" + name + ">"
+		want := strings.Index(a+tail, tag) + len(tag)
+		if got[name] != want {
+			t.Errorf("%s end at %d, want %d", name, got[name], want)
+		}
+	}
+	for _, name := range []string{"u", "i"} {
+		if _, ok := got[name]; ok {
+			t.Errorf("generated tag %s got a document position", name)
+		}
+	}
+}
+
+func BenchmarkDocumentParser(b *testing.B) {
+	input := []byte(strings.Repeat("<script>0</script>", 128) + strings.Repeat("tail ", 100000))
+	b.SetBytes(int64(len(input)))
+	b.ReportAllocs()
+	for b.Loop() {
+		p := NewDocumentParser(nil, true, input)
+		n := 0
+		for p.Pump() != nil {
+			p.EnterScript()
+			p.LeaveScript()
+			n++
+		}
+		if n != 128 || p.Err() != nil {
+			b.Fatal(n, p.Err())
+		}
+	}
+}
+
+// A speculative parser can drop script text but must discover exactly
+// the same following elements, including around escaped script data.
+func TestScannerScriptBoundaries(t *testing.T) {
+	for _, data := range []string{
+		"", "<", "<!", "<!-", "<!--", "<!-->", "<!--<script", "test < 2 && x < 3",
+		"<script></scripture>", "<!--<script></script><meta name=fake>-->",
+		"<!--<ScRiPt >data</sCrIpT >-->", "<!---<script/><!--</script><link>--->",
+		"<!--<script>--></script><link rel=preload><script>", "a\x00b\r\nc💚",
+	} {
+		text := "<script>" + data + "</sCrIpT ><link rel=stylesheet><script>2</script><body>text"
+		parse := func(step int, skip bool) string {
+			hooks := &Hooks{}
+			if skip {
+				hooks.SkipScriptText = func(int) {}
+			}
+			ps := NewParser(hooks, true)
+			for i := 0; i < len(text); i += step {
+				ps.Write(text[i:min(len(text), i+step)])
+				for ps.Pump() != nil {
+				}
+			}
+			ps.Close()
+			for ps.Pump() != nil {
+			}
+			if err := ps.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if !skip {
+				var strip func(*Node)
+				strip = func(n *Node) {
+					if n.Type == ElementNode && n.Data == "script" {
+						for n.FirstChild != nil {
+							n.RemoveChild(n.FirstChild)
+						}
+					}
+					for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+						strip(ch)
+					}
+				}
+				strip(ps.Document())
+			}
+			return render(t, ps.Document())
+		}
+		want := parse(len(text), false)
+		for i := 1; i <= len(text); i++ {
+			if got := parse(i, true); got != want {
+				t.Fatalf("for %q in chunks of %d: got %q, want %q", data, i, got, want)
+			}
+		}
+	}
 }

@@ -66,6 +66,10 @@ func dynClass(k dynKind) *js.Class {
 		Named: func(o *js.Object, name string) (v js.Value, ok bool) {
 			d := dynOf(o)
 			defer dynRecover(o)
+			if decl, ok := d.(*cssStyleDecl); ok {
+				// Avoid doing the property lookup twice for prototype methods.
+				return decl.lookup(name)
+			}
 			v = d.Get(name)
 			if v.IsUndefined() && !d.Has(name) {
 				return js.Undefined, false
@@ -199,9 +203,30 @@ func (l *jsIndexed) call(f *js.Object, args ...js.Value) js.Value {
 	return v
 }
 
+// domIndex recognizes Web IDL array index property names. Most property
+// accesses are for a named property or a method. Don't allocate a parse
+// error for those, or convert a successful parse back to decimal.
+func domIndex(key string) (int, bool) {
+	if len(key) == 0 || len(key) > 10 || key[0] < '0' || key[0] > '9' || len(key) > 1 && key[0] == '0' {
+		return 0, false
+	}
+	var n uint64
+	for i := 0; i < len(key); i++ {
+		d := key[i] - '0'
+		if d > 9 {
+			return 0, false
+		}
+		n = n*10 + uint64(d)
+	}
+	if n >= 1<<32-1 || int(n) < 0 {
+		return 0, false
+	}
+	return int(n), true
+}
+
 func (l *jsIndexed) index(key string) (int, bool) {
-	i, err := strconv.Atoi(key)
-	if err != nil || i < 0 || strconv.Itoa(i) != key || i >= l.dynLen() {
+	i, ok := domIndex(key)
+	if !ok || i >= l.dynLen() {
 		return 0, false
 	}
 	return i, true
@@ -219,8 +244,8 @@ func (l *jsIndexed) Get(key string) js.Value {
 func (l *jsIndexed) Has(key string) bool { _, ok := l.index(key); return ok }
 
 func (l *jsIndexed) Set(key string, v js.Value) bool {
-	i, err := strconv.Atoi(key)
-	if err != nil || i < 0 || strconv.Itoa(i) != key {
+	i, ok := domIndex(key)
+	if !ok {
 		return false
 	}
 	l.call(l.set, js.Int(int64(i)), v)
@@ -242,7 +267,7 @@ func (m *namedNodeMap) dynLen() int      { return len(m.n.Attr) }
 func (t *tokenList) dynLen() int         { return len(t.tokens()) }
 func (d *cssStyleDecl) dynLen() int      { return len(d.names()) }
 func (l *cssRuleList) dynLen() int       { return len(l.rules()) }
-func (s *selectIndexed) dynLen() int     { return len(s.c.selectOptions(s.sel)) }
+func (s *selectIndexed) dynLen() int     { return selectOptionCount(s.sel) }
 func (f *formNamed) dynLen() int         { return len(f.items()) }
 func (k *cssKeyframesList) dynLen() int  { return len(k.r.children) }
 func (l *cssStyleSheetList) dynLen() int { return len(l.sheets()) }

@@ -1646,7 +1646,7 @@ func (fr *inlineFrame) outer(pc int32) int32 {
 // exitData is jitCompiler.exitData, for the instruction in.
 func (e *optEmitter) exitData(in *instr, pc, sp, place int32, next masm.Label) {
 	a := e.a
-	a.Word(uint32(in.op) | uint32(in.dispatch)<<16)
+	a.Word(in.headerWord())
 	for _, v := range []int32{in.a, in.b, in.c, pc, sp, place} {
 		a.Word(uint32(v))
 	}
@@ -1727,7 +1727,7 @@ func (e *optEmitter) fragment(m *mop) {
 	for len(e.leaders) < n {
 		e.leaders = append(e.leaders, true) // (for the instruction to be by itself)
 	}
-	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: seen, leader: e.leaders[:n], at: int32(fr.at), depth: info.depth, flow: make([]flow, n),
+	c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc, seen: seen, leader: e.leaders[:n], at: int32(fr.at), depth: info.depth,
 		labels: make([]masm.Label, n), entry: make([]masm.Label, n), locals: make([]local, fc.nlocals), stack: make([]entry, m.v.aux)}}
 	c.out, c.interp, c.ret = e.out, a.NewLabel(), a.NewLabel()
 	for i := range c.entry {

@@ -22,7 +22,10 @@ func init() {
 		r.s.target.page.Reload(func(string, error) {})
 		return nil, nil
 	}
-	handlers["Page.stopLoading"] = func(r *request) (any, error) { return nil, nil }
+	handlers["Page.stopLoading"] = func(r *request) (any, error) {
+		r.s.target.page.StopLoading()
+		return nil, nil
+	}
 	handlers["Page.getFrameTree"] = func(r *request) (any, error) {
 		t := r.s.target
 		var f map[string]any
@@ -283,7 +286,7 @@ func netErrorText(err error) string {
 		return "net::ERR_TIMED_OUT"
 	case strings.Contains(s, "x509") || strings.Contains(s, "certificate"):
 		return "net::ERR_CERT_AUTHORITY_INVALID"
-	case strings.Contains(s, "unsupported protocol scheme"):
+	case errors.Is(err, context.Canceled), strings.Contains(s, "unsupported protocol scheme"):
 		return "net::ERR_ABORTED"
 	case errors.As(err, &op):
 		return "net::ERR_CONNECTION_FAILED"

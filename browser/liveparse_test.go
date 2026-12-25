@@ -23,6 +23,27 @@ func loadHTML(t *testing.T, p *Page, src string) {
 	}
 }
 
+func TestFragmentContext(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<form><div id=here></div></form>`)
+	got := eval(t, p, `(() => {
+		const ns = "http://www.w3.org/1998/Math/MathML";
+		const m = document.createElementNS(ns, "m:mn");
+		const a = document.createElementNS(ns, "m:annotation-xml");
+		a.setAttribute("encoding", "text/html");
+		m.innerHTML = "x<![CDATA[y]]><figure></figure><mglyph/>";
+		a.innerHTML = "<figure></figure>";
+		const div = document.getElementById("here");
+		div.innerHTML = "<form><input></form>";
+		return [m.textContent, m.childNodes.length, m.firstElementChild instanceof HTMLElement,
+			m.lastElementChild.namespaceURI === ns, a.firstChild instanceof HTMLElement,
+			div.firstChild.localName].join();
+	})()`)
+	if got != "xy,3,true,true,true,input" {
+		t.Errorf("fragment context = %s", got)
+	}
+}
+
 // The document's source is parsed incrementally: a script sees the nodes
 // before it only, and document.write() feeds the same input stream at the
 // insertion point after the script.
@@ -42,6 +63,38 @@ func TestParserScriptsSeePartialTree(t *testing.T) {
 	}
 	if got := eval(t, p, `document.querySelector('td').innerHTML`); got != "<script>document.write(\"<i>\")</script><i>Y</i>" {
 		t.Errorf("table cell = %s", got)
+	}
+}
+
+func TestParserSVGScript(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<script>window.order = "start"</script>
+		<svg>
+		  <script href="data:text/javascript,order+='A'"/>
+		  <script xlink:href="data:text/javascript,order+='B'"></script>
+		  <script xlink:href="data:text/javascript,order+='X'" href="data:text/javascript,order+='C'"/>
+		  <script src="data:text/javascript,order+='X'"/>
+		</svg>
+		<script>order += "end"</script>`)
+	if got := eval(t, p, "order"); got != "startABCend" {
+		t.Errorf("SVG script order = %s", got)
+	}
+	loadHTML(t, p, `<meta http-equiv="Content-Security-Policy" content="script-src 'none'">
+		<svg><script href="data:text/javascript,window.blocked=true"/></svg>`)
+	if got := eval(t, p, "typeof window.blocked"); got != "undefined" {
+		t.Errorf("SVG script ran despite CSP")
+	}
+}
+
+func TestParserTextMutationBoundaries(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<body><script>
+		window.changes = [];
+		new MutationObserver(records => changes.push(...records.map(r=>r.oldValue)))
+			.observe(document.body, {characterData:true, characterDataOldValue:true, subtree:true});
+	</script>a</ignored>b</>c</ignored>d`)
+	if got := eval(t, p, `[document.body.lastChild.data, ...changes].join()`); got != "abcd,a,abc" {
+		t.Errorf("text and mutation old values = %s", got)
 	}
 }
 
@@ -302,5 +355,34 @@ func TestParserSpeculatesLongDocuments(t *testing.T) {
 		if want > 0 && float64(requested[path].UnixMicro())/1000 >= reached {
 			t.Errorf("%s requested %.0fms after the parser reached it", path, float64(requested[path].UnixMicro())/1000-reached)
 		}
+	}
+}
+
+func TestDocumentScriptColumns(t *testing.T) {
+	_, p := newTestPage(t)
+	src := "<!doctype html>\n" + `<p>ä🙂</p><script id=a>document.write('<script id=added>void 0<\/script>')</script>` +
+		`<button id=b onclick="void 0">🎨</button><script id=c>void 0</script>` +
+		"\r\n" + strings.Repeat(" ", 10000) + `<script id=d>void 0</script>`
+	loadHTML(t, p, src)
+	if err := p.Do(func(c *Context) {
+		for _, id := range []string{"a", "b", "c", "d"} {
+			n := c.elementByID(c.doc, id)
+			got, ok := c.scriptPos.lookup(n)
+			if id == "b" {
+				got, ok = c.handlerPos.lookup(n)
+			}
+			start := strings.Index(src, "id="+id)
+			prefix := src[:start+strings.IndexByte(src[start:], '>')+1]
+			want := [2]int{1 + strings.Count(prefix, "\n"), 1 + utf16Len(prefix[strings.LastIndexByte(prefix, '\n')+1:])}
+			if !ok || got != want {
+				t.Errorf("%s: got %v, want %v", id, got, want)
+			}
+		}
+		added := c.elementByID(c.doc, "added")
+		if _, ok := c.scriptPos.lookup(added); ok || added == nil {
+			t.Error("expected a written script without a document position")
+		}
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

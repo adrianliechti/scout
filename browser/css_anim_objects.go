@@ -416,7 +416,13 @@ func (c *Context) installAnimObjects(nat *js.Object) {
 		switch {
 		case o.pending:
 			l, _ := clock.local(now)
-			hold, pending = js.Number(math.Round(l*1000)/1000), 1
+			// Rounding a small timeline subtraction error can produce -0.
+			// A just-started transition exposes positive zero to script.
+			l = math.Round(l*1000) / 1000
+			if l == 0 {
+				l = 0
+			}
+			hold, pending = js.Number(l), 1
 			if clock.held {
 				pending = 2
 			}

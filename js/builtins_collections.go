@@ -166,6 +166,50 @@ type mapMove struct {
 	all  bool
 }
 
+func (m *orderedMap) allocEntries(n int) {
+	m.entries, m.first = make([]mapEntry, 0, n), 0
+	if n == mapSmall {
+		m.little = [mapSmall]uint32{}
+		m.buckets = m.little[:]
+	} else {
+		m.buckets = make([]uint32, n)
+	}
+}
+
+// appendEntry copies a known unique entry into a map with enough space.
+// The caller sets the size once for the whole table.
+func (m *orderedMap) appendEntry(e *mapEntry) {
+	b := &m.buckets[e.hash&uint32(len(m.buckets)-1)]
+	m.entries = append(m.entries, mapEntry{e.key, e.value, e.hash, *b})
+	*b = uint32(len(m.entries))
+}
+
+// clone takes a snapshot without growing the new table or rehashing keys.
+// A dense table with the same capacity already has the right bucket chains.
+func (m *orderedMap) clone() *orderedMap {
+	dst := newOrderedMap()
+	if m.size == 0 {
+		return dst
+	}
+	n := mapSmall
+	for n < int(m.size) {
+		n *= 2
+	}
+	dst.allocEntries(n)
+	dst.size = m.size
+	if len(m.entries) == int(m.size) && cap(m.entries) == n {
+		dst.entries = append(dst.entries, m.entries...)
+		copy(dst.buckets, m.buckets)
+		return dst
+	}
+	for i := m.first; i < uint32(len(m.entries)); i++ {
+		if e := &m.entries[i]; !e.key.isEmpty() {
+			dst.appendEntry(e)
+		}
+	}
+	return dst
+}
+
 // resize gives the map room for more entries, but for no more than it needs,
 // and leaves out those that were deleted.
 func (m *orderedMap) resize() {
@@ -174,13 +218,7 @@ func (m *orderedMap) resize() {
 		n *= 2
 	}
 	old := m.entries
-	m.entries, m.first = make([]mapEntry, 0, n), 0
-	if n == mapSmall {
-		m.little = [mapSmall]uint32{}
-		m.buckets = m.little[:]
-	} else {
-		m.buckets = make([]uint32, n)
-	}
+	m.allocEntries(n)
 	var gone []uint32
 	for i := range old {
 		e := &old[i]
@@ -188,9 +226,7 @@ func (m *orderedMap) resize() {
 			gone = append(gone, uint32(i))
 			continue
 		}
-		b := &m.buckets[e.hash&uint32(n-1)]
-		m.entries = append(m.entries, mapEntry{e.key, e.value, e.hash, *b})
-		*b = uint32(len(m.entries))
+		m.appendEntry(e)
 	}
 	to := unsafe.SliceData(m.entries)
 	if gone == nil {
@@ -211,15 +247,24 @@ func (m *orderedMap) remove(k Value) bool {
 	if e == nil {
 		return false
 	}
+	m.erase(e)
+	if m.sparse() {
+		m.resize()
+	}
+	return true
+}
+
+func (m *orderedMap) erase(e *mapEntry) {
 	e.key, e.value = empty, Undefined
 	m.size--
 	for int(m.first) < len(m.entries) && m.entries[m.first].key.isEmpty() {
 		m.first++
 	}
-	if n := cap(m.entries); n > 4*mapSmall && int(m.size) < n/4 {
-		m.resize()
-	}
-	return true
+}
+
+func (m *orderedMap) sparse() bool {
+	n := cap(m.entries)
+	return n > 4*mapSmall && int(m.size) < n/4
 }
 
 func (m *orderedMap) clear() {
@@ -377,7 +422,7 @@ func (r *Runtime) initMapSet() {
 		if e, ok := m.get(k); ok {
 			return e.value
 		}
-		v := r.call(f, Undefined, k)
+		v := r.call(f, Undefined, mapKey(k))
 		m.set(k, v)
 		return v
 	})
@@ -542,14 +587,15 @@ func (r *Runtime) addEntriesFromIterable(target *Object, iterable, adder Value) 
 // Set methods (§24.2.4 ES2025)
 
 type setRecord struct {
-	obj  *Object
-	size float64
-	has  Value
-	keys Value
+	obj   *Object
+	size  float64
+	has   Value
+	keys  Value
+	table *orderedMap // for the matching built-in Set or Map has method
 }
 
 // getSetRecord implements §24.2.1.2 GetSetRecord.
-func (r *Runtime) getSetRecord(v Value) *setRecord {
+func (r *Runtime) getSetRecord(v Value) setRecord {
 	if !v.IsObject() {
 		panic(r.newTypeError("set-like argument must be an object"))
 	}
@@ -571,7 +617,22 @@ func (r *Runtime) getSetRecord(v Value) *setRecord {
 	if !keys.isCallable() {
 		panic(r.newTypeError("set-like .keys is not a function"))
 	}
-	return &setRecord{obj: o, size: intSize, has: has, keys: keys}
+	rec := setRecord{obj: o, size: intSize, has: has, keys: keys}
+	// Use the method already read, even if the keys getter replaced it.
+	if f := has.obj().native(); f != nil &&
+		(f.intr == intrSetHas && o.class == classSet || f.intr == intrMapHas && o.class == classMap) {
+		rec.table, _ = o.internal().(*orderedMap)
+	}
+	return rec
+}
+
+// Entries already have canonical keys and hashes. For native membership
+// checks we can reuse both and avoid an argument slice for each call.
+func (rec *setRecord) hasEntry(r *Runtime, e *mapEntry) bool {
+	if rec.table != nil {
+		return rec.table.lookup(e.key, e.hash) != nil
+	}
+	return toBoolean(r.call(rec.has, objVal(rec.obj), e.key))
 }
 
 func (r *Runtime) setRecordKeys(rec *setRecord) *iterRecord {
@@ -588,15 +649,6 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		o.extend().internal = m
 		return objVal(o)
 	}
-	copyMap := func(m *orderedMap) *orderedMap {
-		n := newOrderedMap()
-		for i := range m.entries {
-			if e := &m.entries[i]; !e.key.isEmpty() {
-				n.set(e.key, e.key)
-			}
-		}
-		return n
-	}
 	canon := func(v Value) Value {
 		if v.IsNumber() && v.num() == 0 {
 			return Number(0)
@@ -606,8 +658,8 @@ func (r *Runtime) initSetMethods(sp *Object) {
 	r.defineFunc(sp, "union", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "union")
 		rec := r.getSetRecord(arg(args, 0))
-		it := r.setRecordKeys(rec)
-		res := copyMap(m)
+		it := r.setRecordKeys(&rec)
+		res := m.clone()
 		for {
 			v, ok := r.iterStep(it)
 			if !ok {
@@ -626,12 +678,12 @@ func (r *Runtime) initSetMethods(sp *Object) {
 			c := m.cursor()
 			for e := c.next(); e != nil; e = c.next() {
 				k := e.key
-				if toBoolean(r.call(rec.has, objVal(rec.obj), k)) {
+				if rec.hasEntry(r, e) {
 					res.set(k, k)
 				}
 			}
 		} else {
-			it := r.setRecordKeys(rec)
+			it := r.setRecordKeys(&rec)
 			for {
 				v, ok := r.iterStep(it)
 				if !ok {
@@ -648,17 +700,21 @@ func (r *Runtime) initSetMethods(sp *Object) {
 	r.defineFunc(sp, "difference", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "difference")
 		rec := r.getSetRecord(arg(args, 0))
-		res := copyMap(m)
+		res := m.clone()
 		if float64(m.size) <= rec.size {
-			c := m.cursor()
-			for e := c.next(); e != nil; e = c.next() {
-				k := e.key
-				if toBoolean(r.call(rec.has, objVal(rec.obj), k)) {
-					res.remove(k)
+			// other.has can change the receiver, but it cannot see this
+			// dense copy. Delete by index and compact at most once.
+			for i := range res.entries {
+				e := &res.entries[i]
+				if rec.hasEntry(r, e) {
+					res.erase(e)
 				}
 			}
+			if res.sparse() {
+				res = res.clone()
+			}
 		} else {
-			it := r.setRecordKeys(rec)
+			it := r.setRecordKeys(&rec)
 			for {
 				v, ok := r.iterStep(it)
 				if !ok {
@@ -672,8 +728,8 @@ func (r *Runtime) initSetMethods(sp *Object) {
 	r.defineFunc(sp, "symmetricDifference", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "symmetricDifference")
 		rec := r.getSetRecord(arg(args, 0))
-		it := r.setRecordKeys(rec)
-		res := copyMap(m)
+		it := r.setRecordKeys(&rec)
+		res := m.clone()
 		for {
 			v, ok := r.iterStep(it)
 			if !ok {
@@ -696,7 +752,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		}
 		c := m.cursor()
 		for e := c.next(); e != nil; e = c.next() {
-			if !toBoolean(r.call(rec.has, objVal(rec.obj), e.key)) {
+			if !rec.hasEntry(r, e) {
 				return False
 			}
 		}
@@ -708,7 +764,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		if float64(m.size) < rec.size {
 			return False
 		}
-		it := r.setRecordKeys(rec)
+		it := r.setRecordKeys(&rec)
 		for {
 			v, ok := r.iterStep(it)
 			if !ok {
@@ -726,13 +782,13 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		if float64(m.size) <= rec.size {
 			c := m.cursor()
 			for e := c.next(); e != nil; e = c.next() {
-				if toBoolean(r.call(rec.has, objVal(rec.obj), e.key)) {
+				if rec.hasEntry(r, e) {
 					return False
 				}
 			}
 			return True
 		}
-		it := r.setRecordKeys(rec)
+		it := r.setRecordKeys(&rec)
 		for {
 			v, ok := r.iterStep(it)
 			if !ok {

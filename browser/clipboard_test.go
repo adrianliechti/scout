@@ -2,8 +2,29 @@ package browser
 
 import (
 	"reflect"
+	"runtime"
 	"testing"
+	"time"
+	"weak"
 )
+
+func TestClipboardReleasedWithBrowser(t *testing.T) {
+	w := func() weak.Pointer[Browser] {
+		b := New(Options{})
+		defer b.Close()
+		b.SetPermission("clipboard-read", "granted")
+		b.SetClipboard("browser-local")
+		return weak.Make(b)
+	}()
+	for range 100 {
+		runtime.GC()
+		if w.Value() == nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("clipboard or permissions retained a closed browser")
+}
 
 func TestClipboardEditing(t *testing.T) {
 	p := inputTestPage(t, `<textarea maxlength="6">A🍎BC</textarea><script>

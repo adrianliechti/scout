@@ -454,7 +454,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			} else if o := &stack[sp]; o.IsObject() && o.obj().class == classTypedArray {
 				fr.inst.noteElem(fr.code, fr.pc, o.obj())
 			}
-			r.putElem(stack[sp], stack[sp+1], stack[sp+2], fr.code.strict)
+			r.putElem(stack[sp], stack[sp+1], stack[sp+2], in.strict)
 
 		case OpCall:
 			argc := int(in.a)
@@ -468,7 +468,14 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 			} else if c := fn.obj().closure(); c != nil && !r.jit.off {
 				fr.inst.noteClosure(fr.code, fr.pc, fn.obj(), c)
 			}
-			res := r.callObj(fn.obj(), stack[base], stack[base+2:sp])
+			var res Value
+			if in.c < 0 && fn.obj() == r.regexpExecFn && Trace == nil {
+				r.pushNativeFrame(fn.obj(), stack[base], nil)
+				res = r.localExec(fr, in.c, stack[base], stack[base+2:sp])
+				r.popFrame()
+			} else {
+				res = r.callObj(fn.obj(), stack[base], stack[base+2:sp])
+			}
 			for i := base + 1; i < sp; i++ {
 				stack[i] = Undefined
 			}
@@ -479,7 +486,7 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 		case OpReturnUndef:
 			return Undefined, false, nil
 		case OpDerivedReturn:
-			return r.derivedReturn(stack[sp-2], stack[sp-1]), false, nil
+			return derivedResult(stack[sp-2], stack[sp-1]), false, nil
 
 		case OpJmpFalse, OpJmpTrue, OpEqJmp, OpNeJmp, OpStrictEqJmp, OpStrictNeJmp, OpLtJmp, OpLeJmp, OpGtJmp, OpGeJmp:
 			var truth bool
@@ -685,18 +692,23 @@ func (r *Runtime) runInner(fr *frame) (ret Value, susp bool, exc *Exception) {
 	}
 }
 
-// derivedReturn is what a derived constructor that returns v results in.
-func (r *Runtime) derivedReturn(v, this Value) Value {
+// derivedResult preserves uninitialized this until [[Construct]] checks
+// the result in the caller's realm. A returned object always takes priority.
+func derivedResult(v, this Value) Value {
+	if v.IsUndefined() {
+		return this
+	}
+	return v
+}
+
+func (r *Runtime) checkDerivedResult(v Value) {
 	if v.IsObject() {
-		return v
+		return
 	}
-	if !v.IsUndefined() {
-		panic(r.newTypeError("derived class constructor must return an object or undefined"))
-	}
-	if this.isUninit() {
+	if v.isUninit() {
 		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 	}
-	return this
+	panic(r.newTypeError("derived class constructor must return an object or undefined"))
 }
 
 // opYieldRawAsync marks a yield* step of an async generator.
@@ -920,42 +932,43 @@ func (r *Runtime) callGetter(v Value, receiver Value, key Atom) Value {
 	return r.callObj(g, receiver, nil)
 }
 
-// sloppyFuncProp implements the caller and arguments properties of
-// non-strict functions that browsers provide (a permitted extension,
-// §17.1): Function.prototype's %ThrowTypeError% accessors answer for
-// them instead of throwing. caller is the calling function (null for a
-// strict or top-level caller), arguments a copy of the arguments of the
-// function's newest active call (null when it is not running).
-func (r *Runtime) sloppyFuncProp(receiver Value, key Atom) (Value, bool) {
-	if !receiver.IsObject() || key != atomCaller && key != atomArguments {
-		return Undefined, false
+// Legacy caller and arguments access is limited to ordinary, non-strict
+// functions. Check the receiver even on writes and detached accessor calls.
+func legacyFunction(receiver Value) *Object {
+	if receiver.IsObject() {
+		f := receiver.obj()
+		if c := f.closure(); c != nil && !c.code.strict && isConstructorCode(c.code) {
+			return f
+		}
 	}
-	f := receiver.obj()
-	c := f.closure()
-	if c == nil || c.code.strict || !isConstructorCode(c.code) {
-		return Undefined, false
-	}
+	return nil
+}
+
+// sloppyFuncProp reads the caller or a copy of the arguments of f's
+// newest active call. An inactive function has neither.
+func (r *Runtime) sloppyFuncProp(f *Object, key Atom) Value {
 	for i := len(r.frames) - 1; i >= 0; i-- {
 		fr := r.frames[i]
 		if fr.fnObj != f || fr.code == nil {
 			continue
 		}
 		if key == atomArguments {
-			return objVal(r.createArguments(fr, false)), true
+			return objVal(r.createArguments(fr, false))
 		}
 		for j := i - 1; j >= 0; j-- {
 			cf := r.frames[j]
-			if cf.code == nil {
-				continue // builtins (Array.prototype.map, …) are skipped
+			if cf.code != nil && cf.code.isEvalCode {
+				continue
 			}
-			if cf.code.strict || cf.code.isProgram || cf.code.isEvalCode || cf.code.isModule || cf.fnObj == nil {
-				return Null, true
+			if cf.code == nil || cf.code.strict || cf.code.isProgram || cf.code.isModule ||
+				cf.code.isAsync || cf.code.isGen || cf.fnObj == nil {
+				return Null
 			}
-			return objVal(cf.fnObj), true
+			return objVal(cf.fnObj)
 		}
-		return Null, true
+		return Null
 	}
-	return Null, true
+	return Null
 }
 
 // putFieldCached performs o.key = v and fills the inline cache.
@@ -1041,9 +1054,9 @@ func (r *Runtime) protoChanged(o *Object) {
 func (r *Runtime) getElem(obj, key Value) Value {
 	if obj.IsObject() {
 		o := obj.obj()
-		if key.IsNumber() && o.flags&objFastArray != 0 {
-			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(o.arr) {
-				if v := o.arr[i]; !v.isEmpty() {
+		if a := o.dense(); key.IsNumber() && a != nil {
+			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(a.arr) {
+				if v := a.arr[i]; !v.isEmpty() {
 					if !o.isExotic() {
 						return v
 					}
@@ -1160,9 +1173,9 @@ func (r *Runtime) putPrimitive(obj Value, key Atom, v Value, strict bool) {
 func (r *Runtime) putElem(obj, key, v Value, strict bool) {
 	if obj.IsObject() {
 		o := obj.obj()
-		if key.IsNumber() && o.flags&objFastArray != 0 && !o.isExotic() {
-			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(o.arr) && !o.arr[i].isEmpty() {
-				o.arr[i] = v
+		if a := o.dense(); key.IsNumber() && a != nil && !o.isExotic() {
+			if i := int(key.num()); float64(i) == key.num() && i >= 0 && i < len(a.arr) && !a.arr[i].isEmpty() {
+				a.arr[i] = v
 				return
 			}
 		}
@@ -1206,42 +1219,39 @@ func (r *Runtime) deleteRef(obj Value, key Atom, strict bool) bool {
 	return ok
 }
 
-func (r *Runtime) superBase(home Value) *Object {
-	if !home.IsObject() {
-		panic(r.newSyntaxError("'super' keyword unexpected here"))
-	}
-	p := r.getPrototypeOf(home.obj())
-	return p
-}
-
-// superObject returns the object that has super.key, which is a property of
-// this.
-func (r *Runtime) superObject(this, home Value, key Atom) *Object {
+func (r *Runtime) superBase(this, home Value) *Object {
 	if this.isUninit() {
 		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 	}
-	p := r.superBase(home)
+	if !home.IsObject() {
+		panic(r.newSyntaxError("'super' keyword unexpected here"))
+	}
+	return r.getPrototypeOf(home.obj())
+}
+
+// superObject handles immediate reads of a named super property.
+func (r *Runtime) superObject(this, home Value, key Atom) *Object {
+	p := r.superBase(this, home)
 	if p == nil {
 		panic(r.newTypeError("Cannot read properties of null (reading '%s')", r.atoms.goString(key)))
 	}
 	return p
 }
 
-func (r *Runtime) getSuper(this, home, key Value) Value {
-	k := r.toPropertyKey(key)
-	return r.get(r.superObject(this, home, k), k, this)
+func (r *Runtime) getSuper(this, base, key Value) Value {
+	if base.IsNull() {
+		panic(r.newTypeError("Cannot read properties of null (reading '%s')", r.keyForMessage(key)))
+	}
+	return r.get(base.obj(), r.toPropertyKey(key), this)
 }
 
-func (r *Runtime) putSuper(this, home, key, v Value) {
-	if this.isUninit() {
-		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
+func (r *Runtime) putSuper(this, base, key, v Value, strict bool) {
+	if base.IsNull() {
+		panic(r.newTypeError("Cannot set properties of null (setting '%s')", r.keyForMessage(key)))
 	}
+	p := base.obj()
 	k := r.toPropertyKey(key)
-	p := r.superBase(home)
-	if p == nil {
-		panic(r.newTypeError("Cannot set properties of null (setting '%s')", r.atoms.goString(k)))
-	}
-	if !r.set(p, k, v, this) {
+	if !r.set(p, k, v, this) && strict {
 		if t := this.Object(); t != nil {
 			panic(r.setFailure(t, k))
 		}
@@ -1495,8 +1505,8 @@ func (r *Runtime) copyDataProperties(target *Object, src Value, excluded []Value
 		}
 		return
 	}
-	if !from.isExotic() && from.flags&objFastArray != 0 && len(excl) == 0 {
-		for i, v := range from.arr {
+	if a := from.dense(); a != nil && !from.isExotic() && len(excl) == 0 {
+		for i, v := range a.arr {
 			if !v.isEmpty() {
 				r.createDataProperty(target, indexAtom(uint32(i)), v)
 			}
@@ -1524,7 +1534,7 @@ outer:
 // in its slots, none of them an array index: they can be read without running
 // code.
 func (o *Object) hasPlainData() bool {
-	if o.class != classObject || o.isExotic() || o.hclass() != nil || o.shape.hasIndex || len(o.arr) > 0 {
+	if o.class != classObject || o.isExotic() || o.hclass() != nil || o.shape.hasIndex {
 		return false
 	}
 	for i := range o.slots {
@@ -1577,9 +1587,9 @@ func (r *Runtime) spread(list []Value, iterable Value, call bool, desc func() st
 			// iterate without an iterator object; iterStep re-reads the
 			// length each step and reads holes and sparse arrays with Get
 			it := iterRecord{arr: src}
-			if src.flags&objFastArray != 0 {
-				if list = slices.Grow(list, len(src.arr)); !hasHoles(src.arr) {
-					return append(list, src.arr...)
+			if a := src.dense(); a != nil {
+				if list = slices.Grow(list, len(a.arr)); !hasHoles(a.arr) {
+					return append(list, a.arr...)
 				}
 			}
 			for {
@@ -1618,9 +1628,9 @@ func (r *Runtime) spread(list []Value, iterable Value, call bool, desc func() st
 // arrayToArgs converts a spread argument array to a Go slice.
 func (r *Runtime) arrayToArgs(v Value) []Value {
 	o := v.obj()
-	if o.flags&objFastArray != 0 {
-		args := make([]Value, len(o.arr))
-		for i, x := range o.arr {
+	if a := o.dense(); a != nil {
+		args := make([]Value, len(a.arr))
+		for i, x := range a.arr {
 			if x.isEmpty() {
 				x = Undefined
 			}
@@ -1685,8 +1695,8 @@ func (re *realm) lookupGlobal(key Atom) (*globalLexBinding, int32) {
 		return b, -1
 	}
 	if !re.global.isExotic() {
-		if s := re.global.shape; s.find(key) >= 0 {
-			i := s.find(key)
+		s := re.global.shape
+		if i := s.find(key); i >= 0 {
 			*c = globalSite{key: key, idx: int32(i)}
 			if s.entries[i].flags&(propAccessor|propWritable) == propWritable && !re.global.slots[i].isLazy() && s.cacheable() {
 				c.shape, s.ownCached = s, s.dict
@@ -1770,8 +1780,9 @@ func (r *Runtime) deleteGlobalVar(key Atom) bool {
 
 // globalDeclInstantiation implements §16.1.7 GlobalDeclarationInstantiation
 // (and the global part of §19.2.1.3 EvalDeclarationInstantiation).
-func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
+func (r *Runtime) globalDeclInstantiation(gd *globalDecl, regs []Value) {
 	g := r.global
+	shadowsProperty := false
 	for _, name := range gd.lexical {
 		if r.globalVar[name] {
 			panic(r.newSyntaxError("Identifier '%s' has already been declared", r.atoms.goString(name)))
@@ -1779,8 +1790,11 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
 		if _, ok := r.globalLex[name]; ok {
 			panic(r.newSyntaxError("Identifier '%s' has already been declared", r.atoms.goString(name)))
 		}
-		if d, ok := r.getOwnProperty(g, name); ok && !d.Configurable {
-			panic(r.newSyntaxError("Identifier '%s' has already been declared", r.atoms.goString(name)))
+		if d, ok := r.getOwnProperty(g, name); ok {
+			if !d.Configurable {
+				panic(r.newSyntaxError("Identifier '%s' has already been declared", r.atoms.goString(name)))
+			}
+			shadowsProperty = true
 		}
 	}
 	check := func(name Atom) {
@@ -1802,6 +1816,15 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
 			panic(r.newTypeError("cannot define variable '%s'", r.atoms.goString(name)))
 		}
 	}
+	// Check every required var before creating any bindings. An inherited
+	// property is not enough when the global object is non-extensible.
+	if len(gd.vars) > 0 && !r.isExtensible(g) {
+		for _, name := range gd.vars {
+			if !r.hasOwnProperty(g, name) {
+				panic(r.newTypeError("cannot define variable '%s'", r.atoms.goString(name)))
+			}
+		}
+	}
 	for _, name := range gd.funcs {
 		d, ok := r.getOwnProperty(g, name)
 		if !ok || d.Configurable {
@@ -1816,8 +1839,8 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
 			r.globalVar[name] = true
 		}
 	}
-	for _, name := range gd.vars {
-		if !r.hasOwnProperty(g, name) && r.isExtensible(g) {
+	declareVar := func(name Atom) {
+		if !r.hasOwnProperty(g, name) {
 			nd := PropertyDescriptor{Value: Undefined, Writable: true, Enumerable: true, Configurable: gd.isEval,
 				HasValue: true, HasWritable: true, HasEnumerable: true, HasConfigurable: true}
 			r.definePropertyOrThrow(g, name, &nd)
@@ -1825,6 +1848,22 @@ func (r *Runtime) globalDeclInstantiation(gd *globalDecl) {
 		if !gd.isEval {
 			r.globalVar[name] = true
 		}
+	}
+	// Annex B only creates the extra var if CanDeclareGlobalVar succeeds.
+	for i, name := range gd.annexB {
+		allowed := r.globalLex[name] == nil && (r.isExtensible(g) || r.hasOwnProperty(g, name))
+		regs[gd.annexBase+i] = Bool(allowed)
+		if allowed {
+			declareVar(name)
+		}
+	}
+	for _, name := range gd.vars {
+		declareVar(name)
+	}
+	if shadowsProperty {
+		// Optimized global loads can guard on the object's shape alone.
+		// Retire that shape when a lexical binding hides an own property.
+		r.makeDict(g)
 	}
 	for i, name := range gd.lexical {
 		b := &globalLexBinding{v: uninit, isConst: gd.consts[i]}
@@ -1917,16 +1956,14 @@ func (r *Runtime) createClass(idx int, fr *frame, hasHeritage bool, heritage Val
 }
 
 // superCall implements SuperCall evaluation (§13.3.7.1).
-func (r *Runtime) superCall(fn, newTarget Value, args []Value) Value {
-	f := fn.obj()
-	superCtor := r.getPrototypeOf(f)
-	if superCtor == nil || superCtor.flags&objConstructor == 0 {
+func (r *Runtime) superCall(parent, newTarget Value, args []Value) Value {
+	if !parent.IsObject() || parent.obj().flags&objConstructor == 0 {
 		panic(r.newTypeError("parent class must be a constructor"))
 	}
 	if !newTarget.IsObject() {
 		panic(r.newSyntaxError("'super' keyword unexpected here"))
 	}
-	return r.construct(superCtor, args, newTarget.obj())
+	return r.construct(parent.obj(), args, newTarget.obj())
 }
 
 // ---------------------------------------------------------------------------
@@ -1939,7 +1976,8 @@ type argumentsData struct {
 
 // mappedArguments is a mapped arguments object with what it refers to.
 type mappedArguments struct {
-	extObject
+	arrayObject
+	x     objExt
 	data  argumentsData
 	slots [3]Value
 }
@@ -1956,7 +1994,8 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 			r.argumentsShape = o.shape
 		}
 		m := &mappedArguments{slots: [3]Value{Number(float64(len(vals))), objVal(r.arrayProtoValues), objVal(fr.fnObj)}}
-		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray | objExotic, arr: vals,
+		m.arr = vals
+		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray | objExotic,
 			slots: m.slots[:], ext: &m.x}
 		m.x = objExt{internal: &m.data, exotic: argumentsExotic{}}
 		m.data = argumentsData{mapped: true, cells: make([]*Cell, len(vals))}
@@ -1971,7 +2010,9 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 		}
 		return &m.Object
 	}
-	o := &Object{shape: r.rootShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray, arr: vals}
+	a := &arrayObject{arr: vals}
+	o := &a.Object
+	*o = Object{shape: r.rootShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray}
 	r.addProp(o, atomLength, Number(float64(len(vals))), propHidden)
 	r.addProp(o, symIterator, objVal(r.arrayProtoValues), propHidden)
 	acc := accessorVal(&accessor{get: r.throwTypeErrorFn, set: r.throwTypeErrorFn})
@@ -1987,7 +2028,7 @@ func (r *Runtime) getArgument(fr *frame, key Value, mapped bool) Value {
 		if i := int(n); float64(i) == n && i >= 0 && i < 1<<30 {
 			switch o := r.objectProto; {
 			case i >= len(fr.args):
-				if !o.shape.hasIndex && len(o.arr) == 0 {
+				if !o.shape.hasIndex {
 					return Undefined
 				}
 			case mapped && i < int(fr.code.nparams):
@@ -1999,7 +2040,8 @@ func (r *Runtime) getArgument(fr *frame, key Value, mapped bool) Value {
 	}
 	o := r.createArguments(fr, mapped)
 	if mapped {
-		copy(o.arr, fr.regs[:min(int(fr.code.nparams), len(o.arr))])
+		elems := o.elements()
+		copy(elems, fr.regs[:min(int(fr.code.nparams), len(elems))])
 	}
 	return r.getElem(objVal(o), key)
 }

@@ -197,14 +197,14 @@ func (c *Context) RenderbufferStorage(target uint32, samples int32, internal uin
 	case f.opaque:
 		c.fillAlpha(t, r.w, r.h)
 	case f.drv.Info().Depth:
-		c.drv.Clear(&Clear{Target: &Target{Depth: Surface{Texture: t}, W: r.w, H: r.h}, Scissor: Rect{0, 0, r.w, r.h}, Depth: true, DepthValue: 1})
+		c.drv.Clear(&Clear{Target: &Target{Depth: Surface{Texture: t}, W: r.w, H: r.h}, Scissor: Rect{W: r.w, H: r.h}, Depth: true, DepthValue: 1})
 	}
 }
 
 // fillAlpha gives an image without an alpha channel one that is 1.
 func (c *Context) fillAlpha(t Texture, w, h int) {
 	one := math.Float32bits(1)
-	c.drv.Clear(&Clear{Target: &Target{Colors: []Surface{{Texture: t}}, W: w, H: h}, Scissor: Rect{0, 0, w, h}, Color: []bool{true}, Value: [4]uint32{0, 0, 0, one}, Write: [4]bool{true, true, true, true}})
+	c.drv.Clear(&Clear{Target: &Target{Colors: []Surface{{Texture: t}}, W: w, H: h}, Scissor: Rect{W: w, H: h}, Color: []bool{true}, Value: [4]uint32{0, 0, 0, one}, Write: [4]bool{true, true, true, true}})
 }
 
 func (c *Context) GetRenderbufferParameter(target, p uint32) any {
@@ -468,7 +468,7 @@ func (a *attachment) surface() Surface {
 	if d == nil {
 		return Surface{}
 	}
-	return Surface{d, a.level, a.layer + a.face}
+	return Surface{Texture: d, Level: a.level, Layer: a.layer + a.face}
 }
 
 // depths are the attachments that depth and stencil use.
@@ -1020,7 +1020,7 @@ func (c *Context) ReadPixels(x, y, w, h int32, format, kind uint32, to []byte, v
 	}
 	n := x1 - x0
 	src := make([]byte, n*(y1-y0)*info.Bytes)
-	c.drv.Read(from.surface, Rect{x0, y0, n, y1 - y0}, src)
+	c.drv.Read(from.surface, Rect{X: x0, Y: y0, W: n, H: y1 - y0}, src)
 	for r := range y1 - y0 {
 		s := src[r*n*info.Bytes:][:n*info.Bytes]
 		d := to[first+(r+y0-int(y))*stride+(x0-int(x))*l.bytes:]
@@ -1029,12 +1029,12 @@ func (c *Context) ReadPixels(x, y, w, h int32, format, kind uint32, to []byte, v
 			copy(d, s)
 		case f.ints():
 			for i := range n {
-				v := f.drv.getInts(s[i*info.Bytes:])
+				v := f.drv.DecodeInts(s[i*info.Bytes:])
 				l.putInts(d[i*l.bytes:], v)
 			}
 		default:
 			for i := range n {
-				v := f.drv.get(s[i*info.Bytes:])
+				v := f.drv.Decode(s[i*info.Bytes:])
 				l.put(d[i*l.bytes:], v)
 			}
 		}
@@ -1093,7 +1093,7 @@ func (c *Context) BlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1 int32, 
 		c.fail(gl.INVALID_OPERATION, fn, "invalid multisampled blit")
 		return
 	}
-	b := Blit{Src: Rect{int(sx0), int(sy0), int(sx1 - sx0), int(sy1 - sy0)}, Dst: Rect{int(dx0), int(dy0), int(dx1 - dx0), int(dy1 - dy0)}, Linear: filter == gl.LINEAR}
+	b := Blit{Src: Rect{X: int(sx0), Y: int(sy0), W: int(sx1 - sx0), H: int(sy1 - sy0)}, Dst: Rect{X: int(dx0), Y: int(dy0), W: int(dx1 - dx0), H: int(dy1 - dy0)}, Linear: filter == gl.LINEAR}
 	if b.Dst.W < 0 { // (the destination is always upright)
 		b.Dst.X, b.Dst.W, b.Src.X, b.Src.W = b.Dst.X+b.Dst.W, -b.Dst.W, b.Src.X+b.Src.W, -b.Src.W
 	}
@@ -1178,7 +1178,7 @@ func (c *Context) BlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1 int32, 
 		}
 		*k.on = true
 	}
-	b.From, b.To, b.Scissor = from, to, Rect{0, 0, to.W, to.H}
+	b.From, b.To, b.Scissor = from, to, Rect{W: to.W, H: to.H}
 	if c.caps.scissorTest {
 		b.Scissor = intersect(b.Scissor, c.scissor)
 	}
@@ -1243,7 +1243,7 @@ func (c *Context) drawFormats() []*texFormat {
 
 func intersect(a, b Rect) Rect {
 	x0, y0, x1, y1 := max(a.X, b.X), max(a.Y, b.Y), min(a.X+a.W, b.X+b.W), min(a.Y+a.H, b.Y+b.H)
-	return Rect{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
+	return Rect{X: x0, Y: y0, W: max(x1-x0, 0), H: max(y1-y0, 0)}
 }
 
 func (c *Context) InvalidateFramebuffer(target uint32, list []uint32, w, h int32) {
@@ -1272,7 +1272,7 @@ func (c *Context) InvalidateFramebuffer(target uint32, list []uint32, w, h int32
 
 // clearScissor is the part a clear reaches.
 func (c *Context) clearScissor(t *Target) Rect {
-	r := Rect{0, 0, t.W, t.H}
+	r := Rect{W: t.W, H: t.H}
 	if c.caps.scissorTest {
 		r = intersect(r, c.scissor)
 	}

@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -49,7 +50,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1),
-		mediaHost: newMediaHost(renderer), app: a, private: private}
+		mediaHost: newMediaHost(renderer), app: a, private: private, window: window, hidden: open.Hidden}
 	defer v.mediaHost.close()
 	var native *nativePage
 	if renderer != nil && open.validViewport() {
@@ -102,6 +103,11 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 				v.send("suggestions", engine.Suggest(in.Seq, in.Text, nil))
 			}
 			continue
+		case "open-pdf":
+			if !private {
+				go a.pickPDF(ctx, window, shell.PickFiles)
+			}
+			continue
 		case "export":
 			v.export(in.Text)
 			continue
@@ -112,7 +118,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 			v.showHistoryPageMenu(strings.Fields(in.Text))
 			continue
 		case "resize", "scroll", "hidden", "disconnect", "cover":
-			if hasSurface && (in.Type != "resize" || in.validViewport()) && (in.Type != "scroll" || in.validPinch()) {
+			if (hasSurface || in.Type == "hidden") && (in.Type != "resize" || in.validViewport()) && (in.Type != "scroll" || in.validPinch()) {
 				select {
 				case v.events <- event{"viewport", in}:
 				case <-ctx.Done():
@@ -224,6 +230,8 @@ func (in input) apply(t *engine.Tab) {
 		t.SetPrefersDark(in.Dark)
 	case "navigate":
 		t.Navigate(in.Text)
+	case "exit-fullscreen":
+		t.ExitFullscreen()
 	case "home":
 		t.Home()
 	case "back":
@@ -275,6 +283,8 @@ type view struct {
 	painted chan struct{}
 	*mediaHost
 	app       *app        // opens windows
+	window    string      // owning shell window
+	hidden    bool        // initial visibility
 	tab       *engine.Tab // what the context menu acts on
 	private   bool        // the window is private
 	exporting atomic.Bool // an export of the page runs
@@ -307,9 +317,34 @@ type hover struct{ Cursor, Link string }
 // them before waiting on the socket.
 func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) {
 	defer v.cancel()
+	defer func() {
+		if v := recover(); v != nil {
+			log.Printf("scout: tab writer failed: %v\n%s", v, debug.Stack())
+		}
+	}()
 	if native != nil {
 		defer native.surface.Close()
 	}
+	hidden := v.hidden
+	var leave func()
+	var notice <-chan time.Time
+	setFullscreen := func(on bool) {
+		if on == (leave != nil) {
+			return
+		}
+		if on {
+			leave = enterWindowFullscreen(v.window)
+			notice = time.After(3 * time.Second)
+		} else {
+			leave()
+			leave = nil
+			notice = nil
+		}
+		if native != nil {
+			native.exitNotice = on
+		}
+	}
+	defer setFullscreen(false)
 	frames := v.frames
 	firstFrame := true
 	waitReset := false
@@ -326,26 +361,23 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 		select {
 		case <-v.ctx.Done():
 			return
+		case <-tab.Done():
+			return
 		case <-v.painted:
 			frames = v.frames
 		case req := <-frames:
-			f := req.frame
-			if waitReset && !f.Reset {
+			if waitReset && !req.frame.Reset {
 				close(req.done)
 				continue
 			}
 			waitReset = false
-			if native != nil {
-				native.apply(f, req.scroll)
-				if err := native.present(); err != nil {
-					close(req.done)
+			setFullscreen(req.frame.Fullscreen && !hidden)
+			packet, err := req.encode(native)
+			if err != nil {
+				if native != nil {
 					fallback(err)
 					continue
 				}
-			}
-			packet, err := engine.EncodeFrame(f, req.scroll, native != nil)
-			close(req.done)
-			if err != nil {
 				return
 			}
 			ctx, cancel := context.WithTimeout(v.ctx, 10*time.Second)
@@ -365,7 +397,21 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 			if native == nil {
 				frames = nil
 			}
+		case <-notice:
+			notice = nil
+			if native != nil {
+				native.exitNotice = false
+				if err := native.present(); err != nil {
+					fallback(err)
+				}
+			}
 		case msg := <-v.events:
+			if in, ok := msg.Data.(input); msg.Type == "viewport" && ok && in.Type == "hidden" {
+				hidden = in.Hidden
+				if hidden {
+					setFullscreen(false)
+				}
+			}
 			if native != nil && native.event(msg) {
 				if err := native.present(); err != nil {
 					fallback(err)
@@ -382,6 +428,18 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 			}
 		}
 	}
+}
+
+// Always release the frame, even if uploading its pixels panics.
+func (req paintRequest) encode(native *nativePage) ([]byte, error) {
+	defer close(req.done)
+	if native != nil {
+		native.apply(req.frame, req.scroll)
+		if err := native.present(); err != nil {
+			return nil, err
+		}
+	}
+	return engine.EncodeFrame(req.frame, req.scroll, native != nil)
 }
 
 func (n *nativePage) event(msg event) bool {

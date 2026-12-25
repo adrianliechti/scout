@@ -77,6 +77,9 @@ const (
 	nBackref
 	nBOL
 	nEOL
+	nStartInput // \A
+	nEndInput   // \z
+	nFinalEnd   // \Z, also before a final LineTerminatorSequence
 	nWordB
 	nNotWordB
 	nLook // lookaround
@@ -291,6 +294,19 @@ func (p *parser) parseTerm() *node {
 		p.pos++
 		return &node{kind: nEOL}
 	case '\\':
+		if p.unicode {
+			switch p.peekAt(1) {
+			case 'A':
+				p.pos += 2
+				return &node{kind: nStartInput}
+			case 'z':
+				p.pos += 2
+				return &node{kind: nEndInput}
+			case 'Z':
+				p.pos += 2
+				return &node{kind: nFinalEnd}
+			}
+		}
 		if p.peekAt(1) == 'b' {
 			p.pos += 2
 			return &node{kind: nWordB}
@@ -1281,15 +1297,20 @@ func (p *parser) parseClassSetOperand() *charSet {
 					p.errorf("Unterminated character class")
 				}
 				c := p.peek()
-				if c == '}' {
+				if c == '}' || c == '|' {
 					p.pos++
+					// Set operations compare multi-code-point alternatives
+					// before the matcher applies its case folding.
+					if p.icase && len(cur) > 1 {
+						for j := range cur {
+							cur[j] = canonicalize(cur[j], true)
+						}
+					}
 					s.addString(cur)
-					break
-				}
-				if c == '|' {
-					p.pos++
-					s.addString(cur)
-					cur = nil
+					if c == '}' {
+						break
+					}
+					cur = cur[:0]
 					continue
 				}
 				if c == '\\' {

@@ -2,7 +2,7 @@
 # Generated: UPDATE_PLATFORMFILES=1 go test ./browser -run 'TestPlatformFiles$'
 # A property's attributes follow it (a: an accessor); "!" is one of secure contexts only.
 # The late globals are those that N.global gives files that run before the one that defines them.
-late Worker XMLSerializer getComputedStyle matchMedia
+late ReadableStream Worker XMLSerializer getComputedStyle matchMedia
 file polyfill.js
 reads Array ArrayBuffer BigInt Boolean CSSStyleDeclaration DOMTokenList DataView Date Document Element Error EvalError Event EventTarget Function HTMLCollection Map Math MessageEvent NamedNodeMap Navigator NodeList Number Object ProgressEvent Promise RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array WeakMap WeakRef WeakSet btoa setTimeout
 lazy webcrypto.js
@@ -25,7 +25,7 @@ N makeRectList:wec
 file fetch.js
 reads AbortController AbortSignal Array ArrayBuffer Blob Boolean DOMException Event File HTMLElement HTMLFormElement JSON Map Math Number Object Promise RangeError ReadableStream Reflect Set String Symbol TextDecoder TextEncoder TransformStream TypeError URL URLSearchParams Uint8Array WeakMap WeakSet clearTimeout
 lazy xhr.js
-reads ArrayBuffer Blob Boolean DOMException Date Event EventTarget HTMLDocument JSON Map Math Number Object ProgressEvent Set String Symbol TextDecoder TextEncoder TypeError URL Uint8Array WeakMap clearTimeout setTimeout
+reads ArrayBuffer Blob Boolean DOMException Date Event EventTarget JSON Map Math Number Object ProgressEvent Set String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams Uint8Array WeakMap clearTimeout setTimeout
 window XMLHttpRequestEventTarget:wc XMLHttpRequestUpload:wc XMLHttpRequest:wc
 lazy net.js
 reads Array ArrayBuffer Blob CloseEvent DOMException Event EventTarget Math MessageEvent Number Object Set String Symbol TextDecoder TextEncoder TypeError URL Uint8Array WeakMap clearTimeout setTimeout
@@ -57,13 +57,13 @@ HTMLVideoElement.prototype getVideoPlaybackQuality:wec requestPictureInPicture:w
 lazy canvas.js
 reads Array Blob DOMException DOMMatrix Event EventTarget Float16Array HTMLCanvasElement ImageData Map Math Number Object Promise RangeError String Symbol TypeError Uint8ClampedArray WeakMap parseFloat setTimeout
 window createImageBitmap:wec CanvasGradient:wc CanvasPattern:wc TextMetrics:wc Path2D:wc CanvasRenderingContext2D:wc OffscreenCanvasRenderingContext2D:wc OffscreenCanvas:wc ImageBitmap:wc ImageBitmapRenderingContext:wc WebGLContextEvent:wc
-N imageSourceFor:wec
+N imageSourceFor:wec gpuImageSource:wec offscreenSurface:wec offscreenFromSurface:wec
 N.realmDecoders ImageBitmap:wec
 HTMLCanvasElement.prototype width:aec height:aec getContext:wec toDataURL:wec toBlob:wec transferControlToOffscreen:wec
 lazy gpu.js
-reads DOMException Event EventTarget Number Object Promise Reflect Set String Symbol TypeError WeakMap
-window WebGLObject:wc GPUAdapter:wc! GPUAdapterInfo:wc! GPUBindGroup:wc! GPUBindGroupLayout:wc! GPUBuffer:wc! GPUBufferUsage:wc! GPUColorWrite:wc! GPUCommandBuffer:wc! GPUCommandEncoder:wc! GPUCompilationInfo:wc! GPUCompilationMessage:wc! GPUComputePassEncoder:wc! GPUComputePipeline:wc! GPUDevice:wc! GPUDeviceLostInfo:wc! GPUExternalTexture:wc! GPUMapMode:wc! GPUPipelineLayout:wc! GPUQuerySet:wc! GPUQueue:wc! GPURenderBundle:wc! GPURenderBundleEncoder:wc! GPURenderPassEncoder:wc! GPURenderPipeline:wc! GPUSampler:wc! GPUShaderModule:wc! GPUShaderStage:wc! GPUSupportedFeatures:wc! GPUSupportedLimits:wc! GPUTexture:wc! GPUTextureUsage:wc! GPUTextureView:wc! WebGL2RenderingContext:wc WebGLActiveInfo:wc WebGLBuffer:wc WebGLFramebuffer:wc WebGLProgram:wc WebGLQuery:wc WebGLRenderbuffer:wc WebGLRenderingContext:wc WebGLSampler:wc WebGLShader:wc WebGLShaderPrecisionFormat:wc WebGLSync:wc WebGLTexture:wc WebGLTransformFeedback:wc WebGLUniformLocation:wc WebGLVertexArrayObject:wc GPUError:wc! GPUValidationError:wc! GPUOutOfMemoryError:wc! GPUInternalError:wc! GPUPipelineError:wc! GPUUncapturedErrorEvent:wc! GPUCanvasContext:wc!
-N newGLContext:wec gpuCanvasContext:wec!
+reads DOMException Event EventTarget Number Object Reflect Set String Symbol TypeError WeakMap
+window WebGLObject:wc GPUAdapter:wc! GPUAdapterInfo:wc! GPUBindGroup:wc! GPUBindGroupLayout:wc! GPUBuffer:wc! GPUBufferUsage:wc! GPUCanvasContext:wc! GPUColorWrite:wc! GPUCommandBuffer:wc! GPUCommandEncoder:wc! GPUCompilationInfo:wc! GPUCompilationMessage:wc! GPUComputePassEncoder:wc! GPUComputePipeline:wc! GPUDevice:wc! GPUDeviceLostInfo:wc! GPUExternalTexture:wc! GPUMapMode:wc! GPUPipelineLayout:wc! GPUQuerySet:wc! GPUQueue:wc! GPURenderBundle:wc! GPURenderBundleEncoder:wc! GPURenderPassEncoder:wc! GPURenderPipeline:wc! GPUSampler:wc! GPUShaderModule:wc! GPUShaderStage:wc! GPUSupportedFeatures:wc! GPUSupportedLimits:wc! GPUTexture:wc! GPUTextureUsage:wc! GPUTextureView:wc! WebGL2RenderingContext:wc WebGLActiveInfo:wc WebGLBuffer:wc WebGLFramebuffer:wc WebGLProgram:wc WebGLQuery:wc WebGLRenderbuffer:wc WebGLRenderingContext:wc WebGLSampler:wc WebGLShader:wc WebGLShaderPrecisionFormat:wc WebGLSync:wc WebGLTexture:wc WebGLTransformFeedback:wc WebGLUniformLocation:wc WebGLVertexArrayObject:wc GPUError:wc! GPUValidationError:wc! GPUOutOfMemoryError:wc! GPUInternalError:wc! GPUPipelineError:wc! GPUUncapturedErrorEvent:wc!
+N newGLContext:wec gpuAdapter:wec! gpuCanvasContext:wec!
 lazy rtc.js
 reads Array Blob DOMException Date Element Event EventTarget HTMLCanvasElement HTMLMediaElement Math Number Object Promise ReadableStream Reflect Set String Symbol TypeError Uint8Array WeakMap WeakSet WritableStream btoa setTimeout
 window MediaStreamTrack:wc CanvasCaptureMediaStreamTrack:wc BrowserCaptureMediaStreamTrack:wc MediaStreamTrackGenerator:wc MediaStreamTrackProcessor:wc MediaStreamTrackAudioStats:wc MediaStreamTrackVideoStats:wc MediaStream:wc webkitMediaStream:wc MediaStreamTrackEvent:wc MediaStreamEvent:wc OverconstrainedError:wc BlobEvent:wc MediaRecorder:wc ImageCapture:wc CaptureController:wc CropTarget:wc RestrictionTarget:wc
@@ -122,7 +122,7 @@ SVGStopElement.prototype offset:aec
 file navigation.js
 reads EventTarget Map Object Promise String Symbol TypeError URL WeakMap decodeURIComponent
 file worker.js
-reads Array ArrayBuffer BigInt Boolean DataView Date Error EvalError EventTarget Map Number Object RangeError ReferenceError RegExp Set String Symbol SyntaxError TextDecoder TypeError URIError URL Uint8ClampedArray WeakMap
+reads Array ArrayBuffer BigInt Boolean DataView Date Error EvalError EventTarget Map Number Object RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError URL Uint8ClampedArray WeakMap
 file serviceworker.js
 reads Array Boolean Map Object Promise Request Response String Symbol TypeError URL Uint8Array WeakMap setTimeout structuredClone
 lazy swservices.js
@@ -130,7 +130,7 @@ reads Array ArrayBuffer DOMException EventTarget Map Number Object Promise Refle
 window PushManager:wc! PushSubscription:wc! PushSubscriptionOptions:wc! SyncManager:wc! PeriodicSyncManager:wc! BackgroundFetchRecord:wc! BackgroundFetchRegistration:wc! BackgroundFetchManager:wc!
 ServiceWorkerRegistration.prototype pushManager:aec! sync:aec! periodicSync:aec! backgroundFetch:aec!
 lazy opfs.js
-reads Array ArrayBuffer Blob DOMException File Math Number Object Promise String Symbol TextEncoder TypeError Uint8Array WeakMap WritableStream
+reads Array ArrayBuffer Blob DOMException Math Number Object Promise String Symbol TextEncoder TypeError Uint8Array WeakMap WritableStream
 window FileSystemHandle:wc FileSystemDirectoryHandle:wc FileSystemFileHandle:wc FileSystemWritableFileStream:wc
 N opfsRoot:wec
 N.realmDecoders FileSystemHandle:wec

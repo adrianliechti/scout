@@ -46,6 +46,9 @@
     if (rnd(4) == 0) same(i + ' class', cls, all(document, (e) => e.classList.contains('a')));
     if (rnd(8) == 0) same(i + ' all', docAll, all(document, () => true));
     const byId = all(document, (e) => e.id == id);
+    const named = window[id];
+    if (byId.length > 1) same(i + ' window.' + id, named, byId);
+    else if (named !== byId[0]) bad.push(i + ' window.' + id);
     if (document.getElementById(id) !== (byId[0] || null)) bad.push(i + ' getElementById ' + id);
     if (rnd(3) == 0) {
       const f = frag.getElementById(id), w = all(frag, (e) => e.id == id)[0] || null;

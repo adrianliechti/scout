@@ -181,6 +181,11 @@ func TestDownloadRequiresUserNavigation(t *testing.T) {
 	if err := p.Do(func(c *Context) { c.Click(c.byID("a")) }); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := p.WaitIdle(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
 	if p.URL() != "https://other.test/file" {
 		t.Fatalf("cross-origin link did not navigate: %q", p.URL())
 	}

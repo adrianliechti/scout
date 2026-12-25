@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -226,8 +227,10 @@ func TestWindowFunctionLengths(t *testing.T) {
 // as in Chrome 158. scout ran it for each script element, and nytimes.com
 // threw "Custom element with tag nyt-betamax is already defined".
 func TestModuleScriptEvaluatedOnce(t *testing.T) {
+	var downloads atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/m.js" {
+			downloads.Add(1)
 			w.Header().Set("Content-Type", "text/javascript")
 			w.Write([]byte("window.evals = (window.evals || 0) + 1; export const x = 1;"))
 			return
@@ -254,6 +257,9 @@ s.crossOrigin = 'use-credentials'; s.onload = () => { window.done = 'evals=' + w
 	}
 	if got != "evals=1" {
 		t.Errorf("got %q, want evals=1", got)
+	}
+	if n := downloads.Load(); n != 1 {
+		t.Errorf("downloaded the same module %d times, want one request", n)
 	}
 }
 

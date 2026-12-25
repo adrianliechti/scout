@@ -19,36 +19,29 @@ type browserShared struct {
 	clipboard ClipboardItem
 }
 
-var sharedState sync.Map // *Browser -> *browserShared
-
-func (b *Browser) shared() *browserShared {
-	if v, ok := sharedState.Load(b); ok {
-		return v.(*browserShared)
-	}
-	v, _ := sharedState.LoadOrStore(b, &browserShared{perms: map[string]string{}})
-	return v.(*browserShared)
-}
-
 // SetPermission sets the state ("granted", "denied" or "prompt") reported
 // for the permission name (e.g. "clipboard-read") in every page.
 func (b *Browser) SetPermission(name, state string) {
-	s := b.shared()
+	s := &b.shared
 	s.mu.Lock()
+	if s.perms == nil {
+		s.perms = make(map[string]string)
+	}
 	s.perms[name] = state
 	s.mu.Unlock()
 }
 
 // ClearPermissions resets every permission to its default ("prompt").
 func (b *Browser) ClearPermissions() {
-	s := b.shared()
+	s := &b.shared
 	s.mu.Lock()
-	s.perms = map[string]string{}
+	s.perms = nil
 	s.mu.Unlock()
 }
 
 // PermissionState returns the state of the permission name.
 func (b *Browser) PermissionState(name string) string {
-	s := b.shared()
+	s := &b.shared
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if st, ok := s.perms[name]; ok {
@@ -59,7 +52,7 @@ func (b *Browser) PermissionState(name string) string {
 
 // Clipboard returns the text on the browser's clipboard.
 func (b *Browser) Clipboard() string {
-	s := b.shared()
+	s := &b.shared
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return string(s.clipboard["text/plain"])
@@ -67,7 +60,7 @@ func (b *Browser) Clipboard() string {
 
 // SetClipboard replaces the text on the browser's clipboard.
 func (b *Browser) SetClipboard(text string) {
-	s := b.shared()
+	s := &b.shared
 	s.mu.Lock()
 	s.clipboard = ClipboardItem{"text/plain": []byte(text)}
 	s.mu.Unlock()
@@ -86,14 +79,14 @@ func (i ClipboardItem) clone() ClipboardItem {
 }
 
 func (b *Browser) setClipboardItem(item ClipboardItem) {
-	s := b.shared()
+	s := &b.shared
 	s.mu.Lock()
 	s.clipboard = item.clone()
 	s.mu.Unlock()
 }
 
 func (b *Browser) clipboardItem() ClipboardItem {
-	s := b.shared()
+	s := &b.shared
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.clipboard

@@ -220,6 +220,22 @@ func (c *Context) newFragment() *html.Node {
 	return f
 }
 
+// Fragment parsing uses the context's local name, integration-point
+// attributes and nearest form ancestor. The tree builder reads the context
+// but inserts its nodes into a separate root.
+func parseContextFor(n *html.Node) *html.Node {
+	if n.Namespace != "" && n.Namespace != "svg" && n.Namespace != "math" {
+		// XML and null-namespace contexts parse like a generic HTML element.
+		return &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div, Parent: n.Parent}
+	}
+	local := elementLocalName(n)
+	a := atom.Lookup([]byte(local))
+	if n.Data == local && n.DataAtom == a {
+		return n
+	}
+	return &html.Node{Type: html.ElementNode, Data: local, DataAtom: a, Namespace: n.Namespace, Attr: n.Attr, Parent: n.Parent}
+}
+
 // parseFragment parses markup in the context of element ctxNode. Scripts in
 // the result are marked as already started so they never execute.
 func (c *Context) parseFragment(markup string, ctxNode *html.Node) []*html.Node {
@@ -240,11 +256,7 @@ func (c *Context) parseFragment(markup string, ctxNode *html.Node) []*html.Node 
 	if ctxNode == nil || ctxNode.Type != html.ElementNode {
 		ctxNode = newElement("body", "")
 	}
-	ctxForParse := &html.Node{Type: html.ElementNode, Data: ctxNode.Data, DataAtom: atom.Lookup([]byte(ctxNode.Data)), Namespace: ctxNode.Namespace}
-	if ctxForParse.Namespace != "" && ctxForParse.Namespace != "svg" && ctxForParse.Namespace != "math" {
-		// XML and null-namespace contexts parse like a generic HTML element.
-		ctxForParse = &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
-	}
+	ctxForParse := parseContextFor(ctxNode)
 	nodes, err := htmlparse.ParseFragmentWithOptions(strings.NewReader(markup), ctxForParse, htmlparse.ParseOptionEnableScripting(c.scripting))
 	if err != nil {
 		return nil
@@ -254,8 +266,8 @@ func (c *Context) parseFragment(markup string, ctxNode *html.Node) []*html.Node 
 			n.Parent.RemoveChild(n)
 		}
 		c.extractTemplates(n)
-		c.markScriptsStarted(n)
 	}
+	c.finishParsedNodes(nodes)
 	if c.dsdParse {
 		// Declarative shadow roots (setHTMLUnsafe); top-level templates
 		// attach to the context element.
@@ -297,16 +309,31 @@ func (c *Context) parseFragment(markup string, ctxNode *html.Node) []*html.Node 
 	return nodes
 }
 
-func (c *Context) markScriptsStarted(n *html.Node) {
-	if isScriptElement(n) {
-		c.startedScripts.set(n, true)
-		c.nonAsync.set(n, true)
-	}
-	walkDescendants(n, func(d *html.Node) bool {
-		if isScriptElement(d) {
-			c.startedScripts.set(d, true)
-			c.nonAsync.set(d, true)
+// finishParsedNodes runs the steps shared by fragment parsing and
+// DOMParser, where all the nodes arrive together. Process each open
+// details in tree order so the first member of a named group stays open.
+func (c *Context) finishParsedNodes(nodes []*html.Node) {
+	var open map[string]bool
+	visit := func(n *html.Node) bool {
+		if isScriptElement(n) {
+			c.startedScripts.set(n, true)
+			c.nonAsync.set(n, true)
+		} else if isTag(n, "details") && hasAttr(n, "open") {
+			c.detailsToggle(n, true)
+			if name := attr(n, "name"); name != "" {
+				if open == nil {
+					open = make(map[string]bool)
+				}
+				if open[name] {
+					c.removeAttribute(n, "open")
+				}
+				open[name] = true
+			}
 		}
 		return true
-	})
+	}
+	for _, n := range nodes {
+		visit(n)
+		walkDescendants(n, visit)
+	}
 }

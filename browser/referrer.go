@@ -43,16 +43,20 @@ var referrerPolicySet = map[string]bool{
 // <meta name=referrer> elements ("" is the default); srcdoc documents
 // inherit their container's.
 func (c *Context) referrerPolicy() string {
-	if c.refPolicy.ok && c.refPolicy.version == c.mutationVersion {
-		return c.refPolicy.value
+	if !c.refPolicy.ok {
+		c.refPolicy.value = c.findReferrerPolicy()
+		c.refPolicy.ok = true
 	}
-	policy := c.findReferrerPolicy()
-	c.refPolicy.value, c.refPolicy.version, c.refPolicy.ok = policy, c.mutationVersion, true
-	return policy
+	if c.refPolicy.value == "" && c.url.Scheme == "about" && c.url.Opaque == "srcdoc" {
+		if f := c.bctx(); f != nil && f.owner != nil && f.owner != c {
+			return f.owner.referrerPolicy()
+		}
+	}
+	return c.refPolicy.value
 }
 
 func (c *Context) findReferrerPolicy() string {
-	policy := ""
+	policy := c.headerReferrer
 	walkDescendants(c.doc, func(n *html.Node) bool {
 		if isTag(n, "meta") && strings.EqualFold(strings.TrimSpace(attr(n, "name")), "referrer") {
 			v := strings.ToLower(strings.TrimSpace(attr(n, "content")))
@@ -72,11 +76,6 @@ func (c *Context) findReferrerPolicy() string {
 		}
 		return true
 	})
-	if policy == "" && c.url.String() == "about:srcdoc" {
-		if f := c.bctx(); f != nil && f.owner != nil && f.owner != c {
-			return f.owner.referrerPolicy()
-		}
-	}
 	return policy
 }
 

@@ -2,6 +2,7 @@ package js
 
 import (
 	"hash/maphash"
+	"sync/atomic"
 	"weak"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -152,7 +153,12 @@ func (r *Runtime) compileEval(src string, caller *frame, ev *evalContext, dynPar
 // compileOnce returns the code of the script or module si describes,
 // compiled before for another realm or now.
 func (r *Runtime) compileOnce(si *sourceInfo, module, strict bool) (*scriptCode, error) {
+	return r.compileParsed(si, module, strict, nil)
+}
+
+func (r *Runtime) compileParsed(si *sourceInfo, module, strict bool, prog *parser.Program) (*scriptCode, error) {
 	k := codeKey{file: si.file, size: len(si.src), module: module, strict: strict, lineOff: si.lineOff, colOff: si.colOff, colLine: si.colLine}
+	k.eval.referrer = si.referrer
 	ordinary := !si.eval && !si.dynFn && !si.builtin && si.handler == ""
 	cached := ordinary && len(si.src) >= codeCacheMin
 	seen := false
@@ -177,18 +183,21 @@ func (r *Runtime) compileOnce(si *sourceInfo, module, strict bool) (*scriptCode,
 			return sc, nil
 		}
 	}
-	opts := parser.Options{File: si.file, Strict: strict, Module: module}
-	if ordinary {
-		opts.Drop = dropFrom(si)
-	}
-	prog, err := parser.Parse(si.src, opts)
-	if err != nil {
-		if se, ok := err.(*parser.SyntaxError); ok && se.Line > 0 {
-			c := *se
-			c.Line, c.Column = si.inResource(se.Line, se.Column)
-			err = &c
+	if prog == nil {
+		opts := parser.Options{File: si.file, Strict: strict, Module: module}
+		if ordinary {
+			opts.Drop = dropFrom(si)
 		}
-		return nil, err
+		var err error
+		prog, err = parser.Parse(si.src, opts)
+		if err != nil {
+			if se, ok := err.(*parser.SyntaxError); ok && se.Line > 0 {
+				c := *se
+				c.Line, c.Column = si.inResource(se.Line, se.Column)
+				err = &c
+			}
+			return nil, err
+		}
 	}
 	si.sourceURL = prog.SourceURL
 	kind := progScript
@@ -221,4 +230,99 @@ func (r *Runtime) compileOnce(si *sourceInfo, module, strict bool) (*scriptCode,
 		}
 	}
 	return sc, nil
+}
+
+// PreparedScript is a classic script parsed on a loading thread. Only
+// one compilation consumes its tree, so the compiler may change it.
+type PreparedScript struct {
+	name, src string
+	program   atomic.Pointer[parser.Program]
+}
+
+// PrepareScript parses a classic script without entering a runtime.
+// Returns nil if compiled code is already available or parsing fails.
+// RunScript handles both of those cases when the time comes.
+func PrepareScript(name, src string) *PreparedScript {
+	return PrepareScriptWithBase(name, src, name)
+}
+
+// PrepareScriptWithBase is PrepareScript with the import base that
+// RunScriptWithBase will use. The base is only a hint to avoid parsing
+// an already compiled script. Execution checks the actual base again.
+func PrepareScriptWithBase(name, src, base string) *PreparedScript {
+	return prepareSource(name, src, base, false)
+}
+
+// ModuleSource is the response URL and text of a module. A loader may
+// parse it off the runtime's goroutine via PrepareModule.
+type ModuleSource struct {
+	Name, Source string
+	// Default is the default export of a host-defined module such as
+	// a browser's constructed CSSStyleSheet. Only read for CSS modules.
+	Default  *Value
+	prepared *PreparedScript
+}
+
+// PrepareModule parses a JavaScript module without creating a realm or
+// executing any code. On a cache hit or syntax error the runtime handles
+// the source normally. The parse tree is consumed at most once.
+func PrepareModule(name, src string) ModuleSource {
+	return ModuleSource{Name: name, Source: src, prepared: prepareSource(name, src, name, true)}
+}
+
+func prepareSource(name, src, base string, module bool) *PreparedScript {
+	k := codeKey{file: name, size: len(src), module: module}
+	if !module {
+		k.colLine = 1
+		if base != name {
+			k.eval.referrer = base
+		}
+	}
+	key := imageKey{k, maphash.String(imageSeed, src)}
+	images.mu.Lock()
+	cached := images.m[key] != nil
+	images.mu.Unlock()
+	if cached {
+		return nil
+	}
+	si := &sourceInfo{file: name, src: src, colLine: k.colLine}
+	prog, err := parser.Parse(src, parser.Options{File: name, Module: module, Drop: dropFrom(si)})
+	if err != nil {
+		return nil
+	}
+	s := &PreparedScript{name: name, src: src}
+	s.program.Store(prog)
+	return s
+}
+
+// RunPreparedScript runs a script prepared with PrepareScript.
+func (re *Realm) RunPreparedScript(s *PreparedScript) (v Value, err error) {
+	return re.RunScriptWithBase(s.name, s.src, "", 0, 0, s)
+}
+
+// RunScriptWithBase is RunScriptAt with a separate base for import().
+// For example an opaque classic script has its real filename in stack
+// traces, but resolves imports against about:blank. An empty base uses
+// name. A matching script from PrepareScript avoids parsing it here.
+func (re *Realm) RunScriptWithBase(name, src, base string, line, col int, prepared *PreparedScript) (v Value, err error) {
+	r := re.rt
+	si := &sourceInfo{file: name, src: src, lineOff: max(line-1, 0), colOff: max(col-1, 0), colLine: 1}
+	if base != name {
+		si.referrer = base
+	}
+	var prog *parser.Program
+	if prepared != nil && prepared.name == name && prepared.src == src {
+		prog = prepared.program.Swap(nil)
+	}
+	var sc *scriptCode
+	r.inRealm(re.in(), func() {
+		sc, err = r.compileParsed(si, false, false, prog)
+		if err != nil {
+			err = r.syntaxError(err, true)
+		}
+	})
+	if err == nil {
+		err = r.enter(re.in(), func() { v = r.runProgramCode(sc.fc, r.globalThis()) })
+	}
+	return v, err
 }

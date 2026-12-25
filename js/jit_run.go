@@ -36,6 +36,15 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 	var left *frame
 	replaced := jitReplaced.Load()
 	var enter uintptr // where optimized code goes on
+	// A host call enters through run, bypassing jitPush and the compiled
+	// call stub. Honor requests to watch the next call and enter only the
+	// optimized code belonging to this instance, never a shared jitAt.
+	if fr := r.frames[base]; len(r.frames) == base+1 && fr.pc == 0 && fr.opt == 0 && fr.gen == nil && fr.inst.opt != nil {
+		r.calledOptimizing(fr)
+		if c := fr.inst.opt.codes[0]; c != nil && r.optim.watching == 0 {
+			enter = c.entry
+		}
+	}
 	for {
 		r.optim.viewing = views
 		if r.optim.watching > 0 && enter == 0 && r.frames[len(r.frames)-1].opt == 0 {
@@ -135,7 +144,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 					continue
 				}
 			case OpDerivedReturn:
-				v := r.derivedReturn(fr.stack[fr.sp-2], fr.stack[fr.sp-1])
+				v := derivedResult(fr.stack[fr.sp-2], fr.stack[fr.sp-1])
 				if len(r.frames)-1 == base {
 					return v, false, nil
 				}
@@ -201,7 +210,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			}
 			r.jitReturn(v)
 		case exitMachine:
-			r.finishMachine(fr)
+			r.finishMachine()
 		case exitFuel:
 			j.fuel = optFuel
 			if r.interrupted.Load() {
@@ -219,7 +228,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
 		case exitRoom:
 			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
-			(*Object)(r.optim.ptrs[rec.id]).makeRoom(1)
+			(*Object)(r.optim.ptrs[rec.id]).dense().makeRoom(1)
 			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
 		case exitCollection:
 			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
@@ -322,7 +331,12 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 		}
 		if c == nil {
 			r.pushNativeFrame(fn.obj(), this, nil)
-			v := nf.fn(r, this, args)
+			var v Value
+			if in.c < 0 && fn.obj() == r.regexpExecFn {
+				v = r.localExec(fr, in.c, this, args)
+			} else {
+				v = nf.fn(r, this, args)
+			}
 			r.popFrame()
 			clear(fr.stack[base+1 : fr.sp])
 			fr.stack[base] = v
@@ -338,7 +352,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 			if !list.IsObject() || list.obj().flags&objFastArray == 0 || list.obj().class != classArray || list.obj().isExotic() {
 				return false
 			}
-			this, args = arg(args, 0), slices.Clone(list.obj().arr)
+			this, args = arg(args, 0), slices.Clone(list.obj().elements())
 			for _, v := range args {
 				if v.isEmpty() {
 					return false
@@ -462,12 +476,18 @@ func (r *Runtime) jitRefuel() bool {
 	return true
 }
 
+// callOperands returns the actual operands passed by the call stub. They
+// may be above the instruction's stack, e.g. the expanded arguments of
+// a spread call. The frame keeps that storage alive.
+func (j *jitState) callOperands() []Value {
+	return unsafe.Slice(*(**Value)(unsafe.Pointer(&j.args)), j.argc+2)
+}
+
 // callDirect performs a call that compiled code has left for with exitNative.
 // This is what jitCall does, with less to look at. It returns false if that is
 // to do it.
 func (r *Runtime) callDirect(fr *frame, exit *jitExit) bool {
-	j := &r.jit
-	vals := unsafe.Slice(*(**Value)(unsafe.Pointer(&j.args)), j.argc+2)
+	vals := r.jit.callOperands()
 	f := (*Object)(vals[1].p)
 	nf := &(*nativeObject)(unsafe.Pointer(f)).fn
 	// (what calls getters has another instruction)
@@ -476,7 +496,12 @@ func (r *Runtime) callDirect(fr *frame, exit *jitExit) bool {
 		return false
 	}
 	r.pushNativeFrame(f, vals[0], nil)
-	v := nf.fn(r, vals[0], vals[2:])
+	var v Value
+	if exit.in.c < 0 && exit.inl == 0 && f == r.regexpExecFn {
+		v = r.localExec(fr, exit.in.c, vals[0], vals[2:])
+	} else {
+		v = nf.fn(r, vals[0], vals[2:])
+	}
 	r.popFrame()
 	for i := range vals[1:] { // (not kept from the collector)
 		vals[i+1].n, vals[i+1].p = 0, nil
@@ -543,22 +568,22 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		}
 	case OpCallSpread:
 		base--
-		list := fr.stack[fr.sp-1]
-		if !list.IsObject() || !r.isPlainArrayIteration(list.obj()) || list.obj().flags&objFastArray == 0 || hasHoles(list.obj().arr) {
+		list := r.denseIteration(fr.stack[fr.sp-1])
+		if list == nil || hasHoles(list.arr) {
 			return false
 		}
 		super, construct = in.c == spreadSuper, in.c == spreadNew
-		if in.c == spreadCall && r.spreadNative(fr, base, list.obj().arr) {
+		if in.c == spreadCall && r.spreadNative(fr, base, list.arr) {
 			return true
 		}
-		args = slices.Concat(fr.stack[base+2:fr.sp-1], list.obj().arr)
+		args = slices.Concat(fr.stack[base+2:fr.sp-1], list.arr)
 	case OpApply:
 		base = fr.sp - 3
 		list := fr.stack[base+2].obj()
 		if in.a != 0 && in.a != 2 || list.isExotic() || list.flags&objFastArray == 0 {
 			return false
 		}
-		super, args = in.a == 2, list.arr
+		super, args = in.a == 2, list.elements()
 		for i := range args {
 			if args[i].isEmpty() {
 				return false
@@ -566,20 +591,10 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		}
 	}
 	this, fn, nt := fr.stack[base], fr.stack[base+1], (*Object)(nil)
-	if super {
-		if fr.stack[base].obj().isExotic() || !fr.stack[base+1].IsObject() {
-			return false
-		}
-		nt = fr.stack[base+1].obj()
-		fn = Null
-		if p := fr.stack[base].obj().proto; p != nil {
-			fn = objVal(p)
-		}
-		if !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
-			return false
-		}
+	if super && !fn.IsObject() {
+		return false
 	}
-	if construct {
+	if super || construct {
 		if fn, nt = this, fn.Object(); !fn.IsObject() || fn.obj().flags&objConstructor == 0 {
 			return false
 		}
@@ -629,8 +644,13 @@ func (r *Runtime) jitReturn(v Value) {
 		r.stepOut(0, v, stepDone)
 		return
 	}
+	// Same-realm calls pushed by jitSuper skip constructClosure.
+	derived := r.frames[top].code.isDerived
 	r.releaseFrame(r.frames[top])
 	r.frames = r.frames[:top]
+	if derived {
+		r.checkDerivedResult(v)
+	}
 	r.jitResult(v)
 }
 

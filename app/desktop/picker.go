@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,29 @@ const (
 )
 
 var errLargeSelection = errors.New("Select up to 10,000 files totaling at most 128 MiB.")
+
+// The native picker supplies the path. A tab can request the dialog but
+// cannot supply a file URL to grant. Use the same per-document permission
+// and regular-window queue as an open event from the operating system.
+func (a *app) pickPDF(ctx context.Context, window string, choose func(shell.FilePickerOptions) ([]string, error)) {
+	paths, err := choose(shell.FilePickerOptions{Title: "Open PDF", Extensions: []string{"pdf"}})
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		_ = shell.ShowMessage("Open PDF", "Scout could not open the file picker.")
+		return
+	}
+	if len(paths) != 1 || !filepath.IsAbs(paths[0]) || !strings.EqualFold(filepath.Ext(paths[0]), ".pdf") {
+		return
+	}
+	path := filepath.ToSlash(paths[0])
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path // absolute Windows drive path
+	}
+	u := &url.URL{Scheme: "file", Path: path}
+	a.openURLs(window, []string{u.String()})
+}
 
 func pickFiles(ctx context.Context, opts browser.FilePickerOptions) ([]browser.InputFile, error) {
 	p := nativePicker{shell.PickFiles, shell.PickFolder, shell.Confirm}

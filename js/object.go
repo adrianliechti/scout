@@ -56,7 +56,7 @@ const (
 	objExtensible objFlags = 1 << iota
 	objCallable
 	objConstructor
-	objFastArray      // elements stored densely in arr
+	objFastArray      // arrayObject with dense elements (holes are kindEmpty)
 	objLengthReadonly // array length is not writable
 	objClassCtor      // class constructor: [[Call]] throws
 	objIsHTMLDDA
@@ -81,15 +81,14 @@ type Object struct {
 	shape *Shape
 	slots []Value
 	proto *Object
-	// arr holds dense elements for fast arrays (holes are kindEmpty).
-	arr []Value
 	// ext is what most objects have nothing of: programs make so many plain
 	// objects that their size decides how long that takes.
 	ext *objExt
 	// alen is the length of an array in slow (dictionary element) mode.
-	alen  uint32
-	class classID
-	flags objFlags
+	alen      uint32
+	class     classID
+	sharedExt bool // literal RegExps share immutable data until extend
+	flags     objFlags
 }
 
 // objExt extends an Object.
@@ -128,6 +127,10 @@ func (p *extObject) init(o Object, x objExt) *Object {
 func (o *Object) extend() *objExt {
 	if o.ext == nil {
 		o.ext = new(objExt)
+	} else if o.sharedExt {
+		// A WeakMap key or RegExp.prototype.compile needs its own extension.
+		x := *o.ext
+		o.ext, o.sharedExt = &x, false
 	}
 	return o.ext
 }
@@ -288,41 +291,35 @@ func (r *Runtime) NewObject() *Object {
 	return &Object{shape: r.rootShape, proto: r.objectProto, flags: objExtensible}
 }
 
-// Ordinary objects allocated together with their slots (object literals).
-type (
-	object1 struct {
-		Object
-		buf [1]Value
+// Arrays and arguments carry a dense element slice after the common header.
+// objFastArray is set only on these allocations. Elements may move into the
+// shape later, at which point arrayToSlow clears both the slice and the flag.
+type arrayObject struct {
+	Object
+	arr []Value
+}
+
+func (o *Object) dense() *arrayObject {
+	if o.flags&objFastArray == 0 {
+		return nil
 	}
-	object2 struct {
-		Object
-		buf [2]Value
+	return (*arrayObject)(unsafe.Pointer(o))
+}
+
+// elements also works for ordinary objects, e.g. on a prototype chain.
+func (o *Object) elements() []Value {
+	if a := o.dense(); a != nil {
+		return a.arr
 	}
-	object3 struct {
-		Object
-		buf [3]Value
-	}
-	object4 struct {
-		Object
-		buf [4]Value
-	}
-	object6 struct {
-		Object
-		buf [6]Value
-	}
-	object8 struct {
-		Object
-		buf [8]Value
-	}
-	object12 struct {
-		Object
-		buf [12]Value
-	}
-	object16 struct {
-		Object
-		buf [16]Value
-	}
-)
+	return nil
+}
+
+// withValues allocates an object and its slots or elements together.
+// Compiled code addresses the first madeSlots values relative to the header.
+type withValues[H, B any] struct {
+	head H
+	buf  B
+}
 
 // childRoot returns the shape without properties for the objects that a class
 // makes, which inherit from proto. Each class has its own, so that instances
@@ -358,39 +355,8 @@ func (r *Runtime) rootOf(o *Object) *Shape {
 // newObjectRoom creates an ordinary object with the shape root (without
 // properties) that has room for n of them.
 func newObjectRoom(proto *Object, root *Shape, n int) *Object {
-	var o *Object
-	var slots []Value
-	switch {
-	case n <= 0:
-		o = &Object{}
-	case n == 1:
-		p := &object1{}
-		o, slots = &p.Object, p.buf[:0]
-	case n == 2:
-		p := &object2{}
-		o, slots = &p.Object, p.buf[:0]
-	case n == 3:
-		p := &object3{}
-		o, slots = &p.Object, p.buf[:0]
-	case n == 4:
-		p := &object4{}
-		o, slots = &p.Object, p.buf[:0]
-	case n <= 6:
-		p := &object6{}
-		o, slots = &p.Object, p.buf[:0]
-	case n <= 8:
-		p := &object8{}
-		o, slots = &p.Object, p.buf[:0]
-	case n <= 12:
-		p := &object12{}
-		o, slots = &p.Object, p.buf[:0]
-	case n <= 16:
-		p := &object16{}
-		o, slots = &p.Object, p.buf[:0]
-	default:
-		o, slots = &Object{}, make([]Value, 0, min(n, shapeMaxNamed))
-	}
-	o.shape, o.slots, o.proto, o.flags = root, slots, proto, objExtensible
+	o, slots := objectWith[Object](min(n, shapeMaxNamed))
+	o.shape, o.slots, o.proto, o.flags = root, slots[:0], proto, objExtensible
 	return o
 }
 
@@ -469,7 +435,7 @@ func (r *Runtime) newLiteralObject(s *Shape, vals []Value) *Object {
 		o.shape = s
 		return o
 	}
-	o, slots := objectWith(len(vals))
+	o, slots := objectWith[Object](len(vals))
 	copy(slots, vals)
 	o.shape, o.slots, o.proto, o.flags = s, slots, r.objectProto, objExtensible
 	return o
@@ -481,13 +447,12 @@ func (r *Runtime) newArrayOf(vals []Value) *Object {
 		return r.newArrayFrom(nil)
 	}
 	if o := r.madeObject(len(vals), true); o != nil {
-		copy(o.arr, vals)
+		copy(o.elements(), vals)
 		return o
 	}
-	o, arr := objectWith(len(vals))
+	o, arr := objectWith[arrayObject](len(vals))
 	copy(arr, vals)
-	o.shape, o.proto, o.class, o.flags, o.arr = r.rootShape, r.arrayProto, classArray, objExtensible|objFastArray, arr
-	return o
+	return o.init(r.rootShape, r.arrayProto, arr)
 }
 
 // newPlainArray is new Array(...args), or nil for lengths that are better
@@ -503,46 +468,55 @@ func (r *Runtime) newPlainArray(args []Value) *Object {
 	if n == 0 {
 		return r.newArrayFrom(nil)
 	}
-	o, arr := objectWith(int(n))
+	o, arr := objectWith[arrayObject](int(n))
 	for i := range arr {
 		arr[i] = empty
 	}
-	o.shape, o.proto, o.class, o.flags, o.arr = r.rootShape, r.arrayProto, classArray, objExtensible|objFastArray, arr
-	return o
+	return o.init(r.rootShape, r.arrayProto, arr)
 }
 
-// objectWith returns an object and n values for it.
-func objectWith(n int) (o *Object, slots []Value) {
+// objectWith returns a header and n values for it.
+func objectWith[H any](n int) (*H, []Value) {
 	switch {
-	case n <= 1:
-		p := &object1{}
-		o, slots = &p.Object, p.buf[:n]
+	case n <= 0:
+		return new(H), nil
+	case n == 1:
+		p := new(withValues[H, [1]Value])
+		return &p.head, p.buf[:n]
 	case n == 2:
-		p := &object2{}
-		o, slots = &p.Object, p.buf[:n]
+		p := new(withValues[H, [2]Value])
+		return &p.head, p.buf[:n]
 	case n == 3:
-		p := &object3{}
-		o, slots = &p.Object, p.buf[:n]
+		p := new(withValues[H, [3]Value])
+		return &p.head, p.buf[:n]
 	case n == 4:
-		p := &object4{}
-		o, slots = &p.Object, p.buf[:n]
+		p := new(withValues[H, [4]Value])
+		return &p.head, p.buf[:n]
 	case n <= 6:
-		p := &object6{}
-		o, slots = &p.Object, p.buf[:n]
+		p := new(withValues[H, [6]Value])
+		return &p.head, p.buf[:n]
 	case n <= 8:
-		p := &object8{}
-		o, slots = &p.Object, p.buf[:n]
-	case n <= madeSlots: // (compiled code relies on them being together)
-		p := &object12{}
-		o, slots = &p.Object, p.buf[:n]
+		p := new(withValues[H, [8]Value])
+		return &p.head, p.buf[:n]
+	case n <= madeSlots:
+		p := new(withValues[H, [madeSlots]Value])
+		return &p.head, p.buf[:n]
+	case n <= 16:
+		p := new(withValues[H, [16]Value])
+		return &p.head, p.buf[:n]
 	default:
-		o, slots = &Object{}, make([]Value, n)
+		return new(H), make([]Value, n)
 	}
-	return o, slots
+}
+
+func (a *arrayObject) init(shape *Shape, proto *Object, vals []Value) *Object {
+	a.Object = Object{shape: shape, proto: proto, class: classArray, flags: objExtensible | objFastArray}
+	a.arr = vals
+	return &a.Object
 }
 
 func (r *Runtime) newArrayFrom(vals []Value) *Object {
-	return &Object{shape: r.rootShape, proto: r.arrayProto, class: classArray, flags: objExtensible | objFastArray, arr: vals}
+	return new(arrayObject).init(r.rootShape, r.arrayProto, vals)
 }
 
 func (r *Runtime) newArray(n int) *Object {
@@ -589,15 +563,15 @@ func (r *Runtime) setOwn(o *Object, key Atom, v Value, flags propFlags) {
 	if r.filling != nil && r.filling.fill(o, key, v) {
 		return
 	}
-	if key.isIndex() && o.flags&objFastArray != 0 {
+	if a := o.dense(); a != nil && key.isIndex() {
 		if flags == propDefault {
 			i := key.index()
-			if int(i) < len(o.arr) {
-				o.arr[i] = v
+			if int(i) < len(a.arr) {
+				a.arr[i] = v
 				return
 			}
-			if int(i) == len(o.arr) {
-				o.arr = appendElem(o.arr, v)
+			if int(i) == len(a.arr) {
+				a.arr = appendElem(a.arr, v)
 				return
 			}
 		}
@@ -662,20 +636,21 @@ func (r *Runtime) removeSlot(o *Object, i int) {
 
 // arrayLen returns the length of an Array object.
 func arrayLen(o *Object) uint32 {
-	if o.flags&objFastArray != 0 {
-		return uint32(len(o.arr))
+	if a := o.dense(); a != nil {
+		return uint32(len(a.arr))
 	}
 	return o.alen
 }
 
 // arrayToSlow moves fast elements into the shape.
 func (r *Runtime) arrayToSlow(o *Object) {
-	if o.flags&objFastArray == 0 {
+	a := o.dense()
+	if a == nil {
 		return
 	}
-	arr := o.arr
+	arr := a.arr
+	a.arr = nil
 	o.flags &^= objFastArray
-	o.arr = nil
 	if o.class == classArray {
 		o.alen = uint32(len(arr))
 	}
@@ -743,7 +718,7 @@ func (r *Runtime) preventExtensions(o *Object) bool {
 	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.preventExtensions(r, o)
 	}
-	if ta, ok := o.internal().(*typedArray); ok && ta.isLengthTracking() {
+	if ta, ok := o.internal().(*typedArray); ok && !ta.isFixedLength() {
 		return false
 	}
 	o.flags &^= objExtensible
@@ -763,10 +738,10 @@ func (r *Runtime) getOwnProperty(o *Object, key Atom) (PropertyDescriptor, bool)
 // ordinaryGetOwnProperty implements §10.1.5.1 OrdinaryGetOwnProperty (plus
 // the Array exotic length property).
 func (r *Runtime) ordinaryGetOwnProperty(o *Object, key Atom) (PropertyDescriptor, bool) {
-	if o.flags&objFastArray != 0 && key.isIndex() {
+	if a := o.dense(); a != nil && key.isIndex() {
 		i := key.index()
-		if int(i) < len(o.arr) && !o.arr[i].isEmpty() {
-			return dataDesc(o.arr[i], propDefault), true
+		if int(i) < len(a.arr) && !a.arr[i].isEmpty() {
+			return dataDesc(a.arr[i], propDefault), true
 		}
 		return PropertyDescriptor{}, false
 	}
@@ -826,14 +801,14 @@ func (r *Runtime) definePropertyOrThrow(o *Object, key Atom, d *PropertyDescript
 func (r *Runtime) createDataProperty(o *Object, key Atom, v Value) bool {
 	if r.filling == nil && !o.isExotic() && o.flags&objExtensible != 0 {
 		// fast path: absent property on an ordinary extensible object
-		if o.flags&objFastArray != 0 && key.isIndex() {
+		if a := o.dense(); a != nil && key.isIndex() {
 			i := key.index()
-			if int(i) < len(o.arr) {
-				o.arr[i] = v
+			if int(i) < len(a.arr) {
+				a.arr[i] = v
 				return true
 			}
-			if int(i) == len(o.arr) && o.flags&objLengthReadonly == 0 {
-				o.arr = appendElem(o.arr, v)
+			if int(i) == len(a.arr) && o.flags&objLengthReadonly == 0 {
+				a.arr = appendElem(a.arr, v)
 				return true
 			}
 		} else if !(o.class == classArray && (key == atomLength || key.isIndex())) {
@@ -870,10 +845,10 @@ func (r *Runtime) ordinaryDefineOwnProperty(o *Object, key Atom, d *PropertyDesc
 }
 
 func (r *Runtime) getOwnPropertyForDefine(o *Object, key Atom) (PropertyDescriptor, bool) {
-	if o.flags&objFastArray != 0 && key.isIndex() {
+	if a := o.dense(); a != nil && key.isIndex() {
 		i := key.index()
-		if int(i) < len(o.arr) && !o.arr[i].isEmpty() {
-			return dataDesc(o.arr[i], propDefault), true
+		if int(i) < len(a.arr) && !a.arr[i].isEmpty() {
+			return dataDesc(a.arr[i], propDefault), true
 		}
 		return PropertyDescriptor{}, false
 	}
@@ -1029,22 +1004,22 @@ func (r *Runtime) validateAndApplyPropertyDescriptor(o *Object, key Atom, extens
 
 // putOwnSlot stores an own property value+flags, creating it if needed.
 func (r *Runtime) putOwnSlot(o *Object, key Atom, v Value, flags propFlags) {
-	if o.flags&objFastArray != 0 && key.isIndex() {
+	if a := o.dense(); a != nil && key.isIndex() {
 		i := int(key.index())
 		if flags == propDefault {
-			if i < len(o.arr) {
-				o.arr[i] = v
+			if i < len(a.arr) {
+				a.arr[i] = v
 				return
 			}
-			if i == len(o.arr) {
-				o.arr = appendElem(o.arr, v)
+			if i == len(a.arr) {
+				a.arr = appendElem(a.arr, v)
 				return
 			}
-			if i < len(o.arr)+1024 && o.class == classArray {
-				for len(o.arr) < i {
-					o.arr = append(o.arr, empty)
+			if i < len(a.arr)+1024 && o.class == classArray {
+				for len(a.arr) < i {
+					a.arr = append(a.arr, empty)
 				}
-				o.arr = appendElem(o.arr, v)
+				a.arr = appendElem(a.arr, v)
 				return
 			}
 		}
@@ -1079,13 +1054,13 @@ func (r *Runtime) arrayDefineOwnProperty(o *Object, key Atom, d *PropertyDescrip
 		if idx >= length && o.flags&objLengthReadonly != 0 {
 			return false
 		}
-		if o.flags&objFastArray != 0 {
+		if a := o.dense(); a != nil {
 			// fast path for plain data definitions
 			if !d.isAccessor() && (!d.HasWritable || d.Writable) && (!d.HasEnumerable || d.Enumerable) && (!d.HasConfigurable || d.Configurable) {
 				i := int(idx)
-				if key.isIndex() && i < len(o.arr) && !o.arr[i].isEmpty() {
+				if key.isIndex() && i < len(a.arr) && !a.arr[i].isEmpty() {
 					if d.HasValue {
-						o.arr[i] = d.Value
+						a.arr[i] = d.Value
 					}
 					return true
 				}
@@ -1097,15 +1072,15 @@ func (r *Runtime) arrayDefineOwnProperty(o *Object, key Atom, d *PropertyDescrip
 					if !d.HasValue {
 						v = Undefined
 					}
-					if i < len(o.arr) {
-						o.arr[i] = v
+					if i < len(a.arr) {
+						a.arr[i] = v
 						return true
 					}
-					if i < len(o.arr)+1024 {
-						for len(o.arr) < i {
-							o.arr = append(o.arr, empty)
+					if i < len(a.arr)+1024 {
+						for len(a.arr) < i {
+							a.arr = append(a.arr, empty)
 						}
-						o.arr = appendElem(o.arr, v)
+						a.arr = appendElem(a.arr, v)
 						return true
 					}
 				}
@@ -1134,12 +1109,11 @@ func (r *Runtime) setArrayLengthProp(o *Object, v, receiver Value) bool {
 
 // arraySetLength implements §10.4.2.4 ArraySetLength.
 func (r *Runtime) arraySetLength(o *Object, d *PropertyDescriptor) bool {
-	curWritable := o.flags&objLengthReadonly == 0
 	if !d.HasValue {
 		if d.HasConfigurable && d.Configurable || d.HasEnumerable && d.Enumerable || d.isAccessor() {
 			return false
 		}
-		if d.HasWritable && d.Writable && !curWritable {
+		if d.HasWritable && d.Writable && o.flags&objLengthReadonly != 0 {
 			return false
 		}
 		if d.HasWritable && !d.Writable {
@@ -1158,8 +1132,9 @@ func (r *Runtime) arraySetLength(o *Object, d *PropertyDescriptor) bool {
 	if d.HasConfigurable && d.Configurable || d.HasEnumerable && d.Enumerable || d.isAccessor() {
 		return false
 	}
+	// Either numeric coercion can change the old length descriptor.
 	oldLen := arrayLen(o)
-	if !curWritable {
+	if o.flags&objLengthReadonly != 0 {
 		if d.HasWritable && d.Writable {
 			return false
 		}
@@ -1181,10 +1156,10 @@ func (r *Runtime) arraySetLength(o *Object, d *PropertyDescriptor) bool {
 
 // setArrayLength grows an array's length (newLen >= current).
 func (r *Runtime) setArrayLength(o *Object, newLen uint32) {
-	if o.flags&objFastArray != 0 {
-		if int(newLen)-len(o.arr) <= 1<<20 {
-			for uint32(len(o.arr)) < newLen {
-				o.arr = append(o.arr, empty)
+	if a := o.dense(); a != nil {
+		if int(newLen)-len(a.arr) <= 1<<20 {
+			for uint32(len(a.arr)) < newLen {
+				a.arr = append(a.arr, empty)
 			}
 			return
 		}
@@ -1196,11 +1171,11 @@ func (r *Runtime) setArrayLength(o *Object, newLen uint32) {
 // truncateArray deletes elements >= newLen; returns false if a
 // non-configurable element stopped the deletion.
 func (r *Runtime) truncateArray(o *Object, newLen uint32) bool {
-	if o.flags&objFastArray != 0 {
-		for i := int(newLen); i < len(o.arr); i++ {
-			o.arr[i] = Undefined
+	if a := o.dense(); a != nil {
+		for i := int(newLen); i < len(a.arr); i++ {
+			a.arr[i] = Undefined
 		}
-		o.arr = o.arr[:newLen]
+		a.arr = a.arr[:newLen]
 		return true
 	}
 	// slow: collect index keys >= newLen, delete in descending order
@@ -1247,9 +1222,9 @@ func (r *Runtime) hasProperty(o *Object, key Atom) bool {
 }
 
 func (r *Runtime) hasOwnFast(o *Object, key Atom) bool {
-	if o.flags&objFastArray != 0 && key.isIndex() {
+	if a := o.dense(); a != nil && key.isIndex() {
 		i := key.index()
-		return int(i) < len(o.arr) && !o.arr[i].isEmpty()
+		return int(i) < len(a.arr) && !a.arr[i].isEmpty()
 	}
 	if o.class == classArray && key == atomLength {
 		return true
@@ -1290,10 +1265,10 @@ func (r *Runtime) get(o *Object, key Atom, receiver Value) Value {
 		if obj.isExotic() {
 			return obj.exotic().get(r, obj, key, receiver)
 		}
-		if key.isIndex() && obj.flags&objFastArray != 0 {
+		if a := obj.dense(); a != nil && key.isIndex() {
 			i := key.index()
-			if int(i) < len(obj.arr) {
-				if v := obj.arr[i]; !v.isEmpty() {
+			if int(i) < len(a.arr) {
+				if v := a.arr[i]; !v.isEmpty() {
 					return v
 				}
 			}
@@ -1383,10 +1358,10 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 	}
 	if receiver.IsObject() && receiver.obj() == o && !o.isExotic() {
 		// own data property fast path
-		if key.isIndex() && o.flags&objFastArray != 0 {
+		if a := o.dense(); a != nil && key.isIndex() {
 			i := int(key.index())
-			if i < len(o.arr) && !o.arr[i].isEmpty() {
-				o.arr[i] = v
+			if i < len(a.arr) && !a.arr[i].isEmpty() {
+				a.arr[i] = v
 				return true
 			}
 		} else if i := o.shape.find(key); i >= 0 {
@@ -1406,8 +1381,8 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 			if p.isExotic() {
 				return r.ordinarySet(o, key, v, receiver)
 			}
-			if key.isIndex() && p.flags&objFastArray != 0 {
-				if int(key.index()) < len(p.arr) && !p.arr[key.index()].isEmpty() {
+			if a := p.dense(); a != nil && key.isIndex() {
+				if int(key.index()) < len(a.arr) && !a.arr[key.index()].isEmpty() {
 					return r.ordinarySet(o, key, v, receiver)
 				}
 				if !p.shape.hasIndex {
@@ -1444,24 +1419,24 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 			if key == atomLength {
 				return r.setArrayLengthProp(o, v, receiver)
 			}
-			if key.isIndex() && o.flags&objFastArray != 0 {
+			if a := o.dense(); a != nil && key.isIndex() {
 				i := int(key.index())
-				if o.flags&objLengthReadonly != 0 && i >= len(o.arr) {
+				if o.flags&objLengthReadonly != 0 && i >= len(a.arr) {
 					return false
 				}
-				if i == len(o.arr) {
-					o.arr = appendElem(o.arr, v)
+				if i == len(a.arr) {
+					a.arr = appendElem(a.arr, v)
 					return true
 				}
-				if i < len(o.arr) {
-					o.arr[i] = v
+				if i < len(a.arr) {
+					a.arr[i] = v
 					return true
 				}
-				if i < len(o.arr)+1024 {
-					for len(o.arr) < i {
-						o.arr = append(o.arr, empty)
+				if i < len(a.arr)+1024 {
+					for len(a.arr) < i {
+						a.arr = append(a.arr, empty)
 					}
-					o.arr = appendElem(o.arr, v)
+					a.arr = appendElem(a.arr, v)
 					return true
 				}
 			}
@@ -1539,13 +1514,13 @@ func (r *Runtime) deleteProperty(o *Object, key Atom) bool {
 
 // ordinaryDelete implements §10.1.10.1 OrdinaryDelete.
 func (r *Runtime) ordinaryDelete(o *Object, key Atom) bool {
-	if o.flags&objFastArray != 0 && key.isIndex() {
+	if a := o.dense(); a != nil && key.isIndex() {
 		i := int(key.index())
-		if i < len(o.arr) {
-			if i == len(o.arr)-1 && o.class != classArray {
-				o.arr = o.arr[:i]
+		if i < len(a.arr) {
+			if i == len(a.arr)-1 && o.class != classArray {
+				a.arr = a.arr[:i]
 			} else {
-				o.arr[i] = empty
+				a.arr[i] = empty
 			}
 		}
 		return true
@@ -1577,8 +1552,9 @@ func (r *Runtime) ownPropertyKeys(o *Object) []Atom {
 // ordinaryOwnPropertyKeys implements §10.1.11.1: integer indices ascending,
 // then strings and symbols in creation order.
 func (r *Runtime) ordinaryOwnPropertyKeys(o *Object) []Atom {
-	keys := make([]Atom, 0, len(o.arr)+len(o.shape.entries)+1)
-	for i, v := range o.arr {
+	elems := o.elements()
+	keys := make([]Atom, 0, len(elems)+len(o.shape.entries)+1)
+	for i, v := range elems {
 		if !v.isEmpty() {
 			keys = append(keys, indexAtom(uint32(i)))
 		}

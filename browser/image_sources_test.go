@@ -84,6 +84,82 @@ func (s *imageServer) requests(name string) int {
 	return s.got[name]
 }
 
+func TestCachedImageDelaysWindowLoad(t *testing.T) {
+	s := newImageServer(t, `<!doctype html><script>
+		window.events = [];
+		window.onload = () => events.push("window");
+		function reuse() {
+			const img = new Image();
+			img.hidden = true;
+			img.onload = () => events.push("image");
+			img.src = "/10x10.png";
+			document.body.append(img);
+		}
+	</script><img src="/10x10.png" onload="reuse()">`)
+	p := s.open(t, 1)
+	if got := eval(t, p, "events.join()"); got != "image,window" || s.requests("10x10.png") != 1 {
+		t.Fatalf("load events %q, requests %d", got, s.requests("10x10.png"))
+	}
+}
+
+func TestImageLazyRequest(t *testing.T) {
+	s := newImageServer(t, `<!doctype html><img id=ready src=/24x12.png><div style="height:9000px"></div>`)
+	p := s.open(t, 1)
+	got := evalAsync(t, p, `
+		const cached = new Image();
+		cached.loading = 'lazy';
+		cached.src = ready.src;
+		document.body.append(cached);
+		const size = cached.naturalWidth;
+
+		const a = new Image(), b = new Image();
+		a.src = '/22x11.png';
+		a.loading = 'lazy';
+		document.body.append(a, b);
+		b.srcset = '/20x10.png 1x';
+		b.loading = 'lazy';
+
+		const slow = new Image();
+		slow.src = '/16x8-slow.png';
+		await Promise.resolve();
+		const pending = new Image();
+		pending.loading = 'lazy';
+		pending.src = slow.src;
+		document.body.append(pending);
+		await slow.decode();
+		[size, cached.complete, a.complete, b.complete, pending.complete].join()`)
+	if got != "24,true,false,false,false" {
+		t.Fatalf("lazy requests: %s", got)
+	}
+	if s.requests("24x12.png") != 1 || s.requests("16x8-slow.png") != 1 ||
+		s.requests("22x11.png") != 0 || s.requests("20x10.png") != 0 {
+		t.Fatal("downloaded a deferred or duplicate image")
+	}
+}
+
+func TestImageDecodeRequest(t *testing.T) {
+	s := newImageServer(t, `<!doctype html><img id=ready src=/24x12.png>`)
+	p := s.open(t, 1)
+	got := evalAsync(t, p, `
+		const same = ready.decode();
+		ready.src = ready.src;
+		let checkpoint = true;
+		const order = same.then(() => checkpoint ? 'microtask' : 'task');
+		await Promise.resolve();
+		await Promise.resolve();
+		checkpoint = false;
+
+		const other = document.implementation.createHTMLDocument();
+		const moved = new Image();
+		moved.src = '/16x8.png';
+		const decode = moved.decode().then(() => 'decoded', e => e.name);
+		other.body.append(moved);
+		[await order, await decode].join()`)
+	if got != "task,EncodingError" {
+		t.Fatalf("decode promises: %s", got)
+	}
+}
+
 // TestImageSources compares the sources picked from random source sets for
 // displays of several densities, and the images' sizes, with Chrome's.
 func TestImageSources(t *testing.T) {
@@ -173,7 +249,8 @@ func TestImageLoading(t *testing.T) {
 				"a.loading = 'eager'; await sleep(100); S()", "a true 100x50-a.png 100 100 50; b false - 0 0 0",
 				"b.src = '/50x50-b.png'; await sleep(100); S()", "a true 100x50-a.png 100 100 50; b false - 0 0 0",
 				"window.B = b; B.remove(); document.body.prepend(B); await sleep(150); S()", "b true 50x50-b.png 50 50 50; a true 100x50-a.png 100 100 50",
-				"B.src = '/40x40-b.png'; document.body.append(B); await sleep(100); S()", "a true 100x50-a.png 100 100 50; b true 40x40-b.png 40 40 40", // (once near, always)
+				"B.src = '/40x40-b.png'; document.body.append(B); await sleep(100); S()", "a true 100x50-a.png 100 100 50; b true 40x40-b.png 40 40 40", // (visible at the change)
+				"B.src = '/18x9-offscreen.png'; await sleep(100); [B.complete, B.currentSrc].join()", "false,",
 			}, "100x50-a.png:1 40x40-b.png:1 50x50-b.png:1"},
 		{"again", events + `<img id=a src=/100x50-a.png><img src=/100x50-a.png><img src=/100x50-a.png><img id=m src=/missing.png>`,
 			[]any{
@@ -234,7 +311,7 @@ func TestImageLoading(t *testing.T) {
 // evalAsync runs a script that may await, and gives its last expression.
 func evalAsync(t *testing.T, p *Page, src string) string {
 	i := strings.LastIndex(src, ";")
-	eval(t, p, `window.result = undefined; (async () => { `+src[:i+1]+` return `+src[i+1:]+` })().then(v => { window.result = String(v) }, e => { window.result = 'failed: ' + e }); 0`)
+	eval(t, p, `window.result = undefined; (async () => { `+src[:i+1]+` return `+strings.TrimSpace(src[i+1:])+` })().then(v => { window.result = String(v) }, e => { window.result = 'failed: ' + e }); 0`)
 	for range 500 {
 		if r := eval(t, p, "String(window.result)"); r != "undefined" {
 			return r
@@ -258,5 +335,30 @@ func TestContainedReplacedSize(t *testing.T) {
 	want := "0x0 300x150 100x150 300x50 120x60 100x200 0x80 70x80 0x0 100x80 50x40 0x0 0x0"
 	if got := eval(t, p, `[...document.querySelectorAll('img,canvas,svg,iframe')].map(e => { const r = e.getBoundingClientRect(); return r.width + 'x' + r.height }).join(' ')`); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func BenchmarkPictureSelection(b *testing.B) {
+	br := New(Options{ViewportWidth: 1200, ViewportHeight: 800})
+	defer br.Close()
+	p := br.NewPage()
+	c := &Context{page: p, docState: &docState{}}
+	picture, source, img := newElement("picture", ""), newElement("source", ""), newElement("img", "")
+	picture.AppendChild(source)
+	picture.AppendChild(img)
+	for _, tc := range []struct{ name, set, sizes string }{
+		{"Density", "small.jpg 1x, medium.jpg 2x, large.jpg 3x", ""},
+		{"Width", "a.jpg 320w, b.jpg 640w, c.jpg 960w, d.jpg 1280w, e.jpg 1920w", "(min-width: 800px) 50vw, 100vw"},
+	} {
+		setAttrRaw(source, "srcset", tc.set)
+		setAttrRaw(source, "sizes", tc.sizes)
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, _, ok := c.imgSelectSource(img); !ok {
+					b.Fatal("missing source")
+				}
+			}
+		})
 	}
 }

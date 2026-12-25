@@ -8,6 +8,7 @@ import (
 
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/layout"
+	"github.com/adrianliechti/scout/paint"
 )
 
 // A canvas that changes all the time, as games' and charts' in motion do,
@@ -135,12 +136,13 @@ func (cp *Compositor) keepCanvases() {
 	}
 }
 
-// blendsBelow reports whether something is painted depending on what is
-// below it (backdrop-filter, mix-blend-mode), which has to be in tiles then.
-func blendsBelow(list []layout.DisplayItem) bool {
+// blendsInTiles reports whether a backdrop needs the canvas in its tiles.
+// A fixed layer samples the display list below it (paint.Options.Below)
+// and can therefore see a canvas even when it has its own layer.
+func blendsInTiles(list []layout.DisplayItem) bool {
 	for i := range list {
 		it := &list[i]
-		if it.Kind == layout.ItemPushOpacity && it.Effects && (len(it.Box.Style.BackdropFilter) > 0 || it.Box.Style.Blend != layout.BlendNormal) {
+		if it.Kind == layout.ItemPushOpacity && it.Effects && !it.Box.Fixed() && (len(it.Box.Style.BackdropFilter) > 0 || it.Box.Style.Blend != layout.BlendNormal) {
 			return true
 		}
 	}
@@ -208,7 +210,7 @@ func (cp *Compositor) canvasContents(c *Context, f *CompositorFrame) {
 		content := LayerContent{Layer: l.ID, X: l.canvas.X, Y: l.canvas.Y, W: l.canvas.W, H: l.canvas.H}
 		if s := c.lyState().cvSurfaces.get(l.key.node); s != nil {
 			if r := s.displayLater(); r != nil {
-				cp.readings = append(cp.readings, r)
+				cp.readings = append(cp.readings, layerReading{l.key.node, r})
 				content.Image = r.img
 				if l.alpha < 1 {
 					cp.fades = append(cp.fades, canvasFade{l, len(f.Contents)})
@@ -219,6 +221,61 @@ func (cp *Compositor) canvasContents(c *Context, f *CompositorFrame) {
 		}
 		f.Contents = append(f.Contents, content)
 	}
+}
+
+type layerReading struct {
+	node *html.Node
+	*canvasReading
+}
+
+// A fixed backdrop over a GPU canvas needs the very same bitmap the window
+// is waiting for. Paint it there, from a snapshot, so the page can prepare
+// the next frame while this one is on the GPU. If anything the backdrop
+// could see can only be painted on the loop, do the whole job there.
+func (cp *Compositor) deferBackdrops(c *Context, jobs []compJob, tree *layout.Tree, opt paint.Options, o CompositeOptions) []compJob {
+	if len(cp.readings) == 0 || len(jobs) == 0 {
+		return jobs
+	}
+	var later []compJob
+	for _, j := range jobs {
+		if j.l.Kind == FixedLayer && j.l.backdrop {
+			later = append(later, j)
+		}
+	}
+	if len(later) == 0 {
+		return jobs
+	}
+	cp.snapshot(c, tree, opt, true)
+	s := cp.snap
+	if s == nil || len(s.items)+len(cp.readings) != len(cp.layers) || len(s.loopOnly) != 0 {
+		return jobs
+	}
+	// A snapshot's display list must have the same cut points (layer.first).
+	if len(s.tree.DisplayList()) != len(tree.DisplayList()) {
+		return jobs
+	}
+	readings := cp.readings
+	frozen := s.opt
+	frozen.ScrollX, frozen.ScrollY = opt.ScrollX, opt.ScrollY
+	frozen.Refs = nil
+	frozen.Image = func(n *html.Node) image.Image {
+		for _, r := range readings {
+			if r.node == n {
+				return r.img
+			}
+		}
+		return s.opt.Image(n)
+	}
+	cp.overlays = func(f *CompositorFrame) {
+		cp.paint(later, s.tree, frozen, o, f, func(l *compLayer) []layout.DisplayItem { return s.items[l] })
+	}
+	keep := jobs[:0]
+	for _, j := range jobs {
+		if j.l.Kind != FixedLayer || !j.l.backdrop {
+			keep = append(keep, j)
+		}
+	}
+	return keep
 }
 
 // canvasFade is a content of a frame to fade, once the GPU delivered it.

@@ -9,9 +9,20 @@ import (
 type Op uint8
 
 type instr struct {
-	op       Op // original instruction for the JIT and stepOp
-	dispatch Op // instruction runInner executes after fusion
+	op       Op   // original instruction for the JIT and stepOp
+	dispatch Op   // instruction runInner executes after fusion
+	strict   bool // class expressions may be stricter than their containing code
 	a, b, c  int32
+}
+
+// headerWord packs the first four bytes of an instruction for a jitExit.
+// Both native compilers resume the same instruction in stepOp.
+func (in *instr) headerWord() uint32 {
+	w := uint32(in.op) | uint32(in.dispatch)<<8
+	if in.strict {
+		w |= 1 << 16
+	}
+	return w
 }
 
 // Opcodes. Stack effects are documented as (inputs -> outputs).
@@ -58,6 +69,8 @@ const (
 	OpSetClo
 	OpGetCloChk
 	OpPutCloChk
+	OpResolveGlobal   // A=atom: -> reference marker for a strict assignment
+	OpCheckGlobal     // A=atom: marker value -> value, throws if unresolved
 	OpGetGlobal       // A=atom
 	OpGetGlobalTypeof // A=atom
 	OpPutGlobal       // A=atom B=strict: v ->
@@ -67,10 +80,11 @@ const (
 	OpCheckThisInit   // v -> v throws if uninit
 	OpGlobalDecl      // A=global declaration table index
 
-	OpWithGet    // A=atom B=label: obj -> (found: value, jump)
-	OpWithGetRef // obj -> (found: obj value, jump)
-	OpWithPut    // val obj -> (found: , jump) | (not: val)
-	OpWithDelete // obj -> (found: bool, jump)
+	OpWithGet     // A=atom B=label: obj -> (found: value, jump)
+	OpWithGetRef  // obj -> (found: obj value, jump)
+	OpWithResolve // obj -> (found: obj, also value if C, jump)
+	OpWithPut     // resolved obj val -> (found: jump) | (undefined: val)
+	OpWithDelete  // obj -> (found: bool, jump)
 
 	OpGetField    // A=atom B=cache: obj -> v, or C=1 (super.name): this obj -> this v
 	OpGetField2   // obj -> obj v
@@ -80,10 +94,12 @@ const (
 	OpPutElem     // C=1 to define it: obj key v ->
 	OpDeleteField // A=atom: obj -> bool
 	OpDeleteElem  // obj key -> bool
+	OpSuperCtor   // active function -> parent (possibly null)
 	OpSuperBase   // A=atom, for errors: this home -> this obj
-	OpGetSuper    // this home key -> v
-	OpGetSuper2   // this home key -> this v
-	OpPutSuper    // this home key v ->
+	OpSuperRef    // this home key -> this base key
+	OpGetSuper    // this base key -> v
+	OpGetSuper2   // this base key -> this v
+	OpPutSuper    // this base key v ->
 	OpGetPrivate  // B=cache: obj sym -> v
 	OpGetPrivate2 // obj sym -> obj v
 	OpPutPrivate  // obj sym v ->
@@ -115,10 +131,10 @@ const (
 	OpClass        // A=ctor function index, B=has heritage: [heritage] -> ctor proto
 	OpSetFieldInit // ctor fn -> ctor
 	OpFieldInit    // A=label: this func -> this init | (it has no fields: jump)
-	OpCall         // A=argc: this fn args... -> v
+	OpCall         // A=argc, C<0 for private exec results: this fn args... -> v
 	OpNew          // A=argc: fn args... -> v
 	OpApply        // A=mode: this fn arr -> v  (mode 1: fn newTarget arr; 2: super)
-	OpSuperCall    // A=argc: func newTarget args... -> this  (B=1: the function's own arguments)
+	OpSuperCall    // A=argc: parent newTarget args... -> this  (B=1: the function's own arguments)
 	OpCallSpread   // A=n B=atom C=spread*: this fn v1..vn iterable -> v, with the elements as arguments too
 	OpEval         // A=argc B=eval scope: this fn args... -> v
 	OpReturn
@@ -203,9 +219,9 @@ const (
 	OpArguments // A=1 mapped
 	OpRestArgs  // A=start index
 	OpDebugger
-	OpUsing   // A=kind (0 sync, 1 async) B=stack loc: v -> v
-	OpDispose // A=stack loc: (runs disposal; rethrows)
-	OpDisposeAsync
+	OpUsing              // A=kind (0 sync, 1 async) B=stack loc: v -> v
+	OpDispose            // A=stack loc: (runs disposal; rethrows)
+	OpDisposeAsync       // A=stack loc B=prior throw on stack C=value to await; pushes whether to await
 	OpCreateDisposeStack // A=loc
 	OpObjectLit          // A=n B=literal key list C=cache: v1..vn -> obj
 
@@ -242,7 +258,7 @@ const (
 const (
 	spreadCall  = iota
 	spreadNew   // construct: fn newTarget ...
-	spreadSuper // super(): func newTarget ...
+	spreadSuper // super(): parent newTarget ...
 
 	// spreadRoom is how many elements there is room for above its operands.
 	spreadRoom = 8
@@ -254,16 +270,16 @@ var opNames = [...]string{
 	"get_loc", "put_loc", "set_loc", "get_loc_chk", "put_loc_chk",
 	"get_cell", "put_cell", "set_cell", "get_cell_chk", "put_cell_chk", "new_cell", "copy_cell",
 	"get_clo", "put_clo", "set_clo", "get_clo_chk", "put_clo_chk",
-	"get_global", "get_global_typeof", "put_global", "delete_var", "throw_const", "throw_if_init", "check_this_init", "global_decl",
-	"with_get", "with_get_ref", "with_put", "with_delete",
+	"resolve_global", "check_global", "get_global", "get_global_typeof", "put_global", "delete_var", "throw_const", "throw_if_init", "check_this_init", "global_decl",
+	"with_get", "with_get_ref", "with_resolve", "with_put", "with_delete",
 	"get_field", "get_field2", "put_field", "get_elem", "get_elem2", "put_elem", "delete_field", "delete_elem",
-	"get_super", "get_super2", "put_super", "get_private", "get_private2", "put_private", "def_private", "has_private", "private_sym", "to_prop_key", "to_prop_key_ref",
+	"super_ctor", "super_base", "super_ref", "get_super", "get_super2", "put_super", "get_private", "get_private2", "put_private", "def_private", "has_private", "private_sym", "to_prop_key", "to_prop_key_ref",
 	"object", "array", "array_push", "array_hole", "array_spread", "define_field", "define_elem", "define_method", "define_method_e",
 	"set_proto", "copy_data_props", "set_func_name", "set_home", "set_private_method", "define_var_obj",
 	"closure", "class", "set_field_init", "init_fields", "call", "new", "apply", "super_call", "call_spread", "eval", "return", "return_undef", "derived_return",
 	"jmp", "jmp_false", "jmp_true", "jmp_false_keep", "jmp_true_keep", "jmp_not_nullish_keep", "jmp_nullish",
 	"try", "end_try", "throw", "gosub", "ret", "throw_error",
-	"for_in_start", "for_in_next", "get_iter", "iter_next", "unpack", "unpackable", "iter_next_raw", "iter_result", "iter_step", "iter_rest", "iter_close", "iter_close_quiet", "async_iter_close", "check_object",
+	"for_in_start", "for_in_next", "get_iter", "iter_next", "list_next", "unpack", "unpackable", "iter_next_raw", "iter_result", "iter_step", "iter_rest", "iter_close", "iter_close_quiet", "async_iter_close", "check_object",
 	"initial_yield", "yield", "resume", "await", "yield_star", "yield_raw", "yield_star_result",
 	"typeof", "not", "neg", "plus", "bit_not", "inc", "dec", "to_numeric",
 	"add", "sub", "mul", "div", "mod", "pow", "shl", "sar", "shr", "bit_and", "bit_or", "bit_xor",
@@ -347,12 +363,12 @@ var opStack = [OpLast][2]int8{
 	OpGetCell: {0, 1}, OpPutCell: {1, 0}, OpSetCell: {1, 1}, OpGetCellChk: {0, 1}, OpPutCellChk: {1, 0},
 	OpNewCell: {0, 0}, OpCopyCell: {0, 0},
 	OpGetClo: {0, 1}, OpPutClo: {1, 0}, OpSetClo: {1, 1}, OpGetCloChk: {0, 1}, OpPutCloChk: {1, 0},
-	OpGetGlobal: {0, 1}, OpGetGlobalTypeof: {0, 1}, OpPutGlobal: {1, 0}, OpDeleteVar: {0, 1}, OpThrowConst: {0, 0},
+	OpResolveGlobal: {0, 1}, OpCheckGlobal: {2, 1}, OpGetGlobal: {0, 1}, OpGetGlobalTypeof: {0, 1}, OpPutGlobal: {1, 0}, OpDeleteVar: {0, 1}, OpThrowConst: {0, 0},
 	OpThrowIfInit: {1, 0}, OpCheckThisInit: {1, 1}, OpGlobalDecl: {0, 0},
 	OpGetField: {1, 1}, OpGetField2: {1, 2}, OpPutField: {2, 0}, OpGetElem: {2, 1}, OpGetElem2: {2, 2}, OpPutElem: {3, 0},
-	OpDeleteField: {1, 1}, OpDeleteElem: {2, 1}, OpSuperBase: {2, 2}, OpGetSuper: {3, 1}, OpGetSuper2: {3, 2}, OpPutSuper: {4, 0},
+	OpDeleteField: {1, 1}, OpDeleteElem: {2, 1}, OpSuperCtor: {1, 1}, OpSuperBase: {2, 2}, OpSuperRef: {3, 3}, OpGetSuper: {3, 1}, OpGetSuper2: {3, 2}, OpPutSuper: {4, 0},
 	OpGetPrivate: {2, 1}, OpGetPrivate2: {2, 2}, OpPutPrivate: {3, 0}, OpHasPrivate: {2, 1},
-	OpWithGet: {1, 0}, OpWithGetRef: {1, 0}, OpWithPut: {1, 0}, OpWithDelete: {1, 0},
+	OpWithGet: {1, 0}, OpWithGetRef: {1, 0}, OpWithResolve: {1, 0}, OpWithPut: {1, 0}, OpWithDelete: {1, 0},
 	OpSetHome: {2, 1}, OpSetPrivateMethod: {2, 0}, OpDefineVarObj: {1, 0}, OpAsyncIterClose: {0, 1},
 	OpPrivateSym: {0, 1}, OpToPropKey: {1, 1}, OpToPropKeyRef: {1, 1},
 	OpToLength: {1, 1}, OpCallable: {1, 1}, OpObject: {0, 1}, OpArrayPush: {2, 1}, OpArrayHole: {1, 1}, OpArraySpread: {2, 1}, OpDefineField: {2, 1},
@@ -384,4 +400,24 @@ func (fc *funcCode) disassemble() string {
 		b.WriteString(f.disassemble())
 	}
 	return b.String()
+}
+
+// jumps returns whether an instruction jumps to in.a and in.b, and whether
+// the next one follows it.
+func jumps(in *instr) (a, b, next bool) {
+	switch in.op {
+	case OpJmp:
+		return true, false, false
+	case OpGosub: // (a finally block comes back by OpRet)
+		return true, false, true
+	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume, OpFieldInit:
+		return true, false, true
+	case OpWithGet, OpWithGetRef, OpWithResolve, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult, OpAsyncIterClose, OpYieldStar:
+		return false, true, true
+	case OpYieldStarResult:
+		return true, true, true
+	case OpReturn, OpReturnUndef, OpDerivedReturn, OpThrow, OpThrowError, OpThrowConst, OpRet:
+		return false, false, false
+	}
+	return false, false, true
 }

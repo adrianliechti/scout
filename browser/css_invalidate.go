@@ -39,6 +39,8 @@ const (
 	cssFeatForm                                // :valid/:invalid/:default of forms: descendants
 	cssFeatDir                                 // :dir(): text (dir=auto)
 	cssFeatFormState                           // :checked, :placeholder-shown...: form state
+	cssFeatDefined                             // :defined: custom element upgrades
+	cssFeatHas                                 // :has(), including inside logical pseudo-classes
 )
 
 // cssSelFeatures returns the features of a compiled selector list.
@@ -49,7 +51,7 @@ func cssSelFeatures(l *selectorList) cssFeatures {
 	var f cssFeatures
 	for _, cs := range l.sels {
 		run := 0 // consecutive sibling combinators
-		for i, comb := range cs.combs {
+		for _, comb := range cs.combs {
 			switch comb {
 			case '+', '~':
 				run++
@@ -61,7 +63,6 @@ func cssSelFeatures(l *selectorList) cssFeatures {
 			default:
 				run = 0
 			}
-			_ = i
 		}
 		if cs.rel == '+' || cs.rel == '~' {
 			f |= cssFeatAllNext | cssFeatAttrAllNext
@@ -113,6 +114,10 @@ func cssSelFeatures(l *selectorList) cssFeatures {
 					}
 				case pcDir:
 					f |= cssFeatDir
+				case pcDefined:
+					f |= cssFeatDefined
+				case pcHas:
+					f |= cssFeatHas
 				}
 				if cssStateOf(s.pc) == stateForm {
 					f |= cssFeatFormState
@@ -329,9 +334,9 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 		}
 		if inv.feat&(cssFeatForm|cssFeatFormState) != 0 && inv.formy(t) {
 			// any attribute may change the element's validity or state
-			if isTag(t, "input") && (rec.attrName == "type" || rec.attrName == "name" || inputType(t) == "radio") ||
+			if isTag(t, "input") && cssInputGroupChanged(t, rec) ||
 				rec.attrName == "form" || rec.attrName == "id" && isTag(t, "form") {
-				inv.all = true // radio groups, form owners
+				inv.all = true // radio groups, default buttons, form owners
 				return
 			}
 			inv.elementChanged(t)
@@ -384,6 +389,24 @@ func (inv *cssInvalidator) record(rec *mutationRecord) {
 	default:
 		inv.all = true
 	}
+}
+
+// cssInputGroupChanged reports whether a mutation can change the state
+// of other inputs, including controls outside the form. Setting the name
+// or type of a text field only requires the ordinary control invalidation.
+func cssInputGroupChanged(n *html.Node, rec *mutationRecord) bool {
+	typ := inputType(n)
+	if typ == "radio" {
+		return true
+	}
+	if rec.attrName != "type" {
+		return false
+	}
+	old := ""
+	if rec.oldValue != nil {
+		old = strings.ToLower(*rec.oldValue)
+	}
+	return old == "radio" || old == "submit" || old == "image" || typ == "submit" || typ == "image"
 }
 
 // formy reports whether an element's validity or form state may depend on
@@ -522,16 +545,32 @@ func (inv *cssInvalidator) attrNames(t *html.Node, rec *mutationRecord) (names [
 // cssRefs are the class names and ids selectors name, and their attribute
 // selectors by attribute name (ASCII-lowercased).
 type cssRefs struct {
-	classes, ids map[string]bool
+	classes, ids map[string]int
 	attrs        map[string][]*simpleSel
+	n, has       int // estimated ordinary and :has() references in the index
 }
 
 func newCSSRefs() *cssRefs {
-	return &cssRefs{classes: map[string]bool{}, ids: map[string]bool{}, attrs: map[string][]*simpleSel{}}
+	return &cssRefs{classes: map[string]int{}, ids: map[string]int{}, attrs: map[string][]*simpleSel{}}
+}
+
+// Selector matching already folded ASCII class and attribute names.
+// Invalidation also folds non-ASCII names conservatively.
+func cssRefName(s *simpleSel) string {
+	if s.lname != "" && isASCII(s.lname) {
+		return s.lname
+	}
+	return strings.ToLower(s.name)
 }
 
 // add collects the names of a selector list.
 func (r *cssRefs) add(l *selectorList) {
+	r.collect(l, 1)
+}
+
+// Names inside :has() and shadow selectors still affect invalidation.
+// Their references use separate keys, so omit them from ordinary bucket sizes.
+func (r *cssRefs) collect(l *selectorList, count int) {
 	if l == nil {
 		return
 	}
@@ -541,14 +580,27 @@ func (r *cssRefs) add(l *selectorList) {
 				s := &comp.simples[i]
 				switch s.kind {
 				case skClass:
-					r.classes[strings.ToLower(s.name)] = true
+					r.classes[cssRefName(s)] += count
+					r.n += count
 				case skID:
-					r.ids[strings.ToLower(s.name)] = true
+					r.ids[cssRefName(s)] += count
+					r.n += count
 				case skAttr:
-					ln := strings.ToLower(s.name)
+					ln := cssRefName(s)
 					r.attrs[ln] = append(r.attrs[ln], s)
+					r.n += count
 				}
-				r.add(s.list)
+				if s.list != nil {
+					switch s.pc {
+					case pcHas:
+						r.has += count
+						r.collect(s.list, 0)
+					case pcHostFn, pcHostContext:
+						r.collect(s.list, 0)
+					default:
+						r.collect(s.list, count)
+					}
+				}
 			}
 		}
 	}
@@ -562,9 +614,11 @@ func (inv *cssInvalidator) refHas(kind byte, name string) bool {
 			return false
 		}
 		if kind == '.' {
-			return r.classes[name]
+			_, ok := r.classes[name]
+			return ok
 		}
-		return r.ids[name]
+		_, ok := r.ids[name]
+		return ok
 	}
 	if has(inv.c.cssUAScope().refs) {
 		return true
@@ -655,21 +709,26 @@ type cssHasAnchor struct {
 	lists    []*selectorList // these arguments (cssRefIndex.has)
 }
 
-// cssHasArgs is what the arguments of a :has() read: the classes, ids,
-// attribute names and tags they name, and whether a compound names none of
-// them (any element may match it), reads other attributes through
-// pseudo-classes, or depends on where elements are (sibling combinators,
-// :empty, :nth-child()...). A mutation that touches none of these leaves
-// the :has() as it was (Blink's :has() invalidation sets).
+// cssHasArgs is what the arguments of a :has() read: the classes, ids
+// and attributes they name, and whether they read other attributes through
+// pseudo-classes or depend on where elements are (sibling combinators,
+// :empty, :nth-child()...).
 type cssHasArgs struct {
-	classes, ids, attrs, tags      map[string]bool
-	anyElem, attrState, structural bool
-	text                           bool // :dir(), which dir=auto reads from text
+	classes, ids          map[string]bool
+	attrs                 []cssHasAttr
+	attrState, structural bool
+	text                  bool // :dir(), which dir=auto reads from text
+	outside               bool // a selector inside an argument may start outside the anchor
 	// :valid, :checked, :placeholder-shown...: form state, which the text
 	// of a textarea or option and the options of a select change too
 	form bool
 	// The compounds that read element states (1<<stateHover...).
 	states []cssHasState
+}
+
+type cssHasAttr struct {
+	name string
+	comp *compoundSel // what else the element with this attribute has to match
 }
 
 type cssHasState struct {
@@ -718,7 +777,7 @@ func cssCollectHas(l *selectorList, outer *cssHasAnchor, out []cssHasAnchor) []c
 				case pcHas:
 					if a == nil {
 						a = &cssHasAnchor{tag: keys.tag, id: keys.id, classes: keys.classes, attrs: keys.attrs, next: keys.next, host: keys.host,
-							args: &cssHasArgs{classes: map[string]bool{}, ids: map[string]bool{}, attrs: map[string]bool{}, tags: map[string]bool{}}}
+							args: &cssHasArgs{classes: map[string]bool{}, ids: map[string]bool{}}}
 					}
 					for _, rel := range s.list.sels {
 						reach, depth := cssSiblingReach(rel), rel.maxDepth
@@ -744,7 +803,7 @@ func cssCollectHas(l *selectorList, outer *cssHasAnchor, out []cssHasAnchor) []c
 						a.up = a.up || cssSelReads(rel, pcEmpty) || cssSelReads(rel, pcChecked) ||
 							cssSelReads(rel, pcPlaceholderShown) || cssSelReads(rel, pcIndeterminate)
 					}
-					a.args.add(s.list)
+					a.args.add(s.list, nil)
 					a.lists = append(a.lists, s.list)
 					out = cssCollectHas(s.list, other, out)
 				case pcIs, pcWhere, pcNot:
@@ -813,32 +872,33 @@ func (k *cssHasAnchor) addKeys(comp *compoundSel) {
 	}
 }
 
-// add collects what the relative selectors of a :has() read.
-func (h *cssHasArgs) add(l *selectorList) {
+// add collects what the relative selectors of a :has() read. An argument
+// of :is(), :where() or :not() has the same subject as its outer compound,
+// so in [role]:not([hidden]) a change of hidden only matters on [role].
+func (h *cssHasArgs) add(l *selectorList, outer *compoundSel) {
 	for _, cs := range l.sels {
 		for _, c := range append([]byte{cs.rel}, cs.combs...) {
 			if c == '+' || c == '~' {
 				h.structural = true
 			}
 		}
-		for _, comp := range cs.comps {
-			keyed := false
+		for j, comp := range cs.comps {
+			required := comp
+			if outer != nil && j == len(cs.comps)-1 {
+				required = outer
+			}
 			var states uint8
 			for i := range comp.simples {
 				switch s := &comp.simples[i]; s.kind {
-				case skType:
-					if s.lname != "*" {
-						h.tags[s.lname], keyed = true, true
-					}
 				case skID:
-					h.ids[strings.ToLower(s.name)], keyed = true, true
+					h.ids[strings.ToLower(s.name)] = true
 				case skClass:
-					h.classes[strings.ToLower(s.name)], keyed = true, true
+					h.classes[strings.ToLower(s.name)] = true
 				case skAttr:
-					h.attrs[strings.ToLower(s.name)], keyed = true, true
+					h.attrs = append(h.attrs, cssHasAttr{strings.ToLower(s.name), required})
 				case skPseudo:
 					switch s.pc {
-					case pcEmpty, pcFirstChild, pcLastChild, pcOnlyChild, pcFirstOfType, pcLastOfType, pcOnlyOfType,
+					case pcHas, pcEmpty, pcFirstChild, pcLastChild, pcOnlyChild, pcFirstOfType, pcLastOfType, pcOnlyOfType,
 						pcNthChild, pcNthLastChild, pcNthOfType, pcNthLastOfType:
 						h.structural = true
 					case pcDir:
@@ -846,7 +906,7 @@ func (h *cssHasArgs) add(l *selectorList) {
 					case pcValid, pcInvalid, pcUserValid, pcUserInvalid, pcDefault, pcChecked, pcPlaceholderShown,
 						pcIndeterminate:
 						h.attrState, h.form = true, true
-					case pcIs, pcWhere, pcNot, pcHas, pcNever, pcRoot, pcScope, pcHover, pcActive, pcFocus, pcFocusVisible,
+					case pcIs, pcWhere, pcNot, pcNever, pcRoot, pcScope, pcDefined, pcHover, pcActive, pcFocus, pcFocusVisible,
 						pcFocusWithin, pcHost, pcHostFn, pcHostContext:
 						// their arguments count, and the states (cssStatesChanged)
 					default:
@@ -856,12 +916,16 @@ func (h *cssHasArgs) add(l *selectorList) {
 						states |= 1 << g
 					}
 					if s.list != nil {
-						h.add(s.list)
+						var subject *compoundSel
+						if s.pc == pcIs || s.pc == pcWhere || s.pc == pcNot {
+							subject = required
+						}
+						for _, arg := range s.list.sels {
+							h.outside = h.outside || len(arg.combs) != 0
+						}
+						h.add(s.list, subject)
 					}
 				}
-			}
-			if !keyed {
-				h.anyElem = true
 			}
 			if states != 0 {
 				h.states = append(h.states, cssHasState{states, comp})
@@ -875,14 +939,15 @@ func (h *cssHasArgs) add(l *selectorList) {
 // classes, ids and attribute names of the inserted and removed trees.
 type cssMutation struct {
 	typ                       string
-	elems                     bool // childList: elements were inserted or removed
+	elems                     bool       // childList: elements were inserted or removed
+	one                       *html.Node // the only element in a small change
 	attr                      string
 	tags, classes, ids, attrs map[string]bool
 	states                    uint8 // not a mutation: these element states changed (cssHasArgs.states)
 }
 
 func newCSSMutation(rec *mutationRecord) *cssMutation {
-	m := &cssMutation{typ: rec.typ, tags: map[string]bool{}, classes: map[string]bool{}, ids: map[string]bool{}, attrs: map[string]bool{}}
+	m := &cssMutation{typ: rec.typ}
 	switch rec.typ {
 	case "attributes":
 		m.attr = strings.ToLower(rec.attrName)
@@ -890,9 +955,10 @@ func newCSSMutation(rec *mutationRecord) *cssMutation {
 		if rec.oldValue != nil {
 			old = *rec.oldValue
 		}
-		cur := attr(rec.target, rec.attrName)
 		switch m.attr {
 		case "class":
+			m.classes = map[string]bool{}
+			cur := attr(rec.target, rec.attrName)
 			for _, v := range [2][2]string{{old, cur}, {cur, old}} {
 				cssEachToken(v[0], func(tok string) {
 					if !cssHasToken(v[1], tok) {
@@ -901,9 +967,20 @@ func newCSSMutation(rec *mutationRecord) *cssMutation {
 				})
 			}
 		case "id":
-			m.ids[strings.ToLower(old)], m.ids[strings.ToLower(cur)] = true, true
+			m.ids = map[string]bool{strings.ToLower(old): true, strings.ToLower(attr(rec.target, rec.attrName)): true}
 		}
 	case "childList":
+		if len(rec.added)+len(rec.removed) == 1 {
+			nodes := rec.added
+			if len(nodes) == 0 {
+				nodes = rec.removed
+			}
+			if n := nodes[0]; n.FirstChild == nil {
+				m.elems, m.one = n.Type == html.ElementNode, n
+				return m
+			}
+		}
+		m.tags, m.classes, m.ids, m.attrs = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 		var walk func(n *html.Node)
 		walk = func(n *html.Node) {
 			if n.Type == html.ElementNode {
@@ -935,7 +1012,8 @@ func newCSSMutation(rec *mutationRecord) *cssMutation {
 
 // relevant reports whether a mutation may change what an argument of a
 // :has() matches.
-func (h *cssHasArgs) relevant(m *cssMutation, target *html.Node) bool {
+func (a *cssHasAnchor) relevant(m *cssMutation, target *html.Node) bool {
+	h := a.args
 	if m.states != 0 {
 		// For :has(.button:hover) only a .button changing hover can
 		// matter. Attribute changes are accounted for separately.
@@ -948,18 +1026,64 @@ func (h *cssHasArgs) relevant(m *cssMutation, target *html.Node) bool {
 	}
 	switch m.typ {
 	case "attributes":
-		if h.attrState || h.attrs[m.attr] {
+		if h.attrState {
 			return true
+		}
+		for _, attr := range h.attrs {
+			if attr.name == m.attr && (m.attr == "class" || m.attr == "id" || cssMayMatch(attr.comp, target, []string{"[" + m.attr})) {
+				return true
+			}
 		}
 		return cssMapsMeet(h.classes, m.classes) || cssMapsMeet(h.ids, m.ids)
 	case "childList":
-		if h.structural || h.text || h.form || h.anyElem && m.elems {
+		if h.structural || h.text || h.form {
 			return true
 		}
-		return cssMapsMeet(h.tags, m.tags) || cssMapsMeet(h.classes, m.classes) || cssMapsMeet(h.ids, m.ids) ||
-			cssMapsMeet(h.attrs, m.attrs)
+		// With only child and descendant combinators, an insertion
+		// or removal can change the result only if the subtree has
+		// a subject of the relative selector. In :has(> [role] .x)
+		// adding [role] alone cannot change any anchor.
+		if m.elems {
+			for _, l := range a.lists {
+				for _, rel := range l.sels {
+					if m.mayContain(rel.comps[len(rel.comps)-1]) {
+						return true
+					}
+				}
+			}
+		}
+		return false
 	case "characterData":
 		return h.structural || h.text || h.form // text only matters to :empty, :dir() and form controls
+	}
+	return true
+}
+
+// mayContain checks necessary names only. They may belong to different
+// elements in the subtree, in which case the selector is checked as usual.
+func (m *cssMutation) mayContain(comp *compoundSel) bool {
+	if m.one != nil {
+		return cssMayMatch(comp, m.one, nil)
+	}
+	for i := range comp.simples {
+		switch s := &comp.simples[i]; s.kind {
+		case skType:
+			if s.lname != "*" && !m.tags[s.lname] {
+				return false
+			}
+		case skID:
+			if !m.ids[strings.ToLower(s.name)] {
+				return false
+			}
+		case skClass:
+			if !m.classes[strings.ToLower(s.name)] {
+				return false
+			}
+		case skAttr:
+			if !m.attrs[strings.ToLower(s.name)] {
+				return false
+			}
+		}
 	}
 	return true
 }
@@ -1050,25 +1174,47 @@ func (inv *cssInvalidator) hasAnchors(rec *mutationRecord, m *cssMutation) {
 		sc *cssScope
 	}
 	var anchors []anchor
+	tree := rootOf(rec.target)
 	add := func(sc *cssScope, own bool) {
 		for i := range sc.hasAnchors {
 			if a := &sc.hasAnchors[i]; own || a.host {
 				if m == nil {
 					m = newCSSMutation(rec)
 				}
-				if a.args.relevant(m, rec.target) {
-					anchors = append(anchors, anchor{a, sc})
+				if !a.relevant(m, rec.target) {
+					continue
 				}
+				if a.args.outside {
+					// In :has(.x:not([data-q] .y)), [data-q] can be
+					// on or above the anchor. Check the subjects of
+					// these rules anywhere in the tree.
+					ix := sc.refIndex()
+					if a.host || sc.stale || ix.wide[cssRefHas] {
+						inv.all = true
+						return
+					}
+					var entries []int
+					for _, l := range a.lists {
+						for _, r := range ix.has[l] {
+							entries = append(entries, r.entry)
+						}
+					}
+					if len(entries) > 0 {
+						w := inv.ruleWalk(sc, tree, "")
+						w.below(tree, w.index(entries))
+					}
+					continue
+				}
+				anchors = append(anchors, anchor{a, sc})
 			}
 		}
 	}
 	add(inv.c.cssUAScope(), true)
-	tree := rootOf(rec.target)
 	for root, sc := range inv.st.scopes {
 		add(sc, root == tree)
 	}
 	walks := map[*cssScope]*cssRuleWalk{}
-	if len(anchors) == 0 {
+	if inv.all || len(anchors) == 0 {
 		return
 	}
 	sibling := false
@@ -1355,15 +1501,21 @@ func (inv *cssInvalidator) drop(root, in *html.Node, kept bool) {
 						inv.dropSlotted(rootOf(n), kept)
 					}
 				}
+				dropped := true
 				if kept && n != root {
 					st.dropKept(n)
 				} else {
-					st.dropStyles(n)
+					dropped = st.dropStyles(n)
 				}
 				delete(st.blooms, n)
-				inv.visits++
-				if inv.visits > inv.budget {
-					inv.all = true
+				// Insertions and removals must walk the whole subtree
+				// for sheets anyway. Unstyled nodes in a new subtree
+				// need not consume the budget for invalidating styles.
+				if !sheets || dropped {
+					inv.visits++
+					if inv.visits > inv.budget {
+						inv.all = true
+					}
 				}
 			}
 			if sr := c.shadowRoots.get(n); sr != nil {
@@ -1399,10 +1551,10 @@ const cssMaxStale = 1 << 17
 
 // dropStyles moves the styles of n (and of its pseudo-elements, which
 // inherit from it) to the dropped styles cssStyleOf may reuse.
-func (st *cssState) dropStyles(n *html.Node) {
+func (st *cssState) dropStyles(n *html.Node) bool {
 	delete(st.matchKept, n)
 	st.changed(n)
-	st.moveStale(n)
+	return st.moveStale(n)
 }
 
 // dropKept drops the styles of n keeping their matched rules: an
@@ -1597,7 +1749,7 @@ func cssIsSheetOwner(n *html.Node) bool {
 	}
 	switch n.Namespace {
 	case "":
-		return n.Data == "style" || n.Data == "link"
+		return n.Data == "style" || n.Data == "link" && linkRel(n).stylesheet
 	case "svg":
 		return n.Data == "style"
 	}
@@ -1612,18 +1764,21 @@ func cssIsSheetOwner(n *html.Node) bool {
 // state decide from there change (cssStatesChanged): moving the mouse
 // from one link to the next restyles the two links, not the document.
 
-// the states, by the element they read
+// The states, grouped by the elements whose matches can change.
 const (
-	stateHover  = iota // :hover (Context.hovered)
-	stateActive        // :active (Context.pressed)
-	stateFocus         // :focus, :focus-visible, :focus-within (Context.focused)
-	stateTarget        // :target, :target-within (Context.target)
-	stateForm          // :checked, :valid, :placeholder-shown... (css_invalidate_form.go)
+	stateHover = iota
+	stateActive
+	stateFocusWithin
+	stateTargetWithin
+	stateFocus // :focus, :focus-visible
+	stateTarget
+	stateForm // :checked, :valid, :placeholder-shown... (css_invalidate_form.go)
+	stateDefined
 	stateCount
 )
 
 // cssStateNames are the names of the states in a cssRefIndex.
-var cssStateNames = [stateCount]string{":hover", ":active", ":focus", ":target", ":form"}
+var cssStateNames = [stateCount]string{":hover", ":active", ":focus-within", ":target-within", ":focus", ":target", ":form", ":defined"}
 
 func cssStateOf(pc pcKind) int {
 	switch pc {
@@ -1631,15 +1786,36 @@ func cssStateOf(pc pcKind) int {
 		return stateHover
 	case pcActive:
 		return stateActive
-	case pcFocus, pcFocusVisible, pcFocusWithin:
+	case pcFocusWithin:
+		return stateFocusWithin
+	case pcTargetWithin:
+		return stateTargetWithin
+	case pcFocus, pcFocusVisible:
 		return stateFocus
-	case pcTarget, pcTargetWithin:
+	case pcTarget:
 		return stateTarget
+	case pcDefined:
+		return stateDefined
 	case pcChecked, pcDefault, pcIndeterminate, pcPlaceholderShown, pcValid, pcInvalid,
 		pcUserValid, pcUserInvalid, pcInRange, pcOutOfRange:
 		return stateForm
 	}
 	return -1
+}
+
+// cssDefinedChanged records an upgrade for the rules that read :defined.
+// Before insertion the element has no styles, and may never be inserted.
+func (c *Context) cssDefinedChanged(n *html.Node) {
+	st := c.css
+	if st == nil || st.scopes == nil || !c.isConnected(n) || c.cssFeaturesInUse(st)&cssFeatDefined == 0 {
+		return
+	}
+	st.definitions++
+	if len(st.definedChanged) >= cssMaxDropped {
+		st.dropAll = true
+		return
+	}
+	st.definedChanged = append(st.definedChanged, n)
 }
 
 // cssStatesChanged drops the styles that a change of the element states
@@ -1650,6 +1826,7 @@ func cssStateOf(pc pcKind) int {
 func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 	k := old
 	k.focused, k.shown, k.hovered, k.pressed, k.t, k.form = key.focused, key.shown, key.hovered, key.pressed, key.t, key.form
+	k.definitions = key.definitions
 	if k != key || st.formAll || st.dropAll || st.accounted != c.mutationVersion || st.scopes == nil {
 		return false
 	}
@@ -1664,21 +1841,30 @@ func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 		inv.hasAnchors(&mutationRecord{typ: "attributes", target: e}, &cssMutation{states: 1 << g})
 		return !inv.all
 	}
-	for g, pair := range [stateCount][2]*html.Node{{old.hovered, key.hovered}, {old.pressed, key.pressed},
-		{old.focused, key.focused}, {old.t, key.t}} {
+	for g, pair := range [...][2]*html.Node{
+		stateHover: {old.hovered, key.hovered}, stateActive: {old.pressed, key.pressed},
+		stateFocusWithin: {old.focused, key.focused}, stateTargetWithin: {old.t, key.t},
+		stateFocus: {old.focused, key.focused}, stateTarget: {old.t, key.t},
+	} {
 		if pair[0] == pair[1] && (g != stateFocus || old.shown == key.shown) {
 			continue
 		}
-		flips := c.cssStateFlips(pair[0], pair[1])
-		if g >= stateFocus {
-			// :focus and :target are the element's own state, and its hosts'
+		var flips []*html.Node
+		switch g {
+		case stateFocus, stateTarget:
+			// :focus follows shadow hosts but only :focus-within and
+			// :target-within follow the whole flat tree chain.
 			for _, e := range pair {
-				for ; e != nil; e = c.shadowHosts.get(rootOf(e)) {
-					if !slices.Contains(flips, e) {
-						flips = append(flips, e)
+				for e != nil && !slices.Contains(flips, e) {
+					flips = append(flips, e)
+					if g == stateTarget {
+						break
 					}
+					e = c.shadowHosts.get(rootOf(e))
 				}
 			}
+		default:
+			flips = c.cssStateFlips(pair[0], pair[1])
 		}
 		for _, e := range flips {
 			if c.isConnected(e) && !changed(g, e) {
@@ -1688,6 +1874,11 @@ func (c *Context) cssStatesChanged(st *cssState, old, key cssCacheKey) bool {
 	}
 	for _, e := range c.cssFormReaders(st.takeFormChanged()) {
 		if !changed(stateForm, e) {
+			return false
+		}
+	}
+	for _, e := range st.definedChanged {
+		if c.isConnected(e) && !changed(stateDefined, e) {
 			return false
 		}
 	}

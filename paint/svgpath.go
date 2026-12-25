@@ -3,12 +3,17 @@ package paint
 import (
 	"math"
 	"strconv"
-	"strings"
+
+	"github.com/adrianliechti/scout/internal/svgpath"
 )
 
 // lines are polylines, as paths are stroked and filled: in units of the
 // path or in pixels.
 type lines struct{ subs []line }
+
+// One PDF or SVG path can expand into thousands of points per curve.
+// Bound the whole path as well as each individual subdivision.
+const maxPathPoints = 1 << 19
 
 type line struct {
 	pts    [][2]float64
@@ -164,13 +169,21 @@ func (pa *path) lines(m svgMatrix, tol, turn float64) lines {
 	var out lines
 	var cur *line
 	var x0, y0 float64
-	add := func(x, y float64) { cur.pts = append(cur.pts, [2]float64{x, y}); x0, y0 = x, y }
+	points := 0
+	add := func(x, y float64) {
+		points++
+		cur.pts = append(cur.pts, [2]float64{x, y})
+		x0, y0 = x, y
+	}
 	begin := func(x, y float64) {
 		out.subs = append(out.subs, line{pts: make([][2]float64, 0, 8)})
 		cur = &out.subs[len(out.subs)-1]
 		add(x, y)
 	}
 	for _, op := range pa.ops {
+		if points > maxPathPoints {
+			return lines{}
+		}
 		var q [3][2]float64
 		for i := range [5]int{1, 1, 2, 3, 0}[op.kind] {
 			q[i][0], q[i][1] = m.apply(op.p[i][0], op.p[i][1])
@@ -407,185 +420,79 @@ func turnCubic(p0, p1, p2, p3 float64) []float64 {
 
 // parsePathData parses SVG path data, up to its first error.
 func parsePathData(d string) path {
-	var p pen
-	toks := pathTokens(d)
-	var cmd byte
-	var cx, cy float64 // the last control point
-	var lastCmd byte
-	i := 0
-	// nums reads the numbers of a command
-	var v [7]float64
-	nums := func(n int) bool {
-		for k := range n {
-			if i >= len(toks) || toks[i].cmd != 0 {
-				return false
+	return parsePathAt(d, 0, 0)
+}
+
+func parsePathAt(d string, x, y float64) path {
+	var p pathPen
+	p.x, p.y = x, y
+	scan := svgpath.New(d)
+	for scan.Next() {
+		cmd, v := scan.Cmd, &scan.Args
+		if p.last == 0 {
+			if cmd|0x20 != 'm' {
+				break
 			}
-			v[k] = toks[i].num
-			i++
+			// Reserve a modest initial block for icon paths. The bound
+			// keeps long or malformed data from inflating a short path.
+			p.ops = make([]pathOp, 0, min(len(d)/18, 256))
 		}
-		return true
-	}
-	for i < len(toks) {
-		if toks[i].cmd != 0 {
-			cmd = toks[i].cmd
-			i++
-			if len(p.ops) == 0 && cmd|0x20 != 'm' {
-				break // (a path starts with a move)
-			}
-			if cmd|0x20 == 'z' {
-				p.end()
-				lastCmd = cmd
-				continue
-			}
-		} else if cmd == 0 || cmd|0x20 == 'z' {
-			break
-		}
-		var ox, oy float64
-		if cmd >= 'a' {
-			ox, oy = p.x, p.y
-		}
-		switch cmd | 0x20 {
-		case 'm':
-			if !nums(2) {
-				return p.path
-			}
-			p.move(ox+v[0], oy+v[1])
-			// further pairs are line-tos
-			cmd = cmd - 'm' + 'l'
-		case 'l':
-			if !nums(2) {
-				return p.path
-			}
-			p.line(ox+v[0], oy+v[1])
-		case 'h':
-			if !nums(1) {
-				return p.path
-			}
-			p.line(ox+v[0], p.y)
-		case 'v':
-			if !nums(1) {
-				return p.path
-			}
-			p.line(p.x, oy+v[0])
-		case 'c':
-			if !nums(6) {
-				return p.path
-			}
-			cx, cy = ox+v[2], oy+v[3]
-			p.cubic(ox+v[0], oy+v[1], cx, cy, ox+v[4], oy+v[5])
-		case 's':
-			if !nums(4) {
-				return p.path
-			}
-			x1, y1 := p.x, p.y
-			if lastCmd|0x20 == 'c' || lastCmd|0x20 == 's' {
-				x1, y1 = 2*p.x-cx, 2*p.y-cy
-			}
-			cx, cy = ox+v[0], oy+v[1]
-			p.cubic(x1, y1, cx, cy, ox+v[2], oy+v[3])
-		case 'q':
-			if !nums(4) {
-				return p.path
-			}
-			cx, cy = ox+v[0], oy+v[1]
-			p.quad(cx, cy, ox+v[2], oy+v[3])
-		case 't':
-			if !nums(2) {
-				return p.path
-			}
-			if lastCmd|0x20 == 'q' || lastCmd|0x20 == 't' {
-				cx, cy = 2*p.x-cx, 2*p.y-cy
-			} else {
-				cx, cy = p.x, p.y
-			}
-			p.quad(cx, cy, ox+v[0], oy+v[1])
-		case 'a':
-			if !nums(7) {
-				return p.path
-			}
-			p.arc(v[0], v[1], v[2], v[3] != 0, v[4] != 0, ox+v[5], oy+v[6])
-		default:
-			return p.path
-		}
-		lastCmd = cmd
+		p.command(cmd, v, x, y)
 	}
 	return p.path
 }
 
-type pathTok struct {
-	cmd byte
-	num float64
+// pathPen shares control-point reflection and arc handling between
+// SVG paths and CSS shape() commands.
+type pathPen struct {
+	pen
+	cx, cy float64 // last control point
+	last   byte
 }
 
-// pathTokens splits path data into commands and numbers ("1.5.5" is two
-// numbers; the flags of an arc are one character each, so they may be
-// written without separators: "a1 1 0 001.03 1.71").
-func pathTokens(d string) []pathTok {
-	out := make([]pathTok, 0, len(d)/4+1)
-	i := 0
-	arc, arg := false, 0 // in an arc command, at its arg-th number
-	for i < len(d) {
-		ch := d[i]
-		switch {
-		case ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f':
-			i++
-		case strings.IndexByte("MmLlHhVvCcSsQqTtAaZz", ch) >= 0:
-			out = append(out, pathTok{cmd: ch})
-			arc, arg = ch == 'a' || ch == 'A', 0
-			i++
-		case arc && (arg%7 == 3 || arg%7 == 4) && (ch == '0' || ch == '1'):
-			out = append(out, pathTok{num: float64(ch - '0')})
-			arg++
-			i++
-		default:
-			j := numberEnd(d, i)
-			if j == i {
-				return append(out, pathTok{cmd: '!'}) // an error: what is before it draws
-			}
-			f, _ := strconv.ParseFloat(d[i:j], 64)
-			if math.IsInf(f, 0) {
-				return append(out, pathTok{cmd: '!'})
-			}
-			out = append(out, pathTok{num: f})
-			arg++
-			i = j
+func (p *pathPen) command(cmd byte, v *[7]float64, ox, oy float64) {
+	if cmd >= 'a' {
+		ox, oy = p.x, p.y
+	}
+	switch cmd | 0x20 {
+	case 'm':
+		p.move(ox+v[0], oy+v[1])
+	case 'z':
+		p.end()
+	case 'l':
+		p.line(ox+v[0], oy+v[1])
+	case 'h':
+		p.line(ox+v[0], p.y)
+	case 'v':
+		p.line(p.x, oy+v[0])
+	case 'c':
+		p.cx, p.cy = ox+v[2], oy+v[3]
+		p.cubic(ox+v[0], oy+v[1], p.cx, p.cy, ox+v[4], oy+v[5])
+	case 's':
+		x1, y1 := p.x, p.y
+		if p.last|0x20 == 'c' || p.last|0x20 == 's' {
+			x1, y1 = 2*p.x-p.cx, 2*p.y-p.cy
 		}
-	}
-	return out
-}
-
-// numberEnd returns the end of the number at d[i:], i if there is none.
-func numberEnd(d string, i int) int {
-	j := i
-	if j < len(d) && (d[j] == '+' || d[j] == '-') {
-		j++
-	}
-	dot, digits := false, false
-	for ; j < len(d); j++ {
-		if c := d[j]; c >= '0' && c <= '9' {
-			digits = true
-		} else if c == '.' && !dot {
-			dot = true
+		p.cx, p.cy = ox+v[0], oy+v[1]
+		p.cubic(x1, y1, p.cx, p.cy, ox+v[2], oy+v[3])
+	case 'q':
+		p.cx, p.cy = ox+v[0], oy+v[1]
+		p.quad(p.cx, p.cy, ox+v[2], oy+v[3])
+	case 't':
+		if p.last|0x20 == 'q' || p.last|0x20 == 't' {
+			p.cx, p.cy = 2*p.x-p.cx, 2*p.y-p.cy
 		} else {
-			break
+			p.cx, p.cy = p.x, p.y
 		}
+		p.quad(p.cx, p.cy, ox+v[0], oy+v[1])
+	case 'a':
+		p.arc(v[0], v[1], v[2], v[3] != 0, v[4] != 0, ox+v[5], oy+v[6])
 	}
-	if !digits {
-		return i
-	}
-	if j < len(d) && (d[j] == 'e' || d[j] == 'E') {
-		k := j + 1
-		if k < len(d) && (d[k] == '+' || d[k] == '-') {
-			k++
-		}
-		if k < len(d) && d[k] >= '0' && d[k] <= '9' {
-			for j = k; j < len(d) && d[j] >= '0' && d[j] <= '9'; {
-				j++
-			}
-		}
-	}
-	return j
+	p.last = cmd
 }
+
+// numberEnd is shared with the path command scanner.
+func numberEnd(d string, i int) int { return svgpath.NumberEnd(d, i) }
 
 // svgNumbers returns the numbers of a list, up to its first error.
 func svgNumbers(s string) []float64 {

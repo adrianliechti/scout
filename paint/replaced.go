@@ -140,6 +140,10 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 	if dr.Empty() || !dr.Overlaps(dst.Bounds()) {
 		return
 	}
+	if page, ok := img.(*pdfPage); ok {
+		p.drawPDF(dst, dr, page.Page)
+		return
+	}
 	if sv, ok := img.(*SVG); ok {
 		im := p.svgImage(sv, dr.Dx(), dr.Dy(), still)
 		if im == nil {

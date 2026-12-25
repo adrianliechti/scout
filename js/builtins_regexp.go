@@ -111,17 +111,15 @@ func (r *Runtime) initLegacyRegExp(ctor *Object) {
 		}
 		return part(l, l.caps[1], l.s.Len())
 	}
-	// V8 gives the statics other than input a setter that does nothing.
-	noop := func(r *Runtime, this Value, args []Value) Value { return Undefined }
 	for _, p := range []struct {
 		names    [2]string
 		get, set nativeFn
 	}{
 		{[2]string{"input", "$_"}, input, setInput},
-		{[2]string{"lastMatch", "$&"}, lastMatch, noop},
-		{[2]string{"lastParen", "$+"}, lastParen, noop},
-		{[2]string{"leftContext", "$`"}, left, noop},
-		{[2]string{"rightContext", "$'"}, right, noop},
+		{[2]string{"lastMatch", "$&"}, lastMatch, nil},
+		{[2]string{"lastParen", "$+"}, lastParen, nil},
+		{[2]string{"leftContext", "$`"}, left, nil},
+		{[2]string{"rightContext", "$'"}, right, nil},
 	} {
 		for _, name := range p.names {
 			r.defineGetter(ctor, r.atoms.internGo(name), name, p.get, p.set)
@@ -132,12 +130,12 @@ func (r *Runtime) initLegacyRegExp(ctor *Object) {
 		name := "$" + string(rune('0'+i))
 		r.defineGetter(ctor, r.atoms.internGo(name), name, func(r *Runtime, this Value, args []Value) Value {
 			return group(check(this), n)
-		}, noop)
+		}, nil)
 	}
 }
 
-func newRegexpData(re *regexp.Regexp, source *String, flags string) *regexpData {
-	return &regexpData{re: re, source: source, flags: flags, named: re.HasNamedGroups(),
+func newRegexpData(re *regexp.Regexp, source *String, flags string) regexpData {
+	return regexpData{re: re, source: source, flags: flags, named: re.HasNamedGroups(),
 		global:      strings.IndexByte(flags, 'g') >= 0,
 		sticky:      strings.IndexByte(flags, 'y') >= 0,
 		fullUnicode: strings.ContainsAny(flags, "uv"),
@@ -241,7 +239,7 @@ func (r *Runtime) regexpInitialize(o *Object, pattern, flags Value) *Object {
 	if od, ok := o.internal().(*regexpData); ok {
 		nd.realm, nd.legacy = od.realm, od.legacy
 	}
-	o.extend().internal = nd
+	o.extend().internal = &nd
 	if !r.set(o, atomLastIndex, Number(0), objVal(o)) {
 		r.throwReadOnly(o, atomLastIndex)
 	}
@@ -276,32 +274,37 @@ type regexpCall struct {
 // code before.
 type regexpLiteral struct {
 	pattern, flags *String
-	d              *regexpData
+	ext            *objExt
 }
 
 func (r *Runtime) newRegExpFromLiteral(pattern, flags *String) *Object {
+	return r.newRegExpOf(r.regexpLiteralExt(pattern, flags))
+}
+
+func (r *Runtime) regexpLiteralExt(pattern, flags *String) *objExt {
 	r.need(lazyRegExp)
 	l := &r.realm.regexpLiterals[uintptr(unsafe.Pointer(pattern))>>5%uintptr(len(realm{}.regexpLiterals))]
 	if l.pattern != pattern || l.flags != flags {
 		re := r.compileRegExp(pattern, flags.String())
-		d := newRegexpData(re, pattern, flags.String())
-		d.realm, d.legacy = r.realm, true
-		*l = regexpLiteral{pattern, flags, d}
+		shared := &struct {
+			x    objExt
+			data regexpData
+		}{data: newRegexpData(re, pattern, flags.String())}
+		shared.data.realm, shared.data.legacy = r.realm, true
+		shared.x.internal = &shared.data
+		*l = regexpLiteral{pattern, flags, &shared.x}
 	}
-	return r.newRegExpOf(l.d)
+	return l.ext
 }
 
-// newRegExpOf returns a new object that has d, as a literal makes it.
-func (r *Runtime) newRegExpOf(d *regexpData) *Object {
-	o := &struct {
-		extObject
-		slots [1]Value
-	}{}
-	o.slots[0] = Number(0)
-	o.x.internal = d
-	o.shape, o.proto, o.class, o.flags = r.regexpInstShape, r.regexpProto, classRegExp, objExtensible
-	o.Object.slots, o.ext = o.slots[:], &o.x
-	return &o.Object
+// Each evaluation has its own identity and lastIndex. The compiled
+// expression can live longer than its entry in regexpLiterals.
+func (r *Runtime) newRegExpOf(ext *objExt) *Object {
+	p := &withValues[Object, [1]Value]{}
+	p.buf[0] = Number(0)
+	p.head = Object{shape: r.regexpInstShape, proto: r.regexpProto, class: classRegExp, flags: objExtensible,
+		slots: p.buf[:], ext: ext, sharedExt: true}
+	return &p.head
 }
 
 func (r *Runtime) thisRegExp(v Value, method string) (*Object, *regexpData) {
@@ -628,7 +631,7 @@ func (r *Runtime) newMatch(n int) (*Object, []Value) {
 }
 
 type matchObject[B any] struct {
-	Object
+	arrayObject
 	slotBuf [3]Value
 	vals    B
 }
@@ -677,14 +680,14 @@ func (r *Runtime) fastExec(rx *Object, d *regexpData, s *String) []int {
 	if d.global || d.sticky {
 		f := rx.slots[0].num()
 		switch {
-		case f > float64(s.Len()):
+		case f >= float64(s.Len())+1:
 			rx.slots[0] = Number(0)
 			return nil
 		case f > 0:
 			li = int(f)
 		}
 	}
-	caps := r.regexpMatch(d.re, s, li, d.sticky)
+	caps := r.regexpMatch(d, s, li, d.sticky)
 	if d.global || d.sticky {
 		if caps == nil {
 			rx.slots[0] = Number(0)
@@ -785,10 +788,10 @@ func (r *Runtime) regexpExec(rx *Object, s *String) Value {
 
 // regexpBuiltinExec implements §22.2.7.2 RegExpBuiltinExec.
 func (r *Runtime) regexpBuiltinExec(rx *Object, s *String) Value {
-	d := rx.internal().(*regexpData)
 	li := r.toLength(r.get(rx, atomLastIndex, objVal(rx)))
-	global := strings.IndexByte(d.flags, 'g') >= 0
-	sticky := strings.IndexByte(d.flags, 'y') >= 0
+	// Converting lastIndex can call compile and replace both pattern and flags.
+	d := rx.internal().(*regexpData)
+	global, sticky := d.global, d.sticky
 	if !global && !sticky {
 		li = 0
 	}
@@ -798,7 +801,7 @@ func (r *Runtime) regexpBuiltinExec(rx *Object, s *String) Value {
 		}
 		return Null
 	}
-	caps := r.regexpMatch(d.re, s, int(li), sticky)
+	caps := r.regexpMatch(d, s, int(li), sticky)
 	if caps == nil {
 		if global || sticky {
 			r.setLastIndex(rx, 0)
@@ -1041,47 +1044,45 @@ func escapeRegExpPattern(src *String) *String {
 	var b stringBuilder
 	inClass := false
 	n := src.Len()
-	changed := false
+	first := 0
 	for i := 0; i < n; i++ {
-		c := src.At(i)
-		switch {
-		case c == '\\':
-			b.writeUnit(c)
-			if i+1 < n {
-				i++
-				b.writeUnit(src.At(i))
+		at, c := i, src.At(i)
+		if c == '\\' && i+1 < n {
+			i++
+			c = src.At(i)
+			if c != '\n' && c != '\r' && c != 0x2028 && c != 0x2029 {
+				continue
 			}
-			continue
-		case c == '[':
-			inClass = true
-		case c == ']':
-			inClass = false
-		case c == '/' && !inClass:
-			b.writeASCII("\\/")
-			changed = true
-			continue
-		case c == '\n':
-			b.writeASCII("\\n")
-			changed = true
-			continue
-		case c == '\r':
-			b.writeASCII("\\r")
-			changed = true
-			continue
-		case c == 0x2028:
-			b.writeASCII("\\u2028")
-			changed = true
-			continue
-		case c == 0x2029:
-			b.writeASCII("\\u2029")
-			changed = true
-			continue
 		}
-		b.writeUnit(c)
+		var escaped string
+		switch c {
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		case '/':
+			if !inClass {
+				escaped = "\\/"
+			}
+		case '\n':
+			escaped = "\\n"
+		case '\r':
+			escaped = "\\r"
+		case 0x2028:
+			escaped = "\\u2028"
+		case 0x2029:
+			escaped = "\\u2029"
+		}
+		if escaped != "" {
+			b.writeRange(src, first, at)
+			b.writeASCII(escaped)
+			first = i + 1
+		}
 	}
-	if !changed {
+	if first == 0 {
 		return src
 	}
+	b.writeRange(src, first, n)
 	return b.String()
 }
 
@@ -1141,15 +1142,22 @@ func hex4(v int) string { return hex2(v>>8) + hex2(v&0xff) }
 
 // regexpMatch runs re on s from index start with the runtime's machine.
 // The capture array is only valid until the next match.
-func (r *Runtime) regexpMatch(re *regexp.Regexp, s *String, start int, sticky bool) []int {
+func (r *Runtime) regexpMatch(d *regexpData, s *String, start int, sticky bool) []int {
 	if r.reMachine == nil {
 		r.reMachine = &regexp.Machine{Interpret: r.jit.off}
 	}
 	s.flatten()
 	if !s.isWide() {
-		return r.reMachine.Exec(re, s.ascii(), nil, start, sticky, r.checkFn)
+		return r.reMachine.Exec(d.re, s.ascii(), nil, start, sticky, r.checkFn)
 	}
-	return r.reMachine.Exec(re, "", s.units(), start, sticky, r.checkFn)
+	// The Unicode matcher starts at a code point boundary even if the
+	// requested UTF-16 offset is in the middle of a surrogate pair.
+	if d.fullUnicode && start > 0 && start < s.Len() {
+		if _, width := s.codePointAt(start - 1); width == 2 {
+			start--
+		}
+	}
+	return r.reMachine.Exec(d.re, "", s.units(), start, sticky, r.checkFn)
 }
 
 // fastReplace is RegExp.prototype[@@replace] for fastRegExp objects: all
@@ -1274,7 +1282,7 @@ func (r *Runtime) namedGroups(d *regexpData, vals []Value) Value {
 func (r *Runtime) fastSplit(d *regexpData, s *String, lim uint32) Value {
 	size := s.Len()
 	if size == 0 {
-		if caps := r.regexpMatch(d.re, s, 0, true); caps != nil {
+		if caps := r.regexpMatch(d, s, 0, true); caps != nil {
 			r.legacyUpdate(d, s, caps)
 			return objVal(r.newArrayFrom([]Value{}))
 		}
@@ -1284,7 +1292,7 @@ func (r *Runtime) fastSplit(d *regexpData, s *String, lim uint32) Value {
 	p, q := 0, 0
 	vals := gathered{units: size}
 	for q < size {
-		caps := r.regexpMatch(d.re, s, q, false)
+		caps := r.regexpMatch(d, s, q, false)
 		if caps == nil || caps[0] >= size {
 			break
 		}

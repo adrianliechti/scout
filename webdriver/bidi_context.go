@@ -281,7 +281,11 @@ func init() {
 			return nil, err
 		}
 		ok := false
-		if err := ss.inCtx(b, func(*browser.Context) error { ok = b.frame.GoHistory(delta); return nil }); err != nil {
+		if err := ss.inCtx(b, func(*browser.Context) error {
+			// A zero delta selects the current entry without a reload.
+			ok = delta == 0 || b.frame.GoHistory(delta)
+			return nil
+		}); err != nil {
 			return nil, err
 		}
 		if !ok {

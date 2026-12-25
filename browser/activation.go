@@ -7,9 +7,9 @@ import "time"
 const transientActivationDuration = 5 * time.Second
 
 // notifyActivation is HTML's activation notification, run for a trusted
-// activation-triggering input event (mousedown, pointerdown, keydown other
-// than Escape): the document's window and its ancestors' get sticky and
-// transient activation.
+// activation-triggering input event (mouse press, touch release, keydown
+// other than Escape): the document's window and its ancestors' get sticky
+// and transient activation.
 func (c *Context) notifyActivation() {
 	now := time.Now()
 	c.activation = now

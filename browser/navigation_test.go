@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/adrianliechti/scout/js"
 )
 
 func TestCanRewriteURL(t *testing.T) {
@@ -119,5 +121,240 @@ addEventListener('scroll', () => log.push('scroll:' + scrollY));
 	time.Sleep(100 * time.Millisecond)
 	if got := eval(t, p, `log.filter((l) => l.startsWith('scroll')).join()`); got != "scroll:42" {
 		t.Errorf("scroll events = %q, want one scroll:42", got)
+	}
+}
+
+func TestRecursiveFrameNavigation(t *testing.T) {
+	// Limit the depth in the test even if the guard is missing.
+	for _, tc := range []struct {
+		name, script string
+		requests     int
+		commits      string
+	}{
+		{"src", `i.src = "#other"; document.body.append(i);`, 1, "1"},
+		{"navigate", `document.body.append(i); i.contentWindow.navigation.navigate("#other");`, 2, "2"},
+		// The redirected response arrives before the frame can check its final URL.
+		{"redirect", `document.body.append(i); i.contentWindow.navigation.navigate("/redirect");`, 5, "2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site := &policySite{pages: map[string]string{
+				"page.test/": "\n\n" + `<!doctype html><body><script>
+					top.visits = (top.visits || 0) + 1;
+					if (parent === top) {
+						const i = document.createElement('iframe');
+						` + tc.script + `
+					}
+				</script>`,
+				"page.test/redirect": "Location: /#other\n\n",
+			}}
+			p, _ := policyPage(t, site, Options{}, "https://page.test/")
+			if got := eval(t, p, "String(visits)"); got != tc.commits {
+				t.Errorf("committed %s copies of the page, want %s", got, tc.commits)
+			}
+			site.mu.Lock()
+			defer site.mu.Unlock()
+			if len(site.asked) != tc.requests {
+				t.Errorf("got requests %v, want %d", site.asked, tc.requests)
+			}
+		})
+	}
+}
+
+func TestNavigationPrecommit(t *testing.T) {
+	site := &policySite{pages: map[string]string{"page.test/start": "\n\n<!DOCTYPE html><body>"}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/start")
+	got := evalAsync(t, p, `
+		const log = [];
+		let control, release;
+		const gate = new Promise(resolve => release = resolve);
+		navigation.onnavigate = e => e.intercept({
+			precommitHandler: async c => {
+				control = c;
+				log.push(location.pathname);
+				await gate;
+				try { c.redirect("https://other.test/"); } catch (err) { log.push(err.name); }
+				const state = { n: 2 };
+				c.redirect("/redirected", { history:"replace", state, info:"redirect" });
+				state.n++;
+				log.push(e.info, e.destination.getState().n);
+				c.addHandler(() => log.push(location.pathname));
+			},
+			handler: () => log.push("handler")
+		});
+		navigation.oncurrententrychange = () => log.push("committed");
+		const pending = navigation.navigate("/next");
+		const transition = navigation.transition;
+		await Promise.resolve();
+		log.push(location.pathname);
+		release();
+		await Promise.all([pending.finished, transition.committed, transition.finished]);
+		try { control.addHandler(()=>{}); } catch(err) { log.push(err.name); }
+		log.push(history.length, navigation.currentEntry.getState().n);
+		log.join()`)
+	if got != "/start,/start,SecurityError,redirect,2,committed,handler,/redirected,InvalidStateError,1,2" {
+		t.Errorf("precommit order and redirect = %s", got)
+	}
+	site.mu.Lock()
+	defer site.mu.Unlock()
+	if len(site.asked) != 1 {
+		t.Errorf("intercepted navigation reached network: %v", site.asked)
+	}
+}
+
+func TestNavigationPrecommitSuperseded(t *testing.T) {
+	site := &policySite{pages: map[string]string{"page.test/": "\n\n<!doctype html>"}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		let resume, signal, late = false;
+		const gate = new Promise(resolve => resume = resolve);
+		navigation.onnavigate = e => {
+			signal = e.signal;
+			e.intercept({precommitHandler:()=>gate, handler:()=>late = true});
+		};
+		const first = navigation.navigate("/first");
+		const trans = navigation.transition;
+		const settled = Promise.all([first.committed,first.finished,trans.committed,trans.finished].map(p=>p.catch(e=>e.name)));
+		navigation.onnavigate = e => e.intercept();
+		await navigation.navigate("/second").finished;
+		resume();
+		const out = [await settled, signal.aborted, location.pathname, late, history.length];
+		out.join()`)
+	if got != "AbortError,AbortError,AbortError,AbortError,true,/second,false,2" {
+		t.Errorf("superseded navigation = %s", got)
+	}
+}
+
+func TestNavigationPrunedTraversal(t *testing.T) {
+	site := &policySite{pages: map[string]string{
+		"page.test/":      "\n\n<!doctype html><iframe src='/child'></iframe>",
+		"page.test/child": "\n\n<!doctype html>",
+	}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		const log = [];
+		const dest = await navigation.navigate("#forward").finished;
+		await navigation.back().finished;
+		let start, release, signal;
+		const waiting = new Promise(resolve => start = resolve);
+		const gate = new Promise(resolve => release = resolve);
+		navigation.addEventListener("navigate", e => {
+			signal = e.signal;
+			e.intercept({precommitHandler() { start(); return gate }});
+		}, {once:true});
+		dest.ondispose = () => log.push(dest.index, navigation.entries().includes(dest));
+		const result = navigation.traverseTo(dest.key);
+		const settled = Promise.all([result.committed, result.finished].map(v => v.catch(e => e.name)));
+		await waiting;
+		frames[0].history.pushState(null, "", "#child");
+		log.push(await settled, signal.aborted);
+		release();
+		await Promise.resolve();
+		log.push(location.href, navigation.canGoForward);
+		log.join()`)
+	if got != "-1,false,AbortError,AbortError,true,https://page.test/,false" {
+		t.Errorf("pruned traversal = %s", got)
+	}
+}
+
+func TestNavigationDuringAbort(t *testing.T) {
+	site := &policySite{pages: map[string]string{"page.test/": "\n\n<!doctype html>"}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		let second, nested;
+		navigation.addEventListener("navigate", e => {
+			e.signal.onabort = () => nested = navigation.navigate("#nested");
+			second = navigation.navigate("#second");
+		}, {once:true});
+		const first = navigation.navigate("#first");
+		const outcome = v => v.then(e => new URL(e.url).hash, e => e.name);
+		const out = await Promise.all([first, nested, second].flatMap(r => [outcome(r.committed), outcome(r.finished)]));
+		out.join()`)
+	if got != "AbortError,AbortError,#nested,AbortError,#second,#second" {
+		t.Errorf("navigation results = %s", got)
+	}
+}
+
+func TestNavigationAPIErrors(t *testing.T) {
+	site := &policySite{pages: map[string]string{
+		"page.test/":      "\n\n<!doctype html><iframe src='/child'></iframe>",
+		"page.test/child": "\n\n<!doctype html>",
+	}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		const log = [];
+		async function rejected(result) {
+			for (const promise of [result.committed, result.finished]) {
+				try { await promise } catch (e) { log.push(e.name) }
+			}
+		}
+		await rejected(navigation.navigate("javascript:void 0", {history:"replace"}));
+		const frame = document.querySelector("iframe");
+		const nav = frame.contentWindow.navigation;
+		await nav.navigate("#a").finished;
+		nav.onnavigate = nav.onnavigateerror = () => log.push("unexpected");
+		const pending = nav.back();
+		frame.remove();
+		await rejected(pending);
+		log.join()`)
+	if got != "NotSupportedError,NotSupportedError,AbortError,AbortError" {
+		t.Errorf("navigation promises = %s", got)
+	}
+}
+
+func TestHistoryLateNavigationObserver(t *testing.T) {
+	for _, tc := range []struct{ name, action, want string }{
+		{"late", "", "first,success,second"},
+		{"superseded", "history.replaceState(null, '', '?b')", "AbortError,replace,first,success,second"},
+		{"stopped", "window.stop()", "AbortError,first,second"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site := &policySite{pages: map[string]string{"page.test/": "\n\n<!doctype html>"}}
+			p, _ := policyPage(t, site, Options{}, "https://page.test/")
+			got := evalAsync(t, p, `
+				const log = [];
+				history.pushState(null, "", "?a");
+				navigation.onnavigate = e => log.push(e.navigationType);
+				navigation.onnavigateerror = e => log.push(e.error.name);
+				navigation.onnavigatesuccess = () => log.push("success");
+				`+tc.action+`;
+				await Promise.resolve();
+				log.push("first");
+				await Promise.resolve();
+				log.push("second");
+				log.join()`)
+			if got != tc.want {
+				t.Errorf("events = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Single-page applications often update the current URL as filters or
+// visible items change without ever using the Navigation API.
+func BenchmarkHistoryReplaceState(b *testing.B) {
+	br := New(Options{Transport: siteFunc(func(r *http.Request) *http.Response {
+		return siteResponse(r, 200, "text/html", []byte("<!doctype html><body>"))
+	})})
+	defer br.Close()
+	p := br.NewPage()
+	if err := p.Navigate(b.Context(), "https://page.test/"); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	if err := p.Do(func(c *Context) {
+		v, err := c.Evaluate(`() => history.replaceState(null, "", "?page=1")`)
+		if err != nil {
+			b.Error(err)
+			return
+		}
+		replace, _ := assertFunction(v)
+		for b.Loop() {
+			if _, err := c.Call(replace, js.Undefined); err != nil {
+				b.Error(err)
+				break
+			}
+		}
+	}); err != nil {
+		b.Fatal(err)
 	}
 }

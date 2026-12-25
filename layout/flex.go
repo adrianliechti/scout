@@ -1,8 +1,9 @@
 package layout
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 )
 
 // Flex layout (css-flexbox-1 §9): flex base sizes, line breaking,
@@ -29,7 +30,7 @@ type flexItem struct {
 }
 
 type flexLine struct {
-	items      []*flexItem
+	items      []flexItem
 	cross, pos float64
 	maxBL      float64 // the baseline its items share, from its start
 	below      float64 // the last baseline they share, from its end
@@ -53,15 +54,33 @@ func (lc *lctx) flexGaps(b *Box, cw, ch float64, row bool) (mainGap, crossGap fl
 	return rg, cg
 }
 
+// flexOrder returns in-flow children in order-modified document order.
+// Callers only read the list. The common case can use Children directly.
 func flexOrder(b *Box) []*Box {
-	var items []*Box
+	n, ordered := 0, true
+	var prev *Box
 	for _, ch := range b.Children {
 		if ch.isOutOfFlow() {
 			continue
 		}
-		items = append(items, ch)
+		if prev != nil && prev.Style.Order > ch.Style.Order {
+			ordered = false
+		}
+		prev = ch
+		n++
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Style.Order < items[j].Style.Order })
+	if ordered && n == len(b.Children) {
+		return b.Children
+	}
+	items := make([]*Box, 0, n)
+	for _, ch := range b.Children {
+		if !ch.isOutOfFlow() {
+			items = append(items, ch)
+		}
+	}
+	if !ordered {
+		slices.SortStableFunc(items, func(a, b *Box) int { return cmp.Compare(a.Style.Order, b.Style.Order) })
+	}
 	return items
 }
 
@@ -92,41 +111,45 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	if !row {
 		crossAvail = cw
 	}
-	items := make([]*flexItem, len(boxes))
-	for i, ib := range boxes {
-		items[i] = lc.flexBase(ib, row, cw, ch, availMain, crossAvail, st)
+	// Flex lines are consecutive ranges of the ordered items. Keep the
+	// measurements together, including across line breaks.
+	// A nested flex container may use only the spare tail. Each call
+	// to flexBase overwrites the whole item before measuring its box.
+	items := lc.flexItems
+	if len(items) < len(boxes) {
+		items = make([]flexItem, len(boxes))
 	}
-	// lines
-	var lines []*flexLine
-	if st.FlexWrap == FlexNoWrap || math.IsInf(availMain, 1) {
-		lines = []*flexLine{{items: items}}
-	} else {
-		cur := &flexLine{}
+	items, lc.flexItems = items[:len(boxes)], items[len(boxes):]
+	for i, ib := range boxes {
+		lc.flexBase(&items[i], ib, row, cw, ch, availMain, crossAvail, st)
+	}
+	lines := make([]flexLine, 0, 1)
+	first := 0
+	if st.FlexWrap != FlexNoWrap && !math.IsInf(availMain, 1) {
 		used := 0.0
-		for _, it := range items {
-			w := it.outerHypo()
-			if len(cur.items) > 0 && used+mainGap+w > availMain+0.001 {
-				lines = append(lines, cur)
-				cur = &flexLine{}
+		for i := range items {
+			w := items[i].outerHypo()
+			if i > first && used+mainGap+w > availMain+0.001 {
+				lines = append(lines, flexLine{items: items[first:i]})
+				first = i
 				used = 0
 			}
-			if len(cur.items) > 0 {
+			if i > first {
 				used += mainGap
 			}
 			used += w
-			cur.items = append(cur.items, it)
-		}
-		if len(cur.items) > 0 || len(lines) == 0 {
-			lines = append(lines, cur)
 		}
 	}
+	lines = append(lines, flexLine{items: items[first:]})
 	// the container's main size, for an auto-height column container
 	containerMain := availMain
 	if !row {
 		m := 0.0
-		for _, ln := range lines {
+		for li := range lines {
+			ln := &lines[li]
 			s := 0.0
-			for i, it := range ln.items {
+			for i := range ln.items {
+				it := &ln.items[i]
 				if i > 0 {
 					s += mainGap
 				}
@@ -147,12 +170,15 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 			containerMain = b.clampH(containerMain+b.bpV(), c.cbH) - b.bpV()
 		}
 	}
-	for _, ln := range lines {
+	for li := range lines {
+		ln := &lines[li]
 		resolveFlexible(ln.items, containerMain, mainGap)
 	}
 	// cross sizes
-	for _, ln := range lines {
-		for _, it := range ln.items {
+	for li := range lines {
+		ln := &lines[li]
+		for i := range ln.items {
+			it := &ln.items[i]
 			lc.flexCross(it, row, cw, ch, st)
 		}
 	}
@@ -161,10 +187,12 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	if row {
 		crossRow = ch
 	}
-	for _, ln := range lines {
+	for li := range lines {
+		ln := &lines[li]
 		maxBL, maxBelow := 0.0, 0.0
 		maxAbove := 0.0 // of the last baseline
-		for _, it := range ln.items {
+		for i := range ln.items {
+			it := &ln.items[i]
 			oc := it.cross + it.c0 + it.c1
 			if it.stretchesRow(st, crossRow) && it.b.Style.Height.IsAuto() {
 				oc = it.b.clampH(math.Max(0, ch-it.c0-it.c1), ch) + it.c0 + it.c1
@@ -190,7 +218,8 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	containerCross := crossAvail
 	if row && hasDefH {
 		sum := crossGap * float64(len(lines)-1)
-		for _, ln := range lines {
+		for li := range lines {
+			ln := &lines[li]
 			sum += ln.cross
 		}
 		if h, ok := lc.raisedByContent(b, c, sum); ok {
@@ -206,7 +235,8 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 		lines[0].cross = containerCross
 	}
 	sumCross := 0.0
-	for i, ln := range lines {
+	for i := range lines {
+		ln := &lines[i]
 		if i > 0 {
 			sumCross += crossGap
 		}
@@ -229,13 +259,15 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	if st.AlignContent == AlignNormal || st.AlignContent == AlignStretch {
 		if free > 0 && st.FlexWrap != FlexNoWrap {
 			add := free / float64(len(lines))
-			for _, ln := range lines {
+			for li := range lines {
+				ln := &lines[li]
 				ln.cross += add
 			}
 		}
 	}
 	p := lpos
-	for i, ln := range lines {
+	for i := range lines {
+		ln := &lines[i]
 		if i > 0 {
 			p += crossGap + lgap
 		}
@@ -243,14 +275,17 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 		p += ln.cross
 	}
 	if st.FlexWrap == FlexWrapReverse {
-		for _, ln := range lines {
+		for li := range lines {
+			ln := &lines[li]
 			ln.pos = containerCross - ln.pos - ln.cross
 		}
 	}
 	// the final layouts: stretched, else as flexCross measured; then
 	// cross positions
-	for _, ln := range lines {
-		for _, it := range ln.items {
+	for li := range lines {
+		ln := &lines[li]
+		for i := range ln.items {
+			it := &ln.items[i]
 			final := it.measured.c
 			if it.align == AlignStretch && !it.ac0 && !it.ac1 && lc.crossAuto(it.b, row) {
 				target := math.Max(0, ln.cross-it.c0-it.c1)
@@ -310,10 +345,12 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	if row && rtl {
 		reverse = !reverse
 	}
-	for _, ln := range lines {
+	for li := range lines {
+		ln := &lines[li]
 		used := 0.0
 		autos := 0
-		for i, it := range ln.items {
+		for i := range ln.items {
+			it := &ln.items[i]
 			if i > 0 {
 				used += mainGap
 			}
@@ -329,7 +366,8 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 		start, between := 0.0, 0.0
 		if autos > 0 && free > 0 {
 			each := free / float64(autos)
-			for _, it := range ln.items {
+			for i := range ln.items {
+				it := &ln.items[i]
 				if it.a0 {
 					it.m0 += each
 				}
@@ -349,7 +387,8 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 			start, between = distribute(jc, free, len(ln.items), false, true)
 		}
 		p := start
-		for i, it := range ln.items {
+		for i := range ln.items {
+			it := &ln.items[i]
 			if i > 0 {
 				p += mainGap + between
 			}
@@ -357,7 +396,8 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 			p += it.outerMain()
 		}
 		if reverse {
-			for _, it := range ln.items {
+			for i := range ln.items {
+				it := &ln.items[i]
 				it.pos = containerMain - it.pos - it.outerMain()
 			}
 		}
@@ -365,8 +405,10 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	// place
 	b.hasBaseline, b.hasFirstBL = false, false
 	aligned := false // the baseline is one its items share
-	for li, ln := range lines {
-		for _, it := range ln.items {
+	for li := range lines {
+		ln := &lines[li]
+		for i := range ln.items {
+			it := &ln.items[i]
 			if row {
 				it.b.x = ox + it.pos + it.m0
 				it.b.y = oy + it.cpos + it.c0
@@ -418,6 +460,9 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 			}
 			x.static = staticPos{x: ox, y: oy, set: true, w: cw, h: b.H - b.bpV(), fx: fm, fy: fc}
 		}
+	}
+	if cap(items) > len(lc.flexItems) {
+		lc.flexItems = items[:cap(items)]
 	}
 }
 
@@ -501,10 +546,10 @@ func itemAlign(b *Box, container *Style) Align {
 }
 
 // flexBase computes an item's flex base size and hypothetical main size.
-func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float64, cst *Style) *flexItem {
+func (lc *lctx) flexBase(it *flexItem, ib *Box, row bool, cw, ch, availMain, crossAvail float64, cst *Style) {
 	st := ib.Style
 	ib.edges(cw)
-	it := &flexItem{b: ib, grow: st.FlexGrow, shrink: st.FlexShrink, align: itemAlign(ib, cst)}
+	*it = flexItem{b: ib, grow: st.FlexGrow, shrink: st.FlexShrink, align: itemAlign(ib, cst)}
 	if row {
 		it.m0, it.m1 = ib.Margin[Left], ib.Margin[Right]
 		it.a0, it.a1 = st.Margin[Left].IsAuto(), st.Margin[Right].IsAuto()
@@ -661,7 +706,6 @@ func (lc *lctx) flexBase(ib *Box, row bool, cw, ch, availMain, crossAvail float6
 	}
 	it.minM, it.maxM = minM, maxM
 	it.hypo = math.Max(minM, math.Min(base, maxM))
-	return it
 }
 
 // stretchesColumn reports whether it, an item of a column container styled
@@ -698,16 +742,18 @@ func (lc *lctx) flexContentHeight(it *flexItem, cw, ch float64) float64 {
 }
 
 // resolveFlexible distributes free space on a line (css-flexbox-1 §9.7).
-func resolveFlexible(items []*flexItem, avail, gap float64) {
+func resolveFlexible(items []flexItem, avail, gap float64) {
 	if len(items) == 0 {
 		return
 	}
 	used := gap * float64(len(items)-1)
-	for _, it := range items {
+	for i := range items {
+		it := &items[i]
 		used += it.outerHypo()
 	}
 	growing := avail-used > 0
-	for _, it := range items {
+	for i := range items {
+		it := &items[i]
 		it.main = it.hypo
 		it.frozen = false
 		if growing && (it.grow == 0 || it.base > it.hypo) || !growing && (it.shrink == 0 || it.base < it.hypo) {
@@ -723,7 +769,8 @@ func resolveFlexible(items []*flexItem, avail, gap float64) {
 		free := avail - gap*float64(len(items)-1)
 		sumF := 0.0
 		unfrozen := 0
-		for _, it := range items {
+		for i := range items {
+			it := &items[i]
 			if it.frozen {
 				free -= it.main + it.m0 + it.m1
 			} else {
@@ -749,19 +796,22 @@ func resolveFlexible(items []*flexItem, avail, gap float64) {
 			}
 		}
 		if growing {
-			for _, it := range items {
+			for i := range items {
+				it := &items[i]
 				if !it.frozen && sumF > 0 {
 					it.main = it.base + free*it.grow/sumF
 				}
 			}
 		} else {
 			sumScaled := 0.0
-			for _, it := range items {
+			for i := range items {
+				it := &items[i]
 				if !it.frozen {
 					sumScaled += it.shrink * it.base
 				}
 			}
-			for _, it := range items {
+			for i := range items {
+				it := &items[i]
 				if !it.frozen {
 					if sumScaled > 0 {
 						it.main = it.base + free*(it.shrink*it.base)/sumScaled
@@ -772,14 +822,16 @@ func resolveFlexible(items []*flexItem, avail, gap float64) {
 			}
 		}
 		total := 0.0
-		for _, it := range items {
+		for i := range items {
+			it := &items[i]
 			if it.frozen {
 				continue
 			}
 			clamped := math.Max(it.minM, math.Min(it.main, it.maxM))
 			total += clamped - it.main
 		}
-		for _, it := range items {
+		for i := range items {
+			it := &items[i]
 			if it.frozen {
 				continue
 			}
@@ -794,7 +846,8 @@ func resolveFlexible(items []*flexItem, avail, gap float64) {
 			}
 		}
 	}
-	for _, it := range items {
+	for i := range items {
+		it := &items[i]
 		if it.main < 0 {
 			it.main = 0
 		}

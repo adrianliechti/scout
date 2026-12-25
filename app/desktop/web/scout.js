@@ -65,6 +65,14 @@ class Tab {
     };
     this.page = new Page(this.panel, (type, data) => this.send(type, data));
     this.page.onzoom = step => zoom(this, step);
+    this.page.onfullscreen = on => {
+      if (this !== active) return;
+      document.body.classList.toggle('fullscreen', on);
+      if (on) {
+        bar.dismiss();
+        this.page.view.focus({ preventScroll: true });
+      }
+    };
     // The start page needs no load, so a new tab is free for the History
     // page at once.
     this.location({ URL: text, Title: '', Loading: !!text });
@@ -72,6 +80,7 @@ class Tab {
   }
 
   connect(text, useNewTabPage = false) {
+    this.retryURL = null;
     this.panel.querySelector('[role=alert]').hidden = true;
     this.page.reset();
     const ws = this.socket = new WebSocket('ws://' + location.host + '/tab?window=' + encodeURIComponent(windowID));
@@ -102,12 +111,16 @@ class Tab {
       }
     };
     ws.onclose = () => {
+      if (ws !== this.socket) return;
+      this.page.setFullscreen(false);
       if (this === active) bar.dismiss();
       if (this.inspector) this.toggleInspector();
+      this.retryURL = this.submitted ?? this.loc.URL;
+      this.location({ ...this.loc, Back: false, Forward: false, Loading: false });
       this.showHistory(false);
       const error = this.panel.querySelector('[role=alert]');
       error.hidden = false;
-      error.querySelector('button').onclick = () => { this.origin = ''; this.connect(this.loc.URL); };
+      error.querySelector('button').onclick = () => this.send('reload');
     };
   }
 
@@ -119,6 +132,14 @@ class Tab {
 
   // (Before the socket, open tells the page what it needs.)
   send(Type, data) {
+    if (this.socket?.readyState === WebSocket.CLOSED && ['reload', 'navigate', 'home'].includes(Type)) {
+      const text = Type === 'reload' ? this.retryURL ?? this.submitted ?? this.loc.URL : data?.Text ?? '';
+      this.origin = '';
+      this.location({ URL: text, Title: '', Loading: !!text });
+      this.connect(text);
+      // The desktop resolves the configured home page on the new socket.
+      if (Type !== 'home') return;
+    }
     const msg = JSON.stringify({ Type, ...data });
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(msg);
     else if (this.socket?.readyState === WebSocket.CONNECTING) this.pending.push(msg);
@@ -238,6 +259,7 @@ function newTab(text, { background = false, opener = null, origin = '', sandbox 
 function activate(tab) {
   if (active !== tab) {
     if (active) {
+      active.page.setFullscreen(false);
       address.blur(); // dismiss suggestions and uncover the old tab
       active.button.setAttribute('aria-selected', 'false');
       active.button.tabIndex = -1;
@@ -354,6 +376,9 @@ const bar = omnibar(address, {
     if (/^scout:\/\/(settings|preferences)\/?$/i.test(Text)) return command('settings');
     if (background) return newTab(Text, { background: true, opener: active });
     active.submitted = Text;
+    // A busy page can still be finishing its last task. Acknowledge
+    // Enter in this window's turn, before the page receives the request.
+    active.location({ ...active.loc, Loading: true });
     active.send('navigate', { Text });
   },
 });
@@ -364,7 +389,12 @@ function command(name) {
     case 'window': return fetch('/window', { method: 'POST' });
     case 'private-window': return fetch('/window?private', { method: 'POST' });
     case 'close': return closeTab(active);
-    case 'address': return bar.focus();
+    case 'address':
+      if (active.page.fullscreen) exitFullscreen();
+      return bar.focus();
+    case 'open-pdf':
+      if (!privateWindow) active.send('open-pdf');
+      return;
     case 'inspect': return active.toggleInspector();
     case 'history': return openHistory();
     case 'settings':
@@ -384,7 +414,19 @@ function command(name) {
   }
 }
 
+function exitFullscreen() {
+  if (!active?.page.fullscreen) return;
+  active.send('exit-fullscreen');
+  active.page.setFullscreen(false);
+}
+addEventListener('scout:exit-fullscreen', exitFullscreen);
+
 function shortcut(e) {
+  if (e.key === 'Escape' && active?.page.fullscreen) {
+    e.preventDefault();
+    exitFullscreen();
+    return;
+  }
   const key = e.key.toLowerCase();
   let name;
   if (e.ctrlKey && key === 'tab') {
@@ -405,7 +447,7 @@ function shortcut(e) {
   } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
     else {
-      name = { t: 'new', n: 'window', w: 'close', l: 'address', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings' }[key];
+      name = { t: 'new', n: 'window', w: 'close', l: 'address', o: 'open-pdf', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings' }[key];
       if (!name) return;
     }
   } else return;
@@ -442,8 +484,12 @@ for (const id of ['back', 'forward']) {
   }, true);
 }
 addEventListener('shell:command', e => command(e.detail));
+dispatchEvent(new CustomEvent('shell:command-state', { detail: { command: 'open-pdf', enabled: !privateWindow } }));
 addEventListener('keydown', shortcut, true);
-document.addEventListener('visibilitychange', () => active.send('hidden', { Hidden: active.hidden() }));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) active.page.setFullscreen(false);
+  active.send('hidden', { Hidden: active.hidden() });
+});
 const resize = new ResizeObserver(() => active.page.resized());
 addEventListener('resize', () => active.page.resized());
 

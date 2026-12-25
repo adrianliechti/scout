@@ -11,7 +11,7 @@ func cssCommaParts(v string) []string {
 		return []string{v}
 	}
 	var out []string
-	for _, p := range cssSplitCommas(cssParseComponents(v)) {
+	for _, p := range cssSplitSeq(cssParseComponents(v), tkComma) {
 		out = append(out, cssSerializeValues(cssTrimWS(p)))
 	}
 	return out
@@ -19,7 +19,8 @@ func cssCommaParts(v string) []string {
 
 // cssJoin joins the values that are not empty.
 func cssJoin(vals ...string) string {
-	var out []string
+	var parts [8]string
+	out := parts[:0]
 	for _, v := range vals {
 		if v != "" {
 			out = append(out, v)
@@ -137,19 +138,8 @@ func cssComputedLayers(get func(string) string, item func(at func(string) string
 
 func cssComputedTransition(get func(string) string) string {
 	return cssComputedLayers(get, func(at func(string) string) string {
-		dur, delay := at("transition-duration"), at("transition-delay")
-		v := cssJoin(cssUnless(at("transition-property"), "all"), "", cssUnless(at("transition-behavior"), "normal"))
-		if dur != "0s" || delay != "0s" {
-			v = cssJoin(cssUnless(at("transition-property"), "all"), dur, cssUnless(at("transition-timing-function"), "ease"),
-				cssUnless(delay, "0s"), cssUnless(at("transition-behavior"), "normal"))
-		} else {
-			v = cssJoin(cssUnless(at("transition-property"), "all"), cssUnless(at("transition-timing-function"), "ease"),
-				cssUnless(at("transition-behavior"), "normal"))
-		}
-		if v == "" {
-			return "all"
-		}
-		return v
+		return cssTransitionText(at("transition-property"), at("transition-duration"), at("transition-timing-function"),
+			at("transition-delay"), at("transition-behavior"))
 	}, "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior")
 }
 

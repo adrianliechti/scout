@@ -37,7 +37,8 @@ type genState struct {
 	// await is what its awaits, and those of an async generator, wait with
 	await *promiseReaction
 	// async generator request queue
-	queue []asyncGenRequest
+	queue       []asyncGenRequest
+	completedFn *Object // for stack traces of a completed async generator
 }
 
 // nextRequest takes the first request from the queue.
@@ -57,23 +58,81 @@ func (r *Runtime) newCoroutine(f *Object, c *closure, this Value, args []Value) 
 	if c.code.lazy != nil {
 		r.compileLazy(c.code)
 	}
+	if c.code.isAsync {
+		return r.newAsyncState(f, c, this, args)
+	}
 	co, buf := r.newCoroutineObject(int(c.code.nlocals) + int(c.code.maxStack))
 	gs := &co.gs
 	gs.fr, gs.kind = &co.fr, coSyncGen
-	if c.code.isAsync {
-		gs.await, gs.kind = &co.await, coAsyncFunc
-		co.await.kind, co.await.a = reactAwait, unsafe.Pointer(gs)
-	}
 	r.initFrame(gs.fr, f, c, this, args, buf)
 	gs.fr.gen = gs
 	return gs
 }
 
-// coroutine is a genState with what it needs.
+// A synchronous generator owns its frame until it is collected.
 type coroutine struct {
+	gs genState
+	fr frame
+}
+
+// An async function may suspend at any depth. A scheduled reaction or a
+// generator object may outlive the body, so only the frame is reusable.
+type asyncState struct {
 	gs    genState
-	fr    frame
 	await promiseReaction
+}
+
+type asyncGeneratorState struct {
+	asyncState
+	first [1]asyncGenRequest
+}
+
+func (r *Runtime) newAsyncState(f *Object, c *closure, this Value, args []Value) *genState {
+	var a *asyncState
+	if c.code.isGen {
+		g := r.kinds.asyncGenerator.zero(r)
+		g.gs.queue = g.first[:0]
+		a = &g.asyncState
+	} else {
+		a = r.kinds.asyncFunction.zero(r)
+	}
+	gs := &a.gs
+	gs.await, gs.kind = &a.await, coAsyncFunc
+	a.await.kind, a.await.a = reactAwait, unsafe.Pointer(gs)
+
+	var fr *frame
+	if n := len(r.asyncFrames); n > 0 {
+		fr = r.asyncFrames[n-1]
+		r.asyncFrames[n-1] = nil
+		r.asyncFrames = r.asyncFrames[:n-1]
+	} else {
+		fr = new(frame)
+	}
+	need := int(c.code.nlocals) + int(c.code.maxStack)
+	buf := fr.buf
+	if cap(buf) < need {
+		buf = make([]Value, need, need+8)
+	}
+	r.initFrame(fr, f, c, this, args, buf[:need])
+	gs.fr, fr.gen = fr, gs
+	return gs
+}
+
+// finishAsync is called once when the body can never be resumed. Neither
+// pending generator requests nor the reaction refer to the recycled storage.
+func (r *Runtime) finishAsync(gs *genState) {
+	fr := gs.fr
+	gs.state, gs.fr = genCompleted, nil
+	if gs.kind == coAsyncGen {
+		gs.completedFn = fr.fnObj
+	}
+	if len(r.asyncFrames) >= 32 || cap(fr.buf) > 128 || cap(fr.cells) > 32 || cap(fr.tries) > 32 {
+		return
+	}
+	clear(fr.buf)
+	clear(fr.cells)
+	*fr = frame{buf: fr.buf, cells: fr.cells[:0], tries: fr.tries[:0]}
+	r.asyncFrames = append(r.asyncFrames, fr)
 }
 
 // newCoroutineObject allocates a coroutine with the n registers of its frame,
@@ -132,7 +191,9 @@ func (r *Runtime) startCoroutine(gs *genState) Value {
 		p := r.newPromiseObject(nil)
 		gs.promise, gs.state = p, genExecuting
 		r.runCoroutine(gs)
-		fr.args = nil
+		if gs.fr != nil {
+			gs.fr.args = nil
+		}
 		return objVal(p)
 	}
 	if code.isAsync {
@@ -248,10 +309,9 @@ func (gs *genState) resultPromise() *Object {
 }
 
 func (r *Runtime) coroutineDone(gs *genState, v Value, isThrow bool) {
-	gs.state = genCompleted
+	r.finishAsync(gs)
 	p := gs.promise
 	if gs.kind == coAsyncGen {
-		*gs.fr = frame{code: gs.fr.code, fnObj: gs.fr.fnObj} // (for stack traces)
 		p = gs.nextRequest().promise
 		if !isThrow {
 			v = objVal(r.createIterResult(v, true))
@@ -273,9 +333,9 @@ func (r *Runtime) createIterResult(v Value, done bool) *Object {
 		o.shape, o.slots[0], o.slots[1] = r.iterResultShape, v, Bool(done)
 		return o
 	}
-	p := &object2{buf: [2]Value{v, Bool(done)}}
-	p.Object = Object{shape: r.iterResultShape, proto: r.objectProto, flags: objExtensible, slots: p.buf[:]}
-	return &p.Object
+	p := &withValues[Object, [2]Value]{buf: [2]Value{v, Bool(done)}}
+	p.head = Object{shape: r.iterResultShape, proto: r.objectProto, flags: objExtensible, slots: p.buf[:]}
+	return &p.head
 }
 
 // ---------------------------------------------------------------------------
@@ -370,7 +430,7 @@ func (r *Runtime) asyncGenResumeNext(gs *genState) {
 		req := gs.queue[0]
 		if req.mode != resumeNext {
 			if gs.state == genSuspendedStart {
-				gs.state = genCompleted
+				r.finishAsync(gs)
 			}
 			if gs.state == genCompleted {
 				if req.mode == resumeReturn {
@@ -388,9 +448,14 @@ func (r *Runtime) asyncGenResumeNext(gs *genState) {
 			continue
 		}
 		// resume the generator body
-		fr := gs.fr
-		r.resumeFrame(fr, req.mode, req.val)
 		gs.state = genExecuting
+		if req.mode == resumeReturn {
+			// AsyncGeneratorUnwrapYieldResumption awaits the caller's
+			// value before yield* looks up the inner return method.
+			r.awaitValue(gs, req.val)
+			return
+		}
+		r.resumeFrame(gs.fr, req.mode, req.val)
 		r.runCoroutine(gs)
 		return
 	}

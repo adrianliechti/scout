@@ -104,6 +104,10 @@ func genMachineEntry(a *masm.Asm, params []MachineType, result MachineType) {
 		a.Mov32(T3, T3)
 		a.St64(P2, to, T3)
 	}
+	// The function may leave for Go to finish the call. Keep its
+	// operands just as for exitNative before reusing both registers.
+	a.St64(State, offJitArgs, T1)
+	a.St64(State, offJitArgc, T0)
 	a.Ld64(T0, P1, offMachineData)
 	a.Ld64(T1, P1, offMachineArgs)
 	a.St64(State, offJitTarget, T1)
@@ -147,16 +151,15 @@ func genMachineEntry(a *masm.Asm, params []MachineType, result MachineType) {
 	genLeaveCall(a, exitOp)
 }
 
-// finishMachine performs the rest of the call at fr.pc, whose function's
-// machine code left (exitMachine).
-func (r *Runtime) finishMachine(fr *frame) {
-	base := fr.sp - int(fr.code.code[fr.pc].a) - 2
-	f := fr.stack[base+1].obj()
+// finishMachine completes a machine call (exitMachine). Finish sees
+// the expanded arguments. The original instruction, including a spread
+// call or accessor, determines where its result goes.
+func (r *Runtime) finishMachine() {
+	vals := r.jit.callOperands()
+	f := vals[1].obj()
 	nf := f.internal().(*nativeFunc)
-	v := r.callHost(f, nf, nf.machine.Finish, fr.stack[base], fr.stack[base+2:fr.sp], nil)
+	v := r.callHost(f, nf, nf.machine.Finish, vals[0], vals[2:], nil)
 	runtime.KeepAlive(nf)
-	clear(fr.stack[base+1 : fr.sp])
-	fr.stack[base] = v
-	fr.sp = base + 1
-	fr.pc++
+	clear(vals)
+	r.jitResult(v)
 }

@@ -4,7 +4,10 @@ import (
 	"testing"
 
 	"github.com/adrianliechti/scout/layout/font"
+	"github.com/adrianliechti/scout/layout/layouttest"
 )
+
+func init() { layouttest.UseReferenceFonts() }
 
 // Emoji, set in the installed Noto Color Emoji as in Chromium 158 on
 // Linux: widths, line boxes and line breaks measured there.

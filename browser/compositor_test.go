@@ -197,6 +197,192 @@ func TestCompositorPageBackground(t *testing.T) {
 	}
 }
 
+// Growing a document below the viewport doesn't change its solid canvas.
+// The body's background can move between the canvas and a layer above a
+// fixed box without a change in the body's style.
+func TestCompositorGrowingDocument(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(320, 240)
+	loadHTML(t, p, `<!doctype html>
+		<style>
+			body { background: gold; height: 4000px; margin: 20px }
+			div { position: fixed; inset: 0; background: teal; z-index: -1 }
+		</style><div></div><p>top`)
+	cp := p.NewCompositor(nil)
+	w := newTestWindow(t)
+	frame := func(src string) int {
+		t.Helper()
+		eval(t, p, src+"; 0")
+		f, err := cp.Frame(CompositeOptions{Live: true, TileSize: 128, Budget: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		w.check(p, src)
+		return len(f.Tiles)
+	}
+	frame("")
+	if n := frame("document.body.style.height = '4098px'"); n != 0 {
+		t.Errorf("painted %d tiles for a change below the viewport", n)
+	}
+	frame("document.documentElement.style.background = 'gold'")
+	frame("document.documentElement.style.background = ''")
+	frame("document.body.style.border = '8px solid red'")
+	frame("document.body.style.borderColor = 'blue'")
+	frame("document.body.style.outline = '4px solid green'")
+	frame("document.body.style.background = 'linear-gradient(red, blue)'")
+	frame("document.body.style.height = '500px'")
+}
+
+func TestCompositorHiddenFixedItems(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(400, 360)
+	loadHTML(t, p, `<!doctype html><style>
+		div { position: fixed; inset: 0; background: blue }
+		#head { height: 25px; background: red }
+		#drawer { visibility: hidden }
+		#drawer b { display: block; height: 15px; width: 40px; background: green; visibility: visible }
+		#fade { opacity: 0 }
+		#bar { top: auto; height: 0 }
+		#off { top: 400px; height: 25px }
+	</style>
+	<div id=head></div><div id=drawer><b></b></div><div id=fade></div><div id=bar></div><div id=off></div>`)
+	cp, w := p.NewCompositor(nil), newTestWindow(t)
+	frame := func(label string, small bool) {
+		t.Helper()
+		f, err := cp.Frame(CompositeOptions{Budget: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		w.check(p, label)
+		height := 0
+		for _, layer := range w.layers {
+			if layer.Kind == FixedLayer {
+				if im := w.contents[layer.ID].Image; im != nil {
+					height = max(height, im.Bounds().Dy())
+				}
+			}
+		}
+		if height == 0 || (height < 40) != small {
+			t.Errorf("%s: got fixed image height %d", label, height)
+		}
+	}
+	frame("hidden", true)
+	eval(t, p, "drawer.style.visibility='visible'")
+	frame("drawer", false)
+	eval(t, p, "drawer.style.visibility=''; bar.style.height='6px'")
+	frame("bar", false)
+	eval(t, p, "bar.style.height=''; fade.style.opacity='0.5'")
+	frame("translucent", false)
+	eval(t, p, "fade.style.opacity=''")
+	frame("hidden again", true)
+}
+
+func TestCompositorReleaseFrame(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(1024, 512)
+	loadHTML(t, p, `<!doctype html><style>
+		html { background: red }
+		body { margin: 0 }
+		div { position: fixed; z-index: -1; inset: 0; background: gold }
+		p { margin: 0; width: 10px; height: 10px; background: blue }
+	</style><div></div><p></p>`)
+	cp := p.NewCompositor(nil)
+	w := newTestWindow(t)
+	frame := func() CompositorFrame {
+		t.Helper()
+		f, err := cp.Frame(CompositeOptions{Full: true, Budget: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		w.check(p, "whole tiles, including a transparent layer")
+		return f
+	}
+	retained := frame()
+	first := frame()
+	given := map[*image.RGBA]bool{}
+	for _, u := range first.Tiles {
+		given[u.Image] = true
+	}
+	cp.ReleaseFrame(first)
+	eval(t, p, "document.documentElement.style.background = 'green'")
+	second := frame()
+	if len(second.Tiles) < 3 {
+		t.Fatalf("want two opaque tiles and a transparent one, got %d", len(second.Tiles))
+	}
+	for _, u := range second.Tiles {
+		if !given[u.Image] {
+			t.Error("didn't reuse a released tile")
+		}
+		delete(given, u.Image)
+	}
+	w.apply(retained)
+	eval(t, p, "document.documentElement.style.background = 'red'")
+	w.check(p, "unreleased tiles")
+}
+
+func TestCompositorReusePixels(t *testing.T) {
+	cp := &Compositor{tiles: new(tileBuffers)}
+	part := image.NewRGBA(image.Rect(25, 50, 225, 150))
+	fixed := image.NewRGBA(image.Rect(0, 0, 1200, 300))
+	canvas := image.NewRGBA(fixed.Rect)
+	cp.ReleaseFrame(CompositorFrame{
+		Tiles:    []TileUpdate{{Image: part}},
+		Contents: []LayerContent{{Image: fixed}, {Image: canvas, W: 600, H: 150}},
+	})
+	// A partial repaint can use the same bytes at another origin,
+	// with a different number of pixels per row.
+	r := image.Rect(4, 80, 104, 280)
+	if got := cp.tiles.take(r); got != part || got.Bounds() != r || got.Stride != 400 || got.PixOffset(4, 80) != 0 {
+		t.Error("bad partial update")
+	}
+	if got := cp.tiles.take(fixed.Rect); got != fixed {
+		t.Error("did not reuse a released layer")
+	}
+	if got := cp.tiles.take(canvas.Rect); got == canvas || got == fixed {
+		t.Error("reused a canvas surface or a layer still being painted")
+	}
+	for i := range part.Pix {
+		part.Pix[i] = 255
+	}
+	cp.ReleaseFrame(CompositorFrame{Tiles: []TileUpdate{{Image: part}}})
+	smaller := cp.tiles.take(image.Rect(0, 0, 100, 100))
+	if smaller != part || len(smaller.Pix) != 40000 {
+		t.Fatal("did not use a larger buffer for the smaller update")
+	}
+	for _, b := range smaller.Pix[len(smaller.Pix):cap(smaller.Pix)] {
+		if b != 0 {
+			t.Fatal("pixels of the prior frame past the end of the image")
+		}
+	}
+	cp.ReleaseFrame(CompositorFrame{Tiles: []TileUpdate{{Image: smaller}}})
+	if cp.tiles.take(r) != part {
+		t.Error("lost the capacity of the buffer after a smaller update")
+	}
+}
+
+func TestTileBufferLimit(t *testing.T) {
+	b := new(tileBuffers)
+	for range maxTileBuffers + 1 {
+		b.put(image.NewRGBA(image.Rect(0, 0, 8, 8)))
+	}
+	if len(b.free) > maxTileBuffers {
+		t.Fatal("too many small buffers")
+	}
+	for range 7 {
+		b.put(image.NewRGBA(image.Rect(0, 0, 1024, 1024)))
+	}
+	size := 0
+	for _, im := range b.free {
+		size += len(im.Pix)
+	}
+	if size != b.bytes || size > tileBufferLimit {
+		t.Fatalf("kept %d bytes, accounted for %d", size, b.bytes)
+	}
+}
+
 func scrollPage(t *testing.T, p *Page, x, y float64) {
 	t.Helper()
 	if err := p.Do(func(c *Context) { c.ScrollViewportTo(x, y) }); err != nil {
@@ -710,7 +896,7 @@ func TestCompositorPrefetchWhileScrolling(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.apply(f)
-		cp.at, cp.moved = cp.at.Add(-tc.elapsed), cp.moved.Add(-tc.elapsed)
+		cp.at = cp.at.Add(-tc.elapsed)
 		scrollPage(t, p, 0, 400)
 		if f, err = cp.Frame(o); err != nil {
 			t.Fatal(err)
@@ -724,6 +910,21 @@ func TestCompositorPrefetchWhileScrolling(t *testing.T) {
 		if bottom < want || bottom >= want+ts {
 			t.Errorf("%s: tiles painted down to %d px, want %d (rounded up to a tile)", tc.name, bottom, want)
 		}
+	}
+}
+
+func TestScrollSpeedBetweenPaints(t *testing.T) {
+	start := time.Now()
+	cp := Compositor{at: start}
+	cp.track(30, start.Add(30*time.Millisecond))
+	cp.track(30, start.Add(59*time.Millisecond)) // an image arrived
+	cp.track(60, start.Add(60*time.Millisecond))
+	if cp.vel != 1000 {
+		t.Fatalf("scroll speed = %v px/s, want 1000", cp.vel)
+	}
+	cp.track(60, start.Add(time.Second))
+	if cp.vel != 0 {
+		t.Fatal("viewport did not come to rest")
 	}
 }
 

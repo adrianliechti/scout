@@ -378,3 +378,54 @@ func TestCompositorClips(t *testing.T) {
 		`f.style.borderRadius = '0'`,
 	})
 }
+
+func TestShapeCommandClips(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(200, 70)
+	loadHTML(t, p, `<!doctype html><style>body{margin:0;background:white}#box{position:absolute;left:8px;top:10px;background:black;height:40px}</style><div id=box></div>`)
+	const half = "shape(from 0 0, hline to 50%, vline by 100%, hline to left, close)"
+	for _, tc := range []struct {
+		width       int
+		shape, path string
+	}{
+		{100, half, "M0 0h50v40H0Z"},
+		{100, "polygon(round 8px, 0 0, 50% 0, 50% 100%, 0 100%)", "M0 8A8 8 0 0 1 8 0H42A8 8 0 0 1 50 8V32A8 8 0 0 1 42 40H8A8 8 0 0 1 0 32Z"},
+		{160, half, "M0 0h80v40H0Z"},
+		{160, "shape(from 0 0, curve by 30px 0 with 10px 20px, smooth by 30px 0, curve to 90px 20px with 10px 0 from start / -5px 0 from end, smooth to 130px 10px with 120px 0, line to 130px 40px, hline to 0, close)",
+			"M0 0Q10 20 30 0T60 0C70 0 85 20 90 20S120 0 130 10L130 40H0Z"},
+		{100, "shape(from 0 0, arc to 50% 50% of 25% 50% cw, line to 50% 100%, hline to left, close)", "M0 0A25 20 0 0 1 50 20L50 40H0Z"},
+	} {
+		eval(t, p, fmt.Sprintf(`box.style.width="%dpx";box.style.clipPath=%q`, tc.width, tc.shape))
+		got, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{Scale: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eval(t, p, fmt.Sprintf(`box.style.clipPath="path('%s')"`, tc.path))
+		want, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{Scale: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want.RGBAAt(12, 46).R != 0 || want.RGBAAt(8+tc.width-3, 46).R != 255 {
+			t.Errorf("expected a partially clipped box with %s", tc.path)
+		}
+		if n, worst := diffRGBA(want, got, 0); n != 0 {
+			t.Errorf("width %d, %s differs from %s in %d channels, worst %d", tc.width, tc.shape, tc.path, n, worst)
+		}
+	}
+}
+
+func TestPolygonClipHitTesting(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(160, 140)
+	loadHTML(t, p, `<html><style>body{margin:0}#box{width:100px;height:80px;background:black}</style><div id=box></div>`)
+	eval(t, p, `const hits = (...points) => points.map(([x,y])=>+(document.elementFromPoint(x,y)===box)).join("")`)
+	for _, shape := range []string{
+		"polygon(round 100px,0 0,100% 0,100% 100%,0 100%)",
+		"polygon(evenodd round 100px,0 0,0 100%,100% 100%,100% 0)",
+	} {
+		expect(t, p, fmt.Sprintf(`box.style.clipPath=%q;hits([1,1],[15,15],[98,79],[50,2],[50,40])`, shape), "01011")
+	}
+	expect(t, p, `box.style.clipPath="polygon(round 12px,0 0,100% 0,100% 50%,50% 50%,50% 100%,0 100%)";hits([51,41],[63,52],[45,50],[0,0])`, "1010")
+	expect(t, p, `box.style.clipPath="polygon(0 0,0 0,100% 0,100% 100%,0 100%)";hits([1,1],[50,40])`, "11")
+	expect(t, p, `box.style.border="solid";box.style.borderWidth="10px 20px 6px 8px";box.style.clipPath="inset(0) half-border-box";hits([3,10],[5,6],[12,4],[117,80],[119,80],[90,94])`, "010100")
+}

@@ -260,11 +260,9 @@ func (r *Runtime) toIntegerOrInfinity(v Value) float64 {
 	} else {
 		f = r.toNumber(v)
 	}
-	if f != f || f == 0 {
+	// ToIntegerOrInfinity returns positive zero, even for -0.5.
+	if f != f || f > -1 && f < 1 {
 		return 0
-	}
-	if math.IsInf(f, 0) {
-		return f
 	}
 	return math.Trunc(f)
 }

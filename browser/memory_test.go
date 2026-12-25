@@ -11,6 +11,46 @@ import (
 	"time"
 )
 
+// A long-lived document may create workers on each same-document navigation.
+// The page can even keep the JS handles after the workers have stopped.
+func TestTerminatedWorkersCollected(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<body></body>`)
+	eval(t, p, `
+		const blob = src => URL.createObjectURL(new Blob([src], {type:'text/javascript'}));
+		let messages = 0;
+		const ready = ({data}) => { if (data === 'ready' && ++messages === 2) window.res = 'ready' };
+		const w = new Worker(blob("postMessage('ready')"));
+		w.onmessage = ready;
+		const s = new SharedWorker(blob("onconnect = e => { const p = e.ports[0]; p.onmessage = () => { p.postMessage('bye'); close() }; p.postMessage('ready') }"));
+		s.port.onmessage = e => { if (e.data === 'bye') window.res = 'bye'; else ready(e) }; 0`)
+	waitResult(t, p, "ready")
+	var collected atomic.Int32
+	if err := p.Do(func(*Context) {
+		workers := p.appendWorkerContexts(nil)
+		if len(workers) != 2 {
+			t.Errorf("live workers = %d, want 2", len(workers))
+		}
+		for i, w := range workers {
+			runtime.AddCleanup(w, func(int) { collected.Add(1) }, i)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eval(t, p, `window.res = ''; w.terminate(); s.port.postMessage('stop'); 0`)
+	waitResult(t, p, "bye")
+	for deadline := time.Now().Add(5 * time.Second); collected.Load() < 2 && time.Now().Before(deadline); {
+		runtime.GC()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := collected.Load(); got != 2 {
+		t.Errorf("collected %d of 2 terminated workers", got)
+	}
+	if got := eval(t, p, `[w instanceof Worker, s.port instanceof MessagePort].join()`); got != "true,true" {
+		t.Fatalf("lost worker handles: %s", got)
+	}
+}
+
 // TestNavigationReleasesDocuments checks that documents navigated away from
 // are not kept by the page: session history entries (their document, and
 // classic and Navigation API states stored by it), private methods of the

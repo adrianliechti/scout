@@ -432,11 +432,12 @@ func (p *svgPainter) fill(dst *image.RGBA, ls lines, evenOdd bool, paint svgPain
 	if !ok {
 		return
 	}
-	area := r.out().Intersect(dst.Rect)
-	if area.Empty() {
+	bounds := r.out()
+	area := bounds.Intersect(dst.Rect)
+	k := uint32(math.Round(float64(paint.c.A) * alpha))
+	if area.Empty() || k == 0 {
 		return
 	}
-	a := float64(paint.c.A) * alpha
 	var sh svgShader
 	if paint.grad != nil || paint.tile != nil {
 		box, ok := frect{}, false
@@ -454,17 +455,19 @@ func (p *svgPainter) fill(dst *image.RGBA, ls lines, evenOdd bool, paint svgPain
 			return
 		}
 	}
-	crisp := n.look.crisp
-	p.z.reset(area)
-	p.z.add(ls)
+	// Rectangles on pixel boundaries cover every pixel in area. Reuse
+	// one row instead of allocating and scanning a winding per pixel.
+	rect := ls.pixelRect(r, bounds)
+	crisp := n.look.crisp && !rect
 	if sh == nil {
 		c := paint.c
-		c.A = uint8(math.Round(a))
-		if c.A == 0 {
+		c.A = uint8(k)
+		s := premulRound(c)
+		if rect && k == 255 {
+			draw.Draw(dst, area, image.NewUniform(s), image.Point{}, draw.Src)
 			return
 		}
-		s := premulRound(c)
-		p.z.rows(evenOdd, func(x, y int, cov []uint8) {
+		p.z.fillRows(ls, area, rect, evenOdd, func(x, y int, cov []uint8) {
 			if crisp {
 				sharpen(cov)
 			}
@@ -472,10 +475,19 @@ func (p *svgPainter) fill(dst *image.RGBA, ls lines, evenOdd bool, paint svgPain
 		})
 		return
 	}
-	k := uint32(math.Round(a))
-	p.z.rows(evenOdd, func(x, y int, cov []uint8) {
+	g, _ := sh.(*gradientShader)
+	uniform := k == 255 && g != nil && g.vertical()
+	p.z.fillRows(ls, area, rect, evenOdd, func(x, y int, cov []uint8) {
 		if crisp {
 			sharpen(cov)
+		}
+		if uniform {
+			var q [4]uint8
+			g.colors(x, y, q[:])
+			if q[3] != 0 {
+				blendColor(dst.Pix[dst.PixOffset(x, y):], color.RGBA{q[0], q[1], q[2], q[3]}, cov)
+			}
+			return
 		}
 		if cap(p.span) < 4*len(cov) {
 			p.span = make([]uint8, 4*len(cov))
@@ -637,6 +649,13 @@ func (s *gradientShader) at(x, y float64) (float64, bool) {
 		return t0, true
 	}
 	return t1, s.r0+t1*s.dr >= 0
+}
+
+// A vertical linear gradient needs one sample per device row. Check
+// the two terms separately so a nearly vertical ramp can't qualify
+// through cancellation, especially near a hard stop.
+func (s *gradientShader) vertical() bool {
+	return !s.radial && (s.dx == 0 || s.inv[0] == 0) && (s.dy == 0 || s.inv[1] == 0)
 }
 
 func (s *gradientShader) colors(px, py int, out []uint8) {

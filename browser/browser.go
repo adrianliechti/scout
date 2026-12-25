@@ -18,8 +18,8 @@ import (
 
 	"github.com/adrianliechti/scout"
 
+	"github.com/adrianliechti/scout/gpu"
 	"github.com/adrianliechti/scout/layout/font"
-	"github.com/adrianliechti/scout/webgl"
 )
 
 // DefaultUserAgent is used when Options.UserAgent is empty.
@@ -90,11 +90,14 @@ type Options struct {
 	// images are not fetched: they fire load with no natural size
 	// (html_image.go).
 	LoadImages bool
-	// WebGL makes the driver for each WebGL context. The default draws in
-	// software, or tries Metal first on Apple silicon with the metal build
-	// tag. An explicit factory returning a nil driver selects software.
-	// With an error there is no context, as in a browser without a GPU.
-	WebGL func() (webgl.Driver, error)
+	// WebGPU opens a driver per adapter. The default is software, or
+	// Metal with software fallback on Apple silicon with the metal tag.
+	// Return a gpu.ComputeDriver, nil for software, or an error to decline
+	// an adapter. The same factory supplies WebGL unless overridden.
+	WebGPU func() (gpu.Driver, error)
+	// WebGL overrides the driver factory for WebGL contexts only.
+	// An error prevents context creation.
+	WebGL func() (gpu.Driver, error)
 	// LoadFonts fetches the web fonts of @font-face rules when layout first
 	// sets text in them, as Chrome does, and the document's load event
 	// waits for them. By default fonts are fetched when the page is
@@ -138,7 +141,9 @@ type Options struct {
 	// API caches and origin private file system. What a page changes is
 	// written within a second, and when the browser closes. A DirCache
 	// keeps them in a directory (use another than the Cache's); with nil
-	// they last as long as the browser. See profile.go.
+	// they last as long as the browser. A directory-backed Storage
+	// keeps OPFS files on disk. With only a directory-backed Cache,
+	// OPFS uses temporary files there until Close. See profile.go.
 	Storage CacheFS
 	// PrefersDark makes the preferred color scheme of new pages dark
 	// (prefers-color-scheme: dark), as an operating system in dark mode
@@ -168,7 +173,8 @@ type Browser struct {
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
-	blobs    sync.Map           // blob URL store: URL -> blobEntry (blob_urls.go)
+	shared   browserShared      // clipboard and permissions
+	blobs    blobStore          // blob_urls.go
 	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
 	hints    map[string]hintSet // the client hints origins asked for (client_hints.go)
 	hsts     *hstsStore         // the hosts to reach over https only (hsts.go)
@@ -177,8 +183,11 @@ type Browser struct {
 // New creates a Browser.
 func New(opts Options) *Browser {
 	go preparePolyfill() // while the first page's document is on its way
+	if opts.WebGPU == nil {
+		opts.WebGPU = defaultGPU
+	}
 	if opts.WebGL == nil {
-		opts.WebGL = defaultWebGL
+		opts.WebGL = opts.WebGPU
 	}
 	if opts.SystemFonts {
 		go font.Installed("") // (finds them)
@@ -231,6 +240,7 @@ func New(opts Options) *Browser {
 	if opts.Cache != nil {
 		// above the cookies: a response from the cache sets none
 		cache = newHTTPCache(opts.Cache, opts.CacheSize)
+		cache.log = opts.Logger
 		next := client.Transport
 		if next == nil {
 			next = http.DefaultTransport
@@ -307,6 +317,11 @@ func (b *Browser) Close() {
 	if b.profile != nil {
 		b.profile.close() // (what the pages stored last)
 	}
+	b.mu.Lock()
+	for _, s := range b.origins {
+		s.closeOPFS()
+	}
+	b.mu.Unlock()
 }
 
 // storageFor is the localStorage area of a storage key.

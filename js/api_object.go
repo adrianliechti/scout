@@ -36,8 +36,8 @@ func (o *Object) GetAtom(key Atom) (v Value, err error) {
 
 // GetIndex returns o[i].
 func (o *Object) GetIndex(i int) (Value, error) {
-	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) {
-		if v := o.arr[i]; !v.isEmpty() {
+	if a := o.dense(); a != nil && i >= 0 && i < len(a.arr) {
+		if v := a.arr[i]; !v.isEmpty() {
 			return v, nil
 		}
 	}
@@ -78,8 +78,8 @@ func (o *Object) TrySet(name string, v Value) (ok bool, err error) {
 
 // SetIndex performs o[i] = v (strict).
 func (o *Object) SetIndex(i int, v Value) error {
-	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) && !o.arr[i].isEmpty() {
-		o.arr[i] = v
+	if a := o.dense(); a != nil && i >= 0 && i < len(a.arr) && !a.arr[i].isEmpty() {
+		a.arr[i] = v
 		return nil
 	}
 	return o.SetAtom(o.shape.rt.intKey(i), v)
@@ -348,16 +348,30 @@ func (o *Object) IsDetached() bool {
 	return false
 }
 
+// PreventTransfer reserves detachment of an ArrayBuffer to its host.
+// Keep its non-nil owner alive as long as the mapping is reachable.
+func (o *Object) PreventTransfer(owner any) {
+	if ab, ok := o.internal().(*arrayBuffer); ok && !ab.detached {
+		ab.owner = owner
+	}
+}
+
+// Transferable reports whether script may transfer an ArrayBuffer.
+func (o *Object) Transferable() bool {
+	ab, ok := o.internal().(*arrayBuffer)
+	return ok && !ab.shared && !ab.immutable && !ab.detached && ab.owner == nil
+}
+
 // Detach detaches an ArrayBuffer (DetachArrayBuffer, §25.1.3.5): its views
 // become out of bounds and its bytes are released. It is used for
-// transfers (postMessage). SharedArrayBuffers and other objects give a
-// TypeError.
+// transfers (postMessage). Shared and immutable buffers reject detachment.
 func (o *Object) Detach() error {
 	ab, ok := o.internal().(*arrayBuffer)
-	if !ok || ab.shared {
+	if !ok || ab.shared || ab.immutable {
 		return TypeError("not a detachable ArrayBuffer")
 	}
 	ab.data = nil
+	ab.owner = nil
 	ab.detached = true
 	return nil
 }
@@ -379,10 +393,10 @@ func (o *Object) TypedArrayName() string {
 
 // Float32Bits returns the elements of a Float32Array as their bits, in its
 // own memory. ok is false for anything else, and for one that has no memory
-// or whose memory isn't aligned.
+// or whose memory is immutable or isn't aligned.
 func (o *Object) Float32Bits() (bits []uint32, ok bool) {
 	ta, ok := o.internal().(*typedArray)
-	if !ok || ta.kind != taFloat32 {
+	if !ok || ta.kind != taFloat32 || ta.store.immutable {
 		return nil, false
 	}
 	n := ta.length(o.shape.rt)
@@ -394,6 +408,13 @@ func (o *Object) Float32Bits() (bits []uint32, ok bool) {
 		return nil, false
 	}
 	return unsafe.Slice((*uint32)(p), n), true
+}
+
+func (ab *arrayBuffer) exposedBytes(data []byte) []byte {
+	if ab.immutable {
+		return slices.Clone(data)
+	}
+	return data
 }
 
 // IsDataView reports whether o is a DataView.
@@ -530,19 +551,20 @@ func (o *Object) MarkHandled() {
 }
 
 // Bytes returns the bytes viewed by an ArrayBuffer, SharedArrayBuffer,
-// typed array or DataView (aliasing the buffer; nil when detached or out
-// of bounds). ok is false for other objects.
+// typed array or DataView. Mutable buffers alias the original memory.
+// Immutable buffers return a copy. Detached and out-of-bounds views return
+// nil. ok is false for other objects.
 func (o *Object) Bytes() (b []byte, ok bool) {
 	r := o.shape.rt
 	switch d := o.internal().(type) {
 	case *arrayBuffer:
-		return d.data, true
+		return d.exposedBytes(d.data), true
 	case *typedArray:
 		ab := d.ab()
 		if ab.detached || d.isOutOfBounds(r) {
 			return nil, true
 		}
-		return ab.data[d.offset : d.offset+d.byteLength(r)], true
+		return ab.exposedBytes(ab.data[d.offset : d.offset+d.byteLength(r)]), true
 	case *dataView:
 		ab := d.ab()
 		if ab.detached {
@@ -555,16 +577,16 @@ func (o *Object) Bytes() (b []byte, ok bool) {
 		if d.offset+n > len(ab.data) || n < 0 {
 			return nil, true
 		}
-		return ab.data[d.offset : d.offset+n], true
+		return ab.exposedBytes(ab.data[d.offset : d.offset+n]), true
 	}
 	return nil, false
 }
 
 // Export converts an array to []Value (a copy); other objects return nil.
 func (o *Object) Elements() ([]Value, error) {
-	if o.flags&objFastArray != 0 {
-		out := make([]Value, len(o.arr))
-		for i, v := range o.arr {
+	if a := o.dense(); a != nil {
+		out := make([]Value, len(a.arr))
+		for i, v := range a.arr {
 			if v.isEmpty() {
 				v = Undefined
 			}
@@ -588,12 +610,13 @@ func (o *Object) Elements() ([]Value, error) {
 // AppendNumbers appends the elements of an array of nothing but numbers to
 // dst; ok is false for anything else.
 func (o *Object) AppendNumbers(dst []float64) (_ []float64, ok bool) {
-	if o.class != classArray || o.flags&objFastArray == 0 {
+	a := o.dense()
+	if a == nil || o.class != classArray {
 		return dst, false
 	}
 	n := len(dst)
-	dst = slices.Grow(dst, len(o.arr))
-	for _, v := range o.arr {
+	dst = slices.Grow(dst, len(a.arr))
+	for _, v := range a.arr {
 		if !v.IsNumber() {
 			return dst[:n], false
 		}

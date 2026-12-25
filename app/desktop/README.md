@@ -22,7 +22,7 @@ task test            # run the window and engine tests
 ```
 
 On Apple silicon Macs, the desktop build and the Homebrew `scout-app`
-cask use Metal for WebGL 1 and 2. The build sets the `metal` Go tag
+cask use Metal for WebGPU and WebGL 1 and 2. The build sets the `metal` Go tag
 automatically. If Metal cannot open a device, Scout draws in software.
 
 On macOS, `task setup:signing` creates a **Scout** identity in Keychain
@@ -52,6 +52,15 @@ Links from other apps open in regular tabs. When launching Scout, the
 first link replaces the start page. Opening a local HTML or XHTML file
 allows Scout to load that document for this session. Other local files
 remain subject to the [developer settings](#developer).
+
+## Viewing PDFs
+
+PDF links open in the tab. To read a local PDF in a regular window,
+choose **File → Open PDF…** (⌘O on macOS or Ctrl+O on Windows).
+Only the selected document is granted access for this session.
+Scroll through the pages, select text or follow links. Add `#page=3`
+to a PDF URL to jump to page three. See [PDFs](../../README.md#pdfs)
+for format support and limitations.
 
 ## Settings
 
@@ -287,6 +296,8 @@ The profile keeps what you would expect a browser to remember, in
 - `Storage`: what pages store, through `browser.Options.Storage`. It
   holds cookies that have an expiry, and each origin's localStorage,
   IndexedDB databases, Cache API caches and origin private file system.
+  Scout stores OPFS files separately on disk so a site can read part of
+  a large file without loading the full file into memory.
   Session cookies, sessionStorage and service worker registrations end
   when Scout quits, as in Chrome when it doesn't restore the session.
   Changes are written within a second and when Scout quits.
@@ -294,7 +305,10 @@ The profile keeps what you would expect a browser to remember, in
 - `settings.json` holds the [settings](#settings).
 
 Set `SCOUT_PROFILE` to use another directory, or `SCOUT_PROFILE=off` to
-keep nothing on disk. Only one Scout should use a profile at a time.
+disable the persistent profile. With the disk cache enabled, OPFS then
+uses temporary files in the cache directory until Scout quits. Set
+`SCOUT_CACHE=off` as well to disable the HTTP cache and keep OPFS in
+memory. Only one Scout should use a profile at a time.
 
 File › New Private Window (⇧⌘N, Ctrl+Shift+N) opens a window with dark
 bars and a Private badge. As with Chrome's incognito windows, its tabs
@@ -389,6 +403,9 @@ which decodes the samples Scout gives it ahead of the element's clock
 plays them on that clock.
 `native.go` puts a video's frames where the compositor's video layer is,
 in paint order among the page's layers, fitted by its `object-fit`.
+Sites can put a player and its controls in fullscreen. Videos with built-in
+controls also have a fullscreen button. Press Escape to leave fullscreen
+or switch tabs to restore the browser controls.
 What plays is what go-shell decodes (`shell.Decodes`): H.264 and HEVC
 with AAC, MP3 or Opus in MP4, VP9 and AV1 where the platform decodes them
 (on Windows, HEVC, VP9 and AV1 with their Store extensions), and MP3

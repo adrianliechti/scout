@@ -3,11 +3,51 @@ package browser
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"runtime"
 	"testing"
 	"time"
 	"weak"
 )
+
+// Closing the page while the child is still fetching can prevent its
+// completion task from ever running. Resource Timing must not keep the
+// container (or its JS heap) alive in that case.
+func TestClosingPageDuringFrameFetch(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	site := siteFunc(func(r *http.Request) *http.Response {
+		if r.URL.Path == "/child" {
+			close(started)
+			<-release
+		}
+		return siteResponse(r, 200, "text/html", []byte("<!doctype html><body>"))
+	})
+	b := New(Options{Transport: site})
+	defer b.Close()
+	w := func() weak.Pointer[Page] {
+		defer close(release)
+		p := b.NewPage()
+		defer p.Close()
+		if err := p.Navigate(t.Context(), "https://test.example/"); err != nil {
+			t.Fatal(err)
+		}
+		eval(t, p, `const f=document.createElement("iframe"); f.src="/child"; document.body.append(f); 0`)
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("frame request did not start")
+		}
+		return weak.Make(p)
+	}()
+	for range 100 {
+		runtime.GC()
+		if w.Value() == nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("the frame request kept the closed page alive")
+}
 
 // TestDiscarded checks that what a page makes and lets go of is freed:
 // elements with their listeners, lists and state, observers, frames. Every

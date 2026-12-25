@@ -15,14 +15,14 @@ type evalContext struct {
 func (fs *funcState) capFor(v *variable) capture {
 	if v.sc.fn == fs {
 		if v.cloIdx >= 0 {
-			return capture{fromCell: false, idx: v.cloIdx}
+			return capture{fromCell: false, idx: int32(v.cloIdx)}
 		}
 		if !v.allocated {
 			fs.allocVar(v)
 		}
-		return capture{fromCell: true, idx: v.idx}
+		return capture{fromCell: true, idx: int32(v.idx)}
 	}
-	return capture{fromCell: false, idx: fs.captureIndex(v)}
+	return capture{fromCell: false, idx: int32(fs.captureIndex(v))}
 }
 
 // makeEvalScope snapshots the scope chain at a direct eval call site.
@@ -102,7 +102,7 @@ func (fs *funcState) makeEvalScope(sc *scope) int32 {
 // setupEvalScopes builds the synthetic outer scopes of direct eval code
 // and returns the innermost one.
 func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
-	outer := &funcState{c: c, dummy: true, completionReg: -1}
+	outer := c.dummyParent()
 	fs.parent = outer
 	if ev.scope == nil {
 		return fs.scope
@@ -123,10 +123,11 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 		scopes[d] = newScope(scEvalOuter, parent, outer)
 		parent = scopes[d]
 	}
+	fs.captures = make([]capture, len(ev.scope.vars))
 	for i, evv := range ev.scope.vars {
 		s := scopes[evv.scopeDepth]
-		v := &variable{name: evv.name, kind: evv.kind, tdz: evv.tdz, isConst: evv.isConst, sc: s, cloIdx: -1, modCell: -1,
-			allocated: true, isCell: true, captured: true, inVarScope: evv.inVarScope, used: true}
+		v := s.outerVariable(i, evv.name, evv.kind, evv.tdz, evv.isConst)
+		v.inVarScope = evv.inVarScope
 		switch {
 		case evv.withObj:
 			v.name = "<with>"
@@ -139,7 +140,7 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 				s.add(v)
 			}
 		}
-		fs.addCapture(v, capture{idx: i})
+		fs.captures[i] = capture{idx: int32(i)}
 	}
 	if len(scopes) > 0 {
 		fs.scope.parent = scopes[0]
@@ -199,16 +200,34 @@ func (c *compiler) declareEvalVars(fs *funcState, ev *evalContext, rs *resolver)
 			}
 		}
 		add(fd.F.Name.Name)
-		c.annexB[fd] = true
+		c.annexB[fd] = -1
 	})
 	for _, st := range c.prog.Body {
-		if fd, ok := st.(*parser.FuncDecl); ok {
+		if fd, ok := unlabelledStatement(st).(*parser.FuncDecl); ok {
 			check(fd.F.Name)
 			add(fd.F.Name.Name)
 			top.funcDecls = append(top.funcDecls, fd)
 		}
 	}
 	rs.declareLexical(c.prog.Body, top, true)
+}
+
+// Function declarations in sloppy eval write to the caller's variable
+// environment, bypassing any with object. Keep resolving reads normally.
+func (fs *funcState) emitEvalFunctionBinding(name string) {
+	for s := fs.scope.parent; s != nil; s = s.parent {
+		if v := s.get(name); v != nil && v.inVarScope {
+			fs.emitPutVar(v)
+			return
+		}
+		if s.varObj != nil {
+			fs.emitGetVarRaw(s.varObj)
+			fs.op(OpSwap)
+			fs.emit(OpPutField, fs.atom(name), fs.newCache())
+			return
+		}
+	}
+	fs.emit(OpPutGlobal, fs.atom(name), 0)
 }
 
 // emitEvalVarDefs defines eval var names on the caller's variable object.
@@ -238,23 +257,24 @@ func (fs *funcState) emitEvalVarDefs() {
 // modules
 
 type moduleImport struct {
-	source string
-	name   string // imported name; "*" for namespace
-	slot   int
+	source    string
+	name      string
+	namespace bool // import * as ns, distinct from import {"*" as ns}
 }
 
 type moduleExport struct {
-	name string // exported name
-	slot int    // local slot (-1 for re-exports)
-	// re-export
+	name       string
+	slot       int32 // local cell index, -1 for indirect exports
+	namespace  bool
 	source     string
-	importName string // "*" for export * as ns
+	importName string
 }
 
 type moduleInfo struct {
 	requests    []string
 	imports     []moduleImport
 	exports     []moduleExport
+	exportIndex map[string]int // only for larger modules
 	starExports []string
 	nslots      int
 	slotTDZ     []bool
@@ -316,7 +336,8 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 			addReq(n.Source)
 		}
 	}
-	// imports first (they are hoisted)
+	// Imports occupy the first slots in order, so a binding slot is also
+	// the index of its entry in mi.imports.
 	for _, st := range c.prog.Body {
 		if d, ok := st.(*parser.ImportDecl); ok {
 			addReq(d.Source)
@@ -324,18 +345,18 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 				checkRedecl(d.Default, d.Pos())
 				v := newSlot(d.Default, vkImport)
 				v.tdz = true
-				mi.imports = append(mi.imports, moduleImport{d.Source, "default", v.cloIdx})
+				mi.imports = append(mi.imports, moduleImport{source: d.Source, name: "default"})
 			}
 			if d.Namespace != "" {
 				checkRedecl(d.Namespace, d.Pos())
-				v := newSlot(d.Namespace, vkImport)
-				mi.imports = append(mi.imports, moduleImport{d.Source, "*", v.cloIdx})
+				newSlot(d.Namespace, vkImport)
+				mi.imports = append(mi.imports, moduleImport{source: d.Source, namespace: true})
 			}
 			for _, sp := range d.Specs {
 				checkRedecl(sp.Local, d.Pos())
 				v := newSlot(sp.Local, vkImport)
 				v.tdz = true
-				mi.imports = append(mi.imports, moduleImport{d.Source, sp.Imported, v.cloIdx})
+				mi.imports = append(mi.imports, moduleImport{source: d.Source, name: sp.Imported})
 			}
 		}
 	}
@@ -401,13 +422,13 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 		case *parser.ExportDecl:
 			switch d := n.Decl.(type) {
 			case *parser.FuncDecl:
-				mi.exports = append(mi.exports, moduleExport{name: d.F.Name.Name, slot: top.get(d.F.Name.Name).cloIdx})
+				mi.exports = append(mi.exports, moduleExport{name: d.F.Name.Name, slot: int32(top.get(d.F.Name.Name).cloIdx)})
 			case *parser.ClassDecl:
-				mi.exports = append(mi.exports, moduleExport{name: d.C.Name.Name, slot: top.get(d.C.Name.Name).cloIdx})
+				mi.exports = append(mi.exports, moduleExport{name: d.C.Name.Name, slot: int32(top.get(d.C.Name.Name).cloIdx)})
 			case *parser.VarDecl:
 				for _, dc := range d.List {
 					parser.WalkPatternNames(dc.Target, func(id *parser.Identifier) {
-						mi.exports = append(mi.exports, moduleExport{name: id.Name, slot: top.get(id.Name).cloIdx})
+						mi.exports = append(mi.exports, moduleExport{name: id.Name, slot: int32(top.get(id.Name).cloIdx)})
 					})
 				}
 			}
@@ -425,7 +446,7 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 					}
 				}
 			}
-			mi.exports = append(mi.exports, moduleExport{name: "default", slot: top.get(name).cloIdx})
+			mi.exports = append(mi.exports, moduleExport{name: "default", slot: int32(top.get(name).cloIdx)})
 		case *parser.ExportNamed:
 			if n.HasSrc {
 				addReq(n.Source)
@@ -439,33 +460,40 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 						c.syntaxErrorAt(n.Pos(), "export '"+sp.Local+"' is not defined")
 					}
 					if v.kind == vkImport {
-						// re-export of an import binding
-						for _, im := range mi.imports {
-							if im.slot == v.cloIdx {
-								mi.exports = append(mi.exports, moduleExport{name: sp.Exported, slot: -1, source: im.source, importName: im.name})
-							}
-						}
+						im := mi.imports[v.cloIdx]
+						mi.exports = append(mi.exports, moduleExport{name: sp.Exported, slot: -1, source: im.source, importName: im.name, namespace: im.namespace})
 						continue
 					}
-					mi.exports = append(mi.exports, moduleExport{name: sp.Exported, slot: v.cloIdx})
+					mi.exports = append(mi.exports, moduleExport{name: sp.Exported, slot: int32(v.cloIdx)})
 				}
 			}
 		case *parser.ExportAll:
 			addReq(n.Source)
-			if n.Exported != "" {
-				mi.exports = append(mi.exports, moduleExport{name: n.Exported, slot: -1, source: n.Source, importName: "*"})
+			if n.HasName {
+				mi.exports = append(mi.exports, moduleExport{name: n.Exported, slot: -1, source: n.Source, namespace: true})
 			} else {
 				mi.starExports = append(mi.starExports, n.Source)
 			}
 		}
 	}
-	// early error: duplicate exported names (§16.2.1.1)
-	seen := map[string]bool{}
-	for _, e := range mi.exports {
-		if seen[e.name] {
-			c.syntaxErrorAt(0, "duplicate export of '"+e.name+"'")
+	// Check for duplicate exports (§16.2.1.1). Keep the name index for
+	// linking large modules. A handful of names need no map at all.
+	if len(mi.exports) > 8 {
+		mi.exportIndex = make(map[string]int, len(mi.exports))
+	}
+	for i, e := range mi.exports {
+		if mi.exportIndex != nil {
+			if _, ok := mi.exportIndex[e.name]; ok {
+				c.syntaxErrorAt(0, "duplicate export of '"+e.name+"'")
+			}
+			mi.exportIndex[e.name] = i
+		} else {
+			for _, prev := range mi.exports[:i] {
+				if prev.name == e.name {
+					c.syntaxErrorAt(0, "duplicate export of '"+e.name+"'")
+				}
+			}
 		}
-		seen[e.name] = true
 	}
 	// module code is strict and has no var object
 	fs.strict = true
@@ -536,9 +564,7 @@ func (fs *funcState) endDispose(ds *disposeScope) {
 	fs.jump(OpJmp, end, 0)
 	fs.bindDepth(ds.catchL, d+1)
 	if ds.e.async {
-		fs.emit(OpDisposeAsync, int32(ds.e.disposeLoc), 1)
-		fs.op(OpAwait)
-		fs.op(OpThrow)
+		fs.emitAsyncDispose(ds.e, true)
 	} else {
 		fs.emit(OpDispose, int32(ds.e.disposeLoc), 1)
 	}
@@ -571,10 +597,34 @@ func (fs *funcState) emitUsing(async bool, sc *scope) {
 
 func (fs *funcState) emitDisposeCall(e *ctrlEntry) {
 	if e.async {
-		fs.emit(OpDisposeAsync, int32(e.disposeLoc), 0)
-		fs.op(OpAwait)
-		fs.op(OpPop)
+		fs.emitAsyncDispose(e, false)
 	} else {
 		fs.emit(OpDispose, int32(e.disposeLoc), 0)
 	}
+}
+
+// emitAsyncDispose waits only when DisposeResources reaches an Await.
+// Rejections and the original abrupt completion both enter at failed.
+func (fs *funcState) emitAsyncDispose(e *ctrlEntry, abrupt bool) {
+	next, failed, check, done := fs.newLabel(), fs.newLabel(), fs.newLabel(), fs.newLabel()
+	loc, value := int32(e.disposeLoc), int32(fs.newReg())
+	depth := fs.depth
+	if abrupt {
+		depth--
+		fs.jump(OpJmp, failed, 0)
+	}
+	fs.bindDepth(next, depth)
+	fs.emit3(OpDisposeAsync, loc, 0, value)
+	fs.jump(OpJmp, check, 0)
+	fs.bindDepth(failed, depth+1)
+	fs.emit3(OpDisposeAsync, loc, 1, value)
+	fs.bindDepth(check, depth+1)
+	fs.jump(OpJmpFalse, done, 0)
+	fs.labelRef(fs.emit(OpTry, 0, 0), failed, 0)
+	fs.emit(OpGetLoc, value, 0)
+	fs.op(OpAwait)
+	fs.op(OpEndTry)
+	fs.op(OpPop)
+	fs.jump(OpJmp, next, 0)
+	fs.bindDepth(done, depth)
 }

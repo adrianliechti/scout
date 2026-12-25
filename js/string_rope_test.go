@@ -1,6 +1,7 @@
 package js
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"unsafe"
@@ -9,6 +10,44 @@ import (
 func TestStringSize(t *testing.T) {
 	if n := unsafe.Sizeof(String{}); n != 32 {
 		t.Errorf("a string takes %d bytes", n)
+	}
+}
+
+func TestNewASCII(t *testing.T) {
+	ss := make([]*String, 258)
+	for n := range ss {
+		s, b := newASCII(n)
+		if len(b) != n || s.Len() != n {
+			t.Fatalf("length %d produced a %d-byte buffer and a string of length %d", n, len(b), s.Len())
+		}
+		for i := range b {
+			b[i] = byte((n + i) % 128)
+		}
+		ss[n] = s
+	}
+	runtime.GC()
+	for n, s := range ss {
+		v := s.String()
+		for i := 0; i < n; i++ {
+			if v[i] != byte((n+i)%128) {
+				t.Fatalf("length %d corrupted at byte %d", n, i)
+			}
+		}
+	}
+}
+
+func TestNewASCIIAllocations(t *testing.T) {
+	var s *String
+	for _, n := range []int{1, 16, 17, 32, 33, 48, 49, 64, 65, 80, 81, 96, 97, 112, 113, 128} {
+		got := testing.AllocsPerRun(100, func() {
+			var b []byte
+			s, b = newASCII(n)
+			b[n-1] = 'x'
+		})
+		if got > 1 {
+			t.Fatalf("length %d took %g allocations", n, got)
+		}
+		runtime.KeepAlive(s)
 	}
 }
 

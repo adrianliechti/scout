@@ -640,7 +640,7 @@ func (c *Context) TexImage(u *Upload) {
 	}
 	if u.Sub {
 		if data != nil && len(data) > 0 {
-			t.write(m, face, level, Box{int(u.X), int(u.Y), int(u.Z), w, h, d}, data)
+			t.write(m, face, level, Box{X: int(u.X), Y: int(u.Y), Z: int(u.Z), W: w, H: h, D: d}, data)
 		}
 		return
 	}
@@ -652,7 +652,7 @@ func (c *Context) TexImage(u *Upload) {
 		if data == nil {
 			data = f.blank(w * h * d)
 		}
-		t.write(m, face, level, Box{0, 0, 0, w, h, d}, data)
+		t.write(m, face, level, Box{W: w, H: h, D: d}, data)
 	}
 }
 
@@ -666,9 +666,9 @@ func (f *texFormat) blank(n int) []byte {
 	out := make([]byte, n*size)
 	if f.filled() && n > 0 {
 		if f.isDepth() {
-			f.drv.put(out, [4]float32{1})
+			f.drv.Encode(out, [4]float32{1})
 		} else {
-			f.drv.put(out, [4]float32{3: 1})
+			f.drv.Encode(out, [4]float32{3: 1})
 		}
 		for at := size; at < len(out); at *= 2 {
 			copy(out[at:], out[:at])
@@ -830,7 +830,7 @@ func (c *Context) convertImage(f *texFormat, l layout, src []byte, stride, slice
 			conv = func(dst, src []byte, n int) {
 				for i := range n {
 					s := src[4*i:]
-					f.drv.putInts(dst[i*size:], [4]uint32{uint32(s[0]), uint32(s[1]), uint32(s[2]), uint32(s[3])})
+					f.drv.EncodeInts(dst[i*size:], [4]uint32{uint32(s[0]), uint32(s[1]), uint32(s[2]), uint32(s[3])})
 				}
 			}
 		} else if l.packed && l.size == 2 {
@@ -1098,7 +1098,7 @@ func (t *TextureObject) realize() Texture {
 					m.data = m.f.blank(m.w * m.h * m.d)
 				}
 				if m.data != nil {
-					t.drv.Write(l, Box{0, 0, i, m.w, m.h, m.d}, m.data)
+					t.drv.Write(l, Box{Z: i, W: m.w, H: m.h, D: m.d}, m.data)
 				}
 				m.data, m.stored = nil, true
 			}
@@ -1121,7 +1121,7 @@ func (t *TextureObject) unload() {
 			if m.f != nil && m.f.drv == t.desc.Format && l < t.desc.Levels {
 				m.data = make([]byte, size*m.d)
 				for z := range m.d {
-					t.ctx.drv.Read(Surface{t.drv, l, i + z}, Rect{0, 0, m.w, m.h}, m.data[z*size:])
+					t.ctx.drv.Read(Surface{Texture: t.drv, Level: l, Layer: i + z}, Rect{W: m.w, H: m.h}, m.data[z*size:])
 				}
 			}
 		}
@@ -1335,7 +1335,7 @@ func (c *Context) CopyTexSubImage(fn string, target uint32, level, dx, dy, dz, x
 
 // loops refuses to copy an image to itself.
 func (c *Context) loops(fn string, t *TextureObject, layer, level int, from *readFrom) bool {
-	if t.drv == nil || from.surface != (Surface{t.drv, level, layer}) {
+	if t.drv == nil || from.surface != (Surface{Texture: t.drv, Level: level, Layer: layer}) {
 		return false
 	}
 	c.fail(gl.INVALID_OPERATION, fn, "Feedback loop formed between Framebuffer and active Texture.")
@@ -1378,12 +1378,12 @@ func (c *Context) copyIn(t *TextureObject, face, level, dx, dy, dz int, from *re
 	x0, y0, x1, y1 := max(x, 0), max(y, 0), min(x+w, from.w), min(y+h, from.h)
 	f := m.f
 	if whole && (x0 > x || y0 > y || x1 < x+w || y1 < y+h) && m.stored {
-		t.write(m, face, level, Box{0, 0, 0, w, h, 1}, f.blank(w*h))
+		t.write(m, face, level, Box{W: w, H: h, D: 1}, f.blank(w*h))
 	}
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
-	r := Rect{x0, y0, x1 - x0, y1 - y0}
+	r := Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 	dx, dy = dx+x0-x, dy+y0-y
 	same := from.f.drv == f.drv && (from.f.opaque == f.opaque || !f.opaque)
 	if same && !m.stored {
@@ -1395,7 +1395,7 @@ func (c *Context) copyIn(t *TextureObject, face, level, dx, dy, dz int, from *re
 		z = face
 	}
 	if same && m.stored && t.drv != from.surface.Texture {
-		c.drv.Copy(Surface{t.drv, level, z}, dx, dy, from.surface, r)
+		c.drv.Copy(Surface{Texture: t.drv, Level: level, Layer: z}, dx, dy, from.surface, r)
 		return
 	}
 	src := make([]byte, r.W*r.H*from.f.drv.Info().Bytes)
@@ -1403,7 +1403,7 @@ func (c *Context) copyIn(t *TextureObject, face, level, dx, dy, dz int, from *re
 	if !same {
 		src = f.fromFormat(from.f, src, r.W*r.H)
 	}
-	t.write(m, face, level, Box{dx, dy, dz, r.W, r.H, 1}, src)
+	t.write(m, face, level, Box{X: dx, Y: dy, Z: dz, W: r.W, H: r.H, D: 1}, src)
 }
 
 // fromFormat converts n texels of another format's.
@@ -1412,10 +1412,10 @@ func (f *texFormat) fromFormat(g *texFormat, src []byte, n int) []byte {
 	out := make([]byte, n*b)
 	for i := range n {
 		if f.ints() {
-			f.drv.putInts(out[i*b:], g.drv.getInts(src[i*a:]))
+			f.drv.EncodeInts(out[i*b:], g.drv.DecodeInts(src[i*a:]))
 			continue
 		}
-		f.drv.put(out[i*b:], f.store(g.drv.get(src[i*a:])))
+		f.drv.Encode(out[i*b:], f.store(g.drv.Decode(src[i*a:])))
 	}
 	return out
 }

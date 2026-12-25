@@ -90,6 +90,22 @@ func (a *Asm) Reset() {
 	a.b, a.labels, a.fixups = a.b[:0], a.labels[:0], a.fixups[:0]
 }
 
+// ResetFor starts a new function with estimates for the code size in
+// bytes, label count and branch fixups. Replace undersized buffers
+// before emitting anything so there is no old code to copy.
+func (a *Asm) ResetFor(code, labels, fixups int) {
+	a.Reset()
+	if cap(a.b) < code {
+		a.b = make([]byte, 0, code)
+	}
+	if cap(a.labels) < labels {
+		a.labels = make([]int32, 0, labels)
+	}
+	if cap(a.fixups) < fixups {
+		a.fixups = make([]fixup, 0, fixups)
+	}
+}
+
 // A Mark is a state of the assembler that BackTo returns to: what it
 // assembled since is gone, and so are the labels made since. Older ones must
 // not have been bound meanwhile.

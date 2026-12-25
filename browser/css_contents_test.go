@@ -81,3 +81,86 @@ return out.join('\n') })()`), "\n")
 		}
 	})
 }
+
+func TestCSSPreparedSheet(t *testing.T) {
+	// Later rules overwrite the parser's scratch buffer. Selectors and
+	// media features in earlier rules still need their original arguments.
+	const first = `@media (min-width: 400px) {
+		:is(.target,.other):not([hidden]) { color: red; animation-name: k; transition: color 1s }
+		.third { background: blue }
+	}`
+	text := first + " .q { width: 42 } " + strings.Repeat(".next:nth-child(3) { padding: 20px; color: blue }\n", 700)
+	prepared := prepareCSS(text, nil)
+	if prepared == nil || len(prepared.rules) != 702 {
+		t.Fatal("sheet was not prepared")
+	}
+	c := &Context{docState: &docState{}}
+	s := &cssSheet{c: c}
+	c.cssInstallText(s, text, prepared)
+	if s.rules[0] != prepared.rules[0] || s.rules[0].children[0].sheet != s {
+		t.Fatal("prepared children do not belong to the installed sheet")
+	}
+	if !c.css.animRules || !c.css.transRules {
+		t.Fatal("lost animation or transition dependencies")
+	}
+	if got, want := s.rules[0].cssText(), cssParseSheetText(&cssSheet{}, first)[0].cssText(); got != want {
+		t.Fatalf("first rule changed: got %q, want %q", got, want)
+	}
+	other := &cssSheet{c: c}
+	c.cssSetText(other, text)
+	if other.rules[0] != s.rules[0] || other.own()[0] == s.rules[0] {
+		t.Fatal("prepared rules must still support copy on write")
+	}
+	quirks := &cssSheet{c: c, quirks: true}
+	c.cssInstallText(quirks, text, prepared)
+	if got := quirks.rules[1].cssText(); !strings.Contains(got, "42px") || strings.Contains(s.rules[1].cssText(), "42px") {
+		t.Errorf("unexpected quirks mode rule %q", got)
+	}
+}
+
+func TestCSSAtRuleReceiver(t *testing.T) {
+	_, p := newTestPage(t)
+	got := eval(t, p, `(() => {
+		const sheet = new CSSStyleSheet()
+		sheet.replaceSync("@media screen {} @supports (color: red) {} .x {}")
+		const [media, supports, style] = sheet.cssRules
+		const results = [media.media.mediaText, supports.conditionText]
+		const illegal = f => {
+			try { f(); return "accepted" } catch (e) { return e.name }
+		}
+		Object.setPrototypeOf(supports, CSSFunctionRule.prototype)
+		results.push(illegal(() => supports.returnType), illegal(() => supports.getParameters()))
+		Object.setPrototypeOf(style, CSSMediaRule.prototype)
+		results.push(illegal(() => style.media))
+		Object.setPrototypeOf(supports, CSSMediaRule.prototype)
+		results.push(illegal(() => { supports.media = "print" }))
+		return results.join("|")
+	})()`)
+	if want := "screen|(color: red)|TypeError|TypeError|TypeError|TypeError"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestCSSDetachedSheetOwner(t *testing.T) {
+	_, p := newTestPage(t)
+	if err := p.SetContent(t.Context(), `<!doctype html><link id="ls" rel="stylesheet" href="data:text/css,html%7Bcolor:red%7D" media="screen"><body>`); err != nil {
+		t.Fatal(err)
+	}
+	if got := eval(t, p, `(() => {
+	const ls = document.querySelector("link");
+	const host = document.createElement("div");
+	const shadow = host.attachShadow({mode:"open"});
+	shadow.innerHTML = '<style media="screen">b {display:block}</style>';
+	const box = document.body.appendChild(document.createElement("section"));
+	box.appendChild(host);
+	const style = shadow.firstChild, sheet = style.sheet, linked = ls.sheet;
+	ls.remove();
+	box.replaceChildren();
+	sheet.media.mediaText = "print";
+	linked.media.mediaText = "print";
+	document.body.append(host);
+	return [linked.ownerNode === null, sheet.ownerNode === null, sheet !== style.sheet, ls.media, style.media].join();
+})()`); got != "true,true,true,screen,screen" {
+		t.Fatal(got)
+	}
+}

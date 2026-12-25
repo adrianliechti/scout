@@ -40,33 +40,37 @@ type fnCtx struct {
 	isAsync        bool
 	isGenerator    bool
 	isArrow        bool
-	kind           FuncKind
 	allowSuperCall bool
 	allowSuperProp bool
 	allowNewTarget bool
 	allowReturn    bool
 	inClassField   bool
-	labels         []labelInfo
-	breakDepth     int // enclosing breakable statements
-	iterDepth      int // enclosing loops
-	// inParams is set while parsing formal parameters
-	inParams bool
-	dropCtx  // (see drop.go)
+	// inParams is set while parsing formal parameters.
+	inParams   bool
+	kind       FuncKind
+	labels     []labelInfo
+	breakDepth int // enclosing breakable statements
+	iterDepth  int // enclosing loops
+	// Arrow parameters are parsed as expressions until we see =>.
+	// Track source offsets in the enclosing function so nested bodies
+	// cannot hide a yield/await or cause a false positive.
+	lastSuspend, lastAwaitName uint32
+	dropCtx                    // (see drop.go)
 }
 
 // Parser is a recursive-descent JavaScript parser.
 type Parser struct {
-	// moduleTop is set while a module's top-level statement list item is
-	// parsed (import / export declarations are only allowed there)
-	moduleTop bool
-	lex       *Lexer
-	tok       Token
-	ahead     [2]Token // the next tokens, if they were looked at
-	nahead    int
-	prevEnd   int
-	prev      Token // the token before tok
-	fni       fniState
-	fniPIFE   bool // the function about to be parsed is compiled eagerly
+	// topLevel marks a direct item of a script or module body.
+	topLevel        bool
+	lex             *Lexer
+	tok             Token
+	ahead           [2]Token // the next tokens, if they were looked at
+	nahead          int
+	prevEnd         int
+	dynamicParamEnd int   // end of the inserted ')' in a Function constructor, or zero
+	prev            Token // the token before tok
+	fni             fniState
+	fniPIFE         bool // the function about to be parsed is compiled eagerly
 	// binParent is the operator whose right operand parseBinary is about
 	// to parse (0 elsewhere)
 	binParent Tok
@@ -103,6 +107,9 @@ type Parser struct {
 	// root is the position of the one being parsed again (else -1), lastEval
 	// that of the last direct eval, and lastDrop of the last function dropped.
 	root, lastEval, lastDrop int
+	// Spread followed by a trailing comma is legal until a literal is
+	// reinterpreted as a pattern. Keep only those rare offsets.
+	trailingSpread map[int]bool
 
 	nodes nodes
 }
@@ -113,7 +120,7 @@ const maxDepth = 2000
 func Parse(src string, opts Options) (*Program, error) {
 	var whole []int
 	for {
-		prog, again, err := parse(src, opts, whole)
+		prog, again, err := newParser(src, opts).parse(whole)
 		if again < 0 {
 			return prog, err
 		}
@@ -134,8 +141,8 @@ func newParser(src string, opts Options) *Parser {
 
 // parse is one attempt to parse a program. If it returns again, it has to be
 // parsed once more without dropping anything of the function that is there.
-func parse(src string, opts Options, whole []int) (prog *Program, again int, err error) {
-	p := newParser(src, opts)
+func (p *Parser) parse(whole []int) (prog *Program, again int, err error) {
+	opts := p.opts
 	p.whole = whole
 	again = -1
 	defer func() {
@@ -162,7 +169,7 @@ func parse(src string, opts Options, whole []int) (prog *Program, again int, err
 		isGenerator:    opts.AllowYield,
 	}
 	p.next()
-	prog = &Program{Source: src, File: opts.File, IsModule: opts.Module, lexer: p.lex}
+	prog = &Program{Source: p.lex.src, File: opts.File, IsModule: opts.Module, lexer: p.lex}
 	prog.Body = p.parseDirectivesAndBody(EOF, nil)
 	prog.Strict = p.ctx.strict
 	prog.HasTopLevelAwait = p.tla
@@ -190,9 +197,13 @@ func FunctionSource(params, body, kind string) string {
 // Function constructor, as a program that is their FunctionSource.
 func ParseFunctionParts(params, body, kind string) (*Program, error) {
 	src := FunctionSource(params, body, kind)
-	// Validate the parameter and body separately to reject injection like
-	// params = "){" ... by checking that the parsed function spans the text.
-	prog, err := Parse(src, Options{})
+	// Both boundaries have to be the actual delimiters of this function.
+	// In particular, comments and default expressions in the parameters
+	// cannot consume the start of the body. Check the parameter boundary
+	// in parseFunctionRest and the closing brace here, parsing only once.
+	p := newParser(src, Options{})
+	p.dynamicParamEnd = len(src) - len(" {\n") - len(body) - len("\n})")
+	prog, _, err := p.parse(nil)
 	if err != nil {
 		return nil, err
 	}
@@ -205,13 +216,8 @@ func ParseFunctionParts(params, body, kind string) (*Program, error) {
 		return nil, invalid
 	}
 	fl, ok := es.X.(*FuncLit)
-	if !ok || fl.F.End != len(src)-1 {
+	if !ok || !fl.F.IsDynamic || fl.F.End != len(src)-1 {
 		return nil, invalid
-	}
-	// the body must parse on its own (no "}{" tricks)
-	if _, err := Parse(body, Options{AllowReturn: true, AllowAwait: kind == "async" || kind == "asyncGenerator",
-		AllowYield: kind == "generator" || kind == "asyncGenerator"}); err != nil {
-		return nil, err
 	}
 	return prog, nil
 }
@@ -445,8 +451,11 @@ func (p *Parser) checkBindingName(name string, off int, lexical bool) {
 	if lexical && name == "let" {
 		p.errorAt(off, "let is disallowed as a lexically bound name")
 	}
-	if name == "await" && (p.ctx.isAsync || p.module) {
-		p.errorAt(off, "Unexpected reserved word")
+	if name == "await" {
+		if p.ctx.isAsync || p.module {
+			p.errorAt(off, "Unexpected reserved word")
+		}
+		p.ctx.lastAwaitName = uint32(off)
 	}
 	if name == "yield" && (p.ctx.isGenerator || p.ctx.strict) {
 		p.errorAt(off, "Unexpected identifier 'yield'")
@@ -533,7 +542,7 @@ func (p *Parser) parseDirectivesAndBody(end Tok, onStrict func(off int)) []Stmt 
 							p.errorAt(octalBefore, octalMsg)
 						}
 					}
-					p.moduleTop = p.module && end == EOF && p.ctx.parent == nil
+					p.topLevel = end == EOF && p.ctx.parent == nil && !p.opts.AllowReturn
 					stmt := p.parseStatementListItem()
 					p.nodes.stmts.push(stmt)
 					continue
@@ -541,15 +550,15 @@ func (p *Parser) parseDirectivesAndBody(end Tok, onStrict func(off int)) []Stmt 
 			}
 			directives = false
 		}
-		p.moduleTop = p.module && end == EOF && p.ctx.parent == nil
+		p.topLevel = end == EOF && p.ctx.parent == nil && !p.opts.AllowReturn
 		p.nodes.stmts.push(p.parseStatementListItem())
 	}
 	return p.nodes.stmts.take(from)
 }
 
 func (p *Parser) parseStatementListItem() Stmt {
-	top := p.moduleTop
-	p.moduleTop = false
+	top := p.topLevel
+	p.topLevel = false
 	p.checkEscapedKeyword()
 	switch p.tok.Type {
 	case Function:
@@ -599,6 +608,9 @@ func (p *Parser) parseStatementListItem() Stmt {
 			}
 		case "using":
 			if p.isUsingDecl() {
+				if top && !p.module {
+					p.errorAt(p.tok.Pos, "Using declaration is not allowed at the top level of a script")
+				}
 				d := p.parseVarDecl(DeclUsing, false)
 				p.semicolon()
 				return d
@@ -654,7 +666,7 @@ func (p *Parser) isUsingDecl() bool {
 }
 
 func (p *Parser) isAwaitUsingDecl() bool {
-	if !(p.ctx.isAsync || p.module) {
+	if !p.ctx.isAsync && !(p.module && p.ctx.parent == nil) {
 		return false
 	}
 	pk := p.peek()
@@ -706,7 +718,7 @@ func (p *Parser) parseStatement() Stmt {
 	case Continue:
 		p.next()
 		s := &ContinueStmt{pos: pos{t.Pos}}
-		if p.isLabelTok() && !p.tok.NewlineBefore {
+		if p.isIdentTok(&p.tok) && !p.tok.NewlineBefore {
 			s.Label = p.tokIdentName(p.tok)
 			found := false
 			for i := len(p.ctx.labels) - 1; i >= 0; i-- {
@@ -730,7 +742,7 @@ func (p *Parser) parseStatement() Stmt {
 	case Break:
 		p.next()
 		s := &BreakStmt{pos: pos{t.Pos}}
-		if p.isLabelTok() && !p.tok.NewlineBefore {
+		if p.isIdentTok(&p.tok) && !p.tok.NewlineBefore {
 			s.Label = p.tokIdentName(p.tok)
 			found := false
 			for _, l := range p.ctx.labels {
@@ -822,7 +834,7 @@ func (p *Parser) parseStatement() Stmt {
 		}
 	}
 	// labeled statement?
-	if p.isLabelTok() {
+	if p.isIdentTok(&p.tok) {
 		pk := p.peek()
 		if pk.Type == Colon {
 			name := p.tokIdentName(p.tok)
@@ -847,7 +859,7 @@ func (p *Parser) parseStatement() Stmt {
 					p.ctx.labels[i].iteration = true
 				}
 			}
-			bodyIsLabel := p.isLabelTok() && p.peek().Type == Colon
+			bodyIsLabel := p.isIdentTok(&p.tok) && p.peek().Type == Colon
 			if !bodyIsLabel {
 				p.labelSetStart = -1
 			}
@@ -867,20 +879,6 @@ func (p *Parser) parseStatement() Stmt {
 	x := p.parseExpression(false)
 	p.semicolon()
 	return p.nodes.exprStmts.add(ExprStmt{pos{t.Pos}, x})
-}
-
-func (p *Parser) isLabelTok() bool {
-	t := p.tok
-	if t.Type == Ident {
-		return !(p.ctx.strict && strictReserved(t.Value))
-	}
-	if t.Type == Yield {
-		return !p.ctx.isGenerator && !p.ctx.strict
-	}
-	if t.Type == Await {
-		return !p.ctx.isAsync && !p.module
-	}
-	return false
 }
 
 func (p *Parser) parseLoopBody() Stmt {
@@ -950,6 +948,9 @@ func (p *Parser) parseVarDecl(kind DeclKind, noIn bool) *VarDecl {
 	t := p.tok
 	p.next()
 	if kind == DeclAwaitUsing {
+		if t.Escaped {
+			p.errorAt(t.Pos, "Keyword must not contain escaped characters")
+		}
 		p.next() // using
 		if p.module && p.ctx.parent == nil {
 			p.tla = true // (at the end of the block)
@@ -1091,6 +1092,9 @@ func (p *Parser) parseFor() Stmt {
 	p.next()
 	isAwait := false
 	if p.tok.Type == Await {
+		if p.tok.Escaped {
+			p.errorAt(p.tok.Pos, "Keyword must not contain escaped characters")
+		}
 		if !p.ctx.isAsync && !(p.module && p.ctx.parent == nil) {
 			p.errorAt(p.tok.Pos, "Unexpected reserved word")
 		}
@@ -1219,6 +1223,7 @@ func (p *Parser) parseExpressionNoIn() Expr {
 }
 
 func (p *Parser) parseForInOf(start int, left Node, isOf, isAwait bool) Stmt {
+	p.checkEscapedKeyword()
 	p.next() // in / of
 	var right Expr
 	if isOf {
@@ -1245,7 +1250,9 @@ func (p *Parser) parseTry() Stmt {
 	if p.tok.Type == Catch {
 		p.next()
 		if p.eat(LParen) {
-			s.Param = p.parseBindingTarget(true)
+			// The restriction on binding let in a lexical declaration does
+			// not apply to catch parameters. Strict mode still reserves it.
+			s.Param = p.parseBindingTarget(false)
 			p.expect(RParen)
 		}
 		s.Handler = p.parseBlock()
@@ -1287,7 +1294,11 @@ func (p *Parser) parseSwitch() Stmt {
 			if p.tok.Type == EOF {
 				p.unexpected()
 			}
-			p.nodes.stmts.push(p.parseStatementListItem())
+			stmt := p.parseStatementListItem()
+			if decl, ok := stmt.(*VarDecl); ok && (decl.Kind == DeclUsing || decl.Kind == DeclAwaitUsing) {
+				p.errorAt(decl.Pos(), "Using declaration is not allowed directly in a switch case")
+			}
+			p.nodes.stmts.push(stmt)
 		}
 		c.Body = p.nodes.stmts.take(from)
 		s.Cases = append(s.Cases, c)
@@ -1332,8 +1343,7 @@ func (p *Parser) parseFunctionExpr(isAsync bool, start int) Expr {
 	if p.tok.Type != LParen {
 		// the name of a function expression is in the function's own scope
 		save := p.ctx
-		tmp := *p.ctx
-		tmp.isAsync, tmp.isGenerator = isAsync, isGen
+		tmp := fnCtx{strict: save.strict, isAsync: isAsync, isGenerator: isGen}
 		p.ctx = &tmp
 		name = p.parseBindingIdent(false)
 		p.ctx = save
@@ -1395,6 +1405,12 @@ func (p *Parser) parseFunctionRest(start int, name *Identifier, kind FuncKind, i
 	p.expect(LParen)
 	ctx.inParams = true
 	f.Params, f.SimpleParams = p.parseFormalParams()
+	if p.dynamicParamEnd != 0 && saved.parent == nil {
+		if p.prevEnd != p.dynamicParamEnd {
+			p.errorAt(lparen, "invalid function source")
+		}
+		f.IsDynamic = true
+	}
 	ctx.inParams = false
 	switch kind {
 	case FuncGetter:
@@ -1525,6 +1541,12 @@ func (p *Parser) parseFormalParams() ([]Expr, bool) {
 // parseArrowBody parses the body of an arrow function whose params have been
 // parsed (and converted) already.
 func (p *Parser) parseArrowBody(start int, params []Expr, isAsync bool) Expr {
+	if at := int(p.ctx.lastSuspend); at > start {
+		p.errorAt(at, "Yield or await expression not allowed in arrow parameters")
+	}
+	if at := int(p.ctx.lastAwaitName); isAsync && at > start {
+		p.errorAt(at, "'await' is not a valid identifier name in an async function")
+	}
 	if p.tok.NewlineBefore {
 		p.errorAt(p.tok.Pos, "Unexpected token '=>'")
 	}
@@ -1725,7 +1747,7 @@ func (p *Parser) parseClassMember(derived bool) *ClassMember {
 	}
 	if !isAsync && !isGen && (p.isIdentName("get") || p.isIdentName("set")) {
 		pk := p.peek()
-		if pk.Type != LParen && pk.Type != Assign && pk.Type != Semicolon && pk.Type != RBrace && !(pk.NewlineBefore && false) {
+		if pk.Type != LParen && pk.Type != Assign && pk.Type != Semicolon && pk.Type != RBrace && pk.Type != Star {
 			if p.tok.Value == "get" {
 				kind = ClassGetter
 			} else {
@@ -1940,6 +1962,7 @@ func (p *Parser) parseAssignExpr(noIn bool) Expr {
 		if p.ctx.inParams {
 			p.errorAt(start, "Yield expression not allowed in formal parameter")
 		}
+		p.ctx.lastSuspend = uint32(start)
 		return p.parseYield(noIn)
 	}
 	// arrow function shortcuts: ident => / async ident =>
@@ -2111,6 +2134,9 @@ func (p *Parser) parseBinary(minPrec int, noIn bool) Expr {
 		left = &PrivateIdent{pos{t.Pos}, t.Value}
 	} else {
 		left = p.parseUnary()
+		if minPrec != 0 {
+			p.rejectBareArrow(left)
+		}
 	}
 	for {
 		op := p.tok.Type
@@ -2124,7 +2150,7 @@ func (p *Parser) parseBinary(minPrec int, noIn bool) Expr {
 				p.errorAt(u.Pos(), "Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence")
 			}
 			if aw, ok := left.(*AwaitExpr); ok && left.paren() < 0 {
-				_ = aw
+				p.errorAt(aw.Pos(), "Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence")
 			}
 			p.next()
 			p.binParent = op
@@ -2171,6 +2197,20 @@ func (p *Parser) parseUnary() Expr {
 	return x
 }
 
+// A bare arrow is an AssignmentExpression, never an operand in a
+// UnaryExpression, binary expression or new expression.
+func (p *Parser) rejectBareArrow(x Expr) {
+	if p.isBareArrow(x) {
+		p.errorAt(x.Pos(), "Unexpected token '=>'")
+	}
+}
+
+func (p *Parser) parseUnaryOperand() Expr {
+	x := p.parseUnary()
+	p.rejectBareArrow(x)
+	return x
+}
+
 // parsePrefix parses a prefix operator and its operand, or returns nil: await
 // may be a name.
 func (p *Parser) parsePrefix() Expr {
@@ -2181,7 +2221,7 @@ func (p *Parser) parsePrefix() Expr {
 		if t.Type == Not && p.tok.Type == Function {
 			p.likelyCalled = p.tok.Pos // !function () {}()
 		}
-		x := p.parseUnary()
+		x := p.parseUnaryOperand()
 		if t.Type == Delete {
 			if _, ok := x.(*Identifier); ok && p.ctx.strict {
 				p.errorAt(p.prev.Pos, "Delete of an unqualified identifier in strict mode.") // V8: the operand's last token
@@ -2213,7 +2253,8 @@ func (p *Parser) parsePrefix() Expr {
 				p.tla = true
 			}
 			p.next()
-			x := p.parseUnary()
+			p.ctx.lastSuspend = uint32(t.Pos)
+			x := p.parseUnaryOperand()
 			return &AwaitExpr{pos{t.Pos}, x}
 		}
 		if p.module || (p.ctx.inClassField && p.ctx.kind == FuncStaticBlock) {
@@ -2350,6 +2391,7 @@ func (p *Parser) parseNew() Expr {
 	default:
 		callee = p.parsePrimary()
 	}
+	p.rejectBareArrow(callee)
 	callee = p.parseCallTail(cstart, callee, false)
 	if _, ok := callee.(*OptionalChain); ok {
 		p.errorAt(t.Pos, "Invalid optional chain from new expression")
@@ -2572,6 +2614,9 @@ func (p *Parser) parsePrimary() Expr {
 		}
 	}
 	if p.isIdentTok(&t) {
+		if t.Type == Await {
+			p.ctx.lastAwaitName = uint32(t.Pos)
+		}
 		name := p.tokIdentName(t)
 		if t.Escaped && t.Type == Ident {
 			if keyword(name) != Ident {
@@ -2656,16 +2701,14 @@ func (p *Parser) parseParenOrArrow() Expr {
 	}
 	items := p.nodes.exprs.take(from)
 	if p.tok.Type == Arrow {
-		params := make([]Expr, len(items))
 		for i, it := range items {
-			if r, ok := it.(*RestElement); ok {
-				params[i] = r
+			if _, ok := it.(*RestElement); ok {
 				continue
 			}
-			params[i] = p.toAssignElement(it, true)
+			items[i] = p.toAssignElement(it, true)
 		}
 		p.fniPIFE = eager
-		return p.parseArrowBody(start, params, false)
+		return p.parseArrowBody(start, items, false)
 	}
 	if restPos >= 0 {
 		p.errorAt(restPos, "Unexpected token '...'")
@@ -2694,13 +2737,11 @@ func (p *Parser) parseAsyncCallOrArrow() Expr {
 	p.next() // async
 	p.expect(LParen)
 	from := len(p.nodes.exprs.stack)
-	hasRest := false
 	for p.tok.Type != RParen {
 		if p.tok.Type == Ellipsis {
 			sp := p.tok.Pos
 			p.next()
 			p.nodes.exprs.push(&SpreadElement{pos{sp}, p.parseAssign(false)})
-			hasRest = true
 		} else {
 			p.nodes.exprs.push(p.parseAssign(false))
 		}
@@ -2708,32 +2749,31 @@ func (p *Parser) parseAsyncCallOrArrow() Expr {
 			p.expect(Comma)
 		}
 	}
+	trailing := p.prev.Type == Comma
 	p.next()
 	items := p.nodes.exprs.take(from)
 	if p.tok.Type == Arrow && !p.tok.NewlineBefore {
-		params := make([]Expr, len(items))
 		for i, it := range items {
 			if s, ok := it.(*SpreadElement); ok {
-				if i != len(items)-1 {
+				if i != len(items)-1 || trailing {
 					p.errorAt(s.Pos(), "Rest parameter must be last formal parameter")
 				}
-				params[i] = &RestElement{pos{s.Pos()}, p.toAssignTarget(s.X, true)}
+				items[i] = &RestElement{pos{s.Pos()}, p.toAssignTarget(s.X, true)}
 				continue
 			}
-			params[i] = p.toAssignElement(it, true)
-		}
-		for _, prm := range params {
-			WalkPatternNames(prm, func(id *Identifier) {
-				if id.Name == "await" {
-					p.errorAt(id.Pos(), "'await' is not a valid identifier name in an async function")
-				}
-			})
+			items[i] = p.toAssignElement(it, true)
 		}
 		p.fniPIFE = eager
-		return p.parseArrowBody(start, params, true)
+		return p.parseArrowBody(start, items, true)
 	}
-	_ = hasRest
 	return p.nodes.calls.add(CallExpr{pos: pos{start}, Callee: p.nodes.idents.add(Identifier{pos{asyncTok.Pos}, "async"}), Args: items, At: asyncTok.Pos})
+}
+
+func (p *Parser) markTrailingSpread(at int) {
+	if p.trailingSpread == nil {
+		p.trailingSpread = make(map[int]bool)
+	}
+	p.trailingSpread[at] = true
 }
 
 func (p *Parser) parseArrayLiteral() Expr {
@@ -2756,6 +2796,11 @@ func (p *Parser) parseArrayLiteral() Expr {
 		p.nodes.exprs.push(el)
 		if p.tok.Type != RBracket {
 			p.expect(Comma)
+			if p.tok.Type == RBracket {
+				if s, ok := el.(*SpreadElement); ok {
+					p.markTrailingSpread(s.Pos())
+				}
+			}
 		}
 	}
 	p.next()
@@ -2780,6 +2825,9 @@ func (p *Parser) parseObjectLiteral() Expr {
 		p.nodes.propLists.push(prop)
 		if p.tok.Type != RBrace {
 			p.expect(Comma)
+			if prop.Kind == PropSpread && p.tok.Type == RBrace {
+				p.markTrailingSpread(prop.Pos())
+			}
 		}
 	}
 	p.next()
@@ -2872,6 +2920,9 @@ func (p *Parser) parseObjectProperty(o *ObjectLit) *Property {
 	if prop.Key == "arguments" && p.inClassFieldNoFunc() {
 		p.errorAt(keyTok.Pos, "'arguments' is not allowed in class field initializer or static initialization block")
 	}
+	if keyTok.Type == Await {
+		p.ctx.lastAwaitName = uint32(keyTok.Pos)
+	}
 	prop.Kind = PropShorthand
 	prop.Value = p.nodes.idents.add(Identifier{pos{keyTok.Pos}, prop.Key})
 	if p.tok.Type == Assign {
@@ -2919,7 +2970,7 @@ func (p *Parser) toAssignTarget(e Expr, binding bool) Expr {
 				continue
 			}
 			if s, ok := el.(*SpreadElement); ok {
-				if i != len(n.Elems)-1 {
+				if i != len(n.Elems)-1 || p.trailingSpread[s.Pos()] {
 					p.errorAt(s.Pos(), "Rest element must be last element")
 				}
 				if a, isAssign := s.X.(*AssignExpr); isAssign {
@@ -2941,7 +2992,7 @@ func (p *Parser) toAssignTarget(e Expr, binding bool) Expr {
 		for i, prop := range n.Props {
 			switch prop.Kind {
 			case PropSpread:
-				if i != len(n.Props)-1 {
+				if i != len(n.Props)-1 || p.trailingSpread[prop.Pos()] {
 					p.errorAt(prop.Pos(), "Rest element must be last element")
 				}
 				t := p.nestedTarget(p.toAssignTarget(prop.Value, binding))
@@ -3061,7 +3112,7 @@ func (p *Parser) parseModuleSpecifierString() string {
 }
 
 func (p *Parser) parseImportAttributes() map[string]string {
-	if (p.tok.Type == With || p.isIdentName("assert")) && !p.tok.NewlineBefore {
+	if p.tok.Type == With || p.isIdentName("assert") && !p.tok.NewlineBefore {
 		p.next()
 		p.expect(LBrace)
 		attrs := map[string]string{}
@@ -3175,12 +3226,8 @@ func (p *Parser) parseExportDecl() Stmt {
 		e := &ExportAll{pos: pos{t.Pos}}
 		if p.isIdentName("as") {
 			p.next()
+			e.HasName = true
 			e.Exported = p.parseModuleExportName()
-			if e.Exported == "" {
-				e.Exported = ""
-			}
-		} else {
-			e.Exported = ""
 		}
 		if !p.isIdentName("from") {
 			p.unexpected()

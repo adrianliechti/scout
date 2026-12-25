@@ -214,8 +214,8 @@ func (req *skeleton) distance(other *skeleton, include int) (int, int, int) {
 
 // generator holds a locale's availableFormats.
 type generator struct {
-	loc         *Locale
-	calPrefix   string // "" or "buddhist/" ...
+	loc *Locale
+	calendarData
 	skels       []skeleton
 	keys        []string
 	pats        []string
@@ -240,30 +240,30 @@ var (
 )
 
 type genKey struct {
-	loc       *Locale
-	calPrefix string
-	hourChar  byte
-	decimal   string
+	loc *Locale
+	calendarData
+	hourChar byte
+	decimal  string
 }
 
 // newGenerator returns the (shared, read-only) generator of a locale.
-func newGenerator(loc *Locale, calPrefix string, hourChar byte, decimal string) *generator {
-	k := genKey{loc, calPrefix, hourChar, decimal}
+func newGenerator(loc *Locale, cal calendarData, hourChar byte, decimal string) *generator {
+	k := genKey{loc, cal, hourChar, decimal}
 	genMu.Lock()
 	g, ok := genCache[k]
 	genMu.Unlock()
 	if ok {
 		return g
 	}
-	g = buildGenerator(loc, calPrefix, hourChar, decimal)
+	g = buildGenerator(loc, cal, hourChar, decimal)
 	genMu.Lock()
 	genCache[k] = g
 	genMu.Unlock()
 	return g
 }
 
-func buildGenerator(loc *Locale, calPrefix string, hourChar byte, decimal string) *generator {
-	g := &generator{loc: loc, calPrefix: calPrefix, hourChar: hourChar, decimal: decimal}
+func buildGenerator(loc *Locale, cal calendarData, hourChar byte, decimal string) *generator {
+	g := &generator{loc: loc, calendarData: cal, hourChar: hourChar, decimal: decimal}
 	// ICU's PatternMap: elements keyed by base skeleton (canonical field
 	// lengths) and skeleton, iterated by the first letter of the base,
 	// each list in insertion order
@@ -327,11 +327,11 @@ func buildGenerator(loc *Locale, calPrefix string, hourChar byte, decimal string
 	// another calendar has availableFormats of its own (ICU does not
 	// mix in the Gregorian ones); the most specific locale's come first
 	seen := map[string]bool{}
-	for l := loc; l != nil; l = l.parentFor(catDate) {
-		l.ensure(catDate)
+	for l := loc; l != nil; l = l.parentFor(cal.calCat) {
+		l.ensure(cal.calCat)
 		var keys []string
-		prefix := calPrefix + "dateTimeFormats/availableFormats/"
-		for k, v := range l.data[catDate] {
+		prefix := cal.calPrefix + "dateTimeFormats/availableFormats/"
+		for k, v := range l.data[cal.calCat] {
 			if strings.HasPrefix(k, prefix) && v != noValue {
 				keys = append(keys, k[len(prefix):])
 			}
@@ -343,7 +343,7 @@ func buildGenerator(loc *Locale, calPrefix string, hourChar byte, decimal string
 			}
 			seen[k] = true
 			// cldr-json resolves the root into every locale: all override
-			addAvail(k, l.data[catDate][prefix+k], true)
+			addAvail(k, l.data[cal.calCat][prefix+k], true)
 		}
 	}
 	sort.SliceStable(elems, func(i, j int) bool {
@@ -380,7 +380,7 @@ func baseOf(sk *skeleton) string {
 
 func (g *generator) calValue(k string) string {
 	if g.calPrefix != "" {
-		if v, ok := g.loc.lookup(catDate, g.calPrefix+k); ok {
+		if v, ok := g.loc.lookup(g.calCat, g.calPrefix+k); ok {
 			return v
 		}
 	}
@@ -389,7 +389,7 @@ func (g *generator) calValue(k string) string {
 
 func (g *generator) availableFormat(k string) string {
 	if g.calPrefix != "" {
-		if v, ok := g.loc.lookup(catDate, g.calPrefix+"dateTimeFormats/availableFormats/"+k); ok {
+		if v, ok := g.loc.lookup(g.calCat, g.calPrefix+"dateTimeFormats/availableFormats/"+k); ok {
 			return v
 		}
 	}

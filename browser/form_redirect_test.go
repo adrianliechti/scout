@@ -102,6 +102,29 @@ func TestDocumentRefresh(t *testing.T) {
 	}
 }
 
+func TestRefreshNavigationType(t *testing.T) {
+	for _, test := range []struct{ refresh, want string }{
+		{"0", "reload,false"},
+		{"0;url=/current", "reload,false"},
+		{"0;url=#", "replace,true"},
+		{"0;url=#here", "replace,true"},
+		{"0;url=/different", "replace,false"},
+	} {
+		t.Run(test.refresh, func(t *testing.T) {
+			site := &policySite{pages: map[string]string{
+				"page.test/current": "Content-Type: text/html\n\n" + `<script>
+					navigation.onnavigate = e => {
+						e.preventDefault();
+						window.observed = [e.navigationType, e.destination.sameDocument].join();
+					};
+				</script><meta http-equiv="refresh" content="` + test.refresh + `">`,
+			}}
+			p, _ := policyPage(t, site, Options{}, "https://page.test/current")
+			waitEval(t, p, "window.observed", test.want)
+		})
+	}
+}
+
 func TestRefreshDelay(t *testing.T) {
 	for _, tc := range []struct {
 		value  string

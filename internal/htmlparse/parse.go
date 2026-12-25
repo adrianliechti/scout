@@ -55,6 +55,10 @@ type parser struct {
 	// textNodes holds buffers for TextNodes that have had multiple text
 	// tokens coalesced into them.
 	textNodes map[*Node][]byte
+	// Incremental hooks can inspect the latest Text node after each
+	// append. Grow it in place while keeping earlier strings immutable.
+	appending *Node
+	textRun   strings.Builder
 
 	// hooks, when set, observe the parser's tree mutations (incremental.go).
 	hooks *Hooks
@@ -349,7 +353,14 @@ func (p *parser) addText(text string) {
 
 func (p *parser) appendText(n *Node, text string) {
 	if p.hooks != nil {
-		n.Data += text
+		if p.appending != n {
+			p.appending = n
+			p.textRun.Reset()
+			p.textRun.Grow(len(n.Data) + len(text))
+			p.textRun.WriteString(n.Data)
+		}
+		p.textRun.WriteString(text)
+		n.Data = p.textRun.String()
 		if p.hooks.AppendText != nil {
 			p.hooks.AppendText(n, text)
 		}
@@ -392,6 +403,12 @@ func (p *parser) addElementNS(ns string) {
 	}
 }
 
+// The stack includes the fragment context when it is an HTML template,
+// even though that template is absent from the stack of open elements.
+func (p *parser) parsingTemplateContents() bool {
+	return len(p.templateStack) != 0
+}
+
 // formAssociate associates a form-associated element with the form element
 // pointer's form, as "create an element for a token" does: not inside a
 // template, not a listed element with a form attribute, and only when the
@@ -401,7 +418,7 @@ func (p *parser) formAssociate(n *Node) {
 	if fn == nil && p.hooks != nil {
 		fn = p.hooks.FormAssociate
 	}
-	if fn == nil || p.form == nil || p.oe.contains(atom.Template) {
+	if fn == nil || p.form == nil || p.context != nil || p.parsingTemplateContents() {
 		return
 	}
 	switch n.DataAtom {
@@ -538,6 +555,13 @@ func (p *parser) resetInsertionMode() {
 			n = p.context
 		}
 
+		if n.Namespace != "" {
+			if last {
+				p.im = inBodyIM
+				return
+			}
+			continue
+		}
 		switch n.DataAtom {
 		case atom.Td, atom.Th:
 			// TODO: remove this divergence from the HTML5 spec.
@@ -555,10 +579,6 @@ func (p *parser) resetInsertionMode() {
 		case atom.Table:
 			p.im = inTableIM
 		case atom.Template:
-			// TODO: remove this divergence from the HTML5 spec.
-			if n.Namespace != "" {
-				continue
-			}
 			p.im = p.templateStack.top()
 		case atom.Head:
 			if last && !p.headInHead {
@@ -1001,13 +1021,13 @@ func inBodyIM(p *parser) bool {
 			p.ignoreLF = true
 			p.framesetOK = false
 		case atom.Form:
-			if p.form != nil && !p.oe.contains(atom.Template) {
+			if p.form != nil && !p.parsingTemplateContents() {
 				// Ignore the token
 				return true
 			}
 			p.popUntil(buttonScope, atom.P)
 			p.addElement()
-			if !p.oe.contains(atom.Template) {
+			if !p.parsingTemplateContents() {
 				p.form = p.top()
 			}
 		case atom.Li:
@@ -1098,7 +1118,7 @@ func inBodyIM(p *parser) bool {
 			p.acknowledgeSelfClosingTag()
 			p.framesetOK = false
 		case atom.Input:
-			if p.fragment && p.context.DataAtom == atom.Select {
+			if p.context != nil && p.context.Namespace == "" && p.context.DataAtom == atom.Select {
 				// Ignore the token.
 				return true
 			}
@@ -1164,7 +1184,7 @@ func inBodyIM(p *parser) bool {
 			// Don't let the tokenizer go into raw text mode when scripting is disabled.
 			p.tokenizer.NextIsNotRawText()
 		case atom.Select:
-			if p.fragment && p.context.DataAtom == atom.Select {
+			if p.context != nil && p.context.Namespace == "" && p.context.DataAtom == atom.Select {
 				// Ignore the token.
 				return true
 			} else if p.popUntil(defaultScope, atom.Select) {
@@ -1242,7 +1262,7 @@ func inBodyIM(p *parser) bool {
 			p.generateImpliedEndTags()
 			p.popUntil(defaultScope, p.tok.DataAtom)
 		case atom.Form:
-			if p.oe.contains(atom.Template) {
+			if p.parsingTemplateContents() {
 				i := p.indexOfElementInScope(defaultScope, atom.Form)
 				if i == -1 {
 					// Ignore the token.
@@ -1587,7 +1607,7 @@ func inTableIM(p *parser) bool {
 			}
 			// Otherwise drop down to the default action.
 		case atom.Form:
-			inTemplate := p.oe.contains(atom.Template)
+			inTemplate := p.parsingTemplateContents()
 			if !inTemplate && p.form != nil {
 				// Ignore the token.
 				return true
@@ -2182,7 +2202,11 @@ func parseForeignContent(p *parser) bool {
 			p.tokenizer.NextIsNotRawText()
 		}
 		if p.hasSelfClosingToken {
-			p.oe.pop()
+			// A self-closing SVG script has the same end steps as
+			// an explicit script end tag.
+			if n := p.oe.pop(); n.Namespace == "svg" && n.Data == "script" {
+				p.scriptEnded = n
+			}
 			p.acknowledgeSelfClosingTag()
 		}
 	case EndTagToken:
@@ -2312,7 +2336,7 @@ func (p *parser) parse() (err error) {
 	// Iterate until EOF. Any other error will cause an early return.
 	for err != io.EOF {
 		// CDATA sections are allowed only in foreign content.
-		n := p.oe.top()
+		n := p.adjustedCurrentNode()
 		p.tokenizer.AllowCDATA(n != nil && n.Namespace != "")
 		// Read and parse the next token.
 		p.nextToken()
@@ -2322,7 +2346,7 @@ func (p *parser) parse() (err error) {
 				return err
 			}
 		}
-		if p.skipLF() {
+		if p.ignoreToken() {
 			continue
 		}
 		p.parseCurrentToken()
@@ -2453,13 +2477,13 @@ func ParseFragmentWithOptions(r io.Reader, context *Node, opts ...ParseOption) (
 	}
 	p.appendChild(p.doc, root)
 	p.oe = nodeStack{root}
-	if context != nil && context.DataAtom == atom.Template {
+	if context != nil && context.Namespace == "" && context.DataAtom == atom.Template {
 		p.templateStack = append(p.templateStack, inTemplateIM)
 	}
 	p.resetInsertionMode()
 
 	for n := context; n != nil; n = n.Parent {
-		if n.Type == ElementNode && n.DataAtom == atom.Form {
+		if n.Type == ElementNode && n.Namespace == "" && n.DataAtom == atom.Form {
 			p.form = n
 			break
 		}

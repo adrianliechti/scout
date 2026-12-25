@@ -217,12 +217,12 @@ func (re *Realm) NewObject() *Object {
 func (re *Realm) NewArray(vals ...Value) *Object {
 	a := make([]Value, len(vals))
 	copy(a, vals)
-	return &Object{shape: re.rt.rootShape, proto: re.arrayProto, class: classArray, flags: objExtensible | objFastArray, arr: a}
+	return re.NewArrayOf(a)
 }
 
 // NewArrayOf creates an array taking ownership of vals.
 func (re *Realm) NewArrayOf(vals []Value) *Object {
-	return &Object{shape: re.rt.rootShape, proto: re.arrayProto, class: classArray, flags: objExtensible | objFastArray, arr: vals}
+	return new(arrayObject).init(re.rt.rootShape, re.arrayProto, vals)
 }
 
 // NewFunction creates a native function object.
@@ -678,9 +678,15 @@ func (o *Object) Snapshot() *Object {
 	if o.ext != nil {
 		x.exotic, x.hclass, x.side = o.ext.exotic, o.ext.hclass, o.ext.side
 	}
-	c := new(Object)
+	var c *Object
+	if o.class == classArray || o.class == classArguments {
+		a := &arrayObject{arr: slices.Clone(o.elements())}
+		c = &a.Object
+	} else {
+		c = new(Object)
+	}
 	*c = *o
-	c.ext = &x
+	c.ext, c.sharedExt = &x, false
 	c.flags &^= objClosure | objNative // (c is without the data that follows o)
 	if c.class == classPromise {
 		c.class = classObject

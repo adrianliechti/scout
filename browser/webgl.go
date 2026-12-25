@@ -1,9 +1,8 @@
 package browser
 
-// WebGL contexts: package webgl has their objects, state and rules, and a
-// driver that draws. This file connects them to scripts (webgl_calls.go has
-// the functions) and to the canvases that show them. gpu.js makes the
-// interfaces.
+// Package webgl tracks the context's objects, state and validation.
+// This file connects the shared graphics drivers to canvas surfaces and
+// the JavaScript APIs in webgl_calls.go and gpu.js.
 
 import (
 	"fmt"
@@ -12,22 +11,20 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unsafe"
 	"weak"
 
+	"github.com/adrianliechti/scout/gpu"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/webgl"
 	"github.com/adrianliechti/scout/webgl/gl"
-	"github.com/adrianliechti/scout/webgl/soft"
 )
 
 // glState is what a realm has of WebGL.
 type glState struct {
 	protos map[string]*js.Object // of the interfaces, by name (gpu.js)
 	exts   map[string]*js.Object // of the extensions' objects
-	source callable              // the pixels of an image (canvas.js)
 	fire   callable              // fires an event at a canvas (canvas.js)
 	// drawn are the contexts of canvas elements with something new to show
 	// at the end of the frame
@@ -103,25 +100,20 @@ var (
 // glContext is a WebGLRenderingContext or WebGL2RenderingContext.
 type glContext struct {
 	*webgl.Context
-	c       *Context
-	name    string // of its interface
-	canvas  js.Value
-	surface *cvSurface
-	exts    map[string]*js.Object
+	c      *Context
+	name   string // of its interface
+	canvas js.Value
+	canvasBuffers
+	exts map[string]*js.Object
 	// the color spaces of the drawing buffer and of images as they are
 	// uploaded
 	space, unpackSpace string
 	calls              [4]glCall // one for each call in progress, usually one
 	depth              int
-	watched            bool // something paints the canvas
-	// reading is what the canvas shows, until surface.img has it; lent is the
-	// image that a window has from the last one
-	reading    *glReading
-	lent       *image.RGBA
-	images     []*image.RGBA
-	restorable bool  // lost by loseContext()
-	broken     bool  // the driver failed
-	used       int64 // when it was used last, by the agent's clock
+	watched            bool  // something paints the canvas
+	restorable         bool  // lost by loseContext()
+	broken             bool  // the driver failed
+	used               int64 // when it was used last, by the agent's clock
 }
 
 type glExtension struct {
@@ -155,15 +147,14 @@ func (c *Context) installWebGL(n *js.Object) {
 		}
 		return js.Undefined
 	})
-	// glNew(canvas, surface, webgl2, attributes, source, fire): a context,
-	// or null. source and fire are functions of canvas.js.
+	// glNew(canvas, surface, webgl2, attributes, fire): a context,
+	// or null. fire dispatches context events in canvas.js.
 	def("glNew", func(call *js.Call) js.Value {
 		s, a := c.cvSurfaceArg(call.Arg(1)), call.Object(3)
 		if s == nil || a == nil {
 			return js.Null
 		}
-		c.gl.source, _ = assertFunction(call.Arg(4))
-		c.gl.fire, _ = assertFunction(call.Arg(5))
+		c.gl.fire, _ = assertFunction(call.Arg(4))
 		is := func(k string) bool { return jsGet(a, k).Truthy() }
 		g := c.newGL(call.Arg(0), s, call.Bool(2), webgl.Attributes{
 			Alpha: is("alpha"), Antialias: is("antialias"), Depth: is("depth"), Stencil: is("stencil"), Desynchronized: is("desynchronized"),
@@ -181,21 +172,15 @@ func (c *Context) installWebGL(n *js.Object) {
 
 // newGL makes a context that draws to a canvas; nil when it can't.
 func (c *Context) newGL(canvas js.Value, s *cvSurface, v2 bool, a webgl.Attributes) *glContext {
-	var d webgl.Driver
-	if f := c.page.b.opts.WebGL; f != nil {
-		var err error
-		if d, err = f(); err != nil {
-			return nil
-		}
-	}
+	d := openGPU(c.page.b.opts.WebGL, false)
 	if d == nil {
-		d = soft.New()
+		return nil
 	}
 	if a.FailIfMajorPerformanceCaveat && d.Info().Software {
 		d.Close()
 		return nil
 	}
-	g := &glContext{Context: webgl.New(d, v2, a, s.w, s.h), c: c, name: "WebGLRenderingContext", canvas: canvas, surface: s, space: "srgb", unpackSpace: "srgb"}
+	g := &glContext{Context: webgl.New(d, v2, a, s.w, s.h), c: c, name: "WebGLRenderingContext", canvas: canvas, canvasBuffers: canvasBuffers{surface: s}, space: "srgb", unpackSpace: "srgb"}
 	if v2 {
 		g.name = "WebGL2RenderingContext"
 	}
@@ -220,7 +205,7 @@ func (c *Context) newGL(canvas js.Value, s *cvSurface, v2 bool, a webgl.Attribut
 	s.img, s.f, s.float, s.opaque, s.glow = nil, nil, false, !a.Alpha, a.Alpha && a.PremultipliedAlpha
 	s.changed()
 	c.glAgent().add(g)
-	runtime.AddCleanup(g, webgl.Driver.Close, d)
+	runtime.AddCleanup(g, gpu.Driver.Close, d)
 	if !c.gl.bound {
 		c.gl.bound = true
 		c.onDispose = append(c.onDispose, func() {
@@ -295,7 +280,7 @@ func (g *glContext) show() (img *image.RGBA) {
 			}
 		}()
 		if w, h := g.Size(); s.img == nil || s.img == g.lent || s.img.Rect.Dx() != w || s.img.Rect.Dy() != h {
-			s.img = g.spare()
+			s.img = g.spare(g.Size())
 		}
 		g.Present(s.img.Pix)
 		if g.unmultiplied() {
@@ -305,30 +290,10 @@ func (g *glContext) show() (img *image.RGBA) {
 	return s.img
 }
 
-// A glReading is what a canvas shows on its way from the GPU. Whoever needs
-// it finishes it, on any goroutine.
-type glReading struct {
-	img         *image.RGBA
-	once        sync.Once
-	wait        func(pix []byte) error
-	premultiply bool
-}
-
-func (r *glReading) finish() {
-	r.once.Do(func() {
-		// (the driver tells the page about a failure, as it waits for the
-		// same later)
-		if r.wait(r.img.Pix) == nil && r.premultiply {
-			toPremultiplied(r.img)
-		}
-		r.wait = nil
-	})
-}
-
 // showLater is show for the painter of a window, which waits for the GPU in
 // the page's stead. It has the image until the next reading. nil: the driver
 // can't do that, or there is nothing new to read.
-func (g *glContext) showLater() (r *glReading) {
+func (g *glContext) showLater() (r *canvasReading) {
 	g.watched = true
 	defer func() {
 		if e := recover(); e != nil {
@@ -344,42 +309,9 @@ func (g *glContext) showLater() (r *glReading) {
 	if wait == nil {
 		return nil
 	}
-	r = &glReading{img: g.spare(), wait: wait, premultiply: g.unmultiplied()}
+	r = &canvasReading{img: g.spare(g.Size()), wait: wait, premultiply: g.unmultiplied()}
 	g.reading, g.lent = r, r.img
 	return r
-}
-
-// settle waits for the reading there is.
-func (g *glContext) settle() {
-	if r := g.reading; r != nil {
-		g.reading = nil
-		r.finish()
-		g.surface.img = r.img
-	}
-}
-
-// spare returns an image for what the canvas shows, other than the one it
-// has and the one that a window may be taking.
-func (g *glContext) spare() *image.RGBA {
-	w, h := g.Size()
-	keep := g.images[:0]
-	var out *image.RGBA
-	for _, im := range g.images {
-		if im.Rect.Dx() != w || im.Rect.Dy() != h {
-			continue
-		}
-		keep = append(keep, im)
-		if im != g.surface.img && im != g.lent {
-			out = im
-		}
-	}
-	clear(g.images[len(keep):])
-	g.images = keep
-	if out == nil {
-		out = image.NewRGBA(image.Rect(0, 0, w, h))
-		g.images = append(g.images, out)
-	}
-	return out
 }
 
 // glows tells whether colors are greater than their alpha.
@@ -1064,10 +996,10 @@ func (k *glCall) strings(i int) []string {
 // image, and im nil when it has none.
 func (k *glCall) image(i int) (im *webgl.Image, found bool) {
 	v := k.call.Arg(i)
-	if v.Object() == nil || k.c.gl.source == nil {
+	if v.Object() == nil || k.c.gpu.source == nil {
 		return nil, false
 	}
-	r, err := k.c.gl.source(js.Undefined, v)
+	r, err := k.c.gpu.source(js.Undefined, v)
 	if err != nil {
 		throwErr(err)
 	}

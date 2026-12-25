@@ -5,8 +5,6 @@ package browser
 // setters.
 
 import (
-	"strconv"
-
 	"github.com/adrianliechti/scout/html"
 	"github.com/adrianliechti/scout/js"
 )
@@ -34,7 +32,7 @@ func (d *formControlsDyn) Get(key string) js.Value {
 	if key == "length" {
 		return d.listObject.Get(key)
 	}
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
+	if _, ok := domIndex(key); ok {
 		return d.listObject.Get(key) // an array index ("03" is a name)
 	}
 	return d.named(key)
@@ -87,8 +85,8 @@ func (f *formNamed) Get(key string) js.Value {
 	if key == "" {
 		return js.Undefined
 	}
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key {
-		if items := f.items(); i >= 0 && i < len(items) {
+	if i, ok := domIndex(key); ok {
+		if items := f.items(); i < len(items) {
 			return f.c.wrap(items[i])
 		}
 		return js.Undefined
@@ -120,9 +118,9 @@ type selectIndexed struct {
 }
 
 func (s *selectIndexed) Get(key string) js.Value {
-	if i, err := strconv.Atoi(key); err == nil && strconv.Itoa(i) == key && i >= 0 {
-		if opts := s.c.selectOptions(s.sel); i < len(opts) {
-			return s.c.wrap(opts[i])
+	if i, ok := domIndex(key); ok {
+		if o := selectOptionAt(s.sel, i); o != nil {
+			return s.c.wrap(o)
 		}
 	}
 	return js.Undefined
@@ -159,14 +157,13 @@ func (d *optionsDyn) Set(key string, val js.Value) bool {
 		c.setOptionsLength(d.sel, val)
 		return true
 	}
-	i, err := strconv.Atoi(key)
-	if err != nil || i < 0 || strconv.Itoa(i) != key {
+	i, ok := domIndex(key)
+	if !ok {
 		return false
 	}
-	opts := c.selectOptions(d.sel)
 	if val.IsNull() || val.IsUndefined() {
-		if i < len(opts) {
-			c.removeNode(opts[i])
+		if old := selectOptionAt(d.sel, i); old != nil {
+			c.removeNode(old)
 		}
 		return true
 	}
@@ -174,20 +171,30 @@ func (d *optionsDyn) Set(key string, val js.Value) bool {
 	if el == nil || !isTag(el, "option") {
 		c.throwType("Failed to set an indexed property on 'HTMLOptionsCollection': parameter 2 is not of type 'HTMLOptionElement'.")
 	}
-	if pad := i - len(opts); pad > 0 {
+	count := 0
+	for j, old := range selectOptionNodes(d.sel) {
+		if i == j {
+			if old != el {
+				c.insertBefore(old.Parent, el, old)
+				c.removeNode(old)
+			}
+			return true
+		}
+		count++
+	}
+	// Indexed assignment can create all the intervening options.
+	// Apply the same growth limit as the length setter before padding.
+	if i >= maxSelectLength {
+		return true
+	}
+	if pad := i - count; pad > 0 {
 		frag := c.newFragment()
 		for k := 0; k < pad; k++ {
 			frag.AppendChild(newElement("option", ""))
 		}
 		c.appendChild(d.sel, frag)
 	}
-	if i >= len(opts) {
-		c.appendChild(d.sel, el)
-	} else if old := opts[i]; old != el {
-		parent := old.Parent
-		c.insertBefore(parent, el, old)
-		c.removeNode(old)
-	}
+	c.appendChild(d.sel, el)
 	return true
 }
 
@@ -196,20 +203,28 @@ func (c *Context) newOptionsCollection(sel *html.Node) js.Value {
 	return c.newDynamic(dynKindOptions, &optionsDyn{listObject: l, sel: sel}, c.classes()["HTMLOptionsCollection"].proto).Value()
 }
 
+const maxSelectLength = 100000
+
 // setOptionsLength implements the length setter of select and its options.
 func (c *Context) setOptionsLength(sel *html.Node, v js.Value) {
-	want := int64(toUint32(v))
-	opts := c.selectOptions(sel)
-	if want > 100000 {
+	want := toUint32(v)
+	if want > maxSelectLength {
 		return
 	}
-	if int(want) < len(opts) {
-		for _, o := range opts[want:] {
-			c.removeNode(o)
+	// Snapshot only the suffix to be removed. Growing a list needs
+	// just the count and no temporary slice.
+	var remove []*html.Node
+	count := 0
+	for i, o := range selectOptionNodes(sel) {
+		if i >= int(want) {
+			remove = append(remove, o)
 		}
-		return
+		count++
 	}
-	for k := len(opts); k < int(want); k++ {
+	for _, o := range remove {
+		c.removeNode(o)
+	}
+	for k := count; k < int(want); k++ {
 		c.appendChild(sel, newElement("option", ""))
 	}
 }
@@ -234,10 +249,7 @@ func (c *Context) addOption(sel *html.Node, call *js.Call) {
 		}
 		ref = b
 	} else if !isNullish(before) {
-		opts := c.selectOptions(sel)
-		if i := int(toInt32(before)); i >= 0 && i < len(opts) {
-			ref = opts[i]
-		}
+		ref = selectOptionAt(sel, int(toInt32(before)))
 	}
 	parent := sel
 	if ref != nil {
@@ -248,9 +260,8 @@ func (c *Context) addOption(sel *html.Node, call *js.Call) {
 
 // removeOptionAt removes the option at index (a WebIDL long).
 func (c *Context) removeOptionAt(sel *html.Node, index js.Value) {
-	opts := c.selectOptions(sel)
-	if i := int(toInt32(index)); i >= 0 && i < len(opts) {
-		c.removeNode(opts[i])
+	if o := selectOptionAt(sel, int(toInt32(index))); o != nil {
+		c.removeNode(o)
 	}
 }
 

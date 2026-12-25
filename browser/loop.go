@@ -41,8 +41,11 @@ type queuedTask struct {
 
 // taskQueue holds the tasks that wait for the event loop.
 type taskQueue struct {
-	mu    sync.Mutex
-	lanes [numLanes]struct {
+	mu       sync.Mutex
+	input    []func()
+	commits  map[*navRequest]struct{} // outstanding StartNavigation and Reload callbacks
+	hasInput atomic.Bool
+	lanes    [numLanes]struct {
 		tasks []queuedTask // from next on
 		next  int
 	}
@@ -54,9 +57,47 @@ func (q *taskQueue) push(l lane, fn func()) {
 	q.mu.Lock()
 	q.lanes[l].tasks = append(q.lanes[l].tasks, queuedTask{fn, time.Now()})
 	q.mu.Unlock()
+	q.signal()
+}
+
+func (q *taskQueue) signal() {
 	select {
 	case q.wake <- struct{}{}:
 	default:
+	}
+}
+
+// The window queues commands in order. A Stop following an address bar
+// submission must see the navigation it cancels. The atomic flag lets
+// the parser check for waiting input without taking a lock per script.
+func (p *Page) postInput(fn func()) {
+	q := &p.tasks
+	q.mu.Lock()
+	q.pushInput(fn)
+	q.mu.Unlock()
+	q.signal()
+}
+
+// Called with q.mu held.
+func (q *taskQueue) pushInput(fn func()) {
+	q.input = append(q.input, fn)
+	q.hasInput.Store(true)
+}
+
+func (p *Page) runInput() {
+	q := &p.tasks
+	if !q.hasInput.Load() {
+		return
+	}
+	q.mu.Lock()
+	fn := q.input[0]
+	q.input = slices.Delete(q.input, 0, 1)
+	q.hasInput.Store(len(q.input) != 0)
+	q.mu.Unlock()
+	p.clicked = false
+	p.runTask(fn)
+	if p.clicked {
+		p.firstNext = time.Time{}
 	}
 }
 
@@ -112,6 +153,7 @@ func (f *frame) laneFor(origin string) lane {
 }
 
 func (p *Page) run() {
+	defer p.guardLoop()
 	p.timer = time.NewTimer(time.Hour)
 	defer p.timer.Stop()
 	for {
@@ -122,12 +164,20 @@ func (p *Page) run() {
 			clear(p.fx.realms)
 			p.fx.realms = p.fx.realms[:0] // no script runs between tasks
 		}
+		// One input task per page turn. Repeated input cannot starve
+		// scripts or timers, and a costly frame cannot throttle input.
+		p.runInput()
 		p.runFirst()
 		p.handlePendingNav()
 		p.endOfTask()
 		p.checkLayouts() // observe.go
+		if resume := p.resumeScripts; resume != nil {
+			p.resumeScripts = nil
+			p.runTask(resume)
+			continue
+		}
 		wait, ran := p.runNext()
-		if ran {
+		if ran || p.tasks.hasInput.Load() {
 			continue
 		}
 		if !p.timer.Stop() {
@@ -146,6 +196,14 @@ func (p *Page) run() {
 			return
 		}
 	}
+}
+
+// yieldScripts gives a waiting frame or input event a turn between scripts.
+// Resume before unrelated timers or network callbacks can jump the queue.
+// A nested parser (e.g. document.write) must finish synchronously.
+func (p *Page) yieldScripts() bool {
+	return (p.tasks.hasInput.Load() || len(p.first) != 0 && !time.Now().Before(p.firstNext)) &&
+		p.jsDepth == 0 && p.resumeScripts == nil && p.pendingNav == nil
 }
 
 // runNext runs the timer or task that is next in its lane's order. With none,

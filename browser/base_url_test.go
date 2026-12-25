@@ -41,3 +41,23 @@ func TestBaseURLFollowsChanges(t *testing.T) {
 		t.Errorf("%d insertions had the base URL looked for again", n)
 	}
 }
+
+func BenchmarkDocumentURLCache(b *testing.B) {
+	br := New(Options{})
+	defer br.Close()
+	p := br.NewPage()
+	if err := p.SetContent(b.Context(), `<base href="https://example.test/assets/dir/"><body>`); err != nil {
+		b.Fatal(err)
+	}
+	if err := p.Do(func(c *Context) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if c.urlCacheFor().baseText != "https://example.test/assets/dir/" {
+				b.Error("wrong base")
+				break
+			}
+		}
+	}); err != nil {
+		b.Fatal(err)
+	}
+}

@@ -1,61 +1,110 @@
 package browser
 
 import (
-	"math/rand/v2"
-	"regexp"
-	"slices"
+	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
-// The pattern moduleDeps replaced: the scan finds the same specifiers.
-var staticImportRe = regexp.MustCompile(`(?m)(?:^|[;}\s])(?:import\s*(?:[\w$*{}\s,]+?\s*from\s*)?|export\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s*)["']([^"'\n]+)["']`)
-
-func TestModuleDeps(t *testing.T) {
-	cases := map[string][]string{
-		`import "a"; import b from './b.js'`:                     {"a", "./b.js"},
-		`import {x as y, z} from "c";export * from 'd'`:          {"c", "d"},
-		"export * as ns from \"e\"\nexport {f, g as h} from 'f'": {"e", "f"},
-		`x.import("a"); reimport "b"; import("c")`:               nil,
-		`}import*as m from"g"`:                                   {"g"},
-		`export const a = 1; export default "x"`:                 nil,
-		"import a,\n{b}\nfrom\n'h'":                              {"h"},
-		`import "unterminated`:                                   nil,
+func TestClassicImportKeys(t *testing.T) {
+	const name = "https://example.test/repeated.js"
+	load := func(c *Context, o scriptOptions) string {
+		return c.classicImportBase(name, &scriptRun{external: true, options: o})
 	}
-	for src, want := range cases {
-		if got := moduleDeps(src); !slices.Equal(got, want) {
-			t.Errorf("moduleDeps(%q) = %q, want %q", src, got, want)
-		}
+	c := &Context{docState: &docState{}}
+	first := scriptOptions{nonce: "first-value"}
+	second := scriptOptions{nonce: "second-value", credentials: true}
+	a, b := load(c, first), load(c, second)
+	if a == b || c.importOptions[a] != first || c.importOptions[b] != second || load(c, first) != a {
+		t.Fatal("repeated classic scripts lost their import settings")
 	}
-	toks := []string{"import", "export", "from", "as", " ", "\n", ";", "}", "{", "*", ",", "a", "b$", `"x"`, `'y'`, `"`, `'`,
-		"(", ")", "=", ".", "port", "im", "ex", "fro", "m", "\t"}
-	r := rand.New(rand.NewPCG(3, 4))
-	for range 200000 {
-		var sb strings.Builder
-		for range 1 + r.IntN(14) {
-			sb.WriteString(toks[r.IntN(len(toks))])
-		}
-		src := sb.String()
-		var want []string
-		for _, m := range staticImportRe.FindAllStringSubmatch(src, -1) {
-			want = append(want, m[1])
-		}
-		if got := moduleDeps(src); !slices.Equal(got, want) {
-			t.Fatalf("moduleDeps(%q) = %q, the pattern finds %q", src, got, want)
-		}
+	if a != first.classicKey(name, true) || strings.Contains(a, first.nonce) || strings.Contains(b, second.nonce) {
+		t.Fatal("unexpected import key")
+	}
+	if other := load(&Context{docState: &docState{}}, second); other != a {
+		t.Fatal("the first key for a URL should be independent of document-specific nonces")
+	}
+	if load(c, scriptOptions{}) == load(c, scriptOptions{credentials: true}) {
+		t.Fatal("anonymous and credentialed scripts shared an import key")
 	}
 }
 
-func BenchmarkModuleDeps(b *testing.B) {
-	var sb strings.Builder
-	for i := 0; sb.Len() < 2<<20; i++ {
-		sb.WriteString(`function f(a){return a.map(x=>x*2).filter(Boolean)};var s="string with import word";const {a,b}=o;`)
-		if i%500 == 0 {
-			sb.WriteString(`import {q} from "./chunk.js";`)
+// The worker uses the parsed import requests. Text in strings and
+// comments must never start a network request, and a shared dependency
+// should be downloaded once even when it is also re-exported.
+func TestWorkerModuleDependencies(t *testing.T) {
+	var mu sync.Mutex
+	requests := map[string]int{}
+	site := siteFunc(func(r *http.Request) *http.Response {
+		mu.Lock()
+		requests[r.URL.Path]++
+		mu.Unlock()
+		script := func(src string) *http.Response {
+			return siteResponse(r, 200, "text/javascript", []byte(src))
 		}
+		switch r.URL.Path {
+		case "/":
+			return siteResponse(r, 200, "text/html", []byte("<!doctype html>"))
+		case "/entry.js":
+			return script(`
+				// import "/ignored.js"
+				const s = 'export {x} from "/ignored.js"';
+				import {x} from './lib.js';
+				import {x as y} from './shared.js';
+				await new Promise(resolve => setTimeout(resolve, 5));
+				onmessage = e => postMessage(x + y + e.data)`)
+		case "/lib.js":
+			return script(`export /* comment */ {x} from './shared.js'`)
+		case "/shared.js":
+			return script(`export const x = 20`)
+		case "/throws.js":
+			return script(`import "./report.js"; throw Error("evaluation failed")`)
+		case "/report.js":
+			return script(`
+				const seen = [];
+				queueMicrotask(() => seen.push("microtask"));
+				onerror = () => {
+					seen.push("error");
+					setTimeout(() => postMessage(seen.join("/")), 0);
+					return true;
+				}`)
+		case "/missing.js":
+			return script(`import "./not-found.js"`)
+		case "/css.js":
+			return script(`import sheet from './sheet.css' with { type: "css" }; postMessage("loaded")`)
+		}
+		return siteResponse(r, 404, "text/plain", nil)
+	})
+	p := openStream(t, Options{Transport: site}, "https://shop.test/")
+	got := evalAsync(t, p, `
+		const run = name => new Promise(resolve => {
+			const w = new Worker(name, { type: 'module' });
+			w.onmessage = e => { w.terminate(); resolve(e.data) };
+			w.onerror = e => { e.preventDefault(); resolve("error") };
+			w.postMessage(2);
+		});
+		const result = await Promise.all([run("/entry.js"), run("/css.js"), run("/throws.js"), run("/missing.js")]); result.join()`)
+	mu.Lock()
+	defer mu.Unlock()
+	if got != "42,error,microtask/error,error" || requests["/ignored.js"] != 0 || requests["/shared.js"] != 1 || requests["/sheet.css"] != 0 {
+		t.Fatalf("worker results %q, requests %v", got, requests)
 	}
-	src := sb.String()
-	for b.Loop() {
-		moduleDeps(src)
+}
+
+func TestRejectBytesModuleBeforeFetching(t *testing.T) {
+	var requests atomic.Int32
+	site := siteFunc(func(r *http.Request) *http.Response {
+		if r.URL.Path == "/data" {
+			requests.Add(1)
+			return siteResponse(r, 200, "application/octet-stream", []byte{42})
+		}
+		return siteResponse(r, 200, "text/html", []byte("<!doctype html>"))
+	})
+	p := openStream(t, Options{Transport: site}, "https://shop.test/")
+	got := evalAsync(t, p, `await import("/data",{with:{type:"bytes"}}).then(()=>"loaded",e=>e.name)`)
+	if got != "TypeError" || requests.Load() != 0 {
+		t.Fatalf("result %q, requests %d", got, requests.Load())
 	}
 }

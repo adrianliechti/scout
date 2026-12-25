@@ -50,27 +50,55 @@ func wideString(u []uint16) *String {
 	return &String{p: unsafe.Pointer(unsafe.SliceData(u)), size: uint32(len(u)), form: stringWide}
 }
 
-// newASCII makes an ASCII string of n characters, for the caller to fill in.
-// Short ones have them in the same allocation.
-func newASCII(n int) (*String, []byte) {
-	switch {
-	case n <= 16:
-		s := new(struct {
-			String
-			b [16]byte
-		})
-		s.p, s.size = unsafe.Pointer(&s.b), uint32(n)
-		return &s.String, s.b[:n]
-	case n <= 32:
-		s := new(struct {
-			String
-			b [32]byte
-		})
-		s.p, s.size = unsafe.Pointer(&s.b), uint32(n)
-		return &s.String, s.b[:n]
+// A directly written string can share an allocation with its bytes.
+// Match the allocator's 16-byte steps through 128 bytes of text.
+type asciiBuffer[B any] struct {
+	String
+	b B
+}
+
+func (s *String) initASCII(b []byte) (*String, []byte) {
+	s.p, s.size = unsafe.Pointer(unsafe.SliceData(b)), uint32(len(b))
+	return s, b
+}
+
+// shortASCII is for n < ropeLong. Keep this small enough to inline in
+// concatStrings regardless of how many larger sizes newASCII handles.
+func shortASCII(n int) (*String, []byte) {
+	if n <= 16 {
+		s := new(asciiBuffer[[16]byte])
+		return s.initASCII(s.b[:n])
 	}
-	b := make([]byte, n)
-	return &String{p: unsafe.Pointer(&b[0]), size: uint32(n)}, b
+	s := new(asciiBuffer[[ropeLong - 1]byte])
+	return s.initASCII(s.b[:n])
+}
+
+// newASCII makes an ASCII string of n characters, for the caller to fill in.
+func newASCII(n int) (*String, []byte) {
+	if n < ropeLong {
+		return shortASCII(n)
+	}
+	switch {
+	case n <= 48:
+		s := new(asciiBuffer[[48]byte])
+		return s.initASCII(s.b[:n])
+	case n <= 64:
+		s := new(asciiBuffer[[64]byte])
+		return s.initASCII(s.b[:n])
+	case n <= 80:
+		s := new(asciiBuffer[[80]byte])
+		return s.initASCII(s.b[:n])
+	case n <= 96:
+		s := new(asciiBuffer[[96]byte])
+		return s.initASCII(s.b[:n])
+	case n <= 112:
+		s := new(asciiBuffer[[112]byte])
+		return s.initASCII(s.b[:n])
+	case n <= 128:
+		s := new(asciiBuffer[[128]byte])
+		return s.initASCII(s.b[:n])
+	}
+	return new(String).initASCII(make([]byte, n))
 }
 
 // copyASCII makes a string of a copy of b.
@@ -83,10 +111,9 @@ func copyASCII(b []byte) *String {
 	return s
 }
 
-// Joining two strings makes a rope if the result has ropeLong characters: that
-// is one object, which comes from a shelf, where the string with its characters
-// would take two. From ropeShort on it is only better if nobody reads it, as
-// with what is in between in a + b + c. The runtime finds out (ropes).
+// At ropeLong or more, joining two strings always defers copying their
+// characters. Between ropeShort and ropeLong it depends on how often
+// recent results were read (see ropes).
 const (
 	ropeLong  = 33
 	ropeShort = 17
@@ -361,7 +388,7 @@ func concatStrings(a, b *String) *String {
 	a.flatten()
 	b.flatten()
 	if !a.isWide() && !b.isWide() {
-		s, to := newASCII(n)
+		s, to := shortASCII(n)
 		copy(to, a.ascii())
 		copy(to[a.Len():], b.ascii())
 		return s

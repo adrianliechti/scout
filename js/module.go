@@ -1,12 +1,14 @@
 package js
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
 
 // ModuleLoader resolves an import specifier relative to the referring
-// module and returns the resolved module name and its source text.
+// module and returns the resolved module name and source. For a bytes
+// import the source string holds the original bytes, without decoding.
 type ModuleLoader func(specifier, referrer string) (name, source string, err error)
 
 // SetModuleLoader installs the host hook used to load imported modules.
@@ -14,7 +16,8 @@ func (r *Runtime) SetModuleLoader(l ModuleLoader) { r.moduleLoader = l }
 
 // A module request is the specifier, plus NUL and the type attribute for
 // non-JavaScript modules (import … with { type: "json" }). The host hooks
-// see only the specifier; JSON modules are keyed by name + "\x00json".
+// receive the specifier separately from the type. Each type has its own
+// entry in the module map.
 func moduleRequestKey(specifier, typ string) string {
 	if typ == "" {
 		return specifier
@@ -26,26 +29,42 @@ func moduleRequestKey(specifier, typ string) string {
 // or an error for an unsupported type.
 func (r *Runtime) splitModuleRequest(req string) (spec, typ string, err error) {
 	spec, typ, _ = strings.Cut(req, "\x00")
-	if typ != "" && typ != "json" {
+	if typ != "" && typ != "json" && typ != "text" && typ != "bytes" && !(typ == "css" && r.moduleSourceFetcher != nil) {
 		return spec, typ, r.newTypeError("cannot load module '%s': unsupported module type '%s'", spec, typ)
 	}
 	return spec, typ, nil
 }
 
-// moduleFromSource creates the module record for a loaded source: a JSON
-// module (CreateDefaultExportSyntheticModule of the parsed JSON) or a
-// JavaScript module. key is the module map key.
-func (r *Runtime) moduleFromSource(name, src, typ string) (m *moduleRecord, key string, err error) {
-	if typ != "json" {
-		m, err = r.parseModule(name, src)
-		return m, name, err
-	}
-	key = name + "\x00json"
+// moduleFromSource creates a JavaScript module or a synthetic module
+// with a default export. The module map distinguishes module types.
+func (r *Runtime) moduleFromSource(source ModuleSource, typ string) (m *moduleRecord, key string, err error) {
+	name, src := source.Name, source.Source
+	key = moduleRequestKey(name, typ)
 	var v Value
-	if exc := r.tryCall(func() {
-		v = r.parseJSON(NewString(src))
-	}); exc != nil {
-		return nil, key, exc
+	switch typ {
+	case "":
+		m, err = r.parseModuleSource(source)
+		return m, name, err
+	case "json":
+		if exc := r.tryCall(func() {
+			v = r.parseJSON(NewString(src))
+		}); exc != nil {
+			return nil, key, exc
+		}
+	case "text":
+		v = Str(src)
+	case "bytes":
+		// CreateBytesModule constructs the view over an already immutable
+		// buffer, so stores cannot use the writable typed array fast path.
+		r.need(lazyTyped)
+		buf := r.newArrayBuffer([]byte(src))
+		buf.internal().(*arrayBuffer).immutable = true
+		v = objVal(r.newTypedArrayObject(taUint8, r.typedArrayProtos[taUint8], buf, 0, len(src), false))
+	default:
+		if source.Default == nil {
+			return nil, key, r.newTypeError("missing default export for '%s'", name)
+		}
+		v = *source.Default
 	}
 	m = &moduleRecord{name: name, synthetic: map[string]*Cell{"default": {v: v}}, status: modEvaluated}
 	return m, key, nil
@@ -56,6 +75,7 @@ const (
 	modLinking
 	modLinked
 	modEvaluating
+	modEvaluatingAsync
 	modEvaluated
 	modErrored
 )
@@ -74,8 +94,11 @@ type moduleRecord struct {
 	meta      *Object
 	// synthetic (host) module exports
 	synthetic map[string]*Cell
-	// evaluation promise for async (TLA) modules
-	evalCap *promiseCapability
+	// Evaluation state (§16.2.1.6.1.3).
+	ancestor  int
+	cycleRoot *moduleRecord
+	async     *asyncModule
+	evalCap   *promiseCapability
 }
 
 // RegisterModule defines a synthetic module whose exports are the given
@@ -89,7 +112,19 @@ func (r *Runtime) RegisterModule(name string, exports map[string]Value) {
 }
 
 func (r *Runtime) parseModule(name, src string) (*moduleRecord, error) {
-	sc, err := r.compileOnce(&sourceInfo{file: name, src: src}, true, false)
+	return r.parseModuleSource(ModuleSource{Name: name, Source: src})
+}
+
+func (r *Runtime) parseModuleSource(s ModuleSource) (*moduleRecord, error) {
+	name := s.Name
+	si := &sourceInfo{file: s.Name, src: s.Source}
+	var sc *scriptCode
+	var err error
+	if p := s.prepared; p != nil && p.name == name && p.src == s.Source {
+		sc, err = r.compileParsed(si, true, false, p.program.Swap(nil))
+	} else {
+		sc, err = r.compileOnce(si, true, false)
+	}
 	if err != nil {
 		return nil, r.syntaxErrorFrom(err)
 	}
@@ -136,7 +171,7 @@ func (r *Runtime) loadModule(specifier, referrer string) *moduleRecord {
 		r.moduleAliases[modKey{referrer, specifier}] = m
 		return m
 	}
-	m, key, err := r.moduleFromSource(name, src, typ)
+	m, key, err := r.moduleFromSource(ModuleSource{Name: name, Source: src}, typ)
 	if err != nil {
 		panic(err.(*Exception))
 	}
@@ -193,21 +228,21 @@ func (r *Runtime) link(m *moduleRecord) {
 		r.link(m.requested[req])
 	}
 	// resolve imports
-	for _, im := range m.info.imports {
+	for slot, im := range m.info.imports {
 		dep := m.requested[im.source]
-		if im.name == "*" {
-			m.cells[im.slot] = &Cell{v: objVal(r.moduleNamespace(dep))}
+		if im.namespace {
+			m.cells[slot] = r.namespaceCell(dep)
 			continue
 		}
-		cell := r.resolveExport(dep, im.name, nil)
+		cell := r.resolveExport(dep, im.name)
 		if cell == nil {
 			panic(r.newSyntaxError("module '%s' does not provide an export named '%s'", dep.name, im.name))
 		}
-		m.cells[im.slot] = cell
+		m.cells[slot] = cell
 	}
 	// indirect exports must resolve too (InitializeEnvironment step 1)
 	for _, e := range m.info.exports {
-		if e.slot < 0 && e.importName != "*" && r.resolveExport(m, e.name, nil) == nil {
+		if e.slot < 0 && !e.namespace && r.resolveExport(m, e.name) == nil {
 			panic(r.newSyntaxError("module '%s' does not provide an export named '%s'", e.source, e.importName))
 		}
 	}
@@ -242,171 +277,258 @@ type resolveKey struct {
 	name string
 }
 
-// resolveExport implements §16.2.1.6.3 ResolveExport, returning the cell
-// holding the binding (nil if not found / ambiguous).
-func (r *Runtime) resolveExport(m *moduleRecord, name string, set map[resolveKey]bool) *Cell {
+func (mi *moduleInfo) namedExport(name string) *moduleExport {
+	if mi.exportIndex != nil {
+		if i, ok := mi.exportIndex[name]; ok {
+			return &mi.exports[i]
+		}
+		return nil
+	}
+	for i := range mi.exports {
+		if mi.exports[i].name == name {
+			return &mi.exports[i]
+		}
+	}
+	return nil
+}
+
+// resolveExport returns nil for both missing and ambiguous exports.
+func (r *Runtime) resolveExport(m *moduleRecord, name string) *Cell {
+	cell, _ := r.resolveExportPath(m, name, nil)
+	return cell
+}
+
+// resolveExportPath implements ResolveExport. A missing name allows
+// another star export to supply it. An ambiguous result is final at every
+// level, even if a sibling would resolve the same name.
+func (r *Runtime) resolveExportPath(m *moduleRecord, name string, set map[resolveKey]bool) (cell *Cell, ambiguous bool) {
 	if m.synthetic != nil {
-		return m.synthetic[name]
+		return m.synthetic[name], false
+	}
+	e := m.info.namedExport(name)
+	if e != nil && e.slot >= 0 {
+		return m.cells[e.slot], false
 	}
 	if set == nil {
 		set = map[resolveKey]bool{}
 	}
 	k := resolveKey{m, name}
 	if set[k] {
-		return nil
+		return nil, false
 	}
 	set[k] = true
-	for _, e := range m.info.exports {
-		if e.name != name {
-			continue
-		}
-		if e.slot >= 0 {
-			return m.cells[e.slot]
-		}
+	if e != nil {
 		dep := m.requested[e.source]
 		if dep == nil {
 			dep = r.loadModule(e.source, m.name)
 			m.requested[e.source] = dep
 			r.linkModule(dep)
 		}
-		if e.importName == "*" {
-			return r.namespaceCell(dep)
+		if e.namespace {
+			return r.namespaceCell(dep), false
 		}
-		return r.resolveExport(dep, e.importName, set)
+		return r.resolveExportPath(dep, e.importName, set)
 	}
 	if name == "default" {
-		return nil
+		return nil, false
 	}
 	var found *Cell
 	for _, src := range m.info.starExports {
 		dep := m.requested[src]
-		c := r.resolveExport(dep, name, set)
+		c, ambiguous := r.resolveExportPath(dep, name, set)
+		if ambiguous || c != nil && found != nil && c != found {
+			return nil, true
+		}
 		if c != nil {
-			if found != nil && found != c {
-				return nil // ambiguous
-			}
 			found = c
 		}
 	}
-	return found
+	return found, false
 }
 
-// exportedNames implements GetExportedNames.
-func (r *Runtime) exportedNames(m *moduleRecord, seen map[*moduleRecord]bool) []string {
+// exportedNames gathers namespace candidates across star exports. Resolve
+// duplicates once, after sorting, rather than scanning the accumulated list
+// for every name from every dependency.
+func exportedNames(m *moduleRecord, seen map[*moduleRecord]bool, names []string) []string {
+	if seen[m] {
+		return names
+	}
+	root := len(seen) == 0
+	seen[m] = true
 	if m.synthetic != nil {
-		var names []string
+		names = slices.Grow(names, len(m.synthetic))
 		for k := range m.synthetic {
-			names = append(names, k)
+			if root || k != "default" {
+				names = append(names, k)
+			}
 		}
 		return names
 	}
-	if seen[m] {
-		return nil
-	}
-	seen[m] = true
-	var names []string
+	names = slices.Grow(names, len(m.info.exports))
 	for _, e := range m.info.exports {
-		names = append(names, e.name)
+		if root || e.name != "default" {
+			names = append(names, e.name)
+		}
 	}
 	for _, src := range m.info.starExports {
-		for _, n := range r.exportedNames(m.requested[src], seen) {
-			if n == "default" {
-				continue
-			}
-			dup := false
-			for _, x := range names {
-				if x == n {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				names = append(names, n)
-			}
-		}
+		names = exportedNames(m.requested[src], seen, names)
 	}
 	return names
 }
 
-// evaluateModule runs a linked module and its dependencies. It returns a
-// promise when evaluation is asynchronous (top-level await), else nil.
+// evaluateModule runs a linked graph. Only an externally requested root
+// needs a promise. Internal edges are recorded directly so that completing
+// an async module can run its ready parents within the same job.
 func (r *Runtime) evaluateModule(m *moduleRecord) *promiseCapability {
-	if m.synthetic != nil {
-		return nil
+	if m.status == modLinked {
+		var stack []*moduleRecord
+		if exc := r.tryCall(func() { r.innerModuleEvaluation(m, &stack) }); exc != nil {
+			// Only the open components failed. Previously completed components
+			// keep their own result, even if this importer failed.
+			for _, a := range stack {
+				a.status, a.err, a.async = modErrored, exc, nil
+			}
+			panic(exc)
+		}
 	}
-	switch m.status {
-	case modEvaluated, modEvaluating:
-		return m.evalCap
-	case modErrored:
+	if m.cycleRoot != nil {
+		m = m.cycleRoot
+	}
+	if m.status == modErrored {
 		panic(m.err)
 	}
-	m.status = modEvaluating
-	var pending []*promiseCapability
+	if m.status == modEvaluatingAsync && m.evalCap == nil {
+		m.evalCap = r.newNativeCapability()
+	}
+	return m.evalCap
+}
+
+// innerModuleEvaluation visits imports in source order. The stack index
+// doubles as the DFS number, since only open components can be joined.
+// An edge within a cycle waits on the individual member. Once the cycle
+// has closed, an edge into any member waits on its root (§16.2.1.6.1.3).
+func (r *Runtime) innerModuleEvaluation(m *moduleRecord, stack *[]*moduleRecord) {
+	index := len(*stack)
+	m.status, m.ancestor = modEvaluating, index
+	*stack = append(*stack, m)
+	pending := 0
 	for _, req := range m.info.requests {
 		dep := m.requested[req]
-		if exc := r.tryCall(func() {
-			if p := r.evaluateModule(dep); p != nil {
-				pending = append(pending, p)
+		if dep.status == modLinked {
+			r.innerModuleEvaluation(dep, stack)
+		}
+		if dep.status == modEvaluating {
+			m.ancestor = min(m.ancestor, dep.ancestor)
+		} else if dep.cycleRoot != nil {
+			dep = dep.cycleRoot
+		}
+		if dep.status == modErrored {
+			panic(dep.err)
+		}
+		if dep.async != nil {
+			pending++
+			dep.async.parents = append(dep.async.parents, m)
+		}
+	}
+	if pending != 0 || m.code.isAsync {
+		r.moduleOrder++
+		m.async = &asyncModule{pending: pending, order: r.moduleOrder}
+	}
+	if pending == 0 {
+		r.executeModule(m)
+	}
+	if m.ancestor == index {
+		for _, a := range (*stack)[index:] {
+			a.cycleRoot = m
+			if a.async != nil {
+				a.status = modEvaluatingAsync
+			} else {
+				a.status = modEvaluated
 			}
-		}); exc != nil {
-			m.status = modErrored
-			m.err = exc
-			panic(exc)
+		}
+		*stack = (*stack)[:index]
+	}
+}
+
+// asyncModule is retained only while waiting on top-level await or on
+// dependencies. The evaluation order is shared by overlapping graphs.
+type asyncModule struct {
+	order   int
+	pending int
+	parents []*moduleRecord
+}
+
+func (r *Runtime) executeModule(m *moduleRecord) {
+	result := r.runModuleCode(m, r.newClosure(m.code, newCodeInst(m.code), m.cells), Undefined)
+	if m.code.isAsync {
+		r.performPromiseThenNative(result.obj(), func(Value) Value {
+			r.moduleFulfilled(m)
+			return Undefined
+		}, func(v Value) Value {
+			r.moduleRejected(m, r.exception(v))
+			return Undefined
+		})
+	}
+}
+
+func (r *Runtime) moduleRejected(m *moduleRecord, exc *Exception) {
+	if m.async == nil {
+		return // a different dependency already failed
+	}
+	parents := m.async.parents
+	m.status, m.err, m.async = modErrored, exc, nil
+	if m.evalCap != nil {
+		m.evalCap.doReject(r, exc.val)
+	}
+	for _, parent := range parents {
+		r.moduleRejected(parent, exc)
+	}
+}
+
+// gatherAvailableAncestors includes synchronous parents transitively.
+// Modules with their own await release their parents only when they settle.
+func (m *moduleRecord) gatherAvailableAncestors(ready *[]*moduleRecord) {
+	for _, p := range m.async.parents {
+		if p.async == nil || p.cycleRoot.status == modErrored {
+			continue
+		}
+		p.async.pending--
+		if p.async.pending == 0 {
+			*ready = append(*ready, p)
+			if !p.code.isAsync {
+				p.gatherAvailableAncestors(ready)
+			}
 		}
 	}
-	run := func() Value {
-		return r.runModuleCode(m, r.newClosure(m.code, newCodeInst(m.code), m.cells), Undefined)
+}
+
+func (r *Runtime) finishModule(m *moduleRecord) {
+	m.status, m.async = modEvaluated, nil
+	if m.evalCap != nil {
+		m.evalCap.doResolve(r, Undefined)
 	}
-	if len(pending) == 0 && !m.code.isAsync {
-		if exc := r.tryCall(func() { run() }); exc != nil {
-			m.status = modErrored
-			m.err = exc
-			panic(exc)
-		}
-		m.status = modEvaluated
-		return nil
+}
+
+func (r *Runtime) moduleFulfilled(m *moduleRecord) {
+	if m.async == nil {
+		return
 	}
-	// asynchronous evaluation: wait for dependencies, then run
-	m.evalCap = r.newNativeCapability()
-	cap := m.evalCap
-	var step func(i int)
-	fail := func(v Value) {
-		m.status = modErrored
-		m.err = r.exception(v)
-		cap.doReject(r, v)
+	var ready []*moduleRecord
+	m.gatherAvailableAncestors(&ready)
+	r.finishModule(m)
+	if len(ready) > 1 {
+		sort.Slice(ready, func(i, j int) bool { return ready[i].async.order < ready[j].async.order })
 	}
-	step = func(i int) {
-		if i < len(pending) {
-			r.performPromiseThenNative(pending[i].native, func(Value) Value {
-				step(i + 1)
-				return Undefined
-			}, func(v Value) Value {
-				fail(v)
-				return Undefined
-			})
-			return
+	for _, p := range ready {
+		if p.async == nil {
+			continue // an earlier parent threw
 		}
-		var res Value
-		if exc := r.tryCall(func() { res = run() }); exc != nil {
-			fail(exc.val)
-			return
+		if exc := r.tryCall(func() { r.executeModule(p) }); exc != nil {
+			r.moduleRejected(p, exc)
+		} else if !p.code.isAsync {
+			r.finishModule(p)
 		}
-		if res.IsObject() && promiseOf(res.obj()) != nil {
-			r.performPromiseThenNative(res.obj(), func(Value) Value {
-				m.status = modEvaluated
-				cap.doResolve(r, Undefined)
-				return Undefined
-			}, func(v Value) Value {
-				fail(v)
-				return Undefined
-			})
-			return
-		}
-		m.status = modEvaluated
-		cap.doResolve(r, Undefined)
 	}
-	step(0)
-	return cap
 }
 
 // RunModule loads, links and evaluates a module from source. The returned
@@ -450,14 +572,21 @@ func (r *Runtime) dynamicImport(fr *frame, specifier, options Value) Value {
 	}
 	exc := r.tryCall(func() {
 		spec := moduleRequestKey(r.toString(specifier).String(), r.importType(options))
+		if r.realm.dynamicImportDisabled {
+			panic(r.newTypeError("Dynamic import is not allowed in this realm"))
+		}
 		if s := r.importScheduler; s != nil {
+			if r.moduleSourceFetcher != nil {
+				r.importAsync(spec, referrer, cap, s)
+				return
+			}
 			re := r.realm
 			s((*Realm)(re), func() {
-				r.enter(re, func() { r.importAsync(spec, referrer, cap) })
+				r.enter(re, func() { r.importAsync(spec, referrer, cap, nil) })
 			})
 			return
 		}
-		r.enqueueJob(func() { r.importAsync(spec, referrer, cap) })
+		r.enqueueJob(func() { r.importAsync(spec, referrer, cap, nil) })
 	})
 	if exc != nil {
 		cap.doReject(r, exc.val)
@@ -545,14 +674,15 @@ func (r *Runtime) moduleNamespace(m *moduleRecord) *Object {
 	if m.namespace != nil {
 		return m.namespace
 	}
-	names := r.exportedNames(m, map[*moduleRecord]bool{})
-	sort.Slice(names, func(i, j int) bool { return utf16Less(names[i], names[j]) })
-	nd := &nsData{m: m, cells: map[Atom]*Cell{}}
+	names := exportedNames(m, map[*moduleRecord]bool{}, nil)
+	slices.SortFunc(names, compareExportNames)
+	names = slices.Compact(names)
+	nd := &nsData{m: m, names: names[:0], atoms: make([]Atom, 0, len(names)), cells: make(map[Atom]*Cell, len(names))}
 	o := newExtObject(Object{shape: r.exoticRoot, class: classModuleNS}, objExt{internal: nd, exotic: nsExotic{}})
 	r.addProp(o, symToStringTag, StringValue("Module"), 0)
 	m.namespace = o // before resolving: export * as ns from itself
 	for _, n := range names {
-		c := r.resolveExport(m, n, nil)
+		c := r.resolveExport(m, n)
 		if c == nil {
 			continue
 		}
@@ -574,8 +704,18 @@ func (r *Runtime) namespaceCell(m *moduleRecord) *Cell {
 	return m.nsCell
 }
 
-func utf16Less(a, b string) bool {
-	return NewString(a).Compare(NewString(b)) < 0
+// compareExportNames uses UTF-16 order. Comparing the initial ASCII bytes
+// directly avoids allocating a pair of JS strings for ordinary identifiers.
+func compareExportNames(a, b string) int {
+	for i := 0; i < min(len(a), len(b)); i++ {
+		if a[i] >= 128 || b[i] >= 128 {
+			return NewString(a[i:]).Compare(NewString(b[i:]))
+		}
+		if a[i] != b[i] {
+			return int(a[i]) - int(b[i])
+		}
+	}
+	return len(a) - len(b)
 }
 
 func (nsExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDescriptor, bool) {

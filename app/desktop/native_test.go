@@ -34,6 +34,31 @@ func (s *recordingSurface) Present(bounds image.Rectangle, layers []shell.Layer)
 }
 func (s *recordingSurface) Close() { s.closed = true }
 
+type brokenSurface struct{ recordingSurface }
+
+func (*brokenSurface) Present(image.Rectangle, []shell.Layer) error { panic("upload failed") }
+
+func TestTabWriterFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	surface := &brokenSurface{}
+	n := &nativePage{surface: surface}
+	n.viewport(input{Type: "open", Width: 200, Height: 120, Ratio: 1})
+	v := &view{ctx: ctx, cancel: cancel, frames: make(chan paintRequest, 1)}
+	done := make(chan struct{})
+	v.frames <- paintRequest{frame: browser.CompositorFrame{Reset: true, Scale: 1}, done: done}
+	// The surface fails before the writer has a packet for the socket.
+	v.write(nil, &engine.Tab{}, n)
+	if ctx.Err() == nil || !surface.closed {
+		t.Error("failed tab kept its socket or surface")
+	}
+	select {
+	case <-done:
+	default:
+		t.Error("painter still waiting for the writer")
+	}
+}
+
 func TestNativePresentation(t *testing.T) {
 	s := new(recordingSurface)
 	n := nativePage{surface: s}

@@ -20,6 +20,9 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 			return
 		}
 		c.mediaTrackMutation(rec) // media.go: <track> insertion steps
+		if !mayContainOption(rec.added) && !mayContainOption(rec.removed) {
+			return
+		}
 		// Inserting only disabled, unselected options leaves an empty
 		// selection alone (as Blink does); any other change of the list of
 		// options asks for a reset.
@@ -40,7 +43,7 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 						})
 					}
 					if last != nil && c.selectOf(last) == sel {
-						for _, o := range c.selectOptions(sel) {
+						for _, o := range selectOptionNodes(sel) {
 							if o != last && c.optionSelectedRaw(o) {
 								c.selectedState.set(o, false)
 							}
@@ -60,10 +63,20 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 			c.blur() // (at once, as Blink does; focusFixup for the rest)
 		}
 		switch t.Data {
+		case "details":
+			if rec.attrName == "name" {
+				c.detailsGroup(t, false)
+			}
+			if rec.attrName == "open" && (rec.oldValue != nil) != hasAttr(t, "open") {
+				c.detailsToggle(t, rec.oldValue == nil)
+				if rec.oldValue == nil {
+					c.detailsGroup(t, true)
+				}
+			}
 		case "canvas":
 			if c.ly != nil && (rec.attrName == "width" || rec.attrName == "height") {
 				// Setting either attribute resets the bitmap.
-				if s := c.ly.cvSurfaces.get(t); s != nil {
+				if s := c.ly.cvSurfaces.get(t); s != nil && !s.placeholder {
 					s.resize(canvasDim(t, "width", 300), canvasDim(t, "height", 150))
 					s.tainted = false
 				}
@@ -78,7 +91,7 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 					if rec.attrName == "multiple" && !hasAttr(t, "multiple") {
 						// Dropping multiple keeps the first selected option.
 						first := true
-						for _, o := range c.selectOptions(t) {
+						for _, o := range selectOptionNodes(t) {
 							if c.optionSelectedRaw(o) {
 								if !first {
 									c.selectedState.set(o, false)
@@ -111,6 +124,58 @@ func (c *Context) htmlMutation(rec *mutationRecord) {
 			}
 		}
 	}
+}
+
+func (c *Context) detailsToggle(n *html.Node, open bool) {
+	hs := c.hstate()
+	task := hs.detailsToggles.get(n)
+	if task == nil {
+		task = &toggleTask{}
+		hs.detailsToggles.set(n, task)
+	}
+	if open {
+		c.queueToggle(task, n, "closed", "open", nil)
+	} else {
+		c.queueToggle(task, n, "open", "closed", nil)
+	}
+}
+
+// Opening a named details closes the previous member. A details that
+// joins the group already open yields to the existing open member.
+func (c *Context) detailsGroup(n *html.Node, opening bool) {
+	if !hasAttr(n, "open") {
+		return
+	}
+	name := attr(n, "name")
+	if name == "" {
+		return
+	}
+	member := func(x *html.Node) bool {
+		return x != n && isTag(x, "details") && hasAttr(x, "open") && attr(x, "name") == name
+	}
+	other := rootOf(n)
+	if !member(other) {
+		other = findFirst(other, member)
+	}
+	if other != nil {
+		if opening {
+			c.removeAttribute(other, "open")
+		} else {
+			c.removeAttribute(n, "open")
+		}
+	}
+}
+
+// Text changes and childless elements other than options cannot
+// change a list of options. Skip the ancestor walk for these frequent
+// mutations, including most insertions by the HTML parser.
+func mayContainOption(nodes []*html.Node) bool {
+	for _, n := range nodes {
+		if n.FirstChild != nil || isTag(n, "option") {
+			return true
+		}
+	}
+	return false
 }
 
 // insertsSelectableOption reports whether nodes contain an option that is

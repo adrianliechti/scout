@@ -688,3 +688,29 @@ func TestWords(t *testing.T) {
 		}
 	}
 }
+
+func TestResetFor(t *testing.T) {
+	emit := func(a *Asm) []byte {
+		label := a.NewLabel()
+		a.Jmp(label)
+		a.Word(123)
+		a.Bind(label)
+		code, err := a.Finish()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	want := emit(new(Asm))
+	a := new(Asm)
+	a.Jmp(a.NewLabel()) // An abandoned compilation with an unbound branch.
+	for i := range 3 {
+		a.ResetFor(1024>>i, 64>>i, 48>>i)
+		if a.Pos() != 0 || len(a.labels) != 0 || len(a.fixups) != 0 || cap(a.b) < 1024 || cap(a.labels) < 64 || cap(a.fixups) < 48 {
+			t.Fatal("lost the reserved capacity or kept previous code")
+		}
+		if got := emit(a); !slices.Equal(got, want) {
+			t.Fatalf("reset changed the code to %x, want %x", got, want)
+		}
+	}
+}

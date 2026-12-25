@@ -23,6 +23,7 @@ const (
 	opGroup            // a: group, b: mark register
 	opBOL              // fMulti
 	opEOL              // fMulti
+	opFinalEnd         // end of input or before its last line terminator
 	opWordB            // fNeg, fExtra
 	opBackref          // a: backref list index; fICase
 	opLook             // a: continuation pc; fNeg; body follows, ends with opLookEnd
@@ -238,6 +239,12 @@ func (c *compiler) genF(n *node, f Flags, back bool, follow *node) {
 			fl |= fICase
 		}
 		c.emit(inst{op: opBackref, fl: fl, a: int32(len(c.brefs) - 1)})
+	case nStartInput:
+		c.emit(inst{op: opBOL})
+	case nEndInput:
+		c.emit(inst{op: opEOL})
+	case nFinalEnd:
+		c.emit(inst{op: opFinalEnd})
 	case nBOL, nEOL:
 		op := opBOL
 		if n.kind == nEOL {
@@ -409,8 +416,8 @@ func (c *compiler) possessive(atom *node, f Flags, follow *node) bool {
 		return false
 	}
 	switch follow.kind {
-	case nEOL:
-		if !f.Multiline {
+	case nEOL, nEndInput:
+		if follow.kind == nEndInput || !f.Multiline {
 			return true
 		}
 		as := c.rangesOf(atom, f)
@@ -724,6 +731,12 @@ func (m *Machine) run(pc, pos int) bool {
 				pc++
 				continue
 			}
+		case opFinalEnd:
+			if pos == m.n || pos == m.n-1 && isLineTerm(m.at(pos)) ||
+				pos == m.n-2 && m.at(pos) == '\r' && m.at(pos+1) == '\n' {
+				pc++
+				continue
+			}
 		case opWordB:
 			extra := in.fl&fExtra != 0
 			a := m.isWord(pos-1, extra)
@@ -990,13 +1003,33 @@ func (m *Machine) backref(in *inst, pos int) int {
 		return -1
 	}
 	icase := in.fl&fICase != 0
-	for i := 0; i < l; i++ {
-		a, b := m.at(st+i), m.at(from+i)
-		if a == b {
-			continue
+	if m.wide && m.unicode {
+		// A backreference may not consume half of a surrogate pair,
+		// including when matching backwards in a lookbehind.
+		end := from + l
+		if back {
+			end = from
 		}
-		if !icase || canonicalize(rune(a), m.unicode) != canonicalize(rune(b), m.unicode) {
+		if end > 0 && end < m.n && isHigh(m.u[end-1]) && isLow(m.u[end]) {
 			return -1
+		}
+		for i := 0; i < l; {
+			a, na := m.fwd(st + i)
+			b, nb := m.fwd(from + i)
+			if na != nb || a != b && (!icase || canonicalize(a, true) != canonicalize(b, true)) {
+				return -1
+			}
+			i += na
+		}
+	} else {
+		for i := 0; i < l; i++ {
+			a, b := m.at(st+i), m.at(from+i)
+			if a == b {
+				continue
+			}
+			if !icase || canonicalize(rune(a), m.unicode) != canonicalize(rune(b), m.unicode) {
+				return -1
+			}
 		}
 	}
 	if back {

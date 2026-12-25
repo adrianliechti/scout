@@ -115,10 +115,6 @@ func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 		} else {
 			c.setAttribute(d, "open", "")
 		}
-		dn := d
-		c.queueTask(0, func() {
-			c.fire(dn, "toggle", false, false)
-		})
 	}
 }
 
@@ -243,6 +239,11 @@ func (c *Context) focusedContext() *Context {
 // KeyDown dispatches keydown (and keypress when the key produces text).
 // It reports whether the window may run its default shortcut or scroll.
 func (c *Context) KeyDown(k KeyInit) bool {
+	// The page cannot intercept the window's way out of fullscreen.
+	if k.Key == "Escape" && c.fullscreenElement() != nil {
+		c.ExitFullscreen()
+		return false
+	}
 	// Escape cancels a drag, which has the input until it ends.
 	if k.Key == "Escape" && c.cancelDrag() || c.popupKey(k, true) {
 		return false
@@ -338,6 +339,7 @@ func (c *Context) editShortcut(t *html.Node, k KeyInit) {
 // SelectAll selects the focused field, editing host or document body.
 func (c *Context) SelectAll() {
 	c = c.focusedContext()
+	c.completePDF()
 	t := c.keyTarget()
 	if t == nil {
 		return

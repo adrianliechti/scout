@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/iotest"
 	"time"
 )
 
@@ -73,6 +74,167 @@ func getMode(t *testing.T, rt http.RoundTripper, site, mode, u string, h ...stri
 
 func cached(next http.RoundTripper, fsys CacheFS, size int64) http.RoundTripper {
 	return &cacheTransport{cache: newHTTPCache(fsys, size), next: next}
+}
+
+func BenchmarkResourceBody(b *testing.B) {
+	const size = 1 << 20
+	body := strings.Repeat("x", size)
+	u, _ := url.Parse("https://site.test/bundle.js")
+	for _, mode := range []string{"reload", "document", "default", "no-store"} {
+		b.Run(mode, func(b *testing.B) {
+			o := &origin{handler: func(*http.Request) (int, http.Header, string) {
+				return 200, http.Header{"Cache-Control": {"max-age=3600"}}, body
+			}}
+			br := New(Options{Transport: o, Cache: MemoryCache()})
+			defer br.Close()
+			p := br.NewPage()
+			ctx, cancel := context.WithTimeout(b.Context(), p.resourceTimeout())
+			defer cancel()
+			r := resourceRequest{url: u, method: "GET", initiator: u, cache: mode}
+			if mode == "document" {
+				r.mode, r.dest, r.cache = "navigate", "document", "reload"
+			}
+			b.SetBytes(size)
+			b.ReportAllocs()
+			for b.Loop() {
+				res, err := p.roundTrip(ctx, r, http.Header{}, nil)
+				if err != nil || len(res.body) != size {
+					b.Fatalf("bad response: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestResourceBodyOwnership(t *testing.T) {
+	const data = "cached content"
+	release := make(chan struct{})
+	o := &origin{handler: func(r *http.Request) (int, http.Header, string) {
+		h := http.Header{"Cache-Control": {"max-age=0, stale-while-revalidate=60"}, "Etag": {"v1"}}
+		if r.Header.Get("If-None-Match") != "" {
+			<-release
+			h.Set("Cache-Control", "max-age=3600")
+			return 304, h, ""
+		}
+		return 200, h, data
+	}}
+	b := New(Options{Transport: o, Cache: MemoryCache()})
+	defer b.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	p := b.NewPage()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	u, _ := url.Parse("https://example.test/data")
+	read := func() {
+		t.Helper()
+		r := resourceRequest{url: u, method: "GET", initiator: u}
+		res, err := p.roundTrip(ctx, r, http.Header{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(res.body) != data {
+			t.Fatalf("cached body %q", res.body)
+		}
+		res.body[0]++ // as a script receiving a mutable ArrayBuffer might
+	}
+	read() // fetched and stored
+	read() // stale, with a background revalidation in progress
+	unblock()
+	b.cache.bg.Wait()
+	read() // fresh after 304
+	read()
+	if n := o.count("/data"); n != 2 {
+		t.Fatalf("requests %d, want one fetch and one revalidation", n)
+	}
+}
+
+func TestReadResponseBody(t *testing.T) {
+	data := strings.Repeat("abc", 5000)
+	for _, tc := range []struct {
+		length, limit int64
+		failure       error
+	}{
+		{15000, 20000, nil},
+		{12000, 20000, nil},
+		{2 << 20, 2 << 20, nil},
+		{1 << 40, 20000, nil},
+		{-1, 20000, nil},
+		{5000, 7000, nil},
+		{15001, 20000, io.ErrUnexpectedEOF},
+	} {
+		var r io.Reader = strings.NewReader(data)
+		if tc.failure != nil {
+			r = io.MultiReader(r, iotest.ErrReader(tc.failure))
+		}
+		res := &http.Response{ContentLength: tc.length, Body: io.NopCloser(r)}
+		got, err := readResponseBody(res, tc.limit)
+		if err != tc.failure || string(got) != data[:min(int64(len(data)), tc.limit)] {
+			t.Fatalf("%+v: read %d bytes, error %v", tc, len(got), err)
+		}
+	}
+}
+
+func TestChunkedResponseBody(t *testing.T) {
+	// A partial final read, including a non-EOF error, must not publish
+	// scratch storage or silently turn a failed transfer into a hit.
+	const size = len(bodyChunk{})
+	for _, n := range []int{0, size - 1, size, size + 1, 10*size + 3} {
+		data := strings.Repeat("y", n)
+		r := io.MultiReader(strings.NewReader(data), iotest.ErrReader(io.ErrUnexpectedEOF))
+		got, err := readLimitedBody(r, -1, maxBodySize)
+		if err != io.ErrUnexpectedEOF || string(got) != data {
+			t.Fatalf("short response %d: got %d, %v", n, len(got), err)
+		}
+		next, err := readLimitedBody(strings.NewReader(strings.Repeat("x", n+1)), -1, int64(n))
+		if err != nil || string(next) != strings.Repeat("x", n) || string(got) != data {
+			t.Fatalf("mismatched buffers after a second read of %d: %v", n, err)
+		}
+	}
+}
+
+func TestHTTPCacheDocumentBody(t *testing.T) {
+	for _, tc := range []struct {
+		limit, cache int64
+		complete     bool
+	}{{5, 5, true}, {5, 4, true}, {3, 5, false}, {5, 3, false}} {
+		calls := 0
+		s := &storingBody{
+			ReadCloser: io.NopCloser(strings.NewReader("page")),
+			limit:      tc.cache,
+			end: func(data []byte, complete bool) {
+				calls++
+				if complete != tc.complete || complete && string(data) != "page" {
+					t.Errorf("%+v: complete %t, data %q", tc, complete, data)
+				}
+			},
+		}
+		got, err := readResponseBody(&http.Response{Body: s}, tc.limit)
+		s.Close()
+		if calls != 1 || err != nil || string(got) != "page"[:min(4, tc.limit)] {
+			t.Errorf("%+v: calls %d, body %q, error %v", tc, calls, got, err)
+		}
+	}
+}
+
+func TestHTTPCacheTruncatedResponse(t *testing.T) {
+	tr := downloadSite(func(r *http.Request) *http.Response {
+		reader := iotest.TimeoutReader(strings.NewReader("prefix"))
+		return &http.Response{StatusCode: 200, Request: r, Header: http.Header{"Cache-Control": {"max-age=60"}},
+			Body: io.NopCloser(reader), ContentLength: 4096}
+	})
+	b := New(Options{Transport: tr, Cache: MemoryCache()})
+	defer b.Close()
+	p := b.NewPage()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	u, _ := url.Parse("https://example.test/page")
+	for _, dest := range []string{"script", "document"} {
+		r := resourceRequest{url: u, method: "GET", initiator: u, dest: dest, mode: "navigate"}
+		if _, err := p.roundTrip(ctx, r, http.Header{}, nil); !errors.Is(err, iotest.ErrTimeout) {
+			t.Fatalf("%s: expected read error, got %v", dest, err)
+		}
+	}
 }
 
 func TestHTTPCacheFreshness(t *testing.T) {
@@ -197,6 +359,36 @@ func TestHTTPCacheVaryAndPartitions(t *testing.T) {
 	get(t, rt, "https://www.b.test", "https://cdn.test/v", "Accept-Language", "fr")
 	if n := o.count("/v"); n != 3 {
 		t.Errorf("same site: %d requests reached the server, want 3", n)
+	}
+}
+
+func TestOnlyIfCachedNeverUsesNetwork(t *testing.T) {
+	u, _ := url.Parse("https://site.test/a")
+	for _, tc := range []struct {
+		name      string
+		cache     CacheFS
+		method    string
+		initiator *url.URL
+		headers   http.Header
+	}{
+		{"disabled", nil, "GET", u, nil},
+		{"without partition", MemoryCache(), "GET", nil, nil},
+		{"uncached method", MemoryCache(), "POST", u, nil},
+		{"range", MemoryCache(), "GET", u, http.Header{"Range": {"bytes=1-2"}}},
+		{"no-store", MemoryCache(), "GET", u, http.Header{"Cache-Control": {"no-store"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := &origin{handler: func(*http.Request) (int, http.Header, string) {
+				return 200, nil, "network"
+			}}
+			br := New(Options{Transport: o, Cache: tc.cache})
+			defer br.Close()
+			r := resourceRequest{url: u, method: tc.method, initiator: tc.initiator, cache: "only-if-cached"}
+			_, err := br.NewPage().roundTrip(t.Context(), r, tc.headers.Clone(), nil)
+			if err == nil || o.count(u.Path) != 0 {
+				t.Errorf("cache miss returned %v, %d network requests", err, o.count(u.Path))
+			}
+		})
 	}
 }
 
@@ -500,4 +692,248 @@ func TestHTTPCacheStaleWhileRevalidate(t *testing.T) {
 		t.Errorf("a no-cache request: %q, want v7", body)
 	}
 	c.bg.Wait()
+}
+
+func TestHTTPCacheRevalidationFailure(t *testing.T) {
+	var calls atomic.Int32
+	o := &origin{handler: func(r *http.Request) (int, http.Header, string) {
+		n := calls.Add(1)
+		if n == 2 {
+			panic("background transport")
+		}
+		return 200, http.Header{"Cache-Control": {"max-age=0, stale-while-revalidate=60"}}, fmt.Sprint(n)
+	}}
+	c := newHTTPCache(MemoryCache(), 0)
+	defer c.close()
+	rt := &cacheTransport{cache: c, next: o}
+	for i, want := range []string{"1", "1", "1", "3"} {
+		_, body, _ := get(t, rt, "https://example.org", "https://example.org/one")
+		c.bg.Wait()
+		if body != want {
+			t.Errorf("request %d got %q, want %q", i, body, want)
+		}
+	}
+}
+
+type failingCache struct {
+	CacheFS
+	fail bool
+}
+
+func (fsys *failingCache) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	if fsys.fail {
+		panic("cache write")
+	}
+	return fsys.CacheFS.WriteFile(name, data, perm)
+}
+
+func TestHTTPCacheStreamFailure(t *testing.T) {
+	fsys := &failingCache{CacheFS: MemoryCache(), fail: true}
+	rt := cached(&origin{handler: func(r *http.Request) (int, http.Header, string) {
+		return 200, http.Header{"Cache-Control": {"max-age=60"}}, "ok"
+	}}, fsys, 0)
+	defer rt.(*cacheTransport).cache.close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	read := func() {
+		req, _ := http.NewRequestWithContext(withCache(ctx, cacheRequest{partition: "https://example.org", stream: true}), "GET", "https://example.org/test", nil)
+		res, err := rt.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil || string(body) != "ok" {
+			t.Fatalf("body %q: %v", body, err)
+		}
+	}
+	func() {
+		defer func() {
+			if v := recover(); v != "cache write" {
+				t.Errorf("caught %v", v)
+			}
+		}()
+		read()
+	}()
+	fsys.fail = false
+	read()
+}
+
+func BenchmarkReadResponseBody(b *testing.B) {
+	for _, n := range []int{100, 8191, 65536, 1024 * 1024, 5 * 1024 * 1024} {
+		data := strings.Repeat("x", n)
+		for _, length := range []int{-1, n} {
+			b.Run(fmt.Sprintf("%d/length=%d", n, length), func(b *testing.B) {
+				b.SetBytes(int64(n))
+				b.ReportAllocs()
+				for b.Loop() {
+					got, err := readLimitedBody(strings.NewReader(data), int64(length), maxBodySize)
+					if err != nil || len(got) != n {
+						b.Fatal(len(got), err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Measure a new session's first cache hit with an existing directory.
+// The index scan is only needed for eviction.
+func BenchmarkDiskCacheFirstHit(b *testing.B) {
+	fsys, err := DirCache(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer fsys.(io.Closer).Close()
+	for i := 0; i < 2100; i++ {
+		if err := fsys.WriteFile(fmt.Sprintf("%064x", i), []byte("entry"), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	const partition = "https://example.test"
+	req, _ := http.NewRequest("GET", partition+"/script", nil)
+	o := &origin{handler: func(*http.Request) (int, http.Header, string) {
+		return 200, http.Header{"Cache-Control": {"max-age=3600"}}, "body"
+	}}
+	cr := cacheRequest{partition: partition}
+	load := func() *httpCache {
+		c := newHTTPCache(fsys, 0)
+		res, err := c.roundTrip(req, cr, o)
+		if err != nil {
+			b.Fatal(err)
+		}
+		res.Body.Close()
+		return c
+	}
+	load().close()
+	cr.mode = "only-if-cached"
+	b.ReportAllocs()
+	for b.Loop() {
+		c := load()
+		b.StopTimer()
+		c.mu.Lock()
+		done := c.scanning
+		c.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+		c.close()
+		b.StartTimer()
+	}
+}
+
+func BenchmarkDiskCacheStore(b *testing.B) {
+	fsys, err := DirCache(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer fsys.(io.Closer).Close()
+	c := newHTTPCache(fsys, 0)
+	defer c.close()
+	const size = 2 << 20
+	s := &storedResponse{body: make([]byte, size), BodySize: size}
+	name := strings.Repeat("a", 64)
+	b.SetBytes(size)
+	b.ReportAllocs()
+	for b.Loop() {
+		c.store(name, s)
+	}
+}
+
+// Return the file sizes as of the start of the scan, even if loads
+// replace or remove the files before the directory listing arrives.
+type blockedCacheDir struct {
+	fs.FS
+	started, resume chan struct{}
+}
+
+func (d *blockedCacheDir) ReadDir(path string) ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(d.FS, path)
+	for i, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			return nil, err
+		}
+		entries[i] = fs.FileInfoToDirEntry(info)
+	}
+	close(d.started)
+	<-d.resume
+	return entries, err
+}
+
+func TestDiskCachePendingIndex(t *testing.T) {
+	fsys, err := DirCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := fsys.(*dirCache)
+	defer d.Close()
+	hit, removed, changed, untouched := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
+	body := []byte("abc")
+	s := &storedResponse{Key: "k", body: body, BodySize: len(body)}
+	var size int64
+	for _, name := range []string{hit, removed, changed, untouched} {
+		if size, err = s.write(d, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The memory and disk formats must stay interchangeable.
+	mem := MemoryCache()
+	if _, err := s.write(mem, hit); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fs.ReadFile(d, hit)
+	want, _ := fs.ReadFile(mem, hit)
+	if err != nil || string(got) != string(want) {
+		t.Fatalf("unexpected disk format: %q, err %v", got, err)
+	}
+	blocked := &blockedCacheDir{d.fsys, make(chan struct{}), make(chan struct{})}
+	d.fsys = blocked
+	c := newHTTPCache(d, 0)
+	defer c.close()
+	resume := sync.OnceFunc(func() { close(blocked.resume) })
+	defer resume()
+	before := time.Now()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		stored := c.load(hit, "k", &http.Request{})
+		if stored == nil || stored.fileSize != size || string(stored.body) != "abc" {
+			t.Errorf("cache hit: %+v", stored)
+			return
+		}
+		c.remember(hit, stored.fileSize)
+		<-blocked.started
+		c.remove(removed)
+		c.store(changed, &storedResponse{Key: "k", body: []byte("replacement"), BodySize: 11})
+	}()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		resume()
+		t.Fatal("reading the cache directory blocked a request")
+	}
+	c.mu.Lock()
+	done := c.scanning
+	c.mu.Unlock()
+	if done == nil {
+		t.Fatal("no pending scan")
+	}
+	resume()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scan did not finish")
+	}
+	info, err := fs.Stat(d, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.index) != 3 || c.index[changed].size != info.Size() || c.index[untouched].size != size ||
+		c.index[hit].used.Before(before) || c.size != 2*size+info.Size() {
+		t.Fatalf("index after scan: %v (%d bytes)", c.index, c.size)
+	}
+	if _, ok := c.index[removed]; ok {
+		t.Fatal("deleted file restored by the scan")
+	}
 }

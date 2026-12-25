@@ -81,12 +81,14 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		a.Br64Imm(masm.EQ, jT0, 0, s.label())
 		c.pushObject()
 
-	case OpSuperBase:
+	case OpSuperBase, OpSuperCtor:
 		s := c.slow(pc)
 		p := c.pop()
-		if e := c.stack[len(c.stack)-1]; e.inMem() && !e.num {
-			b, o := c.address(e, jT1)
-			c.kindAt(masm.EQ, b, o, kindUninit, s.label())
+		if in.op == OpSuperBase {
+			if e := c.stack[len(c.stack)-1]; e.inMem() && !e.num {
+				b, o := c.address(e, jT1)
+				c.kindAt(masm.EQ, b, o, kindUninit, s.label())
+			}
 		}
 		c.object(jT1, p, s)
 		a.Ld64(jT0, jT1, offObjProto)
@@ -131,6 +133,15 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		} else {
 			c.store(p, 0, c.pop(), false)
 		}
+	case OpResolveGlobal:
+		c.resolveGlobal(pc, in)
+	case OpCheckGlobal:
+		base := len(c.stack) - 2
+		if c.stack[base].how != inStack {
+			return c.step(pc, in)
+		}
+		c.kindAt(masm.EQ, c.home(), c.slotOff(base), kindUninit, c.slow(pc).throws())
+		c.permute(2, 1)
 	case OpGetGlobal, OpGetGlobalTypeof:
 		c.getGlobal(pc, in)
 	case OpPutGlobal:
@@ -536,7 +547,7 @@ func (c *jitCompiler) closure(pc int, in *instr) {
 				own = true
 				a.Ld64(jT2, jFrame, offFrameCells)
 			}
-			a.BrMem64Imm(masm.EQ, jT2, int32(cp.idx)*ptrSize, 0, leave)
+			a.BrMem64Imm(masm.EQ, jT2, cp.idx*ptrSize, 0, leave)
 		}
 	}
 	p, q := c.allocP(), masm.R(0)
@@ -559,7 +570,7 @@ func (c *jitCompiler) closure(pc int, in *instr) {
 			if cp.fromCell {
 				from = jT2
 			}
-			a.Ld64(jT1, from, int32(cp.idx)*ptrSize)
+			a.Ld64(jT1, from, cp.idx*ptrSize)
 			a.St64(p, int32(i)*ptrSize, jT1)
 		}
 	}
@@ -588,9 +599,10 @@ func (c *jitCompiler) literal(pc int, in *instr) {
 	c.reserve(1, 0)
 	leave := c.slow(pc).label()
 	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
-	o, list := c.allocP(), in.a
+	o, list, size := c.allocP(), in.a, objectSize
 	if in.op == OpArray {
 		list += madeSlots + 1
+		size = arraySize
 	} else if in.op == OpObjectLit {
 		a.Ld64(jT2, jCaches, cacheOff(in.c)+offCacheNext)
 		a.Br64Imm(masm.EQ, jT2, 0, leave)
@@ -602,7 +614,7 @@ func (c *jitCompiler) literal(pc int, in *instr) {
 		a.St64(o, offObjShape, jT2)
 	}
 	for i := n - 1; i >= 0; i-- {
-		c.storeMode(o, objectSize+int32(i)*int32(valSize), c.pop(), false, barrierOff)
+		c.storeMode(o, size+int32(i)*int32(valSize), c.pop(), false, barrierOff)
 	}
 	a.Mov(jT0, o)
 	c.pushObject()
@@ -628,7 +640,7 @@ func (c *jitCompiler) restArgs(pc int, in *instr) {
 	c.take(to, offRealmMade+(madeSlots+1)*madeObjectsSize, offObjectsList, offObjectsN, leave)
 	a.Ld64(from, jFrame, offFrameArgs)
 	a.AddImm(from, from, in.a*valSize)
-	a.AddImm(to, jT0, objectSize)
+	a.AddImm(to, jT0, arraySize)
 	loop, done := a.NewLabel(), a.NewLabel()
 	a.Bind(loop)
 	a.Br64Imm(masm.EQ, n, 0, done)
@@ -665,7 +677,7 @@ func (c *jitCompiler) newArray(pc int) {
 	a.Br64Imm(masm.EQ, i, 0, done)
 	a.AddImm(i, i, -1)
 	a.AddMul16(o, jT0, i)
-	a.St64Imm(o, objectSize+offN, int32(kindEmpty))
+	a.St64Imm(o, arraySize+offN, int32(kindEmpty))
 	a.Jmp(fill)
 	a.Bind(done)
 	c.pushObject()
@@ -1127,6 +1139,23 @@ func (c *jitCompiler) globalSlot(p masm.R, site int32, other masm.Label) {
 	a.AddMul16(p, p, jT0)
 }
 
+// Checking that a name exists must never read its value or invoke a getter.
+// The global site proves existence for a lexical or an unchanged own slot.
+func (c *jitCompiler) resolveGlobal(pc int, in *instr) {
+	a, s := c.a, c.slow(pc)
+	site := offRealmSites + int32(Atom(in.a)%Atom(len(realm{}.globalSites)))*int32(unsafe.Sizeof(globalSite{}))
+	found := a.NewLabel()
+	a.Ld64(jT0, jState, offRealm)
+	a.BrMem32Imm(masm.NE, jT0, site+offSiteKey, in.a, s.label())
+	a.BrMem64Imm(masm.NE, jT0, site+offSiteLex, 0, found)
+	a.Ld64(jT1, jT0, offRealmGlobal)
+	a.Ld64(jT1, jT1, offObjShape)
+	a.Br64Mem(masm.NE, jT1, jT0, site+offSiteShape, s.label())
+	a.Bind(found)
+	c.store(c.home(), c.slotOff(len(c.stack)), entry{how: isConst, val: Undefined}, false)
+	c.push(entry{})
+}
+
 func (c *jitCompiler) getGlobal(pc int, in *instr) {
 	c.reserve(1, 0)
 	a, s := c.a, c.slow(pc)
@@ -1320,7 +1349,7 @@ func (c *jitCompiler) getter(pc int, o masm.R, s *slowPath) masm.Label {
 	c.outOfLine(func() {
 		a.Bind(l)
 		c.accessor(o, offAccessorGet, s)
-		n := len(s.stack)
+		n := s.sp
 		this, to, from := n-1, n-1, -1
 		if in := &c.fc.code[pc]; in.op == OpGetField2 { // (which leaves the object)
 			this, to, from = n, n, n-1
@@ -1359,7 +1388,7 @@ func (c *jitCompiler) accessor(o masm.R, off int32, s *slowPath) {
 	a.Ld16(jT1, jT0, offObjFlags)
 	a.BrBits(masm.EQ, jT1, uint32(objClosure), s.label())
 	a.St64(jState, offJitTarget, jT0)
-	c.flushAs(s.stack, s.locals)
+	c.flushSlots(s.first, s.stack, true)
 }
 
 // setter is getter for the OpPutField at pc on the object o, of whose
@@ -1384,7 +1413,7 @@ func (c *jitCompiler) setter(pc int, o masm.R, k int32, s *slowPath) masm.Label 
 		a.AddMul16(o, jT0, jT1)
 		c.kindAt(masm.NE, o, 0, kindAccessor, s.label())
 		c.accessor(o, offAccessorSet, s)
-		n := len(s.stack)
+		n := s.sp
 		// (the operands stay where they are, for Go)
 		for off := int32(0); off < valSize; off += 8 {
 			for _, x := range [][2]int{{n - 2, n}, {n - 1, n + 2}} {
@@ -2213,8 +2242,8 @@ func (c *jitCompiler) slowCall(pc int) *slowPath {
 // callAnyway emits the code of a slowCall.
 func (c *jitCompiler) callAnyway(s *slowPath) {
 	argc := int(c.fc.code[s.pc].a)
-	base := len(s.stack) - argc - 2
-	c.flushAs(s.stack, s.locals)
+	base := s.sp - argc - 2
+	c.flushSlots(s.first, s.stack, true)
 	if c.fc.code[s.pc].op == OpNew {
 		base++
 		c.jumpToConstruct(s.pc, base, argc, false)
@@ -2257,10 +2286,6 @@ func (c *jitCompiler) jumpToConstruct(pc, base, argc int, super bool) {
 	args := 1
 	if super {
 		args = 2
-		a.Ld16(masm.P(1), jT2, offObjFlags)
-		a.BrBits(masm.NE, masm.P(1), uint32(objExotic), slow)
-		a.Ld64(jT2, jT2, offObjProto)
-		a.Br64Imm(masm.EQ, jT2, 0, slow)
 		c.kindAt(masm.NE, jBase, slot(1), KindObject, slow)
 		a.Ld64(masm.P(1), jBase, slot(1)+offP)
 	} else {
@@ -2340,12 +2365,6 @@ func (c *jitCompiler) callSpread(pc int, in *instr) {
 		a.JmpAbs(jitStubs.call)
 	} else {
 		a.Ld64(jT2, jBase, c.slotOff(base)+offP)
-		if mode == spreadSuper {
-			a.Ld16(jT3, jT2, offObjFlags)
-			a.BrBits(masm.NE, jT3, uint32(objExotic), leave)
-			a.Ld64(jT2, jT2, offObjProto)
-			a.Br64Imm(masm.EQ, jT2, 0, leave)
-		}
 		a.Ld64(masm.P(1), jBase, c.slotOff(base+1)+offP)
 		a.AddImm(jT3, jBase, c.slotOff(base))
 		a.JmpAbs(jitStubs.construct)
@@ -2592,6 +2611,11 @@ func always(v bool) test { return func(_, _ masm.Label, _ bool) bool { return v 
 // target is where to jump to for the instruction at pc, with all values in
 // memory.
 func (c *jitCompiler) target(pc int32) masm.Label {
+	// An optimizer fragment compiles one instruction. Its caller handles
+	// both directions of the branch and joins the paths.
+	if c.flow == nil {
+		return c.labels[pc]
+	}
 	j := jump{to: pc, locals: slices.Clone(c.locals)}
 	if int(pc) >= c.pc {
 		c.jumps = append(c.jumps, j)

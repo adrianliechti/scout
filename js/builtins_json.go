@@ -16,14 +16,15 @@ func (r *Runtime) initJSON() {
 	r.setOwn(r.global, r.atoms.internGo("JSON"), objVal(j), propHidden)
 	r.setOwn(j, symToStringTag, StringValue("JSON"), propConfigurable)
 	r.defineFunc(j, "parse", 2, func(r *Runtime, this Value, args []Value) Value {
-		v := r.parseJSON(r.toString(arg(args, 0)))
-		reviver := arg(args, 1)
-		if reviver.isCallable() {
-			root := r.NewObject()
-			r.createDataPropertyOrThrow(root, r.atoms.internGo(""), v)
-			return r.internalizeJSONProperty(root, r.atoms.internGo(""), reviver)
+		text, reviver := r.toString(arg(args, 0)), arg(args, 1)
+		if !reviver.isCallable() {
+			return r.parseJSON(text)
 		}
-		return v
+		w := jsonWalk{r: r, text: text, reviver: reviver, records: make(jsonRecords)}
+		v := r.parseJSONRecords(text, w.records)
+		root := r.NewObject()
+		r.createDataPropertyOrThrow(root, atomEmpty, v)
+		return w.property(root, atomEmpty, jsonRoot, 0)
 	})
 	r.defineFunc(j, "stringify", 3, func(r *Runtime, this Value, args []Value) Value {
 		s, ok := r.jsonStringify(arg(args, 0), arg(args, 1), arg(args, 2))
@@ -68,21 +69,31 @@ type jsonParser[C jsonUnit] struct {
 	i     int
 	depth int
 	// vals are the values that the objects and arrays around p.i have so far
-	vals []Value
+	vals    []Value
+	records jsonRecords // only for JSON.parse with a callable reviver
 }
 
 // parseJSON parses text, which is one value.
 func (r *Runtime) parseJSON(text *String) Value {
+	return r.parseJSONRecords(text, nil)
+}
+
+func (r *Runtime) parseJSONRecords(text *String, records jsonRecords) Value {
 	text.flatten()
 	if text.isWide() {
-		return (&jsonParser[uint16]{r: r, s: text.units()}).parse()
+		return (&jsonParser[uint16]{r: r, s: text.units(), records: records}).parse()
 	}
-	return (&jsonParser[byte]{r: r, s: asciiBytes(text)}).parse()
+	return (&jsonParser[byte]{r: r, s: asciiBytes(text), records: records}).parse()
 }
 
 func (p *jsonParser[C]) parse() Value {
 	p.skipWS()
-	v := p.parseValue()
+	var v Value
+	if p.records == nil {
+		v = p.parseValue()
+	} else {
+		v = p.recordValue(jsonRoot, atomEmpty)
+	}
 	p.skipWS()
 	if p.i < len(p.s) {
 		p.failWhere("Unexpected non-whitespace character after JSON")
@@ -195,6 +206,7 @@ func (p *jsonParser[C]) parseValue() Value {
 	case c == '{':
 		return objVal(p.parseObject())
 	case c == '[':
+		parent := p.i
 		p.enter()
 		base := len(p.vals)
 		if p.peekIs(']') {
@@ -204,7 +216,12 @@ func (p *jsonParser[C]) parseValue() Value {
 		}
 		for {
 			p.skipWS()
-			v := p.parseValue()
+			var v Value
+			if p.records == nil {
+				v = p.parseValue()
+			} else {
+				v = p.recordValue(uint32(parent), indexAtom(uint32(len(p.vals)-base)))
+			}
 			p.vals = append(p.vals, v)
 			p.skipWS()
 			if p.peekIs(',') {
@@ -244,6 +261,7 @@ func (p *jsonParser[C]) parseValue() Value {
 // same keys in the same order: the shape says which one will be next.
 func (p *jsonParser[C]) parseObject() *Object {
 	r := p.r
+	parent := p.i
 	p.enter()
 	if p.peekIs('}') {
 		p.i++
@@ -270,7 +288,15 @@ func (p *jsonParser[C]) parseObject() *Object {
 		}
 		p.i++
 		p.skipWS()
-		v := p.parseValue()
+		var v Value
+		if p.records == nil {
+			v = p.parseValue()
+		} else {
+			if next != nil {
+				key = shape.trans1Key.key
+			}
+			v = p.recordValue(uint32(parent), key)
+		}
 		if next == nil && o == nil {
 			if len(shape.entries) < shapeMaxShared && shape.find(key) < 0 {
 				next = shape.withProp(key, propDefault)
@@ -540,33 +566,81 @@ func (p *jsonParser[C]) parseString() *String {
 }
 
 // internalizeJSONProperty implements §25.5.1.1 InternalizeJSONProperty.
-func (r *Runtime) internalizeJSONProperty(holder *Object, name Atom, reviver Value) Value {
+// A record belongs to one occurrence of a container in the source.
+// Indexing by its opening token and key retains the last duplicate key,
+// handles reordered integer keys, and lets revivers replace a whole subtree.
+type jsonPosition struct {
+	parent uint32
+	name   Atom
+}
+
+type jsonRecord struct {
+	value      Value
+	start, end uint32
+}
+
+type jsonRecords map[jsonPosition]jsonRecord
+
+// Both are outside the range of string offsets.
+const (
+	jsonRoot     = ^uint32(0)
+	jsonDetached = jsonRoot - 1
+)
+
+func (p *jsonParser[C]) recordValue(parent uint32, name Atom) Value {
+	start := p.i
+	v := p.parseValue()
+	p.records[jsonPosition{parent, name}] = jsonRecord{v, uint32(start), uint32(p.i)}
+	return v
+}
+
+type jsonWalk struct {
+	r       *Runtime
+	text    *String
+	reviver Value
+	records jsonRecords
+}
+
+// property implements InternalizeJSONProperty. Re-read each property when
+// visited because earlier calls may have replaced, deleted or added values.
+func (w *jsonWalk) property(holder *Object, name Atom, parent uint32, depth int) Value {
+	r := w.r
+	if depth > 1000 {
+		// A reviver can introduce cycles that the parser never saw.
+		panic(r.newRangeError("Maximum call stack size exceeded"))
+	}
 	val := r.get(holder, name, objVal(holder))
+	ctx := r.NewObject()
+	children := jsonDetached
+	if rec, ok := w.records[jsonPosition{parent, name}]; ok && sameValue(rec.value, val) {
+		if val.IsObject() {
+			children = rec.start
+		} else {
+			r.createDataPropertyOrThrow(ctx, atomSource, strVal(r.substr(w.text, int(rec.start), int(rec.end))))
+		}
+	}
 	if val.IsObject() {
 		o := val.obj()
+		visit := func(k Atom) {
+			nv := w.property(o, k, children, depth+1)
+			if nv.IsUndefined() {
+				r.deleteProperty(o, k)
+			} else {
+				r.createDataProperty(o, k, nv)
+			}
+		}
 		if r.isArray(val) {
 			n := r.lengthOf(o)
 			for i := int64(0); i < n; i++ {
-				k := r.keyOf(i)
-				nv := r.internalizeJSONProperty(o, k, reviver)
-				if nv.IsUndefined() {
-					r.deleteProperty(o, k)
-				} else {
-					r.createDataProperty(o, k, nv)
-				}
+				visit(r.keyOf(i))
 			}
 		} else {
 			for _, k := range r.enumerableOwnKeys(o) {
-				nv := r.internalizeJSONProperty(o, k, reviver)
-				if nv.IsUndefined() {
-					r.deleteProperty(o, k)
-				} else {
-					r.createDataProperty(o, k, nv)
-				}
+				visit(k)
 			}
 		}
 	}
-	return r.call(reviver, objVal(holder), r.atoms.toValue(name), val)
+	return r.call(w.reviver, objVal(holder), r.atoms.toValue(name), val, objVal(ctx))
 }
 
 // enumerableOwnKeys returns the enumerable own string keys of o.
@@ -611,7 +685,7 @@ func (r *Runtime) jsonKeys(o *Object) ([]jsonKey, bool) {
 	if s.json != nil {
 		return s.json, true
 	}
-	if s.dict || s.hasIndex || o.isExotic() || len(o.arr) > 0 || o.class != classObject || r.filling != nil {
+	if s.dict || s.hasIndex || o.isExotic() || o.class != classObject || r.filling != nil {
 		return nil, false
 	}
 	keys := make([]jsonKey, 0, len(s.entries))
@@ -984,8 +1058,8 @@ func (r *Runtime) serializeJSONArray(st *jsonState, o *Object) {
 		k := r.keyOf(i)
 		st.keys[len(st.keys)-1] = k
 		var v Value
-		if o.flags&objFastArray != 0 && !o.isExotic() && i < int64(len(o.arr)) && !o.arr[i].isEmpty() {
-			v = o.arr[i]
+		if a := o.dense(); a != nil && !o.isExotic() && i < int64(len(a.arr)) && !a.arr[i].isEmpty() {
+			v = a.arr[i]
 		} else {
 			v = r.get(o, k, objVal(o))
 		}

@@ -118,8 +118,8 @@ func (c *Context) isDefinedElement(n *html.Node) bool {
 func (c *Context) setCustomState(n *html.Node, s string) {
 	was := c.isDefinedElement(n)
 	c.customState.set(n, s)
-	if c.isDefinedElement(n) != was && cssUsesDefined.Load() {
-		c.elemStateVersion++
+	if c.isDefinedElement(n) != was {
+		c.cssDefinedChanged(n)
 	}
 }
 

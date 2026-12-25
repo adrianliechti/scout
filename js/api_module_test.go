@@ -286,6 +286,94 @@ func TestModuleCycleReexport(t *testing.T) {
 	}
 }
 
+// A new import must wait for the entire cycle even when the requested
+// module has finished its own evaluation.
+func TestModuleCycleEvaluation(t *testing.T) {
+	for _, tc := range []struct{ name, root, leaf, main, want string }{
+		{"wait", `import "leaf"; log.push("root"); await 0; log.push("done")`,
+			`import "root"; log.push("leaf"); await 0; log.push("ready"); export const v = 1`,
+			`import "root"; import "outside"; log.push("main")`, "leaf,ready,root,done,outside1,main"},
+		{"fulfilled leaf", `import "leaf"; await 0; throw failure`, `import "root"; await 0; export const v = 1`,
+			`import "root"; import "outside";`, "failed,failed"},
+		{"sync leaf", `import "leaf"; throw failure`, `import "root"; export const v = 1`,
+			`import "root";`, "failed,failed"},
+		{"async root", `import "leaf"; await 0; throw failure`, `import "root"; export const v = 1`,
+			`import "root";`, "failed,failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := New()
+			files := map[string]string{"root": tc.root, "leaf": tc.leaf, "main": tc.main,
+				"outside": `import {v} from "leaf"; log.push("outside"+v)`}
+			r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, files[spec], nil })
+			re := r.Realm()
+			mustRun(t, re, `globalThis.log=[]; globalThis.failure=new Error("root failed");`)
+			mustRun(t, re, `(async()=>{
+                try {await import("main")} catch (e) {log.push(e===failure?"failed":"wrong");}
+                try {await import("leaf")} catch (e) {log.push(e===failure?"failed":"wrong");}
+            })()`)
+			if err := r.RunJobs(); err != nil {
+				t.Fatal(err)
+			}
+			if got := mustRun(t, re, `log.join()`).String(); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAsyncModuleParents(t *testing.T) {
+	r := New()
+	re := r.Realm()
+	files := map[string]string{
+		"a":      `import "shared"; log.push("a"); Promise.resolve().then(()=>log.push("job"))`,
+		"b":      `import "shared"; log.push("b")`,
+		"c":      `import "a"; log.push("c")`,
+		"shared": `await 1; log.push("shared")`,
+		"main":   `import "c"; import "b"; log.push("main")`,
+	}
+	r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, files[spec], nil })
+	mustRun(t, re, `globalThis.log=[]; import("main")`)
+	if err := r.RunJobs(); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, re, `log.join()`).String(); got != "shared,a,c,b,main,job" {
+		t.Errorf("evaluation order %q", got)
+	}
+}
+
+// Reject as soon as a dependency fails, even if an earlier one is still
+// pending. An unrelated importer of that dependency can still complete.
+func TestModuleConcurrentEvaluation(t *testing.T) {
+	r := New()
+	re := r.Realm()
+	files := map[string]string{
+		"slow":   `await new Promise(resolve=>globalThis.release=resolve); log.push("slow")`,
+		"bad":    `await 0; throw failure`,
+		"broken": `import "slow"; import "bad"; log.push("broken")`,
+		"other":  `import "slow"; log.push("other")`,
+	}
+	r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, files[spec], nil })
+	mustRun(t, re, `
+     globalThis.failure = Error("bad");
+     globalThis.log = [];
+     import("broken").catch(e=>log.push(e===failure?"failed":"wrong"));
+     import("other").then(()=>log.push("done"));
+ `)
+	if err := r.RunJobs(); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, re, `log.join()`).String(); got != "failed" {
+		t.Errorf("before release: %q", got)
+	}
+	mustRun(t, re, `release()`)
+	if err := r.RunJobs(); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, re, `log.join()`).String(); got != "failed,slow,other,done" {
+		t.Errorf("after release: %q", got)
+	}
+}
+
 func TestModuleRequests(t *testing.T) {
 	reqs, err := ModuleRequests(`import a from "a"; import {b} from "b"; export * from "c"; export {d} from "d"; import "a"; export const x = 1;`)
 	if err != nil {
@@ -836,5 +924,195 @@ func TestAwaitUsingInModule(t *testing.T) {
 		if got, want := r.toString(v).String(), "start,used,disposed,after,main 1"; got != want {
 			t.Errorf("got %s, not %s", got, want)
 		}
+	}
+}
+
+// Fetching a graph may consume a prepared tree and find a JSON import.
+// Neither the source nor its dependencies run until evaluation.
+func TestPreparedModuleGraph(t *testing.T) {
+	rt := New()
+	re := rt.Realm()
+	var execute func()
+	rt.SetImportScheduler(func(_ *Realm, fn func()) { execute = fn })
+	var requests []string
+	rt.SetModuleSourceFetcher(func(_ *Realm, spec, ref, typ string, done func(ModuleSource, error)) {
+		requests = append(requests, ref+" "+spec+" "+typ)
+		if spec == "data" && typ == "json" {
+			done(ModuleSource{Name: "data", Source: `{"n":42}`}, nil)
+			return
+		}
+		if spec == "next" {
+			done(PrepareModule("next", `globalThis.ran++;export const a=9;`), nil)
+			return
+		}
+		done(ModuleSource{}, errors.New("unexpected import "+spec))
+	})
+	src := PrepareModule("main", `import value from "data" with {type:"json"}; globalThis.ran=value.n;`)
+	var graph *ModuleGraph
+	re.FetchModuleGraph(src, func(g *ModuleGraph, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		graph = g
+	})
+	if graph == nil || !reflect.DeepEqual(requests, []string{"main data json"}) {
+		t.Fatalf("graph %v requests %q", graph, requests)
+	}
+	if got := mustRun(t, re, "typeof ran").String(); got != "undefined" {
+		t.Fatalf("ran before evaluation: %v", got)
+	}
+	graph.Evaluate(func(_ *Object, err error) {
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	mustRun(t, re, `import("next").then(x=>globalThis.answer=x.a)`)
+	if len(requests) != 2 || execute == nil || mustRun(t, re, "ran").String() != "42" {
+		t.Fatalf("before task: %q, task=%t", requests, execute != nil)
+	}
+	execute()
+	if got := mustRun(t, re, `[ran,answer].join()`).String(); got != "43,9" {
+		t.Fatalf("after task: %q", got)
+	}
+}
+
+// A failure deeper in the first branch takes priority over a failure
+// which happened to arrive first. A cycle in the graph must terminate.
+func TestModuleGraphErrorOrder(t *testing.T) {
+	rt := New()
+	var slow func(ModuleSource, error)
+	early, late := errors.New("early"), errors.New("late")
+	rt.SetModuleSourceFetcher(func(_ *Realm, spec, ref, typ string, done func(ModuleSource, error)) {
+		switch spec {
+		case "b":
+			done(ModuleSource{Name: "b", Source: `import "a"; import "slow"`}, nil)
+		case "slow":
+			slow = done
+		default:
+			done(ModuleSource{}, early)
+		}
+	})
+	var failure error
+	rt.Realm().FetchModuleGraph(ModuleSource{Name: "a", Source: `import "b";import "fast"`}, func(_ *ModuleGraph, err error) { failure = err })
+	if slow == nil || failure != nil {
+		t.Fatalf("before slow response: %v", failure)
+	}
+	slow(ModuleSource{}, late)
+	if failure != late {
+		t.Errorf("got %v, want %v", failure, late)
+	}
+}
+
+func TestClassicImportBase(t *testing.T) {
+	rt := New()
+	re := rt.Realm()
+	var bases []string
+	rt.SetModuleFetcher(func(_ *Realm, spec, ref string, done func(string, string, error)) {
+		bases = append(bases, ref)
+		done(ref+"/dep", "", nil)
+	})
+	const file = "https://cdn.test/x.js"
+	text := `void import("./dep.js")` + strings.Repeat(" ", 2*codeCacheMin)
+	p := PrepareScript(file, text)
+	for _, base := range []string{"about:blank", "", "https://example.test/app/"} {
+		if _, err := re.RunScriptWithBase(file, text, base, 0, 0, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !reflect.DeepEqual(bases, []string{"about:blank", file, "https://example.test/app/"}) {
+		t.Errorf("import bases %q", bases)
+	}
+}
+
+func TestModuleQuotedExportNames(t *testing.T) {
+	r := New()
+	src := map[string]string{
+		"source":    `let n=1; export {n as "*", n as "", n as "😀", n as "\ue000"}; export function change(){n++}; export default 4;`,
+		"named":     `import {"*" as x} from "source"; export {x as first}; export {"*" as second, "" as third} from "source";`,
+		"namespace": `import * as ns from "source"; export {ns}; export * as "" from "source"; export * as "*" from "source";`,
+		"stars":     `export * from "source"; export * from "again";`,
+		"again":     `export * from "source";`,
+	}
+	r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, src[spec], nil })
+	ns, err := r.Realm().RunModule("entry", `
+	 import * as source from "source";
+	 import * as via from "named";
+	 import * as stars from "stars";
+	 import * as names from "namespace";
+	 import {"*" as first, "" as second} from "source";
+	 export const before=first+second;
+	 source.change();
+	 export const after=[first,second,via.first,via.second,via.third,stars["*"],stars[""]].join();
+	 export const ordered=Object.keys(stars).join("/");
+	 export const namespaces=names.ns===source && names[""]===source && names["*"]===source && Object.keys(names).length===3;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"before": "2", "after": "2,2,2,2,2,2,2", "namespaces": "true", "ordered": "/*/change/😀/\ue000"} {
+		if v, _ := ns.Get(key); v.String() != want {
+			t.Errorf("%s = %q, want %q", key, v.String(), want)
+		}
+	}
+	if _, err := r.Realm().RunModule("missing", `export {"*" as x} from "empty";`); err == nil {
+		t.Fatal("named star re-export must resolve")
+	}
+}
+
+func TestModuleNestedStarResolution(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		r := New()
+		src := map[string]string{
+			"a":     `export const value=1;`,
+			"b":     `export const value=2;`,
+			"via":   `export * from "a"; export * from "b"`,
+			"outer": `export * from "via"; export * from "other"`,
+			"other": `export {value} from "a"`,
+		}
+		if same {
+			src["b"] = `export {value} from "a"`
+		}
+		r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, src[spec], nil })
+		re := r.Realm()
+		ns, err := re.RunModule("ns", `import * as outer from "outer"; export const present="value" in outer`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := ns.Get("present"); v != Bool(same) {
+			t.Errorf("same binding %t, present = %v", same, v)
+		}
+		_, err = re.RunModule("direct", `import {value} from "outer"`)
+		if (err == nil) != same {
+			t.Errorf("same binding %t, named import error = %v", same, err)
+		}
+	}
+}
+
+func TestTextAndBytesModuleIdentity(t *testing.T) {
+	r := New()
+	r.SetModuleLoader(func(spec, ref string) (string, string, error) {
+		if spec == "raw" {
+			return spec, "\x00\xff\x80\n", nil
+		}
+		return spec, "42", nil
+	})
+	ns, err := r.Realm().RunModule("entry", `
+ import num from "same" with {type:"json"};
+ import text from "same" with {type:"text"};
+ import bytes from "same" with {type:"bytes"};
+ import * as again from "same" with {type:"bytes"};
+ import raw from "raw" with {type:"bytes"};
+ let failures=0;
+ for(let i=0;i<100;i++){
+   try { bytes[0]=i } catch(e) { if (e instanceof TypeError) failures++ }
+ }
+ export const result=[num===42,text==="42",bytes===again.default,bytes instanceof Uint8Array,
+ bytes.buffer.immutable,bytes.join("."),raw.join("."),failures].join()
+ `)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ns.Get("result"); got.String() != "true,true,true,true,true,52.50,0.255.128.10,100" {
+		t.Fatal(got)
 	}
 }

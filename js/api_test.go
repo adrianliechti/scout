@@ -447,6 +447,25 @@ func TestPeekOwnProperties(t *testing.T) {
 	}
 }
 
+// A snapshot of a dense array owns both the header and its elements.
+func TestArraySnapshot(t *testing.T) {
+	r := New()
+	a := r.Realm().NewArray(Int(3), Int(5))
+	b := a.Snapshot()
+	if err := a.SetIndex(0, Int(7)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetIndex(1, Int(9)); err != nil {
+		t.Fatal(err)
+	}
+	for o, want := range map[*Object][2]Value{a: {Int(7), Int(5)}, b: {Int(3), Int(9)}} {
+		got, err := o.Elements()
+		if err != nil || len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+			t.Errorf("got %v (%v), want %v", got, err, want)
+		}
+	}
+}
+
 // TestSnapshotCalls calls copies of functions from compiled code, which finds
 // what it needs of a function next to the object unless that is a copy.
 func TestSnapshotCalls(t *testing.T) {
@@ -477,6 +496,45 @@ func TestSnapshotCalls(t *testing.T) {
 		}
 		if want := map[string]float64{"own": 3000, "Math.max": 2999, "Array.prototype.push": 3000}[name]; got.Float() != want {
 			t.Errorf("the copy of %s returned %v, want %v", name, got.Float(), want)
+		}
+	}
+}
+
+func TestConstructorRealms(t *testing.T) {
+	r := New()
+	top, other := r.Realm(), r.NewRealm()
+	top.Global().Set("other", objVal(other.Global()))
+	for _, src := range []string{
+		// [[Call]] checks for a class inside the callee's execution context.
+		`try { (other.eval("(class {})"))() } catch (e) { e.constructor===other.TypeError }`,
+		// Errors in the body belong to the callee, failures validating
+		// the result after it returns belong to the caller.
+		`try { new (other.eval("(class extends Object {constructor(){this.x=0}})"))() } catch(e){ e.constructor===other.ReferenceError }`,
+		`try { new (other.eval("(class extends Object {constructor(){}})"))() } catch(e){e.constructor===ReferenceError}`,
+		`try { new (other.eval("(class extends Object {constructor(){return null}})"))() } catch(e){e.constructor===TypeError}`,
+		`new (other.eval("(class extends Object {constructor(){return {ok:true}}})"))().ok`,
+		// When prototype is an object, no GetFunctionRealm follows the trap.
+		`(() => { const p={}, h=Proxy.revocable(function(){},{get(){h.revoke();return p}}); return Object.getPrototypeOf(new h.proxy())===p })()`,
+		`(() => { const h=Proxy.revocable(function(){},{get(){h.revoke();return 0}}); try{new h.proxy()} catch(e){return e.constructor===TypeError} })()`,
+		`(() => {
+            const h=Proxy.revocable(function(){},{});
+            const bound=h.proxy.bind(null);
+            Object.defineProperty(bound,"prototype",{get(){h.revoke()}});
+            try{Reflect.construct(Object,[],bound)} catch(e){return e.constructor===TypeError}
+        })()`,
+		`(() => {
+            class Parent extends Object {constructor(n){if(n===1)return null;if(n===2)return;super()}}
+            class Child extends Parent {constructor(n){super(n)}}
+            for(let i=0;i<300;i++){
+                let n=i%3;
+                try{if(!(new Child(n) instanceof Child)||n!==0)return false}
+                catch(e){if(n===0 || e.constructor!==(n===1?TypeError:ReferenceError))return false}
+            }
+            return true
+        })()`,
+	} {
+		if v := mustRun(t, top, src); v != True {
+			t.Errorf("%s = %v", src, v)
 		}
 	}
 }

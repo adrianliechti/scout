@@ -1,8 +1,11 @@
 package intl
 
 import (
+	"encoding/binary"
 	"strings"
+	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/adrianliechti/scout/internal/uni"
 )
@@ -25,13 +28,28 @@ type CollatorOptions struct {
 
 // Collator compares strings.
 type Collator struct {
-	O      CollatorOptions
-	tailor map[string]int    // letters or digraphs with their primary
-	exp    map[string]string // expansions (-1 in tailor)
-	lang   string
-	frSec  bool // backwards secondary (fr-CA)
-	ascii  *asciiWeights
+	O CollatorOptions
+	*collationRules
+	lang  string
+	frSec bool // backwards secondary (fr-CA)
+	ascii *asciiWeights
 }
+
+// Parsed rules depend only on a built-in tailoring, never on user text.
+// The per-case ASCII tables and the rules are safe to share among realms.
+type collationRules struct {
+	tailor  map[string]int    // letters or digraphs with their primary
+	exp     map[string]string // expansions (-1 in tailor)
+	longest int               // longest tailored spelling in code points
+	digraph bool              // at least one multi-letter ASCII rule
+	tables  [2][2]struct {
+		once    sync.Once
+		weights *asciiWeights
+	}
+}
+
+var defaultRules collationRules
+var parsedRules sync.Map // non-empty values from tailorings -> *collationRules
 
 // asciiWeights has the weights of the ASCII characters, for strings of
 // nothing else: most are. V8 has such a table too. All secondary weights of
@@ -45,17 +63,19 @@ type asciiWeights struct {
 // if they are not a matter of the character alone: with digraphs, numbers
 // or ignored punctuation.
 func (c *Collator) newASCIIWeights() *asciiWeights {
-	if c.O.Numeric || c.O.IgnorePunctuation {
+	if c.O.Numeric || c.O.IgnorePunctuation || c.digraph {
 		return nil
 	}
-	for k := range c.tailor {
-		if len(k) > 1 && isASCII(k) {
-			return nil
-		}
-	}
+	entry := &c.tables[b2i(c.O.Sensitivity == "case")][b2i(c.O.CaseFirst == "upper")]
+	entry.once.Do(func() { entry.weights = c.buildASCIIWeights() })
+	return entry.weights
+}
+
+func (c *Collator) buildASCIIWeights() *asciiWeights {
 	w := &asciiWeights{}
 	for i := range w.primary {
-		es := c.elements(string(rune(i)))
+		var buf [3]elem
+		es := c.elements(string(rune(i)), buf[:0])
 		if len(es) != 1 || es[0].p == 0 || es[0].s != common {
 			return nil
 		}
@@ -65,6 +85,12 @@ func (c *Collator) newASCIIWeights() *asciiWeights {
 }
 
 func isASCII(s string) bool {
+	for len(s) >= 8 {
+		if binary.LittleEndian.Uint64([]byte(s[:8]))&0x8080808080808080 != 0 {
+			return false
+		}
+		s = s[8:]
+	}
 	for i := range len(s) {
 		if s[i] >= 0x80 {
 			return false
@@ -159,9 +185,9 @@ var tailorings = map[string]string{
 // NewCollator creates a collator for a locale (and its collation).
 func NewCollator(tag string, o CollatorOptions) *Collator {
 	t, _ := ParseTag(tag)
-	c := &Collator{O: o, lang: t.Lang, tailor: map[string]int{}, exp: map[string]string{}}
+	c := &Collator{O: o, lang: t.Lang}
 	spec := tailorings[t.Lang]
-	if t.Lang == "de" && o.Collation == "phonebk" {
+	if t.Lang == "de" && (o.Collation == "phonebk" || o.Usage == "search") {
 		spec = tailorings["de-phonebk"]
 	}
 	c.frSec = t.Lang == "fr" && t.Region == "CA"
@@ -171,6 +197,19 @@ func NewCollator(tag string, o CollatorOptions) *Collator {
 			c.O.CaseFirst = "upper"
 		}
 	}
+	c.collationRules = rulesFor(spec)
+	c.ascii = c.newASCIIWeights()
+	return c
+}
+
+func rulesFor(spec string) *collationRules {
+	if spec == "" {
+		return &defaultRules
+	}
+	if rules, ok := parsedRules.Load(spec); ok {
+		return rules.(*collationRules)
+	}
+	c := &collationRules{tailor: make(map[string]int)}
 	after := map[string]int{}
 	for _, rule := range strings.Fields(spec) {
 		switch {
@@ -189,17 +228,24 @@ func NewCollator(tag string, o CollatorOptions) *Collator {
 			} else if len([]rune(same)) == 2 {
 				// an expansion (de phonebook: ä is ae)
 				c.tailor[l] = -1
+				if c.exp == nil {
+					c.exp = make(map[string]string)
+				}
 				c.exp[l] = same
 			} else {
 				c.tailor[l] = c.primaryOf(same)
 			}
 		}
 	}
-	c.ascii = c.newASCIIWeights()
-	return c
+	for key := range c.tailor {
+		c.longest = max(c.longest, utf8.RuneCountInString(key))
+		c.digraph = c.digraph || len(key) > 1 && isASCII(key)
+	}
+	rules, _ := parsedRules.LoadOrStore(spec, c)
+	return rules.(*collationRules)
 }
 
-func (c *Collator) primaryOf(s string) int {
+func (c *collationRules) primaryOf(s string) int {
 	if p, ok := c.tailor[s]; ok {
 		return p
 	}
@@ -224,9 +270,16 @@ const common = 5
 // pinyinAccents sort before the plain vowel in Chinese (pinyin tones).
 var pinyinAccents = map[rune]int{0x304: 1, 0x301: 2, 0x30C: 3, 0x300: 4}
 
-func (c *Collator) elements(s string) []elem {
-	src := []rune(s)
-	var out []elem
+func (c *Collator) elements(s string, out []elem) []elem {
+	// Canonically equivalent sequences must match before tailoring.
+	// This also orders combining marks belonging to different input runes.
+	var composed [48]rune
+	src := uni.NormalizeBuffer([]rune(s), "NFC", composed[:])
+	if len(src) > cap(out) {
+		// Allow some extra weights for accents and expansions.
+		out = make([]elem, 0, max(len(src), min(len(s), len(src)+len(src)/4)))
+	}
+	asciiNumbers := c.O.Numeric && isASCII(s)
 	lowerOf := func(r rune) rune {
 		if c.lang == "tr" || c.lang == "az" {
 			switch r {
@@ -245,26 +298,26 @@ func (c *Collator) elements(s string) []elem {
 		// tailored digraphs and letters (on the composed text, also in
 		// their compatibility forms)
 		matched := false
-		for n := 3; n >= 1; n-- {
-			if i+n > len(src) {
-				continue
-			}
-			var sb strings.Builder
-			for _, x := range src[i : i+n] {
-				sb.WriteRune(lowerOf(x))
-			}
-			k := sb.String()
+		var key [3]rune
+		count := min(c.longest, len(src)-i, len(key))
+		for j := 0; j < count; j++ {
+			key[j] = lowerOf(src[i+j])
+		}
+		for n := count; n >= 1; n-- {
+			k := string(key[:n])
 			variant := 0
 			p, ok := c.tailor[k]
 			if !ok {
-				nk := string(uni.Normalize(uni.Normalize([]rune(k), "NFKD"), "NFC"))
-				if nk == k {
+				if isASCII(k) {
 					continue
 				}
-				if p, ok = c.tailor[nk]; !ok {
+				var buf [8]rune
+				normalized := uni.NormalizeBuffer(key[:n], "NFKC", buf[:])
+				k = string(normalized)
+				if p, ok = c.tailor[k]; !ok {
 					continue
 				}
-				k, variant = nk, 2
+				variant = 2
 			}
 			if p == -1 {
 				// an expansion: its letters, then a secondary difference
@@ -284,12 +337,21 @@ func (c *Collator) elements(s string) []elem {
 		}
 		i++
 		switch {
+		case r < 128 && lr >= 'a' && lr <= 'z':
+			out = append(out, elem{p: latin(lr), s: common, t: b2i(upper)})
+			continue
 		case c.O.Numeric && r >= '0' && r <= '9':
 			j := i
 			for j < len(src) && src[j] >= '0' && src[j] <= '9' {
 				j++
 			}
-			digits := strings.TrimLeft(string(src[i-1:j]), "0")
+			var digits string
+			if asciiNumbers {
+				digits = s[i-1 : j]
+			} else {
+				digits = string(src[i-1 : j])
+			}
+			digits = strings.TrimLeft(digits, "0")
 			out = append(out, elem{p: pDigit, num: digits, s: common})
 			i = j
 			continue
@@ -322,8 +384,13 @@ func (c *Collator) elements(s string) []elem {
 			continue
 		}
 		// decompose: the base letter and its accents
-		dec := uni.Normalize([]rune{r}, "NFKD")
-		variant := len(dec) > 1 && uni.Normalize([]rune{r}, "NFD")[0] != dec[0] || len(dec) == 1 && dec[0] != r && uni.Normalize([]rune{r}, "NFD")[0] == r
+		var compat, canon [4]rune
+		dec := uni.NormalizeBuffer([]rune{r}, "NFKD", compat[:])
+		variant := false
+		if len(dec) > 1 || dec[0] != r {
+			first := uni.NormalizeBuffer([]rune{r}, "NFD", canon[:])[0]
+			variant = len(dec) > 1 && first != dec[0] || len(dec) == 1 && first == r
+		}
 		for _, d := range dec {
 			if uni.CombiningClass(d) != 0 || unicode.Is(unicode.Mn, d) {
 				if c.lang == "zh" && len(out) > 0 && out[len(out)-1].s == common {
@@ -396,8 +463,14 @@ func (c *Collator) Compare(a, b string) int {
 	if c.ascii != nil && isASCII(a) && isASCII(b) {
 		return c.ascii.compare(a, b, c.O.Sensitivity != "base" && c.O.Sensitivity != "accent")
 	}
-	ea, eb := c.elements(a), c.elements(b)
-	return c.compareElements(ea, eb)
+	return c.compareText(a, b)
+}
+
+// Keep the temporary weights off the heap for short names. Keeping the
+// buffers in this function leaves the ASCII path with a small frame.
+func (c *Collator) compareText(a, b string) int {
+	var x, y [24]elem
+	return c.compareElements(c.elements(a, x[:0]), c.elements(b, y[:0]))
 }
 
 func (c *Collator) compareElements(ea, eb []elem) int {
@@ -447,7 +520,7 @@ func (c *Collator) tertiary(e elem) int {
 }
 
 func dropVariable(es []elem) []elem {
-	out := es[:0:0]
+	out := es[:0]
 	for _, e := range es {
 		if !e.vari {
 			out = append(out, e)

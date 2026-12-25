@@ -397,7 +397,7 @@ func (c *Context) canHaveFocus(n *html.Node) bool {
 		img := c.areaImage(n)
 		return img != nil && c.isRendered(img)
 	}
-	if !c.isRendered(n) {
+	if !c.isRendered(n) || c.cssInSkippedContents(n) {
 		return false
 	}
 	es := c.cssStyleOf(n, "")

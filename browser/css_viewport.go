@@ -33,23 +33,52 @@ func (c *Context) cssMediaChanged(sc *cssScope) bool {
 	return false
 }
 
-// Values computed from the viewport's size are told from the others as they
-// are computed: resolving a viewport unit, and reading such a value, counts
-// (Context.viewReads), and the properties computed meanwhile depend on it.
+// A computed value may use viewport units or the metrics of a font
+// (ch, ex, cap, lh), directly or by reading an already computed value.
+// Count each kind while computing a property, including inherited values.
+type cssUnits uint8
 
-// ofView marks a value of the style as computed from the viewport's size
-// ("": what the layout reads of it).
-func (es *cssElemStyle) ofView(prop string) {
-	es.values()
-	if es.vals.view == nil {
-		es.vals.view = map[string]bool{}
-	}
-	es.vals.view[prop] = true
+const (
+	cssViewUnits cssUnits = 1 << iota
+	cssFontUnits
+)
+
+type cssUnitReads struct {
+	view, font uint64
 }
 
-// readsView reports whether a value of the style depends on the viewport's
-// size.
-func (es *cssElemStyle) readsView() bool { return es.vals != nil && es.vals.view != nil }
+func (r *cssUnitReads) read(units cssUnits) {
+	if units&cssViewUnits != 0 {
+		r.view++
+	}
+	if units&cssFontUnits != 0 {
+		r.font++
+	}
+}
+
+func (r cssUnitReads) since(prev cssUnitReads) cssUnits {
+	var u cssUnits
+	if r.view != prev.view {
+		u |= cssViewUnits
+	}
+	if r.font != prev.font {
+		u |= cssFontUnits
+	}
+	return u
+}
+
+// ofUnits marks a value of the style as depending on the units read
+// while computing it (an empty prop is what layout reads of the style).
+func (es *cssElemStyle) ofUnits(prop string, units cssUnits) {
+	v := es.computedVals()
+	v.uses |= units
+	if prop != "" {
+		if v.units == nil {
+			v.units = map[string]cssUnits{}
+		}
+		v.units[prop] |= units
+	}
+}
 
 // cssViewportChanged drops the styles that the viewport's size vw x vh
 // changes.
@@ -68,15 +97,19 @@ func (c *Context) cssViewportChanged(st *cssState, vw, vh float64) {
 			sc.key, sc.stale, st.stale = "", true, true
 		}
 	}
-	// the values
+	c.cssUnitsChanged(st, cssViewUnits)
+}
+
+// cssUnitsChanged drops only the styles that read a unit whose basis
+// changed. Their declarations still match.
+func (c *Context) cssUnitsChanged(st *cssState, units cssUnits) {
 	st.share = nil
 	outdate := func(es *cssElemStyle) bool {
-		if !es.readsView() {
+		if es.vals == nil || es.vals.uses&units == 0 {
 			return false
 		}
 		if es.changed == nil {
-			// (what the elements below read of it depends on the viewport
-			// too: none reads another value)
+			// Values read below carry the same dependencies.
 			es.changed = map[string]bool{}
 		}
 		return true

@@ -23,6 +23,7 @@ import (
 // A codeImage is the image of a function. What is in it never changes, except
 // that full is set once.
 type codeImage struct {
+	head codeHead
 	// lazy is what to make of it before it is called, if that is when it is
 	// compiled.
 	lazy *funcImage
@@ -55,7 +56,7 @@ const (
 // atomOperand returns which operand of an instruction is an atom.
 func atomOperand(op Op) (which uint32, ok bool) {
 	switch op {
-	case OpGetGlobal, OpGetGlobalTypeof, OpPutGlobal, OpDeleteVar, OpThrowConst, OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete,
+	case OpResolveGlobal, OpCheckGlobal, OpGetGlobal, OpGetGlobalTypeof, OpPutGlobal, OpDeleteVar, OpThrowConst, OpWithGet, OpWithGetRef, OpWithResolve, OpWithPut, OpWithDelete,
 		OpGetField, OpGetField2, OpPutField, OpDeleteField, OpSuperBase, OpPrivateSym, OpDefineField, OpDefineMethod, OpDefineVarObj:
 		return atomInA, true
 	case OpGetLocChk, OpPutLocChk, OpGetCellChk, OpPutCellChk, OpGetCloChk, OpPutCloChk:
@@ -77,7 +78,7 @@ func (a Atom) isNamed() bool { return a&atomIndexBit == 0 && a >= atomFirstDynam
 // imageOf returns the image of the function fc, which was compiled with the
 // atoms t and has not run yet.
 func imageOf(fc *funcCode, t *atomTable) *codeImage {
-	img := &codeImage{}
+	img := &codeImage{head: fc.codeHead}
 	if fc.lazy != nil {
 		img.lazy = newFuncImage(fc, t)
 	} else {
@@ -164,6 +165,7 @@ func (b *codeBody) mapAtoms(to func(Atom) Atom) {
 	for i, d := range x.globalDecls {
 		c := *d
 		c.vars, c.funcs, c.lexical = list(d.vars), list(d.funcs), list(d.lexical)
+		c.annexB = list(d.annexB)
 		x.globalDecls[i] = &c
 	}
 }
@@ -194,7 +196,7 @@ func ownStrings(v Value) Value {
 
 // fromImage returns the code of img for r.
 func (r *Runtime) fromImage(img *codeImage) *funcCode {
-	fc := &funcCode{}
+	fc := &funcCode{codeHead: img.head}
 	x := img.lazy
 	if x == nil {
 		x = img.full.Load()

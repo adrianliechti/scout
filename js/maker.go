@@ -378,15 +378,17 @@ func fillZero[T any](list []*T) {
 
 // kinds are what the shelves for Go code are for.
 type kinds struct {
-	match1      kind[matchObject[[1]Value]]
-	match2      kind[matchObject[[2]Value]]
-	match4      kind[matchObject[[4]Value]]
-	coroutine6  kind[coroutineWith[[6]Value]]
-	coroutine10 kind[coroutineWith[[10]Value]]
-	coroutine14 kind[coroutineWith[[14]Value]]
-	coroutine22 kind[coroutineWith[[22]Value]]
-	extended    kind[extObject]
-	promise     kind[promiseObject]
-	iter        kind[iterRecord]
-	rope        kind[String]
+	match1         kind[matchObject[[1]Value]]
+	match2         kind[matchObject[[2]Value]]
+	match4         kind[matchObject[[4]Value]]
+	asyncFunction  kind[asyncState]
+	asyncGenerator kind[asyncGeneratorState]
+	coroutine6     kind[coroutineWith[[6]Value]]
+	coroutine10    kind[coroutineWith[[10]Value]]
+	coroutine14    kind[coroutineWith[[14]Value]]
+	coroutine22    kind[coroutineWith[[22]Value]]
+	extended       kind[extObject]
+	promise        kind[promiseObject]
+	iter           kind[iterRecord]
+	rope           kind[String]
 }

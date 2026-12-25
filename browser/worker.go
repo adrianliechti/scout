@@ -2,10 +2,11 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
-	"sync"
 
 	"github.com/adrianliechti/scout/js"
 )
@@ -35,6 +36,7 @@ type workerState struct {
 	owners   []sharedOwner // a SharedWorker's connected objects
 
 	terminated bool  // terminate(), owner gone or close() took effect
+	closing    bool  // close() has stopped incoming events
 	ready      bool  // the script ran: messages to the worker flow
 	inbox      []any // messages for the worker, oldest first
 	outbox     []func()
@@ -56,29 +58,34 @@ type portBridge struct {
 	}
 }
 
-var workerReg = struct {
-	sync.Mutex
+// Workers and the ports between them run on their page's event loop.
+// Keep the live set here, so a stopped worker cannot root a discarded
+// document through a global registry or an owner's unload callback.
+type pageWorkers struct {
 	seq     int64
 	list    []*workerState
 	bridges map[int64]*portBridge
-}{bridges: map[int64]*portBridge{}}
+}
+
+func (ws *workerState) register() {
+	r := &ws.page.workers
+	r.seq++
+	ws.id = r.seq
+	r.list = append(r.list, ws)
+}
 
 // workerContexts lists the live worker realms of the page.
 func (p *Page) appendWorkerContexts(out []*Context) []*Context {
-	workerReg.Lock()
-	defer workerReg.Unlock()
-	for _, ws := range workerReg.list {
-		if ws.page == p && ws.ctx != nil && !ws.ctx.disposed {
+	for _, ws := range p.workers.list {
+		if ws.ctx != nil && !ws.ctx.disposed {
 			out = append(out, ws.ctx)
 		}
 	}
 	return out
 }
 
-func workerByID(id int64) *workerState {
-	workerReg.Lock()
-	defer workerReg.Unlock()
-	for _, ws := range workerReg.list {
+func (p *Page) workerByID(id int64) *workerState {
+	for _, ws := range p.workers.list {
 		if ws.id == id {
 			return ws
 		}
@@ -86,13 +93,31 @@ func workerByID(id int64) *workerState {
 	return nil
 }
 
-func (ws *workerState) unregister() {
-	workerReg.Lock()
-	defer workerReg.Unlock()
-	for i, x := range workerReg.list {
-		if x == ws {
-			workerReg.list = without(workerReg.list, i)
-			return
+// dropWorkerClients disconnects the discarded realm. Termination can
+// recursively stop other workers and remove them from the live list.
+func (c *Context) dropWorkerClients() {
+	r := &c.page.workers
+	for _, ws := range slices.Clone(r.list) {
+		if ws.shared {
+			ws.dropOwner(c)
+		} else if ws.owner == c && ws.service == nil {
+			ws.terminate()
+		}
+	}
+	for id, b := range r.bridges {
+		for side := range b.ends {
+			e := &b.ends[side]
+			if e.ctx != c {
+				continue
+			}
+			e.ctx, e.fn, e.pending = nil, js.Undefined, nil
+			e.gone = true
+			// Queued deliveries already hold b. A port still in
+			// transit needs its ID until it can drain its queue.
+			peer := &b.ends[1-side]
+			if peer.ctx != nil || len(peer.pending) == 0 {
+				delete(r.bridges, id)
+			}
 		}
 	}
 }
@@ -103,12 +128,15 @@ func (ws *workerState) terminate() {
 		return
 	}
 	ws.terminated = true
+	r := &ws.page.workers
+	if i := slices.Index(r.list, ws); i >= 0 {
+		r.list = slices.Delete(r.list, i, i+1)
+	}
 	ws.inbox = nil
 	ws.outbox = nil
 	if ws.ctx != nil {
 		ws.ctx.dispose()
 	}
-	ws.unregister()
 }
 
 // ---------------------------------------------------------------------------
@@ -125,6 +153,11 @@ func exportNeutral(v js.Value) any {
 	o, ok := asObj(v)
 	if !ok {
 		return v
+	}
+	// Only a transferred canvas carries a surface. Worker realms share
+	// the page's event loop and the sender has already been detached.
+	if s, ok := cvHost(v).(*cvSurface); ok {
+		return s
 	}
 	if o.ClassName() == "Array" {
 		n := int(toInt(jsGet(o, "length")))
@@ -160,6 +193,8 @@ func importNeutral(vm *js.Realm, x any) js.Value {
 		return toValue(vm, items).Object().Value()
 	case []byte:
 		return vm.NewArrayBuffer(append([]byte{}, v...)).Value()
+	case *cvSurface:
+		return vm.NewInstance(cvHandleClass, v).Value()
 	case *neutralObj:
 		o := vm.NewObject()
 		for i, k := range v.keys {
@@ -179,46 +214,40 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 	vm := c.realm()
 	_ = n.Set("isWorker", js.Bool(c.worker != nil))
 
-	// N.workerNew(obj, url, type, name, blob) -> id. blob is undefined
-	// (fetch url), null (a revoked blob URL: load failure) or the
-	// {bytes, type} of a blob URL resolved at construction.
+	// N.workerNew(obj, url, type, name) -> id.
 	_ = n.Set("workerNew", newFn(vm, "workerNew", func(call *js.Call) (js.Value, error) {
 		ws := c.newWorker(call, false)
-		c.onDispose = append(c.onDispose, ws.terminate)
-		ws.begin(call.Arg(4))
+		ws.begin()
 		return js.Int(ws.id), nil
 	}))
-	// N.sharedWorkerConnect(obj, url, type, name, blob, port): connects a
+	// N.sharedWorkerConnect(obj, url, type, name, port): connects a
 	// SharedWorker object to the page's worker for (url, name), creating
 	// it if needed; port is the serialized worker side of its port.
 	_ = n.Set("sharedWorkerConnect", newFn(vm, "sharedWorkerConnect", func(call *js.Call) (js.Value, error) {
 		obj, _ := asObj(call.Arg(0))
 		u, name := call.String(1), call.String(3)
 		var ws *workerState
-		workerReg.Lock()
-		for _, x := range workerReg.list {
-			if x.shared && x.page == c.page && !x.terminated && x.url.String() == u && x.name == name && sameOrigin(x.owner, c) {
+		for _, x := range c.page.workers.list {
+			if x.shared && !x.closing && x.url.String() == u && x.name == name && sameOrigin(x.owner, c) {
 				ws = x
 			}
 		}
-		workerReg.Unlock()
 		fresh := ws == nil
 		if fresh {
 			ws = c.newWorker(call, true)
 		}
 		ws.owners = append(ws.owners, sharedOwner{c, obj})
-		c.onDispose = append(c.onDispose, func() { ws.dropOwner(c) })
-		ws.inbox = append(ws.inbox, exportNeutral(call.Arg(5)))
+		ws.inbox = append(ws.inbox, exportNeutral(call.Arg(4)))
 		if fresh {
-			ws.begin(call.Arg(4))
+			ws.begin()
 		} else if ws.ready {
 			ws.post(ws.deliverOne)
 		}
 		return js.Undefined, nil
 	}))
 	_ = n.Set("workerPost", newFn(vm, "workerPost", func(call *js.Call) (js.Value, error) {
-		ws := workerByID(toInt(call.Arg(0)))
-		if ws == nil || ws.terminated {
+		ws := c.page.workerByID(toInt(call.Arg(0)))
+		if ws == nil || ws.terminated || ws.closing {
 			return js.Undefined, nil
 		}
 		ws.inbox = append(ws.inbox, exportNeutral(call.Arg(1)))
@@ -228,7 +257,7 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		return js.Undefined, nil
 	}))
 	_ = n.Set("workerTerminate", newFn(vm, "workerTerminate", func(call *js.Call) (js.Value, error) {
-		if ws := workerByID(toInt(call.Arg(0))); ws != nil {
+		if ws := c.page.workerByID(toInt(call.Arg(0))); ws != nil {
 			ws.terminate()
 		}
 		return js.Undefined, nil
@@ -236,16 +265,17 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 
 	// Ports entangled across realms (worker.js).
 	_ = n.Set("portBridgeNew", newFn(vm, "portBridgeNew", func(*js.Call) (js.Value, error) {
-		workerReg.Lock()
-		defer workerReg.Unlock()
-		workerReg.seq++
-		workerReg.bridges[workerReg.seq] = &portBridge{}
-		return js.Int(workerReg.seq), nil
+		r := &c.page.workers
+		if r.bridges == nil {
+			r.bridges = make(map[int64]*portBridge)
+		}
+		r.seq++
+		r.bridges[r.seq] = &portBridge{}
+		return js.Int(r.seq), nil
 	}))
 	_ = n.Set("portBridgeAttach", newFn(vm, "portBridgeAttach", func(call *js.Call) (js.Value, error) {
-		workerReg.Lock()
-		b := workerReg.bridges[toInt(call.Arg(0))]
-		workerReg.Unlock()
+		id := toInt(call.Arg(0))
+		b := c.page.workers.bridges[id]
 		side := int(toInt(call.Arg(1))) & 1
 		if b == nil {
 			return js.Undefined, nil
@@ -255,22 +285,13 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		for range e.pending {
 			c.post(func() { b.deliverOne(side) })
 		}
-		id := toInt(call.Arg(0))
-		c.onDispose = append(c.onDispose, func() { // drop the realm's end
-			e.ctx, e.fn, e.pending = nil, js.Undefined, nil
-			e.gone = true
-			if b.ends[1-side].gone {
-				workerReg.Lock()
-				delete(workerReg.bridges, id)
-				workerReg.Unlock()
-			}
-		})
+		if b.ends[1-side].gone {
+			delete(c.page.workers.bridges, id)
+		}
 		return js.Undefined, nil
 	}))
 	_ = n.Set("portBridgeSend", newFn(vm, "portBridgeSend", func(call *js.Call) (js.Value, error) {
-		workerReg.Lock()
-		b := workerReg.bridges[toInt(call.Arg(0))]
-		workerReg.Unlock()
+		b := c.page.workers.bridges[toInt(call.Arg(0))]
 		if b == nil {
 			return js.Undefined, nil
 		}
@@ -331,22 +352,36 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 	}))
 	// N.workerClose(): self.close() takes effect once the current task ends.
 	_ = n.Set("workerClose", newFn(vm, "workerClose", func(*js.Call) (js.Value, error) {
+		if ws.closing {
+			return js.Undefined, nil
+		}
+		ws.closing = true
 		ws.inbox = nil
 		ws.ready = false
 		c.timers = nil // closing: no more tasks run here
 		c.timerMap = map[int]*jsTimer{}
-		c.post(ws.terminate)
+		// The current task may still post messages or report an error.
+		// Drain those on the owner's lane before dropping the worker.
+		c.post(func() { ws.owner.post(ws.terminate) })
 		return js.Undefined, nil
 	}))
-	// N.importScriptFetch(url) -> source text, fetched synchronously.
+	// N.importScriptFetch(url) -> text, response URL and import base.
 	_ = n.Set("importScriptFetch", newFn(vm, "importScriptFetch", func(call *js.Call) (js.Value, error) {
 		raw := call.String(0)
 		u, err := url.Parse(raw)
 		if err == nil {
-			res, err2 := c.page.doRequest(context.Background(), resourceRequest{url: u, typ: "Script", loaderID: c.loaderID,
-				referrer: c.referrerTo(u), dest: "script", mode: "no-cors", initiator: c.url, headers: http.Header{"Accept": {"*/*"}}, client: c})
+			req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID,
+				referrer: c.referrerTo(u), dest: "script", mode: "no-cors", initiator: c.url, headers: http.Header{"Accept": {"*/*"}}, client: c}
+			c.bindBlob(&req)
+			res, err2 := c.page.doRequest(context.Background(), req)
 			if err2 == nil && res.status < 400 {
-				return js.Str(string(res.body)), nil
+				result := vm.NewObject()
+				_ = result.Set("text", js.Str(encUTF8Decode(res.body)))
+				_ = result.Set("url", js.Str(res.url.String()))
+				if responseCrossOrigin(c.origin(), res) {
+					_ = result.Set("base", js.Str("about:blank"))
+				}
+				return result.Value(), nil
 			}
 		}
 		return js.Undefined, js.DOMException("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+raw+"' failed to load.")
@@ -354,24 +389,9 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 	// N.workerRunScript(src, url): runs a classic script in the global
 	// scope; its exceptions propagate to the caller.
 	_ = n.Set("workerRunScript", newFn(vm, "workerRunScript", func(call *js.Call) (js.Value, error) {
-		return vm.RunScript(call.String(1), call.String(0))
+		return vm.RunScriptWithBase(call.String(1), call.String(0), call.String(2), 0, 0, nil)
 	}))
-	// N.ownerBlob(url) -> {bytes, type} | null: a blob URL of the worker's
-	// owner (or its owners).
-	_ = n.Set("ownerBlob", newFn(vm, "ownerBlob", func(call *js.Call) (js.Value, error) {
-		for o := ws.owner; o != nil && !o.disposed; {
-			if fn, ok := assertFunction(jsGet(o.native(), "blobLookup")); ok {
-				if v, err := fn(js.Undefined, call.Arg(0)); err == nil && !v.IsNull() && !v.IsUndefined() {
-					return importNeutral(vm, exportNeutral(v)), nil
-				}
-			}
-			if o.worker == nil {
-				break
-			}
-			o = o.worker.owner
-		}
-		return js.Null, nil
-	}))
+
 }
 
 // ---------------------------------------------------------------------------
@@ -385,38 +405,32 @@ func (c *Context) newWorker(call *js.Call, shared bool) *workerState {
 	if obj == nil || err != nil {
 		c.throwType("Failed to construct 'Worker': invalid arguments.")
 	}
-	workerReg.Lock()
-	defer workerReg.Unlock()
-	workerReg.seq++
-	ws := &workerState{id: workerReg.seq, page: c.page, owner: c, obj: obj, url: u, loaderID: newLoaderID(),
+	ws := &workerState{page: c.page, owner: c, obj: obj, url: u, loaderID: newLoaderID(),
 		module: call.String(2) == "module", name: call.String(3), shared: shared}
-	workerReg.list = append(workerReg.list, ws)
+	ws.register()
 	return ws
 }
 
 // post queues a task of the worker's.
 func (ws *workerState) post(fn func()) { ws.page.tasks.push(laneAside, fn) }
 
-// begin loads the worker's script: blob is undefined (fetch the URL), null
-// (a revoked blob URL: load failure) or the {bytes, type} of a blob URL
-// resolved at construction.
-func (ws *workerState) begin(blob js.Value) {
-	switch {
-	case blob.IsNull():
-		ws.owner.post(ws.loadFailed)
-	case !blob.IsUndefined() && !ws.allowed(ws.url):
-		ws.owner.post(ws.loadFailed)
-	case !blob.IsUndefined():
-		src := ""
-		if o, ok := asObj(blob); ok {
-			if b, ok := exportNeutral(jsGet(o, "bytes")).([]byte); ok {
-				src = string(b)
-			}
-		}
-		ws.post(func() { ws.start(src, ws.url) })
-	default:
+// Resolve a blob URL before returning to the caller. A later revoke
+// cannot cancel the worker, and no JavaScript ArrayBuffer is needed.
+func (ws *workerState) begin() {
+	if ws.url.Scheme != "blob" {
 		ws.fetch()
+		return
 	}
+	entry, ok := ws.owner.localBlob(ws.url.String())
+	if !ok || !ws.allowed(ws.url) {
+		ws.owner.post(ws.loadFailed)
+		return
+	}
+	ws.post(func() {
+		if !ws.terminated && !ws.owner.disposed {
+			ws.start(encUTF8Decode(entry.data), ws.url)
+		}
+	})
 }
 
 // allowed reports whether the policy of the owner allows a worker of the
@@ -434,6 +448,7 @@ func (ws *workerState) dropOwner(c *Context) {
 			kept = append(kept, o)
 		}
 	}
+	clear(ws.owners[len(kept):])
 	ws.owners = kept
 	if len(kept) == 0 {
 		ws.terminate()
@@ -445,11 +460,11 @@ func (ws *workerState) dropOwner(c *Context) {
 // fetch fetches the worker's script.
 func (ws *workerState) fetch() {
 	p := ws.page
-	p.requestStarted()
+	requests := p.requestStarted()
 	referrer, docURL := ws.owner.url.String(), ws.owner.siteURL()
 	u, site, owner := ws.url, &ws.owner.cookies, ws.owner
 	go func() {
-		defer p.post(p.requestFinished)
+		defer p.post(requests.finished)
 		dest := "worker"
 		if ws.shared {
 			dest = "sharedworker"
@@ -507,11 +522,21 @@ func (ws *workerState) start(src string, u *url.URL) {
 	c.joinSite(nil, ws.owner)
 	c.install() // worker.js reshapes the global for a worker realm
 	if ws.module {
-		c.loadModuleGraph(u, src, "anonymous", cspSubject{directive: "script-src-elem"}, func() {
+		ws.runModule(src, u, func(err error) {
 			if ws.terminated {
 				return
 			}
-			c.runModule(src, u, false, false, cspSubject{})
+			if err != nil {
+				// A failed dependency fetch prevents startup. An exception
+				// during evaluation is reported in the worker itself, where
+				// earlier modules may already have installed an error handler.
+				var ex *js.Exception
+				if !errors.As(err, &ex) {
+					ws.owner.post(ws.loadFailed)
+					return
+				}
+				c.reportException(err)
+			}
 			ws.scriptRan()
 		})
 		return
@@ -520,9 +545,25 @@ func (ws *workerState) start(src string, u *url.URL) {
 	ws.scriptRan()
 }
 
+// runModule uses the same parsed graph as document scripts. The parser
+// supplies the import attributes before we start each request. A worker
+// must be ready to receive messages only once the graph has evaluated.
+func (ws *workerState) runModule(src string, u *url.URL, done func(error)) {
+	c := ws.ctx
+	_, err := c.guard(func() (js.Value, error) {
+		c.realm().LoadModule(u.String(), src, func(_ *js.Object, err error) {
+			done(err)
+		})
+		return js.Undefined, nil
+	})
+	if err != nil {
+		done(err)
+	}
+}
+
 // scriptRan enables the worker's message port: queued messages follow.
 func (ws *workerState) scriptRan() {
-	if ws.terminated || ws.ready {
+	if ws.terminated || ws.closing || ws.ready {
 		return
 	}
 	ws.ready = true
@@ -537,6 +578,7 @@ func (ws *workerState) deliverOne() {
 		return
 	}
 	data := ws.inbox[0]
+	ws.inbox[0] = nil
 	ws.inbox = ws.inbox[1:]
 	c := ws.ctx
 	deliver := "globalMessage"
@@ -556,6 +598,7 @@ func (ws *workerState) toOwner(f func()) {
 			return
 		}
 		f := ws.outbox[0]
+		ws.outbox[0] = nil
 		ws.outbox = ws.outbox[1:]
 		f()
 	})
@@ -564,18 +607,22 @@ func (ws *workerState) toOwner(f func()) {
 // uncaughtError forwards an exception not handled in the worker to the
 // Worker object, as a cancelable ErrorEvent (its error is null).
 func (ws *workerState) uncaughtError(msg, file string, line, col int) {
-	if ws.terminated || ws.shared {
+	if ws.terminated || ws.shared || ws.service != nil {
 		return
 	}
 	ws.toOwner(func() {
 		o := ws.owner
 		ev := o.newEventObject("ErrorEvent", "error", false, true)
-		o.setEventField(ev, "message", msg)
+		o.setEventField(ev, "message", "Uncaught "+msg)
 		o.setEventField(ev, "filename", file)
 		o.setEventField(ev, "lineno", line)
 		o.setEventField(ev, "colno", col)
 		o.setEventField(ev, "error", js.Null)
-		o.dispatch(ws.obj, ev)
+		if o.dispatch(ws.obj, ev) && !o.disposed {
+			// An uncanceled event also reaches the owner's global. The
+			// original exception object never crosses worker boundaries.
+			o.dispatchErrorEventAt(msg, js.Null, file, line, col)
+		}
 	})
 }
 
@@ -586,6 +633,7 @@ func (b *portBridge) deliverOne(i int) {
 		return
 	}
 	data := e.pending[0]
+	e.pending[0] = nil
 	e.pending = e.pending[1:]
 	c := e.ctx
 	if c.disposed {

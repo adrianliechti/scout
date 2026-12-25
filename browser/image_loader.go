@@ -68,19 +68,13 @@ func (l *imageLoader) watchFonts(c *Context) {
 		return // (a watch is on: it will ask for the frame that shows them)
 	}
 	l.fontWait = true
+	ctx, gen := c.resourceContext(), l.gen
 	go func() {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		go func() {
-			select {
-			case <-l.page.closed:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
 		waitFonts(ctx, waits)
 		l.mu.Lock()
-		l.fontWait = false
+		if gen == l.gen {
+			l.fontWait = false
+		}
 		l.mu.Unlock()
 		if ctx.Err() == nil && l.onChange != nil {
 			l.onChange()
@@ -103,6 +97,7 @@ func (l *imageLoader) takeMerged() bool {
 func (l *imageLoader) reset(c *Context) {
 	l.doc = c
 	l.gen++
+	l.fontWait = false
 	l.want, l.queue, l.workers = map[string]*imageWant{}, nil, 0
 	l.ready, l.failed, l.lost = map[string]image.Image{}, map[string]bool{}, nil
 }
@@ -155,8 +150,7 @@ func (l *imageLoader) update(c *Context, changed bool) {
 				continue
 			}
 			if b := c.lyBox(f.element); b != nil {
-				r := c.toViewport(b, b.BorderBox())
-				walk(f.ctx, off+max(0, -(r.x+r.w), r.x-vw)+max(0, -(r.y+r.h), r.y-vh), depth+1)
+				walk(f.ctx, off+c.imageDistance(b, vw, vh), depth+1)
 			}
 		}
 	}
@@ -196,7 +190,7 @@ func (l *imageLoader) update(c *Context, changed bool) {
 		l.want[u] = w
 		if w.shared != nil && !w.shared.settled {
 			w.started = true
-			go l.await(l.gen, u, w)
+			go l.await(c.resourceContext(), l.gen, u, w)
 			continue
 		}
 		l.queue = append(l.queue, u)
@@ -221,7 +215,7 @@ func (l *imageLoader) update(c *Context, changed bool) {
 	})
 	for l.workers < imageWorkers && l.workers < len(l.queue) {
 		l.workers++
-		go l.work(l.gen)
+		go l.work(c.resourceContext(), l.gen)
 	}
 }
 
@@ -240,10 +234,10 @@ func paintableURL(u string) (*url.URL, bool) {
 }
 
 // await queues an image that is being downloaded once it is there.
-func (l *imageLoader) await(gen int, u string, w *imageWant) {
+func (l *imageLoader) await(ctx context.Context, gen int, u string, w *imageWant) {
 	select {
 	case <-w.shared.done:
-	case <-l.page.closed:
+	case <-ctx.Done():
 		return
 	}
 	l.mu.Lock()
@@ -254,22 +248,13 @@ func (l *imageLoader) await(gen int, u string, w *imageWant) {
 	l.queue = append(l.queue, u)
 	if l.workers < imageWorkers {
 		l.workers++
-		go l.work(gen)
+		go l.work(ctx, gen)
 	}
 }
 
 // work fetches the images queued for generation gen, one after the other,
 // until none is left.
-func (l *imageLoader) work(gen int) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		select {
-		case <-l.page.closed:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
+func (l *imageLoader) work(ctx context.Context, gen int) {
 	for {
 		l.mu.Lock()
 		if gen != l.gen || len(l.queue) == 0 || ctx.Err() != nil {
@@ -285,14 +270,9 @@ func (l *imageLoader) work(gen int) {
 		w.started = true
 		l.mu.Unlock()
 
-		var im image.Image
 		fctx, fcancel := context.WithTimeout(ctx, imageTimeout)
-		if s := w.shared; s == nil {
-			im = l.page.fetchImage(fctx, w.req)
-		} else {
-			im = s.image(fctx, u)
-			w.shared = nil
-		}
+		im := l.page.fetchImage(fctx, w.req, w.shared, u)
+		w.shared = nil
 		fcancel()
 
 		l.mu.Lock()
@@ -303,8 +283,9 @@ func (l *imageLoader) work(gen int) {
 				l.lost = append(l.lost, u)
 			}
 		}
+		notify := gen == l.gen && l.onChange != nil
 		l.mu.Unlock()
-		if gen == l.gen && l.onChange != nil {
+		if notify {
 			l.onChange()
 		}
 	}

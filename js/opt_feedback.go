@@ -379,15 +379,15 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 	case OpIn:
 		s.watchElem(st[sp-1], st[sp-2], false)
 	case OpUnpack:
-		if v := st[sp-1]; !v.IsObject() || !r.isPlainArrayIteration(v.obj()) || v.obj().flags&objFastArray == 0 || len(v.obj().arr) < int(in.a) || hasHoles(v.obj().arr[:in.a]) {
+		if a := r.denseIteration(st[sp-1]); a == nil || len(a.arr) < int(in.a) || hasHoles(a.arr[:in.a]) {
 			s.elems |= elemOdd
 		} else {
 			s.elems |= elemArray
-			for _, x := range v.obj().arr[:in.a] {
+			for _, x := range a.arr[:in.a] {
 				s.out |= kindOf(x)
 			}
 			for i := range min(2, in.a) {
-				s.parts[i] |= kindOf(v.obj().arr[i])
+				s.parts[i] |= kindOf(a.arr[i])
 			}
 		}
 	case OpListNext:
@@ -434,13 +434,18 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 // watchList notes the array v that a call has its last arguments from, if it
 // is plain.
 func (s *feedback) watchList(v Value, plain bool) {
-	if !plain || !v.IsObject() || v.obj().class != classArray || v.obj().isExotic() || v.obj().flags&objFastArray == 0 || hasHoles(v.obj().arr) {
+	if !plain || !v.IsObject() || v.obj().class != classArray || v.obj().isExotic() {
+		s.elems |= elemOdd
+		return
+	}
+	a := v.obj().dense()
+	if a == nil || hasHoles(a.arr) {
 		s.elems |= elemOdd
 		return
 	}
 	if s.elems |= elemArray; s.n == 1 {
-		s.count = int32(min(len(v.obj().arr), spreadRoom+1))
-	} else if int(s.count) != len(v.obj().arr) {
+		s.count = int32(min(len(a.arr), spreadRoom+1))
+	} else if int(s.count) != len(a.arr) {
 		s.elems |= elemOdd
 	}
 }
@@ -556,15 +561,16 @@ func (s *feedback) watchElem(of, key Value, put bool) {
 			}
 		case o.flags&objFastArray != 0 && !o.isExotic():
 			s.elems |= elemArray
-			switch in := i < len(o.arr) && !o.arr[i].isEmpty(); {
+			elems := o.elements()
+			switch in := i < len(elems) && !elems[i].isEmpty(); {
 			case !put && !in:
 				s.elems |= elemBeyond
 			case !put:
 			case in:
 				s.elems |= elemHeld
-			case i < len(o.arr):
+			case i < len(elems):
 				s.elems |= elemHole
-			case i == len(o.arr):
+			case i == len(elems):
 				s.elems |= elemNew
 			default:
 				s.elems |= elemOdd
@@ -583,16 +589,28 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 	}
 	s := &fr.inst.opt.sites[w.pc]
 	switch in.op {
-	case OpGetGlobal, OpGetGlobalTypeof:
+	case OpGetGlobal, OpGetGlobalTypeof, OpResolveGlobal, OpPutGlobal:
 		g := r.global
-		s.lex, s.seen = nil, nil
+		s.lex, s.lexConst, s.seen = nil, false, nil
 		if lex, _ := r.lookupGlobal(Atom(in.a)); lex != nil {
+			// A mutable initialized global lexical binding is permanent.
+			if in.op == OpPutGlobal && (lex.isConst || lex.v.isUninit() || in.b == 2) {
+				return
+			}
 			s.lex = lex
 			if lex.isConst && !lex.v.isUninit() {
 				s.lexV, s.lexConst = lex.v, true
 			}
 		} else if c := &r.globalSites[Atom(in.a)%Atom(len(r.globalSites))]; c.key == Atom(in.a) && c.shape != nil {
-			// (which has the shape be another one if that changes)
+			// A dictionary can have moved since the slot was cached. Only
+			// record the current shape and an ordinary writable data slot.
+			if c.shape != g.shape || uint(c.idx) >= uint(len(g.shape.entries)) {
+				return
+			}
+			e := g.shape.entries[c.idx]
+			if e.key != Atom(in.a) || e.flags&(propAccessor|propWritable) != propWritable {
+				return
+			}
 			s.seen = []seenAccess{access{shape: c.shape, holder: g, idx: c.idx}.seen()}
 		}
 	case OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult:
@@ -636,8 +654,17 @@ func (r *Runtime) watchedStep(fr *frame, in *instr) {
 // accessOf returns how in accessed the property that c is of, if it can be
 // compiled so.
 func (r *Runtime) accessOf(in *instr, c *propCache) (at access, ok bool) {
-	if c.shape == nil || c.shape.dict && in.op != OpGetField && in.op != OpGetField2 {
+	if c.shape == nil {
 		return at, false
+	}
+	if s := c.shape; s.dict {
+		// Unlike an inline-cache hit, sampling has no receiver to check
+		// the shape against. dictChanged clears both flags on the old
+		// shape. Its holder may have lost or reused the getter's slot
+		// without changing protoEpoch.
+		if !s.ownCached && !s.missCached || in.op != OpGetField && in.op != OpGetField2 {
+			return at, false
+		}
 	}
 	at = access{shape: c.shape, holder: c.holder, proto: c.proto, next: c.next, idx: c.idx, epoch: c.epoch}
 	if at.next != nil {
@@ -697,11 +724,17 @@ func (ci *codeInst) fillIn(r *Runtime, fc *funcCode, sites []feedback) {
 				s.n, s.clo = 1, &closure{code: t.fc, inst: t.inst, realm: r.realm}
 			}
 		}
-		if len(s.accesses) > 0 && (in.op != OpGetGlobal && in.op != OpGetGlobalTypeof) {
-			s.accesses = slices.DeleteFunc(s.accesses, func(at access) bool { return !at.refresh(r, in) })
-			for i := range s.accesses { // (the function has a copy)
-				s.accesses[i].refresh(r, in)
+		if len(s.accesses) > 0 && (in.op != OpGetGlobal && in.op != OpGetGlobalTypeof && in.op != OpResolveGlobal && in.op != OpPutGlobal) {
+			// Refresh once. A successful refresh builds the prototype
+			// chain the compiler uses.
+			kept := s.accesses[:0]
+			for _, at := range s.accesses {
+				if at.refresh(r, in) {
+					kept = append(kept, at)
+				}
 			}
+			clear(s.accesses[len(kept):])
+			s.accesses = kept
 			s.odd = s.odd || len(s.accesses) == 0
 		}
 		reached[first] = reached[first] || known

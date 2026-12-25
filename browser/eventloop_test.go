@@ -10,6 +10,53 @@ import (
 	"time"
 )
 
+func TestPageTransitionEvents(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<script>window.seen = []</script><iframe srcdoc="<script>
+		window.onpageshow = window.onpagehide = e => {
+			parent.seen.push([e.type, e instanceof PageTransitionEvent, e.target === document,
+				e.currentTarget === window, e.bubbles, e.cancelable, e.persisted].join());
+			e.preventDefault();
+		};
+	</script>"></iframe>`)
+	got := eval(t, p, `document.querySelector('iframe').remove(); seen.join(' ')`)
+	want := "pageshow,true,true,true,true,true,false pagehide,true,true,true,true,true,false"
+	if got != want {
+		t.Errorf("page transitions = %s, want %s", got, want)
+	}
+}
+
+func TestLoopFailureClosesOnlyOnePage(t *testing.T) {
+	b, p := newTestPage(t)
+	other := b.NewPage()
+	defer other.Close()
+	if err := p.Do(func(c *Context) {
+		c.addTask(time.Now(), func() { panic("broken internal timer") })
+	}); err != nil && err != ErrPageClosed {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("broken page did not close")
+	}
+	p.Close()
+	if !p.Crashed() || other.Crashed() {
+		t.Error("only the failed page should report a crash")
+	}
+	if got := p.DoFirst(func(*Context) { t.Error("ran after failure") }); got != ErrPageClosed {
+		t.Errorf("task returned %v", got)
+	}
+	if pages := b.Pages(); len(pages) != 1 || pages[0] != other {
+		t.Fatal("wrong pages left open")
+	}
+	loadHTML(t, other, "<title>still here</title>")
+	other.Close()
+	if other.Crashed() {
+		t.Error("normal close recorded as crash")
+	}
+}
+
 // waitQueued waits until n DoFirst tasks are queued.
 func waitQueued(t *testing.T, p *Page, n int) {
 	t.Helper()
@@ -70,6 +117,35 @@ setTimeout(() => log.push('2'))`)
 	waitFor(t, p, `log.join(' ')`, "1 first 2")
 }
 
+// Queue input synchronously from the first script. Its microtask runs
+// first, then the input, then the next script, ahead of an ordinary task.
+func TestDoFirstBetweenScripts(t *testing.T) {
+	for _, typ := range []string{"", "type=module"} {
+		t.Run(typ, func(t *testing.T) {
+			_, p := newTestPage(t)
+			p.AddBinding("queueInput")
+			p.Subscribe(func(e Event) {
+				if _, ok := e.(BindingCalledEvent); !ok {
+					return
+				}
+				p.post(func() { _, _ = p.ctx.Evaluate(`log.push('task')`) })
+				p.queueFirst(func(c *Context) {
+					_, _ = c.Evaluate(`log.push('input')`)
+				}, func(any) {})
+			})
+			loadHTML(t, p, fmt.Sprintf(`<!doctype html>
+				<script %s>
+				window.log = ['one']
+				queueInput('')
+				Promise.resolve().then(() => log.push('microtask'))
+				log.push('end')
+				</script>
+				<script %s>log.push('two')</script>`, typ, typ))
+			waitFor(t, p, `log.join(' ')`, "one end microtask input two task")
+		})
+	}
+}
+
 // After a DoFirst task, the page's queued tasks have their turn before the
 // next DoFirst task goes ahead of them; with nothing queued, it runs at
 // once.
@@ -104,6 +180,40 @@ func TestDoFirstPageTurn(t *testing.T) {
 	}
 	if got := strings.Join(order, " "); got != "task task task first" {
 		t.Errorf("order = %q, want the page's tasks first", got)
+	}
+}
+
+// A window can paint what a click changed before the page's next task,
+// after the click handler's microtasks. A script cannot claim that turn
+// for itself with element.click().
+func TestDoFirstAfterClick(t *testing.T) {
+	for _, trusted := range []bool{true, false} {
+		_, p := newTestPage(t)
+		loadHTML(t, p, `<button id=b>go</button><script>
+			window.log = []
+			b.onclick = () => queueMicrotask(() => log.push("clicked"))
+		</script>`)
+		release := block(p)
+		p.post(func() { p.ctx.Evaluate(`log.push("task")`) })
+		done := func(r any) {
+			if r != nil {
+				t.Errorf("DoFirst panic: %v", r)
+			}
+		}
+		p.queueFirst(func(c *Context) {
+			if trusted {
+				c.Click(findByID(c.doc, "b"))
+			} else {
+				c.Evaluate("b.click()")
+			}
+		}, done)
+		p.queueFirst(func(c *Context) { c.Evaluate(`log.push("frame")`) }, done)
+		close(release)
+		want := "clicked task frame"
+		if trusted {
+			want = "clicked frame task"
+		}
+		waitFor(t, p, `log.join(" ")`, want)
 	}
 }
 
@@ -203,5 +313,91 @@ func TestOtherSitesFramesGiveWay(t *testing.T) {
 	got := order.String()
 	if n := strings.Count(got[:12], "o"); !strings.HasPrefix(got, "p") || n < 2 || n > 4 {
 		t.Errorf("order = %s, want the page's tasks (p) to have about 3/4 of the time", got)
+	}
+}
+
+// A slow paint can hold off another paint, not the user's next input.
+// The second input must not keep the page's own tasks off the loop.
+func TestInputDuringFrameDelay(t *testing.T) {
+	_, p := newTestPage(t)
+	var order []string
+	_ = p.Do(func(*Context) { p.firstNext = time.Now().Add(time.Hour) })
+	release := block(p)
+	for range 2 {
+		p.post(func() { order = append(order, "page") })
+	}
+	p.postInput(func() { order = append(order, "key") })
+	p.postInput(func() { order = append(order, "click") })
+	p.queueFirst(func(*Context) { order = append(order, "paint") }, func(any) {})
+	close(release)
+	done := make(chan struct{})
+	p.queueFirst(func(*Context) { close(done) }, func(any) {})
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiting on paint")
+	}
+	if got := strings.Join(order, " "); got != "key page click page paint" {
+		t.Errorf("task order %q", got)
+	}
+}
+
+func TestInputBetweenScriptsDuringFrameDelay(t *testing.T) {
+	_, p := newTestPage(t)
+	p.AddBinding("queueInput")
+	p.Subscribe(func(e Event) {
+		if _, ok := e.(BindingCalledEvent); !ok {
+			return
+		}
+		p.firstNext = time.Now().Add(time.Hour)
+		p.postInput(func() { _, _ = p.ctx.Evaluate("log.push('key')") })
+	})
+	loadHTML(t, p, `<!doctype html>
+	    <script>window.log=[];queueInput(''); Promise.resolve().then(()=>log.push('microtask'))</script>
+	    <script>log.push('next')</script>`)
+	waitFor(t, p, "log.join(' ')", "microtask key next")
+}
+
+func TestInputBurstWakesIdleLoop(t *testing.T) {
+	_, p := newTestPage(t)
+	release := block(p)
+	count := 0
+	for range 9 {
+		p.postInput(func() { count++ })
+	}
+	close(release)
+	done := make(chan error, 1)
+	go func() { done <- p.DoInput(func(*Context) { count++ }) }()
+	select {
+	case err := <-done:
+		if err != nil || count != 10 {
+			t.Fatalf("input burst: %v, count %d", err, count)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("lost a wake-up")
+	}
+}
+
+func TestInputDuringHTMLParsing(t *testing.T) {
+	_, p := newTestPage(t)
+	p.AddBinding("watch")
+	p.Subscribe(func(e Event) {
+		if _, ok := e.(BindingCalledEvent); !ok {
+			return
+		}
+		c := p.ctx
+		c.SetMutationHook(func(m MutationInfo) {
+			if len(m.Added) == 0 || !isTag(m.Added[0], "i") {
+				return
+			}
+			c.SetMutationHook(nil)
+			p.post(func() { _, _ = c.Evaluate("log.push('task')") })
+			p.postInput(func() { _, _ = c.Evaluate("log.push(document.querySelectorAll('i').length)") })
+		})
+	})
+	loadHTML(t, p, `<!DOCTYPE html><script>window.log=[];watch('')</script><body>`+strings.Repeat("<i></i>", 320)+`<script>log.push('end')</script>`)
+	waitFor(t, p, `log.length`, "3")
+	if got := eval(t, p, `[log[0] > 0 && log[0] <= 32, log[1], log[2], document.querySelectorAll('i').length].join()`); got != "true,end,task,320" {
+		t.Fatalf("input did not interrupt and resume parsing: %s (%s)", got, eval(t, p, "log.join()"))
 	}
 }
