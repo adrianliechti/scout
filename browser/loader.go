@@ -250,12 +250,8 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 		dec = decodeHTMLDocument(body, ct) // encoding.go
 		body = dec.body
 	case strings.HasPrefix(mediaType, "text/") || strings.Contains(mediaType, "json") || strings.Contains(mediaType, "javascript") || strings.HasSuffix(mediaType, "+xml") || mediaType == "application/xml":
-		// Show textual documents the way browsers do: inside a <pre>.
-		var buf bytes.Buffer
-		buf.WriteString("<html><head></head><body><pre>")
-		buf.WriteString(htmlEscape(string(body)))
-		buf.WriteString("</pre></body></html>")
-		body = buf.Bytes()
+		dec = decodeTextDocument(body, ct)
+		body = dec.body
 	default:
 		body = []byte("<html><head></head><body></body></html>")
 	}
@@ -727,9 +723,4 @@ func fileExt(p string) string {
 		return p[i:]
 	}
 	return ""
-}
-
-func htmlEscape(s string) string {
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-	return r.Replace(s)
 }

@@ -179,6 +179,40 @@ func decodeHTMLDocument(raw []byte, contentType string) docDecoding {
 	return d
 }
 
+// A text document uses the declared encoding without scanning for HTML
+// meta elements. Decode before escaping, including for UTF-16 input.
+// HTML consumes one initial newline after <pre>, so supply one of our own.
+func decodeTextDocument(raw []byte, contentType string) docDecoding {
+	enc, n := encBOM(raw)
+	if enc == "" {
+		enc = encGetEncoding(encContentTypeCharset(contentType))
+	}
+	if enc == "" {
+		enc = encUTF8
+	}
+	text := encDecode(enc, raw[n:])
+	const start = "<!doctype html><html><head></head><body><pre>\n"
+	const end = "</pre></body></html>"
+	body := make([]byte, 0, len(start)+len(text)+len(end))
+	body = append(body, start...)
+	for {
+		i := bytes.IndexAny(text, "&<")
+		if i < 0 {
+			break
+		}
+		body = append(body, text[:i]...)
+		if text[i] == '&' {
+			body = append(body, "&amp;"...)
+		} else {
+			body = append(body, "&lt;"...)
+		}
+		text = text[i+1:]
+	}
+	body = append(body, text...)
+	body = append(body, end...)
+	return docDecoding{body: body, encoding: enc}
+}
+
 // decodeXMLDocument decodes an XML document: a BOM, else the Content-Type
 // charset, else the XML declaration's encoding, else UTF-8.
 func decodeXMLDocument(raw []byte, contentType string) docDecoding {

@@ -262,3 +262,19 @@ func BenchmarkLegacyQuery(b *testing.B) {
 		})
 	}
 }
+
+func TestTextDocumentEncoding(t *testing.T) {
+	site := &policySite{pages: map[string]string{
+		"test.example/plain": "Content-Type: text/plain;charset=windows-1252\n\n\n\x80 <script>document.title='oops'</script> &amp;",
+		"test.example/bom":   "Content-Type: text/plain;charset=windows-1252\n\n\xff\xfe<\x00i\x00>\x00",
+		"test.example/meta":  "Content-Type: text/plain\n\n<meta charset=windows-1252>€",
+	}}
+	p, _ := policyPage(t, site, Options{}, "http://test.example/plain")
+	const text = "document.characterSet+' '+document.inputEncoding+' '+document.querySelector('pre').textContent"
+	expect(t, p, text, "windows-1252 windows-1252 \n€ <script>document.title='oops'</script> &amp;")
+	expect(t, p, "document.querySelectorAll('script').length + ' ' + document.compatMode", "0 CSS1Compat")
+	policyLoad(t, p, "http://test.example/bom")
+	expect(t, p, text, "UTF-16LE UTF-16LE <i>")
+	policyLoad(t, p, "http://test.example/meta")
+	expect(t, p, text, "UTF-8 UTF-8 <meta charset=windows-1252>€")
+}
