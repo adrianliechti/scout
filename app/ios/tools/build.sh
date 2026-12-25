@@ -75,14 +75,12 @@ if [[ "$mode" == imports ]]; then exit 0; fi
 stage=$(mktemp -d "$out/package.XXXXXX")
 trap 'find "$stage" -depth -delete' EXIT
 if [[ "$mode" == preview ]]; then
-    app="$stage/ScoutPreview.app"
+    app="$stage/Scout.app"
     info="$app/Contents/Info.plist"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/Scout.iconset"
     mv "$out/Scout" "$app/Contents/MacOS/"
     plutil -convert binary1 -o "$info" ui/Info.plist
     plutil -replace CFBundleIdentifier -string com.adrianliechti.scout.ios.preview "$info"
-    plutil -replace CFBundleName -string ScoutPreview "$info"
-    plutil -replace CFBundleDisplayName -string 'Scout Preview' "$info"
     plutil -replace CFBundleSupportedPlatforms.0 -string MacOSX "$info"
     plutil -remove LSRequiresIPhoneOS "$info"
     plutil -remove MinimumOSVersion "$info"
@@ -113,7 +111,7 @@ if [[ "$mode" == device ]]; then
     mv "$stage/Scout.ipa" build/Scout.ipa
     echo "build/Scout.ipa (awaiting development signing)"
 else
-    dest="$out/ScoutPreview.app"
+    dest="$out/Scout.app"
     if [[ -e "$dest" ]]; then mv "$dest" "$stage/previous.app"; fi
     mv "$app" "$dest"
     echo "$dest"

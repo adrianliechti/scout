@@ -14,7 +14,7 @@ tasks:
     desc: Run the UIKit app on an Apple silicon Mac using Mac Catalyst
     cmds:
       - ./tools/build.sh preview
-      - open -n build/preview/ScoutPreview.app
+      - open -n build/preview/Scout.app
 
   login:
     desc: Configure xtool with an App Store Connect team key
