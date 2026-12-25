@@ -416,8 +416,10 @@ func (r *Runtime) takeFresh(newTarget *Object) *Object {
 	if c == nil {
 		return r.createThis(newTarget)
 	}
-	proto := r.getPrototypeFromConstructor(newTarget, r.objectProto)
-	f := &c.inst.fresh
+	return r.takeFreshOf(&c.inst.fresh, r.getPrototypeFromConstructor(newTarget, r.objectProto))
+}
+
+func (r *Runtime) takeFreshOf(f *freshObjects, proto *Object) *Object {
 	if f.sampled {
 		if o := f.sample.Value(); o != nil {
 			f.slots = max(f.slots, len(o.slots))

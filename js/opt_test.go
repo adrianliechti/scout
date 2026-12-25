@@ -168,6 +168,81 @@ let o; for (let i = 0; i < 1000; i++) o = new B(); log(JSON.stringify(o), JSON.s
 	}
 }
 
+// TestUnmadeObjects has functions make objects that the optimizer leaves out,
+// and then give up at every place: for a reason, and without one.
+func TestUnmadeObjects(t *testing.T) {
+	optimizeAtOnce(t)
+	jitCalls, jitLoops, optFuel = 10, 50, 200
+	defer func(lose int32) { optLose = lose }(optLose)
+	before := unmadeCount.Load()
+	for name, body := range map[string]string{
+		"objects not made": `
+function P(a, b) { this.a = a; this.b = b; } P.prototype.sum = function () { return this.a + this.b; };
+function f(x, y) { const p = new P(x, y), q = new P(p.sum(), p); return q.a + q.b.b * 2; }
+for (let i = 0; i < 400; i++) warm([i, 2]); log(F(1, 2), F(0.5, 2), F('s', 2), F(1, { valueOf() { return 5; } }), F(undefined, null), F(1n, 2));
+try { F(1n, 2n); } catch (e) { log(e); }`,
+		"objects made late": `
+let kept = []; function P(a, b) { this.a = a; this.b = b; }
+function f(x, y) { const p = new P(x, 1), q = { p, n: x }; q.p.b = x * 2; const s = y.v; p.a = s; kept.push(s === 7 ? q : 0); return q.p === p && p.a + p.b + q.n; }
+for (let i = 0; i < 400; i++) warm([i, { v: i }]); kept = []; log(F(1, { v: 7 }), F(2, { w: 1, v: 7 }), F(3, { get v() { return 7; } }), F(4, { v: 'x' }), F('5', { v: 7 }), JSON.stringify(kept)); log(kept[1].p === kept[1].p, kept[0].p instanceof P);`,
+		"an object in itself": `
+function f(x, y) { const o = { a: x, self: null, b: 1 }; o.self = o; const t = y + 1; return t === 8 ? o : o.self.self.a + t; }
+for (let i = 0; i < 400; i++) warm([i, 1]); const o = F(3, 7); log(o.self === o, o.a, F(3, 'x'), F(2, 0.5));`,
+		"objects of a branch": `
+function P(a) { this.a = a; if (a > 5) this.big = true; else this.small = a; }
+function f(x, y) { let p = new P(x); if (y) p = new P(y); else p.a++; const t = x + y; return [p.a, p.big, p.small, t].join(); }
+for (let i = 0; i < 400; i++) warm([i % 9, i % 3]); log(F(1, 0), F(7, 0), F(1, 7), F(1.5, 0), F('6', 0), F(0, '7'), F(1, 1));`,
+		"objects in a loop": `
+function V(x, y) { this.x = x; this.y = y; } V.prototype.plus = function (o) { return new V(this.x + o.x, this.y + o.y); };
+function f(n, d) { let v = new V(0, 0); const one = new V(d, 1); let s = 0; for (let i = 0; i < n; i++) { v = v.plus(one); const w = v.plus(v); s += w.x - w.y; if (i === 90) s = v; } return s === v ? v.x + ':' + v.y : s; }
+for (let i = 0; i < 400; i++) warm([80, 2]); log(F(80, 2), F(10, 0.5), F(5, 's'), F(100, 1), F(91, 2), F(3, undefined));`,
+		"constructors that return": `
+function A(x) { this.x = x; return x > 40 ? { x: 'other' } : undefined; } function B(x) { this.x = x; return x; } class C { constructor(x) { this.x = x; if (x === 50) return [x]; } }
+function f(x) { return new A(x).x + '' + new B(x).x + (new C(x).x ?? 'none'); }
+for (let i = 0; i < 400; i++) warm([i % 40]); log(F(3), F(41), F(50), F({ x: 'mine' }), F('s'));`,
+		"new.target and the function": `
+function A() { this.t = new.target === A; this.f = arguments.length; } function plain() { return new.target; } const E = function me(n) { this.n = n && typeof me; };
+function f(x) { const a = new A(x, x); return a.t + '' + a.f + plain() + new E(x).n; } for (let i = 0; i < 400; i++) warm([i]); log(F(1), F(0));`,
+		"fields of new objects": `
+let made = 0; class A { #p = 1; q = made++; static s = 5; [String('c')] = this.q * 2; constructor(p) { this.#p += p; } get p() { return this.#p; } static of(p) { return new A(p); } has(o) { return #p in o; } }
+class None { x = 1; } class Empty {}
+function f(x) { const a = A.of(x), b = new None(); return a.p + a.q + a.c + b.x + (a.has(a) ? 1 : 0) + typeof new Empty(); }
+for (let i = 0; i < 400; i++) warm([i]); made = 5; log(F(1), F(0.5), F('s'), F(undefined)); try { F(1n); } catch (e) { log(e); } log(made, F(2));`,
+		"errors in constructors": `
+class A { constructor(x) { this.x = x.y.z; } } function wrap(x) { return new A(x); } function f(x) { return wrap(x).x; }
+for (let i = 0; i < 400; i++) warm([{ y: { z: i } }]); for (const x of [{ y: { z: 1 } }, { y: null }, null, { y: 1 }]) try { log(F(x)); } catch (e) { log(e.stack.split('\n').slice(0, 5).join('|').replace(/\(.*?([^/]*)\)/g, '($1)')); }`,
+		"a prototype that is replaced": `
+function A(x) { this.x = x; } A.prototype.m = function () { return 'old' + this.x; }; function f(x) { const a = new A(x); return a.m() + (a instanceof A); }
+for (let i = 0; i < 400; i++) warm([i]); log(F(1)); const was = A.prototype; A.prototype = { m() { return 'new' + this.x; } }; log(F(1), F(2)); for (let i = 0; i < 400; i++) warm([i]); log(F(3)); A.prototype = was; log(F(4)); A.prototype = 5; log(f.call(0, 5).slice(0, 3) === undefined);`,
+		"setters and what is inherited": `
+function A(x) { this.x = x; this.y = 1; } let set = 0; function f(x) { const a = new A(x); return a.x + a.y; }
+for (let i = 0; i < 400; i++) warm([i]); log(F(1)); Object.defineProperty(A.prototype, 'y', { set(v) { set += v; }, get() { return 100; }, configurable: true }); log(F(1), F(2), set); delete A.prototype.y; log(F(3));
+Object.defineProperty(Object.prototype, 'x', { value: 1, writable: false, configurable: true }); log(F(3)); delete Object.prototype.x; log(F(3));`,
+		"many properties": `
+function A(n) { this.a = n; this.b = n + 1; this.c = n + 2; this.d = n + 3; this.e = n + 4; this.f = n + 5; this.g = n + 6; this.h = n + 7; this.i = n + 8; this.j = n + 9; this.k = n; this.l = n; this.m = n; this.n = n; this.o = n; this.p = n; this.q = n; this.r = 'r'; }
+function f(x) { const a = new A(x); a.r += x; return a.a + a.j + a.q + a.r; } for (let i = 0; i < 400; i++) warm([i]); log(F(1), F(0.5), F('s'), Object.keys(new A(1)).join(''));`,
+		"objects over a catch": `
+function P(a) { this.a = a; } function g(v) { if (v > 40) throw v; return v; }
+function f(x) { const p = new P(x), q = { n: 1, p }; try { p.a += 1; q.n = 2; g(x); q.n = 3; } catch (e) { return q.n + ':' + q.p.a + e; } finally { p.a *= 2; } return q.n + ':' + p.a; }
+for (let i = 0; i < 400; i++) warm([i % 40]); log(F(1), F(41), F(0.5), F('50'));`,
+		"operands that are a variable": `
+class Q { constructor(l, n) { this.l = l; this.n = n; } get size() { let s = 0; for (let i = 0; i < this.n; i++) s += this.l; return s; } make(x) { return [x, this.size]; } count(x, y) { return x + y * this.size; } }
+function f(l, n) { const q = new Q(l, n), r = q.make(n); return r[0] + ' ' + r[1] + ' ' + q.count(n, 2); }
+for (let i = 0; i < 400; i++) warm([1, 2]); for (const n of [85, 86, 87, 88, 89, 90, 1000, 5000]) log(F(0.5, n), F('s', n).length, F(null, n), F(undefined, n), F(true, n));`,
+	} {
+		// (the last time around the loop, which has f in it, is another one)
+		src := `const lines = [], log = (...v) => lines.push(v.map(String).join(' '));
+function many(n, a, b) { let r; for (let i = 0; i < n; i++) { let x = a[0], y = a[1]; if (i === n - 1) { x = b[0]; y = b[1]; } r = f(x, y); } return r; }
+let usual; function warm(a) { usual = a; many(20, a, a); } function F(...a) { return many(4, usual, a); }` + body + "\nlines.join('\\n');"
+		for _, optLose = range []int32{0, 7, 50, 400} {
+			likeInterpreted(t, fmt.Sprint(name, ", giving up every ", optLose), src)
+		}
+	}
+	if n := unmadeCount.Load() - before; n < 1000 && !jitOff {
+		t.Errorf("only %d objects were made where the code gave up", n)
+	}
+}
+
 // TestOptimizedEnds has a program for which finding out how far away the next
 // use of the variables is went on forever.
 func TestOptimizedEnds(t *testing.T) {

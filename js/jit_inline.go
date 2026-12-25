@@ -303,7 +303,7 @@ func (c *jitCompiler) inlineBody(pc int, in *instr, t *inlineTarget) (results re
 	} else {
 		inl.mem = &inlineMem{}
 	}
-	if int(inl.at)+t.fc.frameSize+1 > inlineValues {
+	if int(inl.at)+int(t.fc.frameSize)+1 > inlineValues {
 		return 0, false
 	}
 
@@ -506,7 +506,7 @@ func (c *jitCompiler) inlineCode(args []entry) {
 	inl.params = make([]entry, c.fc.nlocals)
 	for i := range c.locals {
 		e := entry{how: isConst} // undefined
-		if i < c.fc.nparams && i < len(args) {
+		if i < int(c.fc.nparams) && i < len(args) {
 			e = args[i]
 		}
 		if assigned[i] == 0 {

@@ -156,10 +156,24 @@ func (r *Runtime) compileOnce(si *sourceInfo, module, strict bool) (*scriptCode,
 	ordinary := !si.eval && !si.dynFn && !si.builtin && si.handler == ""
 	cached := ordinary && len(si.src) >= codeCacheMin
 	seen := false
+	var (
+		image imageKey
+		again bool // to make an image
+	)
 	if cached {
 		var sc *scriptCode
 		if sc, seen = r.code.find(k, si.src); sc != nil {
 			r.code.keep(sc)
+			return sc, nil
+		}
+		image = imageKey{k, maphash.String(imageSeed, si.src)}
+		var x *scriptImage
+		if x, again = images.find(image, si.src); x != nil {
+			sc = &scriptCode{key: k, fc: r.fromImage(x.top), module: x.module}
+			r.code.add(sc)
+			if seen {
+				r.code.keep(sc)
+			}
 			return sc, nil
 		}
 	}
@@ -181,10 +195,23 @@ func (r *Runtime) compileOnce(si *sourceInfo, module, strict bool) (*scriptCode,
 	if module {
 		kind = progModule
 	}
-	c := newCompiler(r, prog, si)
+	cr := r
+	if ordinary {
+		cr = r.compileRuntime()
+	}
+	c := newCompiler(cr, prog, si)
 	fc, err := r.compiled(c, kind, nil)
 	if err != nil {
 		return nil, err
+	}
+	if again || cr != r {
+		x := imageOf(fc, cr.atoms)
+		if again {
+			images.add(&scriptImage{key: image, src: si.src, top: x, module: c.module})
+		}
+		if cr != r {
+			fc = r.fromImage(x)
+		}
 	}
 	sc := &scriptCode{key: k, fc: fc, module: c.module}
 	if cached {

@@ -1698,9 +1698,9 @@ func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) 
 	fc.name = className
 	fc.inferred = cd.InferredName
 	if cd.Constructor == nil {
-		fc.srcText = fs.c.src.src[cd.Start:cd.End]
+		fc.more().srcText = fs.c.src.src[cd.Start:cd.End]
 	}
-	fc.start, fc.end = cd.Start, cd.End
+	fc.start, fc.end = int32(cd.Start), int32(cd.End)
 	inst, stat := fs.c.classInitFuncs(cd)
 	fc.hasFields = inst != nil
 	fs.code.funcs = append(fs.code.funcs, fc)

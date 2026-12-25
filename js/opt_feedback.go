@@ -256,6 +256,10 @@ type feedback struct {
 	clo   *closure
 	other bool // it called several
 
+	// object is what a new or a literal makes, if that is always the same (in
+	// an optJob).
+	object *madeObject
+
 	// via is the call that f.call or f.apply makes, if that is the function.
 	via *feedback
 }

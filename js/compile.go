@@ -137,52 +137,76 @@ type globalDecl struct {
 
 // funcCode is a compiled function template (QuickJS "function bytecode").
 type funcCode struct {
-	name        string
-	inferred    string // the name V8 would infer for an anonymous function
-	code        []instr
-	pos         []int32
-	consts      []Value
-	funcs       []*funcCode
-	length      int // the "length" property
-	nparams     int // parameter registers
-	nlocals     int
-	ncells      int
-	maxStack    int
-	captures    []capture
-	kind        parser.FuncKind
-	strict      bool
-	isArrow     bool
-	isAsync     bool
-	awaits      bool // it is async and has an await
-	readsArgs   bool // it can see arguments beyond its parameters
-	isGen       bool
-	isProgram   bool
-	isModule    bool
-	isEvalCode  bool // direct or indirect eval code
-	usesThis    bool
-	mappedArgs  bool
-	source      *sourceInfo
-	start, end  int
-	funcPos     int
-	evalScopes  []*evalScope
-	globalDecls []*globalDecl
-	ncache      int
-	litKeys     [][]Atom // property keys of OpObjectLit literals
-	// hasSimpleParams / class info
+	codeBody
+	// lazy is how to compile it, if that waits until it is called: until then
+	// there is no code (lazy_code.go).
+	lazy *lazyCode
+	// img is its image for other runtimes, if there is to be one (code_image.go).
+	img    *codeImage
+	jitted // (jit.go)
+}
+
+// codeBody is what the compiler makes of a function. Pages have tens of
+// thousands of them, and call few: it is small, and extra has what most
+// functions have nothing of.
+type codeBody struct {
+	name     string
+	inferred string // the name V8 would infer for an anonymous function
+	code     []instr
+	pos      []int32
+	consts   []Value
+	funcs    []*funcCode
+	captures []capture
+	source   *sourceInfo
+	nameStr  *String
+	extra    *codeExtra
+
+	start, end int32
+	funcPos    int32
+	length     int32 // the "length" property
+	nparams    int32 // parameter registers
+	nlocals    int32
+	ncells     int32
+	maxStack   int32
+	ncache     int32
+
+	kind       parser.FuncKind
+	strict     bool
+	isArrow    bool
+	isAsync    bool
+	awaits     bool // it is async and has an await
+	readsArgs  bool // it can see arguments beyond its parameters
+	isGen      bool
+	isProgram  bool
+	isModule   bool
+	isEvalCode bool // direct or indirect eval code
+	usesThis   bool
+	mappedArgs bool
+	// class info
 	isClassCtor bool
 	isDerived   bool
 	hasFields   bool
-	// homeObjectNeeded reports whether the function uses super
+	// needsHome reports whether the function uses super
 	needsHome bool
-	// sourceText override (e.g. for default class constructors)
+}
+
+type codeExtra struct {
+	litKeys     [][]Atom // property keys of OpObjectLit literals
+	evalScopes  []*evalScope
+	globalDecls []*globalDecl
+	// srcText is the text of the function if it isn't what is from start to
+	// end (that of a default class constructor)
 	srcText string
 	// paramCells maps parameter index -> cell index for mapped arguments
 	paramCells []int
-	nameStr    *String
-	// lazy is how to compile it, if that waits until it is called: until then
-	// there is no code (lazy_code.go).
-	lazy   *lazyCode
-	jitted // (jit.go)
+}
+
+// more returns the extra of a function that is being compiled.
+func (b *codeBody) more() *codeExtra {
+	if b.extra == nil {
+		b.extra = &codeExtra{}
+	}
+	return b.extra
 }
 
 // ofEngine reports whether fc is of a builtin in script_builtins.js.
@@ -244,10 +268,10 @@ func (ci *codeInst) child(fc *funcCode, i int) *codeInst {
 }
 
 func (fc *funcCode) sourceText() string {
-	if fc.srcText != "" {
-		return fc.srcText
+	if fc.extra != nil && fc.extra.srcText != "" {
+		return fc.extra.srcText
 	}
-	if fc.source == nil || fc.end <= fc.start || fc.end > len(fc.source.src) {
+	if fc.source == nil || fc.end <= fc.start || int(fc.end) > len(fc.source.src) {
 		return ""
 	}
 	return fc.source.src[fc.start:fc.end]
@@ -259,7 +283,7 @@ func (fc *funcCode) offset(pc int) int {
 		pc = len(fc.pos) - 1
 	}
 	if pc < 0 {
-		return fc.funcPos
+		return int(fc.funcPos)
 	}
 	return int(fc.pos[pc])
 }
@@ -273,7 +297,7 @@ func (fc *funcCode) position(pc int) (int, int) {
 		pc = len(fc.pos) - 1
 	}
 	if pc < 0 {
-		return fc.source.position(fc.funcPos)
+		return fc.source.position(int(fc.funcPos))
 	}
 	return fc.source.position(int(fc.pos[pc]))
 }
@@ -397,6 +421,10 @@ type compiler struct {
 	templates bool // there is a tagged template
 	// bufs are the buffers of the functions finished, for further ones
 	bufs []codeBufs
+	// decls is a buffer of checkRedeclarations
+	decls []bodyDecl
+	// pool is where a dropper's analysis is made in
+	pool *scopePool
 }
 
 // codeBufs is what a function's code is assembled in.
@@ -444,7 +472,13 @@ func (c *compiler) syntaxErrorAt(off int, msg string) {
 }
 
 func (c *compiler) newFuncState(f *parser.Func, parent *funcState) *funcState {
-	fs := &funcState{c: c, parent: parent, f: f, completionReg: -1}
+	var fs *funcState
+	if c.pool != nil {
+		fs = c.pool.states.next()
+	} else {
+		fs = new(funcState)
+	}
+	*fs = funcState{c: c, parent: parent, f: f, completionReg: -1}
 	if f != nil {
 		fs.strict = f.Strict
 		fs.isArrow = f.Kind == parser.FuncArrow
@@ -1070,19 +1104,50 @@ const (
 	progModule
 )
 
-// compileProgram compiles a script, eval code or module body.
+// A bodyDecl is a declaration at the top level of a body.
+type bodyDecl struct {
+	pos  int
+	name string
+	lex  bool
+}
+
+// redeclared reports whether a lexical declaration has the name of another one.
+func redeclared(ds []bodyDecl) bool {
+	for i, d := range ds {
+		for _, e := range ds[:i] {
+			if (d.lex || e.lex) && d.name == e.name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // checkRedeclarations reports a name a script, eval code or function body
 // declares lexically and declares again (§16.1.1, §15.2.1), at the later
 // declaration as V8 does, before declaration instantiation can create any
 // binding.
 func (c *compiler) checkRedeclarations(body []parser.Stmt) {
-	type decl struct {
-		pos  int
-		name string
-		lex  bool
+	// (without lexical declarations there is nothing to find)
+	ds := c.decls[:0]
+	for _, st := range body {
+		switch n := st.(type) {
+		case *parser.VarDecl:
+			if n.Kind != parser.DeclVar {
+				for _, d := range n.List {
+					parser.WalkPatternNames(d.Target, func(id *parser.Identifier) { ds = append(ds, bodyDecl{id.Pos(), id.Name, true}) })
+				}
+			}
+		case *parser.ClassDecl:
+			if n.C.Name != nil {
+				ds = append(ds, bodyDecl{n.C.Name.Pos(), n.C.Name.Name, true})
+			}
+		}
 	}
-	var ds []decl
-	collectVarNames(body, func(id *parser.Identifier) { ds = append(ds, decl{id.Pos(), id.Name, false}) }, nil)
+	if len(ds) == 0 {
+		return
+	}
+	collectVarNames(body, func(id *parser.Identifier) { ds = append(ds, bodyDecl{id.Pos(), id.Name, false}) }, nil)
 	for _, st := range body {
 		for {
 			ls, ok := st.(*parser.LabeledStmt)
@@ -1091,22 +1156,15 @@ func (c *compiler) checkRedeclarations(body []parser.Stmt) {
 			}
 			st = ls.Body
 		}
-		switch n := st.(type) {
-		case *parser.FuncDecl:
-			ds = append(ds, decl{n.Pos(), n.F.Name.Name, false})
-		case *parser.VarDecl:
-			if n.Kind != parser.DeclVar {
-				for _, d := range n.List {
-					parser.WalkPatternNames(d.Target, func(id *parser.Identifier) { ds = append(ds, decl{id.Pos(), id.Name, true}) })
-				}
-			}
-		case *parser.ClassDecl:
-			if n.C.Name != nil {
-				ds = append(ds, decl{n.C.Name.Pos(), n.C.Name.Name, true})
-			}
+		if n, ok := st.(*parser.FuncDecl); ok {
+			ds = append(ds, bodyDecl{n.Pos(), n.F.Name.Name, false})
 		}
 	}
-	slices.SortStableFunc(ds, func(a, b decl) int { return a.pos - b.pos })
+	c.decls = ds
+	if len(ds) <= 16 && !redeclared(ds) {
+		return
+	}
+	slices.SortStableFunc(ds, func(a, b bodyDecl) int { return a.pos - b.pos })
 	lex, vars := map[string]bool{}, map[string]bool{}
 	for _, d := range ds {
 		if lex[d.name] || d.lex && vars[d.name] {
@@ -1120,6 +1178,7 @@ func (c *compiler) checkRedeclarations(body []parser.Stmt) {
 	}
 }
 
+// compileProgram compiles a script, eval code or module body.
 func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -1236,7 +1295,8 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 	fc.isEvalCode = fs.isEval
 	fc.isAsync = fs.isAsync
 	if len(gd.vars)+len(gd.funcs)+len(gd.lexical) > 0 {
-		fc.globalDecls = append(fc.globalDecls, gd)
+		x := fc.more()
+		x.globalDecls = append(x.globalDecls, gd)
 		fs.emit(OpGlobalDecl, 0, 0)
 	}
 	fs.emitEvalVarDefs()
@@ -1278,11 +1338,11 @@ func (fs *funcState) takeBuffers() {
 // newCode creates the funcCode for fs.
 func (fs *funcState) newCode() *funcCode {
 	fs.takeBuffers()
-	fc := &funcCode{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}
+	fc := &funcCode{codeBody: codeBody{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}}
 	fs.code = fc
 	if fs.f != nil {
-		fc.start, fc.end = fs.f.Start, fs.f.End
-		fc.funcPos = fs.f.Pos()
+		fc.start, fc.end = int32(fs.f.Start), int32(fs.f.End)
+		fc.funcPos = int32(fs.f.Pos())
 		if fs.f.Name != nil {
 			fc.name = fs.f.Name.Name
 		}
@@ -1316,15 +1376,17 @@ func (fs *funcState) finish(fc *funcCode) {
 	clear(fs.constNum)
 	fs.c.bufs = append(fs.c.bufs, codeBufs{fs.insts[:0], fs.pos[:0], fs.consts[:0], fs.constStr, fs.constNum})
 	fs.insts, fs.pos, fs.consts, fs.constStr, fs.constNum = nil, nil, nil, nil, nil
-	fc.nlocals = fs.nregs
-	fc.ncells = fs.ncells
-	fc.maxStack = fs.maxDepth + 4
+	fc.nlocals = int32(fs.nregs)
+	fc.ncells = int32(fs.ncells)
+	fc.maxStack = int32(fs.maxDepth + 4)
 	fc.frameSize = fc.nlocals + fc.maxStack
 	fc.bindThis = !fc.strict && !fc.isArrow
 	fc.special = fc.bindThis || fc.isClassCtor
 	fc.captures = fs.captures
-	fc.ncache = fs.ncache
-	fc.litKeys = fs.litKeys
+	fc.ncache = int32(fs.ncache)
+	if fs.litKeys != nil {
+		fc.more().litKeys = fs.litKeys
+	}
 }
 
 // programPrologue initializes top-level bindings of a program.
@@ -1459,7 +1521,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			nparams--
 		}
 	}
-	fc.nparams = nparams
+	fc.nparams = int32(nparams)
 	fs.nregs = nparams
 	length := 0
 	for _, p := range f.Params {
@@ -1480,7 +1542,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			break
 		}
 	}
-	fc.length = length
+	fc.length = int32(length)
 	// sloppy functions with simple params and an arguments object use a
 	// mapped arguments object: parameters must be cells
 	argsVar := sc.find("arguments")
@@ -1515,17 +1577,18 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		}
 	}
 	if mapped {
-		fc.paramCells = make([]int, len(f.Params))
+		cells := make([]int, len(f.Params))
+		fc.more().paramCells = cells
 		seen := map[string]bool{}
 		for i := len(f.Params) - 1; i >= 0; i-- {
-			fc.paramCells[i] = -1
+			cells[i] = -1
 			id, ok := f.Params[i].(*parser.Identifier)
 			if !ok || seen[id.Name] {
 				continue
 			}
 			seen[id.Name] = true
 			if v := sc.get(id.Name); v != nil && v.isCell {
-				fc.paramCells[i] = v.idx
+				cells[i] = v.idx
 			}
 		}
 	}

@@ -322,16 +322,31 @@ func (l *Lexer) scanNext(t *Token) {
 			}
 			l.pos = i
 			name := l.src[start:i]
-			*t = Token{Type: keyword(name), Value: name, Pos: start, End: i, NewlineBefore: nl}
+			t.set(keyword(name), name, start, i, nl)
 			return
 		case class&classPlain != 0:
 			l.pos++
-			*t = Token{Type: plainTokens[l.src[start]], Pos: start, End: l.pos, NewlineBefore: nl}
+			t.set(plainTokens[l.src[start]], "", start, l.pos, nl)
 			return
 		}
 	}
+	if op, n := l.operator(); n > 0 {
+		t.set(op, "", l.pos, l.pos+n, nl)
+		l.pos += n
+		return
+	}
 	*t = l.scan()
 	t.NewlineBefore = nl
+}
+
+// set makes t a token that has nothing else. (This is much faster than the
+// assignment of a Token.)
+func (t *Token) set(typ Tok, value string, pos, end int, nl bool) {
+	t.Type, t.NewlineBefore, t.Escaped, t.OctalEscape, t.TplTail, t.CookedOK = typ, nl, false, false, false, false
+	t.Pos, t.End, t.Num, t.Value = pos, end, 0, value
+	if t.Rare != nil {
+		t.Rare = nil
+	}
 }
 
 // charClass has what an ASCII character may be: the start of a name, a part
@@ -368,16 +383,11 @@ func init() {
 // Reset moves the lexer to byte offset pos.
 func (l *Lexer) Reset(pos int) { l.pos = pos }
 
-// scan scans a token other than those of plainTokens.
-func (l *Lexer) scan() Token {
-	start := l.pos
+// operator returns the operator at l.pos and its length, or 0 if there is
+// something else.
+func (l *Lexer) operator() (Tok, int) {
 	if l.pos >= len(l.src) {
-		return Token{Type: EOF, Pos: start, End: start}
-	}
-	c := l.src[l.pos]
-	tok := func(t Tok, n int) Token {
-		l.pos += n
-		return Token{Type: t, Pos: start, End: l.pos}
+		return 0, 0
 	}
 	at := func(i int) byte {
 		if l.pos+i < len(l.src) {
@@ -385,137 +395,151 @@ func (l *Lexer) scan() Token {
 		}
 		return 0
 	}
-	switch c {
+	switch l.src[l.pos] {
 	case '.':
 		if at(1) >= '0' && at(1) <= '9' {
-			return l.scanNumber()
+			return 0, 0
 		}
 		if at(1) == '.' && at(2) == '.' {
-			return tok(Ellipsis, 3)
+			return Ellipsis, 3
 		}
-		return tok(Dot, 1)
+		return Dot, 1
 	case '?':
 		if at(1) == '?' {
 			if at(2) == '=' {
-				return tok(NullishAssign, 3)
+				return NullishAssign, 3
 			}
-			return tok(Nullish, 2)
+			return Nullish, 2
 		}
 		if at(1) == '.' && !(at(2) >= '0' && at(2) <= '9') {
-			return tok(QDot, 2)
+			return QDot, 2
 		}
-		return tok(Question, 1)
+		return Question, 1
 	case '<':
 		if at(1) == '<' {
 			if at(2) == '=' {
-				return tok(ShlAssign, 3)
+				return ShlAssign, 3
 			}
-			return tok(Shl, 2)
+			return Shl, 2
 		}
 		if at(1) == '=' {
-			return tok(Le, 2)
+			return Le, 2
 		}
-		return tok(Lt, 1)
+		return Lt, 1
 	case '>':
 		if at(1) == '>' {
 			if at(2) == '>' {
 				if at(3) == '=' {
-					return tok(ShrAssign, 4)
+					return ShrAssign, 4
 				}
-				return tok(Shr, 3)
+				return Shr, 3
 			}
 			if at(2) == '=' {
-				return tok(SarAssign, 3)
+				return SarAssign, 3
 			}
-			return tok(Sar, 2)
+			return Sar, 2
 		}
 		if at(1) == '=' {
-			return tok(Ge, 2)
+			return Ge, 2
 		}
-		return tok(Gt, 1)
+		return Gt, 1
 	case '=':
 		if at(1) == '=' {
 			if at(2) == '=' {
-				return tok(StrictEq, 3)
+				return StrictEq, 3
 			}
-			return tok(Eq, 2)
+			return Eq, 2
 		}
 		if at(1) == '>' {
-			return tok(Arrow, 2)
+			return Arrow, 2
 		}
-		return tok(Assign, 1)
+		return Assign, 1
 	case '!':
 		if at(1) == '=' {
 			if at(2) == '=' {
-				return tok(StrictNe, 3)
+				return StrictNe, 3
 			}
-			return tok(Ne, 2)
+			return Ne, 2
 		}
-		return tok(Not, 1)
+		return Not, 1
 	case '+':
 		if at(1) == '+' {
-			return tok(Inc, 2)
+			return Inc, 2
 		}
 		if at(1) == '=' {
-			return tok(AddAssign, 2)
+			return AddAssign, 2
 		}
-		return tok(Plus, 1)
+		return Plus, 1
 	case '-':
 		if at(1) == '-' {
-			return tok(Dec, 2)
+			return Dec, 2
 		}
 		if at(1) == '=' {
-			return tok(SubAssign, 2)
+			return SubAssign, 2
 		}
-		return tok(Minus, 1)
+		return Minus, 1
 	case '*':
 		if at(1) == '*' {
 			if at(2) == '=' {
-				return tok(PowAssign, 3)
+				return PowAssign, 3
 			}
-			return tok(StarStar, 2)
+			return StarStar, 2
 		}
 		if at(1) == '=' {
-			return tok(MulAssign, 2)
+			return MulAssign, 2
 		}
-		return tok(Star, 1)
+		return Star, 1
 	case '/':
 		if at(1) == '=' {
-			return tok(DivAssign, 2)
+			return DivAssign, 2
 		}
-		return tok(Slash, 1)
+		return Slash, 1
 	case '%':
 		if at(1) == '=' {
-			return tok(ModAssign, 2)
+			return ModAssign, 2
 		}
-		return tok(Percent, 1)
+		return Percent, 1
 	case '&':
 		if at(1) == '&' {
 			if at(2) == '=' {
-				return tok(LAndAssign, 3)
+				return LAndAssign, 3
 			}
-			return tok(And, 2)
+			return And, 2
 		}
 		if at(1) == '=' {
-			return tok(AndAssign, 2)
+			return AndAssign, 2
 		}
-		return tok(BitAnd, 1)
+		return BitAnd, 1
 	case '|':
 		if at(1) == '|' {
 			if at(2) == '=' {
-				return tok(LOrAssign, 3)
+				return LOrAssign, 3
 			}
-			return tok(Or, 2)
+			return Or, 2
 		}
 		if at(1) == '=' {
-			return tok(OrAssign, 2)
+			return OrAssign, 2
 		}
-		return tok(BitOr, 1)
+		return BitOr, 1
 	case '^':
 		if at(1) == '=' {
-			return tok(XorAssign, 2)
+			return XorAssign, 2
 		}
-		return tok(BitXor, 1)
+		return BitXor, 1
+	}
+	return 0, 0
+}
+
+// scan scans a token other than those of plainTokens and operators.
+func (l *Lexer) scan() Token {
+	start := l.pos
+	if l.pos >= len(l.src) {
+		return Token{Type: EOF, Pos: start, End: start}
+	}
+	c := l.src[l.pos]
+	switch c {
+	case '.': // (.5, or it would be an operator)
+		return l.scanNumber()
 	case '"', '\'':
 		return l.scanString(c)
 	case '`':

@@ -406,7 +406,7 @@ func (c *jitCompiler) analyze() bool {
 	var from int32
 	var own bool
 	reach := func(pc, sp int32, jump bool) {
-		if int(pc) >= n || sp < 0 || int(sp) > c.fc.maxStack || c.depth[pc] >= 0 && c.depth[pc] != sp {
+		if int(pc) >= n || sp < 0 || int(sp) > int(c.fc.maxStack) || c.depth[pc] >= 0 && c.depth[pc] != sp {
 			ok = false
 			return
 		}
@@ -504,7 +504,7 @@ func (c *jitCompiler) localOff(i int32) int32 {
 	return (c.at + i) * valSize
 }
 
-func (c *jitCompiler) slotOff(i int) int32 { return c.localOff(int32(c.fc.nlocals + i)) }
+func (c *jitCompiler) slotOff(i int) int32 { return c.localOff(int32(int(c.fc.nlocals) + i)) }
 
 // localAt returns where local i is.
 func (c *jitCompiler) localAt(i int32) (masm.R, int32) {
@@ -1344,7 +1344,7 @@ func (c *jitCompiler) genReturn() {
 		a.Jmp(plain)
 	})
 	// clear the frame, for the next call at this depth
-	words := c.fc.frameSize * int(valSize/8)
+	words := int(c.fc.frameSize) * int(valSize/8)
 	if words <= 60 {
 		a.Clear(jBase, 0, words)
 	} else {
@@ -1359,7 +1359,7 @@ func (c *jitCompiler) genReturn() {
 		a.Br64Imm(masm.NE, n, 0, loop)
 		a.Clear(p, 0, words%12)
 	}
-	if n := c.fc.ncells; n > 0 {
+	if n := int(c.fc.ncells); n > 0 {
 		a.Ld64(masm.P(0), jFrame, offFrameCells)
 		a.Clear(masm.P(0), 0, n)
 	}
