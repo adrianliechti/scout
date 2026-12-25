@@ -1187,8 +1187,10 @@ func (f *NumberFormatter) affixParts(ts []tok, p prepared, compact bool) []Part 
 			}
 			out = append(out, Part{Type: "currency", Value: cur})
 		case '%':
-			if f.O.Style == "percent" || f.O.Style == "unit" {
+			if f.O.Style == "percent" {
 				out = append(out, symParts("percentSign", f.sym.percent)...)
+			} else if f.O.Style == "unit" {
+				out = append(out, symParts("unit", f.sym.percent)...)
 			}
 		case 'm':
 			out = append(out, symParts("percentSign", f.sym.perMille)...)

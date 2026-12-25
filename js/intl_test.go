@@ -737,3 +737,22 @@ func TestDateRangePartsAndPrecision(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestIntlNumberFormattingBounds(t *testing.T) {
+	got := runJS(t, `
+	  const n = new Intl.NumberFormat("en", {useGrouping:false});
+	  const fmt = n.format;
+	  const input = new Intl.NumberFormat("en",{style:"unit",unit:"percent"});
+	  let read = false, currency = "";
+	  try { new Intl.NumberFormat("en",{style:"currency", get unit(){read=true;return "abc"}}) }
+	  catch(e) { currency=e.name }
+	  const max = new Intl.NumberFormat("en",{style:"currency",currency:"JPY",notation:"engineering"}).resolvedOptions();
+	  [fmt("1e309")===fmt(Infinity),fmt("1.79e308")!==fmt(Infinity),
+	   fmt("-1e-"+"9".repeat(100)),fmt("0e"+"9".repeat(100)),fmt("0x+1"),fmt("1e+-1"),
+	   fmt("\ufeff9007199254740993 "),fmt("\x851"),fmt(10n**310n).length,
+	   input.formatToParts(12).at(-1).type,currency,read,max.maximumFractionDigits].join()
+	`)
+	if got != "true,true,-0,0,NaN,NaN,9007199254740993,NaN,311,unit,TypeError,false,3" {
+		t.Fatal(got)
+	}
+}

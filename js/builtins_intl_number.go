@@ -167,6 +167,9 @@ func (r *Runtime) newNumberFormat(locales, options Value, nt *Object) *Object {
 		}
 		o.Currency = strings.ToUpper(c)
 	}
+	if o.Style == "currency" && o.Currency == "" {
+		panic(r.newTypeError("Currency code is required with currency style."))
+	}
 	o.CurrencyDisplay = r.getStringOption(opts, "currencyDisplay", svc, []string{"code", "symbol", "narrowSymbol", "name"}, "symbol")
 	o.CurrencySign = r.getStringOption(opts, "currencySign", svc, []string{"standard", "accounting"}, "standard")
 	unit := r.optGet(opts, "unit")
@@ -177,22 +180,19 @@ func (r *Runtime) newNumberFormat(locales, options Value, nt *Object) *Object {
 		}
 		o.Unit = u
 	}
-	o.UnitDisplay = r.getStringOption(opts, "unitDisplay", svc, []string{"short", "narrow", "long"}, "short")
-	if o.Style == "currency" && o.Currency == "" {
-		panic(r.newTypeError("Currency code is required with currency style."))
-	}
 	if o.Style == "unit" && o.Unit == "" {
 		panic(r.newTypeError("Invalid unit argument for Intl.NumberFormat() ''"))
 	}
+	o.UnitDisplay = r.getStringOption(opts, "unitDisplay", svc, []string{"short", "narrow", "long"}, "short")
+	o.Notation = r.getStringOption(opts, "notation", svc, []string{"standard", "scientific", "engineering", "compact"}, "standard")
 	mnfd, mxfd := 0, 3
-	switch o.Style {
-	case "currency":
+	switch {
+	case o.Style == "currency" && o.Notation == "standard":
 		cd := intl.CurrencyDigits(o.Currency)
 		mnfd, mxfd = cd, cd
-	case "percent":
+	case o.Style == "percent":
 		mnfd, mxfd = 0, 0
 	}
-	o.Notation = r.getStringOption(opts, "notation", svc, []string{"standard", "scientific", "engineering", "compact"}, "standard")
 	nf.priority = r.digitOptions(o, opts, mnfd, mxfd, o.Notation)
 	o.CompactDisplay = r.getStringOption(opts, "compactDisplay", svc, []string{"short", "long"}, "short")
 	defGrouping := "auto"
@@ -236,7 +236,7 @@ func (r *Runtime) toIntlMathValue(v Value) intl.Decimal {
 	case KindBigInt:
 		return intl.FromInt(p.big().String())
 	case KindString:
-		d, ok := intl.ParseDecimal(p.str().String())
+		d, ok := intl.ParseDecimal(trimString(p.str(), 3).String())
 		if !ok {
 			return intl.Decimal{NaN: true}
 		}
