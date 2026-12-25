@@ -7,7 +7,7 @@ import { pptrBrowser, TARGET, BASE, RESULTS_DIR } from './harness.mjs';
 
 function serverPid() {
   const pat = TARGET === 'scout'
-    ? `scout driver -addr 127.0.0.1:${process.env.SCOUT_PORT || 4444}`
+    ? `scout driver ${process.env.SCOUT_PORT || 4444}`
     : `chromedriver --port=${process.env.CHROMEDRIVER_PORT || 9515}`;
   try { return +execFileSync('pgrep', ['-o', '-f', pat]).toString().trim(); } catch { return 0; }
 }

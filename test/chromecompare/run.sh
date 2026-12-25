@@ -29,7 +29,7 @@ trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 "$PYTHON" -m http.server "$SITE_PORT" --bind 127.0.0.1 --directory site >/dev/null 2>&1 &
 pids+=($!)
 start_scout() {
-  bin/scout driver -addr "127.0.0.1:$SCOUT_PORT" 2>>"$RESULTS_DIR/scout-driver.log" &
+  bin/scout driver "$SCOUT_PORT" 2>>"$RESULTS_DIR/scout-driver.log" &
   scout_pid=$!
   pids+=($scout_pid)
 }
