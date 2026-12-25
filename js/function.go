@@ -395,9 +395,10 @@ func (r *Runtime) initFunction() {
 	r.setOwn(fp, symHasInstance, objVal(f), 0)
 	r.hasInstance = f
 	// %ThrowTypeError%
-	tte := r.newNativeFunc("", 0, func(r *Runtime, this Value, args []Value) Value {
+	throwRestricted := func(r *Runtime, this Value, args []Value) Value {
 		panic(r.newTypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))
-	})
+	}
+	tte := r.newNativeFunc("", 0, throwRestricted)
 	r.preventExtensions(tte)
 	tte.shape = r.rootShape
 	tte.slots = nil
@@ -406,16 +407,20 @@ func (r *Runtime) initFunction() {
 	r.throwTypeErrorFn = tte
 	// caller and arguments: V8's accessors, which answer for sloppy
 	// functions (a permitted extension, §17.1) and throw for the others.
-	for _, key := range []Atom{atomCaller, atomArguments} {
-		key := key
+	for _, key := range []Atom{atomArguments, atomCaller} {
 		name := r.atoms.goString(key)
 		get := r.newNativeFunc("get "+name, 0, func(r *Runtime, this Value, args []Value) Value {
-			if v, ok := r.sloppyFuncProp(this, key); ok {
-				return v
+			if f := legacyFunction(this); f != nil {
+				return r.sloppyFuncProp(f, key)
 			}
-			panic(r.newTypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))
+			return throwRestricted(r, this, args)
 		})
-		set := r.newNativeFunc("set "+name, 1, func(r *Runtime, this Value, args []Value) Value { return Undefined })
+		set := r.newNativeFunc("set "+name, 1, func(r *Runtime, this Value, args []Value) Value {
+			if legacyFunction(this) == nil {
+				return throwRestricted(r, this, args)
+			}
+			return Undefined
+		})
 		r.setOwnAccessor(fp, key, get, set, propConfigurable)
 	}
 

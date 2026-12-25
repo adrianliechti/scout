@@ -111,17 +111,15 @@ func (r *Runtime) initLegacyRegExp(ctor *Object) {
 		}
 		return part(l, l.caps[1], l.s.Len())
 	}
-	// V8 gives the statics other than input a setter that does nothing.
-	noop := func(r *Runtime, this Value, args []Value) Value { return Undefined }
 	for _, p := range []struct {
 		names    [2]string
 		get, set nativeFn
 	}{
 		{[2]string{"input", "$_"}, input, setInput},
-		{[2]string{"lastMatch", "$&"}, lastMatch, noop},
-		{[2]string{"lastParen", "$+"}, lastParen, noop},
-		{[2]string{"leftContext", "$`"}, left, noop},
-		{[2]string{"rightContext", "$'"}, right, noop},
+		{[2]string{"lastMatch", "$&"}, lastMatch, nil},
+		{[2]string{"lastParen", "$+"}, lastParen, nil},
+		{[2]string{"leftContext", "$`"}, left, nil},
+		{[2]string{"rightContext", "$'"}, right, nil},
 	} {
 		for _, name := range p.names {
 			r.defineGetter(ctor, r.atoms.internGo(name), name, p.get, p.set)
@@ -132,7 +130,7 @@ func (r *Runtime) initLegacyRegExp(ctor *Object) {
 		name := "$" + string(rune('0'+i))
 		r.defineGetter(ctor, r.atoms.internGo(name), name, func(r *Runtime, this Value, args []Value) Value {
 			return group(check(this), n)
-		}, noop)
+		}, nil)
 	}
 }
 

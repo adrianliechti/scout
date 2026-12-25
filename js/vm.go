@@ -920,42 +920,43 @@ func (r *Runtime) callGetter(v Value, receiver Value, key Atom) Value {
 	return r.callObj(g, receiver, nil)
 }
 
-// sloppyFuncProp implements the caller and arguments properties of
-// non-strict functions that browsers provide (a permitted extension,
-// §17.1): Function.prototype's %ThrowTypeError% accessors answer for
-// them instead of throwing. caller is the calling function (null for a
-// strict or top-level caller), arguments a copy of the arguments of the
-// function's newest active call (null when it is not running).
-func (r *Runtime) sloppyFuncProp(receiver Value, key Atom) (Value, bool) {
-	if !receiver.IsObject() || key != atomCaller && key != atomArguments {
-		return Undefined, false
+// Legacy caller and arguments access is limited to ordinary, non-strict
+// functions. Check the receiver even on writes and detached accessor calls.
+func legacyFunction(receiver Value) *Object {
+	if receiver.IsObject() {
+		f := receiver.obj()
+		if c := f.closure(); c != nil && !c.code.strict && isConstructorCode(c.code) {
+			return f
+		}
 	}
-	f := receiver.obj()
-	c := f.closure()
-	if c == nil || c.code.strict || !isConstructorCode(c.code) {
-		return Undefined, false
-	}
+	return nil
+}
+
+// sloppyFuncProp reads the caller or a copy of the arguments of f's
+// newest active call. An inactive function has neither.
+func (r *Runtime) sloppyFuncProp(f *Object, key Atom) Value {
 	for i := len(r.frames) - 1; i >= 0; i-- {
 		fr := r.frames[i]
 		if fr.fnObj != f || fr.code == nil {
 			continue
 		}
 		if key == atomArguments {
-			return objVal(r.createArguments(fr, false)), true
+			return objVal(r.createArguments(fr, false))
 		}
 		for j := i - 1; j >= 0; j-- {
 			cf := r.frames[j]
-			if cf.code == nil {
-				continue // builtins (Array.prototype.map, …) are skipped
+			if cf.code != nil && cf.code.isEvalCode {
+				continue
 			}
-			if cf.code.strict || cf.code.isProgram || cf.code.isEvalCode || cf.code.isModule || cf.fnObj == nil {
-				return Null, true
+			if cf.code == nil || cf.code.strict || cf.code.isProgram || cf.code.isModule ||
+				cf.code.isAsync || cf.code.isGen || cf.fnObj == nil {
+				return Null
 			}
-			return objVal(cf.fnObj), true
+			return objVal(cf.fnObj)
 		}
-		return Null, true
+		return Null
 	}
-	return Null, true
+	return Null
 }
 
 // putFieldCached performs o.key = v and fills the inline cache.
