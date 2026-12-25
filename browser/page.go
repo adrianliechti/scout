@@ -49,6 +49,7 @@ type Page struct {
 	endLife   context.CancelFunc
 	closed    <-chan struct{}
 	closeOnce sync.Once
+	crashed   atomic.Bool
 	// painted: a Renderer or Compositor paints the page, so the images its
 	// documents show are fetched (image_loader.go), and the speculative
 	// parser fetches those it finds ahead (speculate.go)
@@ -292,6 +293,7 @@ func (p *Page) finishClose() {
 // and the rendering observers. A panic can leave the document inconsistent.
 func (p *Page) guardLoop() {
 	if v := recover(); v != nil {
+		p.crashed.Store(true)
 		p.b.log.Error("scout: page loop failed", "page", p.ID, "panic", v, "stack", string(debug.Stack()))
 		// Never run unload handlers or enter the failed script runtime.
 		// Socket, file and worker-client registrations otherwise outlive
@@ -332,6 +334,10 @@ func (p *Page) releaseAfterFailure(c *Context) {
 
 // Done returns a channel that is closed when the page is closed.
 func (p *Page) Done() <-chan struct{} { return p.closed }
+
+// Crashed reports whether an internal failure stopped the page's event loop.
+// A script exception or a normal close does not count as a crash.
+func (p *Page) Crashed() bool { return p.crashed.Load() }
 
 // Closed reports whether the page has been closed.
 func (p *Page) Closed() bool {

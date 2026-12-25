@@ -41,6 +41,9 @@ func TestLoopFailureClosesOnlyOnePage(t *testing.T) {
 		t.Fatal("broken page did not close")
 	}
 	p.Close()
+	if !p.Crashed() || other.Crashed() {
+		t.Error("only the failed page should report a crash")
+	}
 	if got := p.DoFirst(func(*Context) { t.Error("ran after failure") }); got != ErrPageClosed {
 		t.Errorf("task returned %v", got)
 	}
@@ -48,6 +51,10 @@ func TestLoopFailureClosesOnlyOnePage(t *testing.T) {
 		t.Fatal("wrong pages left open")
 	}
 	loadHTML(t, other, "<title>still here</title>")
+	other.Close()
+	if other.Crashed() {
+		t.Error("normal close recorded as crash")
+	}
 }
 
 // waitQueued waits until n DoFirst tasks are queued.

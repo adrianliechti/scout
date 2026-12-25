@@ -455,6 +455,10 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 			res.Message = ptr(fmt.Sprintf("panic: %v", r))
 		}
 	}()
+	logger := slog.New(slog.DiscardHandler)
+	if verbose {
+		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	}
 	b := browser.New(browser.Options{
 		// Each test gets a fresh private cache, including its workers and
 		// frames. Cache modes and resource reuse need the HTTP cache.
@@ -462,7 +466,7 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 		NavigationTimeout: timeout + 5*time.Second,
 		ScriptTimeout:     timeout,
 		Transport:         transport,
-		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:            logger,
 		ViewportWidth:     800,
 		ViewportHeight:    600,
 		LoadImages:        true,
@@ -533,8 +537,16 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 	timedOut := false
 	for {
 		select {
+		case <-p.Done():
+			// A closed page will never run another collection task.
+			res.Status, res.Message = "ERROR", ptr("page closed before reporting results")
+			if p.Crashed() {
+				res.Status, res.Message = "CRASH", ptr("page event loop failed before reporting results")
+			}
+			res.Subtests = []subtest{}
+			return
 		case err := <-committed:
-			if err != nil {
+			if err != nil && !p.Closed() {
 				res.Status = "ERROR"
 				res.Message = ptr("navigate: " + err.Error())
 				return
