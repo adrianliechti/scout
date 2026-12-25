@@ -201,6 +201,10 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   (`Runtime.gaveUp`), and it notes for a moment what is different. Code that
   does so again and again is discarded, sooner if there is little of it, and
   the function compiled for what is known by then, twelve times at most.
+  Objects of literals and constructors that nothing else gets hold of are not
+  made at all (`opt_objects.go`): their fields are values like variables, and
+  only where the code gives up does Go make the object. One that lives across
+  a loop, a call or paths that leave it with different fields is made.
   Generators and async functions are left to the first compiler.
   `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
   code gives up, `graphs` the graphs too, with `:name` those of a function.
