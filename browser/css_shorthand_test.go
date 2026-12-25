@@ -1,6 +1,10 @@
 package browser
 
-import "testing"
+import (
+	"context"
+	"testing"
+	"time"
+)
 
 func BenchmarkCSSShorthand(b *testing.B) {
 	for _, tc := range []struct {
@@ -48,5 +52,65 @@ func TestCSSShorthandValidation(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestCSSAnimationShorthands(t *testing.T) {
+	block := cssParseInlineStyle("animation-timeline: scroll(); animation-range: entry exit; animation: ease Ease, glide 250ms -1s both; transition: opacity 150ms, --Tint 1s ease-in 50ms allow-discrete", false)
+	for prop, want := range map[string]string{
+		"animation-name": "Ease, glide", "animation-duration": "auto, 250ms", "animation-delay": "0s, -1s",
+		"animation-timeline": "auto", "animation-range": "normal",
+		"transition": "opacity 150ms, --Tint 1s ease-in 50ms allow-discrete", "transition-property": "opacity, --Tint",
+		"transition-behavior": "normal, allow-discrete",
+	} {
+		if got := block.get(prop); got != want {
+			t.Errorf("%s = %q, want %q", prop, got, want)
+		}
+	}
+	for _, tc := range []struct{ prop, value string }{
+		{"transition", "none, opacity"}, {"transition", "1s 2s 3s"}, {"transition", "opacity ease-in width"},
+		{"animation", "go 2 3"}, {"animation", "slide -1s -2s"}, {"animation", "Ease steps(2) slide"}, {"animation", "fade, "},
+	} {
+		if cssBlockSet(block, tc.prop, cssParseComponents(tc.value), false, false) {
+			t.Errorf("accepted %s: %s", tc.prop, tc.value)
+		}
+	}
+	for _, prop := range []string{"transition", "animation"} {
+		val := block.get(prop)
+		b := cssParseInlineStyle(prop+": "+val, false)
+		for _, long := range cssBlockExpansion(prop) {
+			if got, want := b.get(long), block.get(long); got != want {
+				t.Errorf("%s: %s round trip changed %s from %q to %q", prop, val, long, want, got)
+			}
+		}
+	}
+	block.remove("animation-delay")
+	if block.get("animation") != "" || block.get("animation-name") != "Ease, glide" {
+		t.Fatal("removing one longhand changed its siblings")
+	}
+	block.remove("transition")
+	if block.get("transition-property") != "" {
+		t.Fatal("removing the shorthand left a property")
+	}
+}
+
+func TestCSSAnimationSubstitution(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!doctype html><div id="target" style="--spec: 3s linear Name; animation: var(--spec); transition: color var(--duration, 500ms)"></div>`); err != nil {
+		t.Fatal(err)
+	}
+	got := eval(t, p, `(()=>{
+ const s=target.style, c=getComputedStyle(target);
+ const out=[s.animation, s.animationName, c.animationName, c.animationDuration, c.transitionDuration];
+ s.setProperty("--spec", "2s steps(4) Updated");
+ s.setProperty("--duration", "2s");
+ s.animationDelay="1s";
+ out.push(c.animationName,c.animationDuration,c.animationDelay,c.transitionDuration);
+ return out.join("|");
+ })()`)
+	if got != "var(--spec)||Name|3s|0.5s|Updated|2s|1s|2s" {
+		t.Fatal(got)
 	}
 }

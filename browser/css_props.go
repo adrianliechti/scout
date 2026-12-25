@@ -784,6 +784,11 @@ func cssKnownProperty(name string) bool { return cssCanonicalProperty(name) != "
 
 // shorthands expanded into longhands in declaration blocks
 var cssBlockShorthands = map[string][]string{
+	"transition": {"transition-behavior", "transition-duration", "transition-timing-function", "transition-delay", "transition-property"},
+	"animation": {"animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
+		"animation-direction", "animation-fill-mode", "animation-play-state", "animation-name",
+		"animation-timeline", "animation-range-start", "animation-range-end"},
+	"animation-range":     {"animation-range-start", "animation-range-end"},
 	"margin":              {"margin-top", "margin-right", "margin-bottom", "margin-left"},
 	"padding":             {"padding-top", "padding-right", "padding-bottom", "padding-left"},
 	"inset":               {"top", "right", "bottom", "left"},
@@ -816,7 +821,10 @@ var cssBlockShorthandOf = map[string]string{}
 func init() {
 	for sh, longs := range cssBlockShorthands {
 		for _, l := range longs {
-			cssBlockShorthandOf[l] = sh
+			// animation resets these but cannot express them.
+			if sh != "animation" || !strings.HasPrefix(l, "animation-range-") {
+				cssBlockShorthandOf[l] = sh
+			}
 		}
 	}
 }
@@ -857,10 +865,6 @@ var cssWholeShorthands = map[string][]string{
 	"place-content":       {"align-content", "justify-content"},
 	"place-items":         {"align-items", "justify-items"},
 	"place-self":          {"align-self", "justify-self"},
-	"transition":          {"transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"},
-	"animation": {"animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
-		"animation-direction", "animation-fill-mode", "animation-play-state"},
-	"animation-range":     {"animation-range-start", "animation-range-end"},
 	"background-position": {"background-position-x", "background-position-y"},
 	"white-space":         {"white-space-collapse", "text-wrap-mode"},
 	"text-emphasis":       {"text-emphasis-style", "text-emphasis-color"},
@@ -894,8 +898,13 @@ func cssShorthandLonghands(name string) []string { return cssWholeShorthands[nam
 // longhands' values.
 func cssExpandShorthand(name string, vals []cssValue) ([]string, bool) {
 	longs := cssBlockShorthands[name]
-	if name == "contain-intrinsic-size" {
+	switch name {
+	case "contain-intrinsic-size":
 		return cssExpandIntrinsicSize(vals)
+	case "animation", "transition":
+		return cssExpandAnimation(name, vals)
+	case "animation-range":
+		return cssExpandAnimationRange(vals)
 	}
 	parts := cssSplitSpaces(cssTrimWS(vals))
 	if len(parts) == 0 {
@@ -945,6 +954,13 @@ func cssCombineShorthand(name string, vals []string) (string, bool) {
 			}
 			return v, true
 		}
+	}
+	switch name {
+	case "animation", "transition":
+		return cssAnimationText(name, vals)
+	case "animation-range":
+		v := cssAnimationRangeText(vals[0], vals[1])
+		return v, v != ""
 	}
 	if len(vals) == 4 {
 		t, r, b, l := vals[0], vals[1], vals[2], vals[3]

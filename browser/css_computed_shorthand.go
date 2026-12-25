@@ -138,19 +138,8 @@ func cssComputedLayers(get func(string) string, item func(at func(string) string
 
 func cssComputedTransition(get func(string) string) string {
 	return cssComputedLayers(get, func(at func(string) string) string {
-		dur, delay := at("transition-duration"), at("transition-delay")
-		v := cssJoin(cssUnless(at("transition-property"), "all"), "", cssUnless(at("transition-behavior"), "normal"))
-		if dur != "0s" || delay != "0s" {
-			v = cssJoin(cssUnless(at("transition-property"), "all"), dur, cssUnless(at("transition-timing-function"), "ease"),
-				cssUnless(delay, "0s"), cssUnless(at("transition-behavior"), "normal"))
-		} else {
-			v = cssJoin(cssUnless(at("transition-property"), "all"), cssUnless(at("transition-timing-function"), "ease"),
-				cssUnless(at("transition-behavior"), "normal"))
-		}
-		if v == "" {
-			return "all"
-		}
-		return v
+		return cssTransitionText(at("transition-property"), at("transition-duration"), at("transition-timing-function"),
+			at("transition-delay"), at("transition-behavior"))
 	}, "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior")
 }
 

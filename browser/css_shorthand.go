@@ -258,10 +258,6 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return cssExpandTextDecoration(vals)
 	case "border-radius":
 		return cssExpandRadius(vals)
-	case "transition", "animation":
-		return cssExpandAnimation(name, vals)
-	case "animation-range":
-		return cssExpandAnimationRange(vals)
 	case "white-space":
 		if len(vals) == 1 && vals[0].isToken(tkIdent) {
 			switch strings.ToLower(vals[0].tok.value) {
@@ -1256,7 +1252,7 @@ func cssExpandRadius(vals []cssValue) ([][2]string, bool) {
 
 // An animation range is a start and an optional end. A named start
 // without an end spans the rest of that named range.
-func cssExpandAnimationRange(vals []cssValue) ([][2]string, bool) {
+func cssExpandAnimationRange(vals []cssValue) ([]string, bool) {
 	var starts, ends []string
 	for _, layer := range cssSplitCommas(vals) {
 		parts := cssSplitSpaces(cssTrimWS(layer))
@@ -1300,66 +1296,7 @@ func cssExpandAnimationRange(vals []cssValue) ([][2]string, bool) {
 		}
 		starts, ends = append(starts, start), append(ends, end)
 	}
-	return [][2]string{{"animation-range-start", strings.Join(starts, ", ")},
-		{"animation-range-end", strings.Join(ends, ", ")}}, len(starts) > 0
-}
-
-func cssExpandAnimation(name string, vals []cssValue) ([][2]string, bool) {
-	longs := cssWholeShorthands[name]
-	cols := make([][]string, len(longs))
-	for _, layer := range cssSplitCommas(vals) {
-		layer = cssTrimWS(layer)
-		vals := map[string]string{}
-		times := 0
-		for _, p := range cssSplitSpaces(layer) {
-			s := cssSerializeValues(p)
-			ls := strings.ToLower(s)
-			v := &p[0]
-			switch {
-			case len(p) == 1 && v.isToken(tkDimension) && cssTimeUnits[strings.ToLower(v.tok.value)]:
-				if times == 0 {
-					vals[longs[1]] = ls
-				} else {
-					if name == "transition" {
-						vals["transition-delay"] = ls
-					} else {
-						vals["animation-delay"] = ls
-					}
-				}
-				times++
-			case ls == "ease" || ls == "linear" || ls == "ease-in" || ls == "ease-out" || ls == "ease-in-out" ||
-				ls == "step-start" || ls == "step-end" || v.fn && (strings.HasPrefix(ls, "cubic-bezier(") || strings.HasPrefix(ls, "steps(") || strings.HasPrefix(ls, "linear(")):
-				vals[longs[2]] = s
-			case name == "animation" && (ls == "infinite" || v.isToken(tkNumber)):
-				vals["animation-iteration-count"] = ls
-			case name == "animation" && (ls == "normal" && vals["animation-direction"] == "" || ls == "reverse" || ls == "alternate" || ls == "alternate-reverse"):
-				vals["animation-direction"] = ls
-			case name == "animation" && (ls == "forwards" || ls == "backwards" || ls == "both" || ls == "none" && vals["animation-fill-mode"] == "" && vals["animation-name"] != ""):
-				vals["animation-fill-mode"] = ls
-			case name == "animation" && (ls == "running" || ls == "paused"):
-				vals["animation-play-state"] = ls
-			case name == "transition" && (ls == "allow-discrete" || ls == "normal"):
-				vals["transition-behavior"] = ls
-			default:
-				vals[longs[0]] = s
-			}
-		}
-		for i, l := range longs {
-			v, ok := vals[l]
-			if !ok {
-				v = cssProps[l].initial
-				if l == "animation-duration" {
-					v = "0s"
-				}
-			}
-			cols[i] = append(cols[i], v)
-		}
-	}
-	var out [][2]string
-	for i, l := range longs {
-		out = append(out, [2]string{l, strings.Join(cols[i], ", ")})
-	}
-	return out, true
+	return []string{strings.Join(starts, ", "), strings.Join(ends, ", ")}, len(starts) > 0
 }
 
 // ---------------------------------------------------------------------------

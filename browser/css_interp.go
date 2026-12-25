@@ -45,7 +45,11 @@ func cssParseEasing(s string) (*cssEasing, bool) {
 	if len(vals) != 1 || !vals[0].fn {
 		return nil, false
 	}
-	args := cssSplitCommas(vals[0].children)
+	return cssParseEasingFunction(&vals[0])
+}
+
+func cssParseEasingFunction(v *cssValue) (*cssEasing, bool) {
+	args := cssSplitCommas(v.children)
 	num := func(a []cssValue) (float64, bool) {
 		a = cssTrimWS(a)
 		if len(a) != 1 {
@@ -61,7 +65,7 @@ func cssParseEasing(s string) (*cssEasing, bool) {
 		}
 		return 0, false
 	}
-	switch strings.ToLower(vals[0].tok.value) {
+	switch strings.ToLower(v.tok.value) {
 	case "cubic-bezier":
 		if len(args) != 4 {
 			return nil, false

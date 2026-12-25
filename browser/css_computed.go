@@ -283,6 +283,15 @@ func (c *Context) cssIsFlexOrGridItem(es *cssElemStyle) bool {
 
 // cssComputedShorthand serializes a shorthand from its computed longhands.
 func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
+	get := func(l string) string { return c.cssComputedValue(es.n, es.pseudo, l) }
+	switch name {
+	case "transition":
+		return cssComputedTransition(get)
+	case "animation":
+		return cssComputedAnimation(get)
+	case "animation-range":
+		return cssAnimationRangeText(get("animation-range-start"), get("animation-range-end"))
+	}
 	if longs := cssBlockShorthands[name]; longs != nil {
 		vals := make([]string, len(longs))
 		for i, l := range longs {
@@ -305,7 +314,6 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 		}
 		return vals[0] + " " + vals[1]
 	}
-	get := func(l string) string { return c.cssComputedValue(es.n, es.pseudo, l) }
 	switch name {
 	case "all":
 		return "" // as Chrome
@@ -388,31 +396,6 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 		return cssComputedFont(get)
 	case "font-variant":
 		return cssComputedFontVariant(get)
-	case "transition":
-		return cssComputedTransition(get)
-	case "animation":
-		return cssComputedAnimation(get)
-	case "animation-range":
-		start := cssSplitTopCommas(get("animation-range-start"))
-		end := cssSplitTopCommas(get("animation-range-end"))
-		if len(start) != len(end) {
-			return ""
-		}
-		for i, v := range start {
-			first, _, _ := strings.Cut(v, " ")
-			switch first {
-			case "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing":
-				if end[i] == first {
-					continue
-				}
-			default:
-				if end[i] == "normal" || end[i] == "100%" {
-					continue
-				}
-			}
-			start[i] += " " + end[i]
-		}
-		return strings.Join(start, ", ")
 	case "columns":
 		if v := cssJoin(cssUnless(get("column-width"), "auto"), cssUnless(get("column-count"), "auto")); v != "" {
 			return v
