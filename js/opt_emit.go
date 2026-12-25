@@ -25,6 +25,8 @@ type optExit struct {
 	// frames are first and the n-1 that follow in exitTables, the outermost
 	// last.
 	first, n int32
+	// objs are the first and the number of the objects that it has to make.
+	objs, nobjs int32
 }
 
 // exitTables have what optExits need to put frames where they are. (These are
@@ -32,6 +34,7 @@ type optExit struct {
 type exitTables struct {
 	frames []optFrame
 	vals   []optLoc
+	objs   []optObject
 	consts []Value
 }
 
@@ -43,6 +46,7 @@ type optFrame struct {
 	// args is where vals has the nargs arguments, or -1 if they are on the
 	// stack of the frame before.
 	args, nargs int32
+	new         bool // it is one that a new called
 }
 
 // An optLoc is where a value is: its word and address if it is a pair, or
@@ -59,7 +63,7 @@ func locAt(how locKind, n int32) uint32 { return uint32(how)<<optLocShift | uint
 
 // exitOf returns the optExit for v with all as it is now.
 func (a *allocator) exitOf(v *value) *optExit {
-	x := &optExit{label: -1, note: v.note, hoisted: v.hoisted, slot: v.slot, fc: v.fr.fc, inst: v.fr.inst, pc: v.pc, first: int32(len(a.tables.frames))}
+	x := &optExit{label: -1, note: v.note, hoisted: v.hoisted, slot: v.slot, fc: v.fr.fc, inst: v.fr.inst, pc: v.pc, first: int32(len(a.tables.frames)), objs: int32(len(a.tables.objs))}
 	at := func(v *value) uint32 {
 		switch l := a.locOf(v); l.how {
 		case locReg:
@@ -72,7 +76,16 @@ func (a *allocator) exitOf(v *value) *optExit {
 		}
 		return locAt(locConst, a.constOf(v.plain()))
 	}
+	var objs []*value
 	locate := func(v *value) optLoc {
+		if o := v.made(); o != nil && o.unmade {
+			i := slices.Index(objs, o)
+			if i < 0 {
+				i = len(objs)
+				objs = append(objs, o)
+			}
+			return optLoc{rep: repUnmade, n: uint32(i)}
+		}
 		if v.rep == repPair {
 			return optLoc{rep: repPair, n: at(v.args[0]), p: at(v.args[1])}
 		}
@@ -80,7 +93,7 @@ func (a *allocator) exitOf(v *value) *optExit {
 	}
 	t := &a.tables
 	for s := v.state; s != nil; s = s.up {
-		f := optFrame{pc: s.pc, sp: int32(len(s.vals) - s.fr.fc.nlocals), first: int32(len(t.vals)), n: int32(len(s.vals)), args: -1}
+		f := optFrame{pc: s.pc, sp: int32(len(s.vals) - int(s.fr.fc.nlocals)), first: int32(len(t.vals)), n: int32(len(s.vals)), args: -1}
 		for i, v := range s.vals {
 			var l optLoc
 			switch {
@@ -93,7 +106,7 @@ func (a *allocator) exitOf(v *value) *optExit {
 			t.vals = append(t.vals, l)
 		}
 		if s.fr.up != nil {
-			f.this, f.fn = locate(s.fr.this), locate(s.fr.fn)
+			f.this, f.fn, f.new = locate(s.fr.this), locate(s.fr.fn), s.fr.object != nil
 			if s.fr.own {
 				f.args, f.nargs = int32(len(t.vals)), int32(len(s.fr.args))
 				for _, v := range s.fr.args {
@@ -104,6 +117,15 @@ func (a *allocator) exitOf(v *value) *optExit {
 		t.frames = append(t.frames, f)
 		x.n++
 	}
+	for i := 0; i < len(objs); i++ { // (there may be others in it)
+		in := v.state.fresh[objs[i]]
+		o := optObject{object: objs[i].object, shape: in.shape, first: int32(len(t.vals)), n: int32(len(in.vals))}
+		for _, v := range in.vals {
+			t.vals = append(t.vals, locate(v))
+		}
+		t.objs = append(t.objs, o)
+	}
+	x.nobjs = int32(len(objs))
 	return x
 }
 
@@ -158,6 +180,7 @@ type optEmitter struct {
 	left    bool       // that is there
 
 	places  []optPlace
+	objects []*madeObject // of the oNews
 	placeAt map[placeKey]int32
 }
 
@@ -175,7 +198,7 @@ func (e *optEmitter) place(fr *inlineFrame, pc int32) int32 {
 	k := placeKey{fr, pc}
 	if e.placeAt[k] == 0 {
 		up := e.place(fr.up, fr.call.pc)
-		e.places = append(e.places, optPlace{code: fr.fc, inst: fr.inst, at: int32(fr.at), pc: pc, up: up, framePC: fr.call.pc})
+		e.places = append(e.places, optPlace{code: fr.fc, inst: fr.inst, at: int32(fr.at), pc: pc, up: up, framePC: fr.call.pc, new: fr.object != nil})
 		if e.placeAt == nil {
 			e.placeAt = map[placeKey]int32{}
 		}
@@ -199,7 +222,7 @@ func (e *optEmitter) outOfLine(f func()) { e.later = append(e.later, f) }
 // frames and closures have to say that it is for them.
 func (e *optEmitter) emit(number uint32, homes int) {
 	a := e.a
-	e.base = int32(e.job.fc.frameSize + homes)
+	e.base = int32(int(e.job.fc.frameSize) + homes)
 	e.total = e.base + max(e.al.slots[0], e.al.slots[1])
 	e.ret, e.entry = a.NewLabel(), a.NewLabel()
 	a.Bind(e.entry)
@@ -477,6 +500,13 @@ func (e *optEmitter) exit(m *mop) masm.Label {
 			e.tables.vals = append(e.tables.vals, vals...)
 			e.tables.frames = append(e.tables.frames, f)
 		}
+		k.objs = int32(len(e.tables.objs))
+		for _, o := range e.al.tables.objs[x.objs : x.objs+x.nobjs] {
+			vals := e.al.tables.vals[o.first : o.first+o.n]
+			o.first = int32(len(e.tables.vals))
+			e.tables.vals = append(e.tables.vals, vals...)
+			e.tables.objs = append(e.tables.objs, o)
+		}
 		e.outOfLine(func() {
 			a.Bind(x.label)
 			e.leave(x.ptrs, exitGaveUp, id, -1)
@@ -645,6 +675,9 @@ func (e *optEmitter) run(m *mop) {
 		}
 		return 0, false
 	}
+	if optLose > 0 && m.exit != nil && !v.op.helps() {
+		a.DecMem32(jState, offJitLose, e.exit(m))
+	}
 	switch op := v.op; op {
 	case oLoadPtr, oLoadWord, oLoadInt:
 		b, off := e.address(m, v)
@@ -753,6 +786,9 @@ func (e *optEmitter) run(m *mop) {
 		a.MovImm(jT0, uint64(v.imm))
 		a.Br64(masm.NE, arg(0), jT0, e.exit(m))
 	case oGuardMem:
+		if v.state == nil { // (known)
+			break
+		}
 		off := int32(v.imm)
 		switch {
 		case v.cc == 8:
@@ -766,6 +802,9 @@ func (e *optEmitter) run(m *mop) {
 			a.Br64Mem(masm.NE, jT0, arg(0), off, e.exit(m))
 		}
 	case oGuardMask:
+		if v.state == nil { // (known)
+			break
+		}
 		a.Ld16(jT0, arg(0), int32(v.imm))
 		a.And32Imm(jT0, jT0, int32(v.aux>>32))
 		a.Br32Imm(masm.NE, jT0, int32(uint32(v.aux)), e.exit(m))
@@ -975,6 +1014,8 @@ func (e *optEmitter) run(m *mop) {
 		}
 	case oList:
 		e.list(m, out)
+	case oNew:
+		e.newObject(m, out)
 	case oFind, oDelete, oPut:
 		stub := jitStubs.mapFind
 		if op == oDelete {
@@ -1547,7 +1588,7 @@ func (e *optEmitter) exitData(in *instr, pc, sp, place int32, next masm.Label) {
 func (e *optEmitter) call(m *mop) {
 	a, v := e.a, m.v
 	base, argc := int32(v.imm), int32(v.aux)
-	slot := func(i int32) int32 { return (int32(v.fr.at+v.fr.fc.nlocals) + base + i) * valSize }
+	slot := func(i int32) int32 { return (int32(v.fr.at+int(v.fr.fc.nlocals)) + base + i) * valSize }
 	in, place := &v.fr.fc.code[v.pc], e.place(v.fr, v.pc)
 	sp := base + argc + 2
 	if v.cc != 0 {
@@ -1685,7 +1726,7 @@ func (e *optEmitter) fragment(m *mop) {
 	})
 }
 
-func (s *state) sp() int32 { return int32(len(s.vals) - s.fr.fc.nlocals) }
+func (s *state) sp() int32 { return int32(len(s.vals) - int(s.fr.fc.nlocals)) }
 
 // genReturn returns the value in T0 and T1 from the function (see
 // jitCompiler.genReturn).
@@ -1721,7 +1762,7 @@ func (e *optEmitter) genReturn() {
 		a.Br64Imm(masm.NE, n, 0, loop)
 		a.Clear(p, 0, words%12)
 	}
-	if n := e.job.fc.ncells; n > 0 {
+	if n := int(e.job.fc.ncells); n > 0 {
 		a.Ld64(masm.P(0), jFrame, offFrameCells)
 		a.Clear(masm.P(0), 0, n)
 	}

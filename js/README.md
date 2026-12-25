@@ -201,6 +201,10 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   (`Runtime.gaveUp`), and it notes for a moment what is different. Code that
   does so again and again is discarded, sooner if there is little of it, and
   the function compiled for what is known by then, twelve times at most.
+  Objects of literals and constructors that nothing else gets hold of are not
+  made at all (`opt_objects.go`): their fields are values like variables, and
+  only where the code gives up does Go make the object. One that lives across
+  a loop, a call or paths that leave it with different fields is made.
   Generators and async functions are left to the first compiler.
   `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
   code gives up, `graphs` the graphs too, with `:name` those of a function.
@@ -283,6 +287,13 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   for the next one. Compiled with the script are functions that are called at
   once, `(function () {...})()`, constructors, those with a direct `eval` or a
   `with` statement around them, and all of `js.Compile`.
+- **Code for further runtimes** (`code_image.go`): tabs with pages of one site
+  load the same scripts, each in a runtime of its own. The second time that the
+  process compiles a script it makes an image of the code, which has the names
+  of properties instead of a runtime's atoms. Making the code of a runtime from
+  that takes about a twentieth of the time of loading the script. The image has
+  the functions that were called so far; who calls another one compiles it and
+  adds it. Images are kept for 16 MB of scripts, those used last.
 - **RegExp**: compiled to a flat program for a backtracking VM with an
   explicit stack (no recursion, no closures, no allocation per exec).
   Literal merging, auto-possessive quantifiers, and prefilters: literal
@@ -356,7 +367,9 @@ often, and random programs find less), and on the other architecture:
 
     SCOUT_JS_COMPILE=always go test ./js
     SCOUT_JS_LAZY=always go test ./js      # after a change to the parser or scopes; never: the opposite
+    SCOUT_JS_IMAGE=always go test ./js     # after a change to instructions: all code comes from an image
     SCOUT_JS_COMPILE=opt GOGC=off go test ./js -run 'Random|Compiled' -programs 200 -first 5000
+    SCOUT_JS_COMPILE=opt SCOUT_JS_LOSE=20 go test ./js -run Compiled -programs 200  # optimized code gives up at every 20th place or so, for no reason
     GOARCH=arm64 CGO_ENABLED=0 go test -c -o js.test ./js && cd js && qemu-aarch64-static ../js.test -test.short
 
 ## Performance

@@ -158,13 +158,15 @@ type Runtime struct {
 	*realm
 	main *realm
 
-	atoms     *atomTable
-	code      codeCache      // compiled scripts and modules (codecache.go)
-	evals     codeCache      // compiled code of eval and new Function
-	tz        *time.Location // the local time zone of Date (nil: time.Local)
-	locale    string         // the default locale of Intl ("": en-US)
-	localeFmt localeCaches   // builtins_intl.go
-	rootShape *Shape
+	atoms *atomTable
+	// imageRuntime is for tests (imageAlways)
+	imageRuntime *Runtime
+	code         codeCache      // compiled scripts and modules (codecache.go)
+	evals        codeCache      // compiled code of eval and new Function
+	tz           *time.Location // the local time zone of Date (nil: time.Local)
+	locale       string         // the default locale of Intl ("": en-US)
+	localeFmt    localeCaches   // builtins_intl.go
+	rootShape    *Shape
 	// exoticRoot and typedRoot are the root shapes of exotic objects that
 	// have names as they like, and of typed arrays. No ordinary object has
 	// their shapes, so what caches know of those does not concern them.
@@ -1527,7 +1529,7 @@ func (r *Runtime) initFrame(fr *frame, f *Object, c *closure, this Value, args, 
 	if code.ncells > 0 {
 		fr.cells = make([]*Cell, code.ncells)
 	}
-	copy(fr.regs, args[:min(code.nparams, len(args))])
+	copy(fr.regs, args[:min(int(code.nparams), len(args))])
 }
 
 // callClosure implements [[Call]] / [[Construct]] for bytecode functions.
@@ -1578,7 +1580,7 @@ func (r *Runtime) newPooledFrame(f *Object, c *closure, this Value, args []Value
 		if code.lazy != nil {
 			r.compileLazy(code)
 		}
-		need := code.nlocals + code.maxStack
+		need := int(code.nlocals) + int(code.maxStack)
 		buf := fr.buf
 		if cap(buf) < need {
 			buf = make([]Value, need, need+8)
@@ -1587,7 +1589,7 @@ func (r *Runtime) newPooledFrame(f *Object, c *closure, this Value, args []Value
 		}
 		fr.fnObj, fr.clo, fr.code, fr.inst = f, c, code, c.inst
 		fr.buf, fr.regs, fr.stack = buf, buf[:code.nlocals:code.nlocals], buf[code.nlocals:need:need]
-		if code.ncells > cap(fr.cellBuf) {
+		if int(code.ncells) > cap(fr.cellBuf) {
 			fr.cellBuf = make([]*Cell, code.ncells)
 		}
 		fr.cellBuf = fr.cellBuf[:code.ncells]
@@ -1595,7 +1597,7 @@ func (r *Runtime) newPooledFrame(f *Object, c *closure, this Value, args []Value
 	}
 	fr.this, fr.args = this, args
 	fr.pc, fr.sp, fr.tries, fr.opt, fr.inl = 0, 0, fr.tries[:0], 0, 0
-	copy(fr.regs, args[:min(code.nparams, len(args))])
+	copy(fr.regs, args[:min(int(code.nparams), len(args))])
 	if newTarget != nil {
 		fr.newTarget = objVal(newTarget)
 	}

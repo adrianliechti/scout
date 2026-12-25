@@ -133,7 +133,7 @@ func (p *Parser) skipDropped(start int) *Func {
 	}
 	f := *p.again[i]
 	p.fniPIFE, p.fniClass = false, ""
-	p.ahead = p.ahead[:0]
+	p.nahead = 0
 	p.lex.pos = f.End - 1
 	p.next()
 	p.expect(RBrace)

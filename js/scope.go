@@ -110,7 +110,24 @@ type scope struct {
 }
 
 func newScope(kind scopeKind, parent *scope, fn *funcState) *scope {
+	if p := fn.c.pool; p != nil {
+		s := p.scopes.next()
+		*s = scope{kind: kind, parent: parent, fn: fn, order: s.order[:0]}
+		return s
+	}
 	return &scope{kind: kind, parent: parent, fn: fn}
+}
+
+// newVariable returns a variable of s, which isn't declared yet.
+func (s *scope) newVariable(name string, kind varKind) *variable {
+	var v *variable
+	if p := s.fn.c.pool; p != nil {
+		v = p.vars.next()
+	} else {
+		v = new(variable)
+	}
+	*v = variable{name: name, kind: kind, sc: s, cloIdx: -1, modCell: -1}
+	return v
 }
 
 func (s *scope) declare(name string, kind varKind) *variable {
@@ -122,7 +139,7 @@ func (s *scope) declare(name string, kind varKind) *variable {
 		}
 		return v
 	}
-	v := &variable{name: name, kind: kind, sc: s, cloIdx: -1, modCell: -1}
+	v := s.newVariable(name, kind)
 	switch kind {
 	case vkLet, vkConst, vkClass, vkUsing:
 		v.tdz = true
@@ -179,7 +196,7 @@ func (s *scope) get(name string) *variable {
 }
 
 func (s *scope) declareImplicit(name string, kind varKind) *variable {
-	v := &variable{name: name, kind: kind, sc: s, cloIdx: -1, modCell: -1}
+	v := s.newVariable(name, kind)
 	s.add(v)
 	return v
 }
@@ -257,6 +274,20 @@ func (s *scope) paramsInRegisters() bool {
 		}
 	}
 	return true
+}
+
+// setScope notes the scope created for an AST node, for the code that is
+// generated after the analysis (which a dropped function has none of).
+func (rs *resolver) setScope(n any, sc *scope) {
+	if rs.free == nil {
+		rs.c.scopes[n] = sc
+	}
+}
+
+func (rs *resolver) setState(f *parser.Func, fs *funcState) {
+	if rs.free == nil {
+		rs.c.funcStates[f] = fs
+	}
 }
 
 // scopeOf returns the scope created for an AST node.
@@ -342,157 +373,197 @@ func (rs *resolver) resolveArgReads() {
 // with `var F` would not produce an early error (no enclosing lexical
 // declaration of F, including the top level of stmts).
 func collectVarNames(stmts []parser.Stmt, fn func(id *parser.Identifier), annexB func(fd *parser.FuncDecl)) {
-	// lexical names of the enclosing blocks; funcs: block-level functions
-	type frame struct{ lex, funcs map[string]bool }
-	var frames []frame
-	addLex := func(f *frame, s parser.Stmt) {
-		for {
-			ls, ok := s.(*parser.LabeledStmt)
-			if !ok {
-				break
-			}
-			s = ls.Body
-		}
-		add := func(m *map[string]bool, name string) {
-			if *m == nil {
-				*m = map[string]bool{}
-			}
-			(*m)[name] = true
-		}
-		switch n := s.(type) {
-		case *parser.VarDecl:
-			if n.Kind != parser.DeclVar {
-				for _, d := range n.List {
-					parser.WalkPatternNames(d.Target, func(id *parser.Identifier) { add(&f.lex, id.Name) })
-				}
-			}
-		case *parser.ClassDecl:
-			if n.C.Name != nil {
-				add(&f.lex, n.C.Name.Name)
-			}
-		case *parser.FuncDecl:
-			add(&f.funcs, n.F.Name.Name)
-		case *parser.ExportDecl:
-			if d, ok := n.Decl.(*parser.VarDecl); ok && d.Kind != parser.DeclVar {
-				for _, dc := range d.List {
-					parser.WalkPatternNames(dc.Target, func(id *parser.Identifier) { add(&f.lex, id.Name) })
-				}
-			} else if cd, ok := n.Decl.(*parser.ClassDecl); ok && cd.C.Name != nil {
-				add(&f.lex, cd.C.Name.Name)
-			}
-		}
-	}
-	blockFrame := func(list []parser.Stmt) frame {
-		var f frame
-		for _, s := range list {
-			addLex(&f, s)
-		}
-		return f
-	}
-	conflicts := func(name string) bool {
-		for i, f := range frames {
-			if f.lex[name] || (i > 0 && i < len(frames)-1 && f.funcs[name]) {
-				return true
-			}
-		}
-		return false
-	}
-	var walk func(s parser.Stmt, top bool)
-	declPattern := func(d *parser.VarDecl) {
-		if d.Kind != parser.DeclVar {
-			return
-		}
-		for _, dc := range d.List {
-			parser.WalkPatternNames(dc.Target, fn)
-		}
-	}
-	// loopHead pushes the lexical bindings of a for statement head.
-	loopHead := func(init parser.Node, body parser.Stmt) {
-		if d, ok := init.(*parser.VarDecl); ok && d.Kind != parser.DeclVar {
-			var f frame
-			addLex(&f, d)
-			frames = append(frames, f, frame{})
-			walk(body, false)
-			frames = frames[:len(frames)-2]
-			return
-		}
-		if d, ok := init.(*parser.VarDecl); ok {
-			declPattern(d)
-		}
-		walk(body, false)
-	}
-	block := func(f frame, list []parser.Stmt) {
-		frames = append(frames, f)
-		for _, st := range list {
-			walk(st, false)
-		}
-		frames = frames[:len(frames)-1]
-	}
-	walk = func(s parser.Stmt, top bool) {
-		switch n := s.(type) {
-		case *parser.VarDecl:
-			declPattern(n)
-		case *parser.IfStmt:
-			walk(n.Cons, false)
-			if n.Alt != nil {
-				walk(n.Alt, false)
-			}
-		case *parser.ForStmt:
-			loopHead(n.Init, n.Body)
-		case *parser.ForInStmt:
-			loopHead(n.Left, n.Body)
-		case *parser.ForOfStmt:
-			loopHead(n.Left, n.Body)
-		case *parser.WhileStmt:
-			walk(n.Body, false)
-		case *parser.DoWhileStmt:
-			walk(n.Body, false)
-		case *parser.BlockStmt:
-			block(blockFrame(n.Body), n.Body)
-		case *parser.TryStmt:
-			walk(n.Block, false)
-			if n.Handler != nil {
-				var f frame
-				if _, simple := n.Param.(*parser.Identifier); !simple && n.Param != nil {
-					// B.3.4 exempts only a simple catch parameter
-					parser.WalkPatternNames(n.Param, func(id *parser.Identifier) {
-						if f.lex == nil {
-							f.lex = map[string]bool{}
-						}
-						f.lex[id.Name] = true
-					})
-				}
-				frames = append(frames, f)
-				walk(n.Handler, false)
-				frames = frames[:len(frames)-1]
-			}
-			if n.Finalizer != nil {
-				walk(n.Finalizer, false)
-			}
-		case *parser.SwitchStmt:
-			var all []parser.Stmt
-			for _, cs := range n.Cases {
-				all = append(all, cs.Body...)
-			}
-			block(blockFrame(all), all)
-		case *parser.LabeledStmt:
-			walk(n.Body, top)
-		case *parser.WithStmt:
-			walk(n.Body, false)
-		case *parser.FuncDecl:
-			if !top && annexB != nil && !conflicts(n.F.Name.Name) {
-				annexB(n)
-			}
-		case *parser.ExportDecl:
-			walk(n.Decl, top)
-		}
-	}
-	// the top level: lexical declarations (functions are var-scoped there)
-	topFrame := blockFrame(stmts)
-	topFrame.funcs = nil
-	frames = append(frames, topFrame)
+	w := varWalker{fn: fn, annexB: annexB}
+	w.push(varFrame{top: stmts})
 	for _, s := range stmts {
-		walk(s, true)
+		w.walk(s, true)
+	}
+}
+
+type varWalker struct {
+	fn     func(id *parser.Identifier)
+	annexB func(fd *parser.FuncDecl)
+	frames []varFrame // the blocks around the statement, if annexB is set
+}
+
+// A varFrame has the lexical names of a block, or of what else has some: a
+// loop's head, a catch parameter. They are collected when they are needed, for
+// a function declared in a block, which is rare.
+type varFrame struct {
+	top        []parser.Stmt // the statements all of it is about, or
+	node       parser.Node
+	lex, funcs map[string]bool // funcs are those of a block
+	collected  bool
+}
+
+func (w *varWalker) push(f varFrame) {
+	if w.annexB != nil {
+		w.frames = append(w.frames, f)
+	}
+}
+
+func (w *varWalker) pop() {
+	if w.annexB != nil {
+		w.frames = w.frames[:len(w.frames)-1]
+	}
+}
+
+func (f *varFrame) collect() {
+	f.collected = true
+	f.lex, f.funcs = map[string]bool{}, map[string]bool{}
+	switch n := f.node.(type) {
+	case *parser.VarDecl: // of a loop
+		f.addLex(n)
+	case *parser.BlockStmt:
+		for _, s := range n.Body {
+			f.addLex(s)
+		}
+	case *parser.SwitchStmt:
+		for _, cs := range n.Cases {
+			for _, s := range cs.Body {
+				f.addLex(s)
+			}
+		}
+	case *parser.TryStmt:
+		f.addPattern(n.Param)
+	default:
+		for _, s := range f.top {
+			f.addLex(s)
+		}
+		clear(f.funcs) // (functions are var-scoped there)
+	}
+}
+
+func (f *varFrame) addPattern(e parser.Expr) {
+	parser.WalkPatternNames(e, func(id *parser.Identifier) { f.lex[id.Name] = true })
+}
+
+func (f *varFrame) addLex(s parser.Stmt) {
+	for {
+		ls, ok := s.(*parser.LabeledStmt)
+		if !ok {
+			break
+		}
+		s = ls.Body
+	}
+	if ex, ok := s.(*parser.ExportDecl); ok {
+		if _, ok := ex.Decl.(*parser.FuncDecl); ok {
+			return
+		}
+		s = ex.Decl
+	}
+	switch n := s.(type) {
+	case *parser.VarDecl:
+		if n.Kind != parser.DeclVar {
+			for _, d := range n.List {
+				f.addPattern(d.Target)
+			}
+		}
+	case *parser.ClassDecl:
+		if n.C.Name != nil {
+			f.lex[n.C.Name.Name] = true
+		}
+	case *parser.FuncDecl:
+		f.funcs[n.F.Name.Name] = true
+	}
+}
+
+// conflicts reports whether name is declared around the block that declares a
+// function of that name, or lexically in it.
+func (w *varWalker) conflicts(name string) bool {
+	for i := range w.frames {
+		f := &w.frames[i]
+		if !f.collected {
+			f.collect()
+		}
+		if f.lex[name] || i < len(w.frames)-1 && f.funcs[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// loop walks a for statement.
+func (w *varWalker) loop(init parser.Node, body parser.Stmt) {
+	if d, ok := init.(*parser.VarDecl); ok {
+		if d.Kind != parser.DeclVar {
+			w.push(varFrame{node: d})
+			w.walk(body, false)
+			w.pop()
+			return
+		}
+		w.declared(d)
+	}
+	w.walk(body, false)
+}
+
+func (w *varWalker) declared(d *parser.VarDecl) {
+	if d.Kind == parser.DeclVar {
+		for _, dc := range d.List {
+			parser.WalkPatternNames(dc.Target, w.fn)
+		}
+	}
+}
+
+func (w *varWalker) walk(s parser.Stmt, top bool) {
+	switch n := s.(type) {
+	case *parser.VarDecl:
+		w.declared(n)
+	case *parser.IfStmt:
+		w.walk(n.Cons, false)
+		if n.Alt != nil {
+			w.walk(n.Alt, false)
+		}
+	case *parser.ForStmt:
+		w.loop(n.Init, n.Body)
+	case *parser.ForInStmt:
+		w.loop(n.Left, n.Body)
+	case *parser.ForOfStmt:
+		w.loop(n.Left, n.Body)
+	case *parser.WhileStmt:
+		w.walk(n.Body, false)
+	case *parser.DoWhileStmt:
+		w.walk(n.Body, false)
+	case *parser.BlockStmt:
+		w.push(varFrame{node: n})
+		for _, st := range n.Body {
+			w.walk(st, false)
+		}
+		w.pop()
+	case *parser.TryStmt:
+		w.walk(n.Block, false)
+		if n.Handler != nil {
+			// B.3.4 exempts only a simple catch parameter
+			_, simple := n.Param.(*parser.Identifier)
+			if !simple {
+				w.push(varFrame{node: n})
+			}
+			w.walk(n.Handler, false)
+			if !simple {
+				w.pop()
+			}
+		}
+		if n.Finalizer != nil {
+			w.walk(n.Finalizer, false)
+		}
+	case *parser.SwitchStmt:
+		w.push(varFrame{node: n})
+		for _, cs := range n.Cases {
+			for _, st := range cs.Body {
+				w.walk(st, false)
+			}
+		}
+		w.pop()
+	case *parser.LabeledStmt:
+		w.walk(n.Body, top)
+	case *parser.WithStmt:
+		w.walk(n.Body, false)
+	case *parser.FuncDecl:
+		if !top && w.annexB != nil && !w.conflicts(n.F.Name.Name) {
+			w.annexB(n)
+		}
+	case *parser.ExportDecl:
+		w.walk(n.Decl, top)
 	}
 }
 
@@ -590,7 +661,7 @@ func (rs *resolver) blockScope(node any, stmts []parser.Stmt, parent *scope) *sc
 		return parent
 	}
 	sc := newScope(scBlock, parent, parent.fn)
-	rs.c.scopes[node] = sc
+	rs.setScope(node, sc)
 	rs.declareLexical(stmts, sc, false)
 	rs.checkVarConflicts(stmts, sc)
 	return sc
@@ -645,7 +716,7 @@ func (rs *resolver) walkStmt(s parser.Stmt, sc *scope) {
 		inner := sc
 		if d, ok := n.Init.(*parser.VarDecl); ok && d.Kind != parser.DeclVar {
 			inner = newScope(scBlock, sc, sc.fn)
-			rs.c.scopes[n] = inner
+			rs.setScope(n, inner)
 			rs.declareLexicalStmt(d, inner, false)
 			rs.checkVarConflicts(n.Body, inner)
 		}
@@ -687,7 +758,7 @@ func (rs *resolver) walkStmt(s parser.Stmt, sc *scope) {
 			csc := sc
 			if n.Param != nil {
 				csc = newScope(scCatch, sc, sc.fn)
-				rs.c.scopes[n] = csc
+				rs.setScope(n, csc)
 				parser.WalkPatternNames(n.Param, func(id *parser.Identifier) {
 					csc.declare(id.Name, vkCatch)
 				})
@@ -720,8 +791,8 @@ func (rs *resolver) walkStmt(s parser.Stmt, sc *scope) {
 	case *parser.WithStmt:
 		rs.walkExpr(n.Obj, sc)
 		wsc := newScope(scWith, sc, sc.fn)
-		wsc.withVar = &variable{name: "<with>", kind: vkHidden, sc: wsc, cloIdx: -1, modCell: -1}
-		rs.c.scopes[n] = wsc
+		wsc.withVar = wsc.newVariable("<with>", vkHidden)
+		rs.setScope(n, wsc)
 		rs.walkStmt(n.Body, wsc)
 	case *parser.ImportDecl:
 	case *parser.ExportNamed:
@@ -747,7 +818,7 @@ func (rs *resolver) walkForInOf(node parser.Stmt, left parser.Node, right parser
 	inner := sc
 	if d, ok := left.(*parser.VarDecl); ok && d.Kind != parser.DeclVar {
 		inner = newScope(scBlock, sc, sc.fn)
-		rs.c.scopes[node] = inner
+		rs.setScope(node, inner)
 		rs.declareLexicalStmt(d, inner, false)
 		rs.checkVarConflicts(body, inner)
 		// TDZ scope for the right-hand side
@@ -928,10 +999,10 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 		return rs.walkDropped(f, outer)
 	}
 	fs := rs.c.newFuncState(f, outer.fn)
-	rs.c.funcStates[f] = fs
+	rs.setState(f, fs)
 	sc := newScope(scFunc, outer, fs)
 	fs.scope = sc
-	rs.c.scopes[f] = sc
+	rs.setScope(f, sc)
 	// What the body declares is in the scope of the parameters, unless these
 	// have expressions, which must not see it (FunctionDeclarationInstantiation,
 	// steps 27 and 28).
@@ -1068,7 +1139,7 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 	// different places)
 	evalObject := func(s *scope) {
 		if fs.hasEval && !fs.strict && s.varObj == nil {
-			s.varObj = &variable{name: "<varobj>", kind: vkHidden, sc: s, cloIdx: -1, modCell: -1}
+			s.varObj = s.newVariable("<varobj>", vkHidden)
 		}
 	}
 	evalObject(sc)
@@ -1122,7 +1193,7 @@ func (rs *resolver) walkClass(cd *parser.ClassDef, outer *scope) {
 		// the heritage is evaluated in the class scope (name in TDZ)
 	}
 	csc := newScope(scClass, outer, outer.fn)
-	rs.c.scopes[cd] = csc
+	rs.setScope(cd, csc)
 	if cd.Name != nil {
 		csc.declare(cd.Name.Name, vkClassName)
 	}
@@ -1166,17 +1237,16 @@ func (rs *resolver) walkClass(cd *parser.ClassDef, outer *scope) {
 	// synthetic initializer functions
 	inst, stat := rs.c.classInitFuncs(cd)
 	if inst != nil {
-		fs := rs.walkFunc(inst, csc)
-		_ = fs
+		isc := rs.walkFunc(inst, csc).scope
 		for _, m := range cd.Members {
 			if !m.Static && (m.Kind == parser.ClassField || m.Kind == parser.ClassAccessor) && m.Value != nil {
-				rs.walkExpr(m.Value, rs.c.scopes[inst])
+				rs.walkExpr(m.Value, isc)
 			}
 		}
-		rs.addRef("this", rs.c.scopes[inst])
+		rs.addRef("this", isc)
 	}
 	if stat != nil {
-		ssc := rs.c.scopes[rs.walkFuncNode(stat, csc)]
+		ssc := rs.walkFunc(stat, csc).scope
 		for _, m := range cd.Members {
 			if m.Static {
 				switch m.Kind {
@@ -1191,11 +1261,6 @@ func (rs *resolver) walkClass(cd *parser.ClassDef, outer *scope) {
 		}
 		rs.addRef("this", ssc)
 	}
-}
-
-func (rs *resolver) walkFuncNode(f *parser.Func, outer *scope) *parser.Func {
-	rs.walkFunc(f, outer)
-	return f
 }
 
 // resolve resolves all recorded references, marking captured variables.
@@ -1221,7 +1286,8 @@ func (rs *resolver) resolve() {
 		clear(chunk[:n])
 		refChunks.Put(chunk)
 	}
-	rs.refs, rs.nrefs = nil, 0
+	clear(rs.refs)
+	rs.refs, rs.nrefs = rs.refs[:0], 0
 	for _, es := range rs.evalSites {
 		for s := es.sc; s != nil; s = s.parent {
 			s.declareAll()

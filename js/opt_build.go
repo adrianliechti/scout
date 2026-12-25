@@ -40,7 +40,8 @@ type inlineFrame struct {
 	// which has Go make them if the code gives up.
 	args []*value
 	own  bool
-	ctor bool
+	// object is what the function makes that is in place of a new.
+	object *madeObject
 	// often is how often it runs each time that the graph's function does.
 	often float64
 }
@@ -102,6 +103,8 @@ type facts struct {
 	better map[*value]*value // other ones that are the same value
 	mem    map[memKey2]*value
 	home   []*value // what is in the frame
+	// fresh has the new objects that nothing else knows.
+	fresh freshMap
 }
 
 type memKey2 struct {
@@ -119,7 +122,7 @@ func (f facts) homeAt(i int) *value {
 }
 
 func (f facts) clone() facts {
-	c := facts{better: make(map[*value]*value, len(f.better)+4), mem: make(map[memKey2]*value, len(f.mem)+4), home: slices.Clone(f.home)}
+	c := facts{better: make(map[*value]*value, len(f.better)+4), mem: make(map[memKey2]*value, len(f.mem)+4), home: slices.Clone(f.home), fresh: f.fresh}
 	for k, v := range f.better {
 		c.better[k] = v
 	}
@@ -208,9 +211,10 @@ type builder struct {
 	region *region
 	loop   *loop
 
-	pc     int32
-	then   []*value // the operands before the instruction
-	before *state
+	pc        int32
+	then      []*value // the operands before the instruction
+	before    *state
+	thenFresh freshMap // then
 
 	pending map[target][]edge
 	returns *[]edge
@@ -291,7 +295,7 @@ func (b *builder) build() {
 	b.locals = make([]*value, j.fc.nlocals)
 	b.pc = j.pc
 	for i := range b.locals {
-		if j.pc == 0 && i >= j.fc.nparams {
+		if j.pc == 0 && i >= int(j.fc.nparams) {
 			b.locals[i] = b.constant(Undefined)
 			b.facts.home[i] = b.locals[i]
 			continue
@@ -302,7 +306,7 @@ func (b *builder) build() {
 		b.locals[i] = b.fromHome(i, j.start[i])
 	}
 	for i := range fr.info.depth[j.pc] {
-		b.stack = append(b.stack, b.fromHome(j.fc.nlocals+int(i), 0))
+		b.stack = append(b.stack, b.fromHome(int(j.fc.nlocals)+int(i), 0))
 	}
 	var rets []edge
 	b.run(&rets, j.pc)
@@ -465,7 +469,7 @@ func (in *codeInfo) findTries(fc *funcCode) bool {
 
 // findLive finds the variables whose values are used, by instruction.
 func (in *codeInfo) findLive(fc *funcCode) {
-	n, w := len(fc.code), (fc.nlocals+63)/64
+	n, w := len(fc.code), (int(fc.nlocals)+63)/64
 	in.live = make([][]uint64, n+1)
 	all := make([]uint64, (n+1)*w)
 	for i := range in.live {
@@ -679,7 +683,7 @@ func (b *builder) straight(pc int32) {
 // begin makes pc the instruction that is being built.
 func (b *builder) begin(pc int32) {
 	b.pc = pc
-	b.then, b.before = b.stack, nil
+	b.then, b.before, b.thenFresh = b.stack, nil, b.facts.fresh
 }
 
 func (b *builder) site() *feedback { return &b.fr.sites[b.pc] }
@@ -950,6 +954,12 @@ func (b *builder) merge(edges []edge, pc int32) edge {
 				f.home[i] = nil
 			}
 		}
+		f.fresh = f.fresh.both(x.facts.fresh)
+	}
+	for _, m := range meet {
+		for _, v := range m.vs {
+			f.leak(v)
+		}
 	}
 	e.facts = f
 	return e
@@ -1078,6 +1088,7 @@ func (b *builder) openLoop(r *region) {
 	}
 	l.phis = slices.Clone(l.head.ins)
 	f := b.facts.clone()
+	f.fresh = nil // (it may not be true of the next iteration)
 	for k := range f.mem {
 		if notes.kills.has(k.place2) {
 			delete(f.mem, k)
@@ -1251,7 +1262,7 @@ func (x *loopVar) widen(t vtype) vtype {
 // except is what has just been stored.
 func (b *builder) kill(k kills, except func(k memKey2) bool) {
 	for m := range b.facts.mem {
-		if k.has(m.place2) && (except == nil || !except(m)) {
+		if k.has(m.place2) && (except == nil || !except(m)) && b.facts.fresh[m.base.owner()] == nil {
 			delete(b.facts.mem, m)
 		}
 	}
@@ -1327,7 +1338,7 @@ func (b *builder) stateNow() *state {
 	if b.before != nil {
 		return b.before
 	}
-	s := &state{fr: b.fr, pc: b.pc, up: b.fr.call}
+	s := &state{fr: b.fr, pc: b.pc, up: b.fr.call, fresh: b.thenFresh}
 	s.vals = make([]*value, len(b.locals)+len(b.then))
 	for i, v := range b.locals {
 		if v != nil && b.fr.info.isLive(b.pc, i) {
@@ -1336,6 +1347,13 @@ func (b *builder) stateNow() *state {
 	}
 	for i, v := range b.then {
 		s.vals[len(b.locals)+i] = b.best(v)
+		// Compiled code that goes on there may know that the operand is what a
+		// variable has, and take it from that: even if it is the last use.
+		for k, x := range b.locals {
+			if x != nil && s.vals[k] == nil && x.root() == v.root() {
+				s.vals[k] = s.vals[len(b.locals)+i]
+			}
+		}
 	}
 	s.home = make([]bool, len(s.vals))
 	for i, v := range s.vals {
@@ -1344,6 +1362,11 @@ func (b *builder) stateNow() *state {
 	}
 	b.before = s
 	return s
+}
+
+// gone reports whether i is a variable that is not used any more.
+func (s *state) gone(i int) bool {
+	return i < int(s.fr.fc.nlocals) && !s.fr.info.isLive(s.pc, i)
 }
 
 // materialize stores the variables and operands to the frame, for others to
@@ -1358,7 +1381,7 @@ func (b *builder) materialize() {
 		for f := b.fr; f.up != nil; f = f.up {
 			b.storeHome(f.at-2, f.this)
 			b.storeHome(f.at-1, b.objectValue(f.fn))
-			b.homes = max(b.homes, f.at+f.fc.nlocals+f.fc.maxStack-b.job.fc.frameSize)
+			b.homes = max(b.homes, f.at+int(f.fc.nlocals)+int(f.fc.maxStack)-int(b.job.fc.frameSize))
 		}
 		up := s.up
 		for up.up != nil {
@@ -1366,14 +1389,14 @@ func (b *builder) materialize() {
 		}
 		if t := up.fr.info.tries; t != nil && t[up.pc] != nil {
 			for i, v := range up.vals {
-				if v != nil {
+				if v != nil && !up.gone(i) {
 					b.storeHome(i, v)
 				}
 			}
 		}
 	}
 	for i := first; i < len(s.vals); i++ {
-		if v := s.vals[i]; v != nil {
+		if v := s.vals[i]; v != nil && !s.gone(i) {
 			b.storeHome(b.fr.at+i, v)
 		}
 	}
@@ -1387,6 +1410,9 @@ func (b *builder) add(v *value) *value {
 	b.nvals++
 	v.id, v.block, v.fr, v.pc = b.nvals, b.cur, b.fr, b.pc
 	b.cur.ins = append(b.cur.ins, v)
+	if len(b.facts.fresh) > 0 {
+		b.leaks(v)
+	}
 	return v
 }
 
@@ -1724,6 +1750,12 @@ func (b *builder) storeValue(base, index *value, scale uint8, off int64, at plac
 	}
 	b.kill(k, nil)
 	b.remember(key, v)
+	if o := base.owner(); o != nil && at.what == memSlot && b.facts.fresh[o] != nil {
+		f := *b.facts.fresh[o]
+		f.vals = slices.Clone(f.vals)
+		f.vals[at.key] = v
+		b.setFresh(o, &f)
+	}
 }
 
 // object returns the address of v, which is expected to be an object, or nil

@@ -1960,7 +1960,10 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 			slots: m.slots[:], ext: &m.x}
 		m.x = objExt{internal: &m.data, exotic: argumentsExotic{}}
 		m.data = argumentsData{mapped: true, cells: make([]*Cell, len(vals))}
-		pc := fr.code.paramCells
+		var pc []int
+		if x := fr.code.extra; x != nil {
+			pc = x.paramCells
+		}
 		for i := range min(len(vals), len(pc)) {
 			if pc[i] >= 0 {
 				m.data.cells[i] = fr.cells[pc[i]]
@@ -1987,7 +1990,7 @@ func (r *Runtime) getArgument(fr *frame, key Value, mapped bool) Value {
 				if !o.shape.hasIndex && len(o.arr) == 0 {
 					return Undefined
 				}
-			case mapped && i < fr.code.nparams:
+			case mapped && i < int(fr.code.nparams):
 				return fr.regs[i]
 			default:
 				return fr.args[i]
@@ -1996,7 +1999,7 @@ func (r *Runtime) getArgument(fr *frame, key Value, mapped bool) Value {
 	}
 	o := r.createArguments(fr, mapped)
 	if mapped {
-		copy(o.arr, fr.regs[:min(fr.code.nparams, len(o.arr))])
+		copy(o.arr, fr.regs[:min(int(fr.code.nparams), len(o.arr))])
 	}
 	return r.getElem(objVal(o), key)
 }

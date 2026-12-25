@@ -69,7 +69,6 @@ type dropper struct {
 	c     *compiler
 	rs    resolver
 	outer *scope
-	seen  map[string]bool
 }
 
 // dropFrom returns the parser's option Drop for the ordinary script, module or
@@ -85,6 +84,7 @@ func newDropper(si *sourceInfo) *dropper {
 	d := &dropper{c: newCompiler(nil, nil, si)}
 	d.rs.c, d.rs.free = d.c, &droppedInfo{}
 	d.outer = newScope(scEvalOuter, nil, &funcState{c: d.c, dummy: true, completionReg: -1})
+	d.c.pool = &scopePool{}
 	return d
 }
 
@@ -103,35 +103,63 @@ func (d *dropper) drop(f *parser.Func) (dropped *parser.Dropped, err error) {
 		}
 	}()
 	rs := &d.rs
-	info := &droppedInfo{}
-	rs.free = info
+	rs.free.free, rs.free.private = rs.free.free[:0], rs.free.private[:0]
 	clear(rs.freeSeen)
+	info := &droppedInfo{}
 	info.nparams, info.length = countParams(f)
 	rs.walkFunc(f, d.outer)
 	rs.resolve()
-	info.templates = rs.templates
-	inner := rs.dropped
-	slices.SortFunc(inner, func(a, b *parser.Func) int { return a.Start - b.Start })
-	rs.dropped, rs.private, rs.templates = nil, rs.private[:0], false
+	info.free, info.private, info.templates = slices.Clone(rs.free.free), slices.Clone(rs.free.private), rs.templates
+	slices.SortFunc(rs.dropped, func(a, b *parser.Func) int { return a.Start - b.Start })
+	inner := slices.Clone(rs.dropped)
+	rs.dropped, rs.private, rs.templates = rs.dropped[:0], rs.private[:0], false
 	d.c.forget()
 	return &parser.Dropped{Info: info, Inner: inner}, nil
 }
 
 // forget makes c ready for another function.
 func (c *compiler) forget() {
-	if len(c.scopes) > 256 { // (large maps are slow to clear)
-		c.scopes = map[any]*scope{}
-	}
-	if len(c.funcStates) > 256 {
-		c.funcStates = map[*parser.Func]*funcState{}
-	}
-	clear(c.scopes)
-	clear(c.funcStates)
+	c.pool.states.reset()
+	c.pool.scopes.reset()
+	c.pool.vars.reset()
 	clear(c.annexB)
 	clear(c.classInit)
 	clear(c.defCtors)
 	clear(c.ctorClass)
 	c.argReads = nil
+}
+
+// A scopePool has the memory for the analysis of one function after another.
+type scopePool struct {
+	states pool[funcState]
+	scopes pool[scope]
+	vars   pool[variable]
+}
+
+type pool[T any] struct {
+	blocks []*[poolBlock]T
+	n      int // values in use
+}
+
+const poolBlock = 64
+
+// next returns a value, which still is what it was used for last.
+func (p *pool[T]) next() *T {
+	if p.n == len(p.blocks)*poolBlock {
+		p.blocks = append(p.blocks, new([poolBlock]T))
+	}
+	x := &p.blocks[p.n/poolBlock][p.n%poolBlock]
+	p.n++
+	return x
+}
+
+func (p *pool[T]) reset() {
+	if parser.ClearDropped {
+		for _, b := range p.blocks {
+			clear(b[:])
+		}
+	}
+	p.n = 0
 }
 
 // addFree notes a name that no scope of the function has.
@@ -161,9 +189,9 @@ func (rs *resolver) addFree(name string) {
 // walkDropped is walkFunc for a function that was dropped.
 func (rs *resolver) walkDropped(f *parser.Func, outer *scope) *funcState {
 	fs := rs.c.newFuncState(f, outer.fn)
-	rs.c.funcStates[f] = fs
+	rs.setState(f, fs)
 	fs.scope = newScope(scFunc, outer, fs)
-	rs.c.scopes[f] = fs.scope
+	rs.setScope(f, fs.scope)
 	info := f.Dropped.Info.(*droppedInfo)
 	for _, name := range info.free {
 		rs.addRef(name, fs.scope)
@@ -219,7 +247,7 @@ func (fs *funcState) lazyFunction(fc *funcCode) {
 		add(p.name)
 	}
 	fc.captures = fs.captures
-	fc.nparams, fc.length = info.nparams, info.length
+	fc.nparams, fc.length = int32(info.nparams), int32(info.length)
 	fc.bindThis = !fc.strict && !fc.isArrow
 	fc.special = fc.bindThis || fc.isClassCtor
 	fc.lazy = l
@@ -229,11 +257,21 @@ func (fs *funcState) lazyFunction(fc *funcCode) {
 // compileLazy compiles the function fc, which is about to be called.
 func (r *Runtime) compileLazy(fc *funcCode) {
 	l := fc.lazy
+	if fc.img != nil {
+		if x := fc.img.full.Load(); x != nil {
+			r.fillFrom(fc, x)
+			return
+		}
+	}
 	f, err := parser.ParseDropped(fc.source.src, l.f, parser.Options{File: fc.source.file, Module: l.module != nil})
 	if err != nil {
 		panic(err)
 	}
-	c := newCompiler(r, nil, fc.source)
+	cr := r
+	if fc.img != nil {
+		cr = r.compileRuntime()
+	}
+	c := newCompiler(cr, nil, fc.source)
 	c.module = l.module
 	outer := newScope(scEvalOuter, nil, &funcState{c: c, dummy: true, completionReg: -1})
 	rs := &resolver{c: c}
@@ -257,6 +295,12 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 		panic("js: a function captures other variables than when it was dropped")
 	}
 	fc.lazy = nil
+	if fc.img != nil {
+		addToImage(fc, cr.atoms)
+		if cr != r {
+			r.fillFrom(fc, fc.img.full.Load())
+		}
+	}
 	if debugDisassemble {
 		fmt.Fprintln(os.Stderr, fc.disassemble())
 	}

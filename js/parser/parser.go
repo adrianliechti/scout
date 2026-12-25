@@ -61,7 +61,8 @@ type Parser struct {
 	moduleTop bool
 	lex       *Lexer
 	tok       Token
-	ahead     []Token
+	ahead     [2]Token // the next tokens, if they were looked at
+	nahead    int
 	prevEnd   int
 	prev      Token // the token before tok
 	fni       fniState
@@ -258,7 +259,7 @@ func (p *Parser) unexpectedMsg(t Token) string {
 				return "Unexpected token '" + name + "'" // V8 has tokens for these
 			}
 		}
-		if p.ctx.strict && strictReserved[name] {
+		if p.ctx.strict && strictReserved(name) {
 			return "Unexpected strict mode reserved word"
 		}
 		return "Unexpected identifier '" + name + "'"
@@ -282,7 +283,7 @@ func (p *Parser) isPlainIdent(t Token) bool {
 	case "let", "static", "async", "get", "set", "of", "using", "accessor":
 		return false
 	}
-	return !strictReserved[t.Value]
+	return !strictReserved(t.Value)
 }
 
 func (p *Parser) tokText(t Token) string {
@@ -295,27 +296,56 @@ func (p *Parser) tokText(t Token) string {
 func (p *Parser) next() {
 	p.prevEnd = p.tok.End
 	p.prev.Type, p.prev.Pos = p.tok.Type, p.tok.Pos
-	if len(p.ahead) > 0 {
+	if p.nahead > 0 {
 		p.tok = p.ahead[0]
-		p.ahead = p.ahead[:copy(p.ahead, p.ahead[1:])]
+		p.nahead--
+		if p.nahead > 0 {
+			p.ahead[0] = p.ahead[1]
+		}
 		return
 	}
 	p.lex.scanNext(&p.tok)
 }
 
 func (p *Parser) peek() Token {
-	if len(p.ahead) == 0 {
-		p.ahead = append(p.ahead, p.lex.Next())
+	if p.nahead == 0 {
+		p.lex.scanNext(&p.ahead[0])
+		p.nahead = 1
 	}
 	return p.ahead[0]
 }
 
 func (p *Parser) peek2() Token {
-	for len(p.ahead) < 2 {
-		p.ahead = append(p.ahead, p.lex.Next())
+	p.peek()
+	if p.nahead == 1 {
+		p.lex.scanNext(&p.ahead[1])
+		p.nahead = 2
 	}
 	return p.ahead[1]
 }
+
+// arrowNext reports whether the next token is =>. Mostly the next character
+// tells that it isn't.
+func (p *Parser) arrowNext() bool {
+	if l := p.lex; p.nahead == 0 {
+		i := l.pos
+		for i < len(l.src) && l.src[i] == ' ' {
+			i++
+		}
+		if i < len(l.src) && arrowClass[l.src[i]] {
+			return false
+		}
+	}
+	return p.peek().Type == Arrow
+}
+
+// arrowClass has the characters that no arrow, line end or comment begins with.
+var arrowClass = func() (is [256]bool) {
+	for _, c := range ".,;:()[]{}?&|+*%<>!'\"`" {
+		is[c] = true
+	}
+	return is
+}()
 
 func (p *Parser) expect(t Tok) Token {
 	if p.tok.Type != t {
@@ -339,7 +369,7 @@ func (p *Parser) eat(t Tok) bool {
 // checkEscapedKeyword rejects a reserved word spelled with escapes where it
 // is used as a keyword (await and yield are contextual: checked by callers).
 func (p *Parser) checkEscapedKeyword() {
-	if t := p.tok; t.Escaped && t.Type.IsKeyword() && t.Type != Await && t.Type != Yield {
+	if t := &p.tok; t.Escaped && t.Type.IsKeyword() && t.Type != Await && t.Type != Yield {
 		p.errorAt(t.Pos, "Keyword must not contain escaped characters")
 	}
 }
@@ -372,17 +402,21 @@ func (p *Parser) enter() {
 
 func (p *Parser) leave() { p.depth-- }
 
-var strictReserved = map[string]bool{
-	"implements": true, "interface": true, "let": true, "package": true,
-	"private": true, "protected": true, "public": true, "static": true, "yield": true,
+// strictReserved reports whether name is reserved in strict mode.
+func strictReserved(name string) bool {
+	switch name {
+	case "implements", "interface", "let", "package", "private", "protected", "public", "static", "yield":
+		return true
+	}
+	return false
 }
 
 // identifier token usable as an IdentifierReference / BindingIdentifier in
 // the current context?
-func (p *Parser) isIdentTok(t Token) bool {
+func (p *Parser) isIdentTok(t *Token) bool {
 	switch t.Type {
 	case Ident:
-		if p.ctx.strict && strictReserved[t.Value] {
+		if p.ctx.strict && strictReserved(t.Value) {
 			return false
 		}
 		return true
@@ -404,7 +438,7 @@ func (p *Parser) checkBindingName(name string, off int, lexical bool) {
 		if name == "eval" || name == "arguments" {
 			p.errorAt(off, "Unexpected eval or arguments in strict mode")
 		}
-		if strictReserved[name] {
+		if strictReserved(name) {
 			p.errorAt(off, "Unexpected strict mode reserved word")
 		}
 	}
@@ -440,7 +474,7 @@ func (p *Parser) tokIdentName(t Token) string {
 // parseBindingIdent parses a BindingIdentifier.
 func (p *Parser) parseBindingIdent(lexical bool) *Identifier {
 	t := p.tok
-	if !p.isIdentTok(t) {
+	if !p.isIdentTok(&t) {
 		p.unexpected()
 	}
 	name := p.tokIdentName(t)
@@ -838,7 +872,7 @@ func (p *Parser) parseStatement() Stmt {
 func (p *Parser) isLabelTok() bool {
 	t := p.tok
 	if t.Type == Ident {
-		return !(p.ctx.strict && strictReserved[t.Value])
+		return !(p.ctx.strict && strictReserved(t.Value))
 	}
 	if t.Type == Yield {
 		return !p.ctx.isGenerator && !p.ctx.strict
@@ -1028,7 +1062,7 @@ func (p *Parser) parseObjectBindingPattern(lexical bool) Expr {
 			if computed || !(keyTok.Type == Ident || keyTok.Type == Yield || keyTok.Type == Await) {
 				p.unexpected() // V8 wanted a ':' after the key
 			}
-			if !p.isIdentTok(keyTok) {
+			if !p.isIdentTok(&keyTok) {
 				p.unexpectedTok(keyTok)
 			}
 			if keyTok.Escaped {
@@ -1327,7 +1361,8 @@ func (p *Parser) parseFunctionRest(start int, name *Identifier, kind FuncKind, i
 	pife := p.fniPIFE
 	p.fniPIFE, p.fniClass = false, ""
 	if !pife {
-		defer p.fniBody(own, false)()
+		outer := p.fniBody(own, false)
+		defer func() { p.fniBodyEnd(outer, false) }()
 	}
 	ctx := &fnCtx{
 		parent:      p.ctx,
@@ -1404,7 +1439,7 @@ func (p *Parser) checkStrictBinding(name string, off int) {
 	if name == "eval" || name == "arguments" {
 		p.errorAt(off, "Unexpected eval or arguments in strict mode")
 	}
-	if strictReserved[name] {
+	if strictReserved(name) {
 		p.errorAt(off, "Unexpected strict mode reserved word")
 	}
 }
@@ -1529,13 +1564,16 @@ func (p *Parser) parseArrowBody(start int, params []Expr, isAsync bool) Expr {
 	saved := p.ctx
 	p.ctx = ctx
 	defer func() { p.ctx = saved }()
-	restore := func() {}
+	concise := p.tok.Type != LBrace
+	var outer fniState
 	if !pife {
-		restore = p.fniBody(own, p.tok.Type != LBrace)
+		outer = p.fniBody(own, concise)
 	}
 	p.fniPIFE = false
 	defer func() {
-		restore()
+		if !pife {
+			p.fniBodyEnd(outer, concise)
+		}
 		p.fniAddFunc(&f.InferredName)
 	}()
 	for _, prm := range params {
@@ -1651,11 +1689,6 @@ func (p *Parser) parseClass(isDecl bool) *ClassDef {
 	}
 	c.End = p.tok.End
 	p.next()
-	for _, m := range c.Members {
-		if m.Func != nil {
-			m.Func.Class = c
-		}
-	}
 	return c
 }
 
@@ -1893,8 +1926,14 @@ func isAssignOp(t Tok) bool {
 
 func (p *Parser) parseAssign(noIn bool) Expr {
 	p.enter()
-	defer p.leave()
-	defer p.fniExit(p.fniEnter())
+	names := p.fniEnter()
+	x := p.parseAssignExpr(noIn)
+	p.fniExit(names)
+	p.leave()
+	return x
+}
+
+func (p *Parser) parseAssignExpr(noIn bool) Expr {
 	start := p.tok.Pos
 	// yield
 	if p.tok.Type == Yield && p.ctx.isGenerator {
@@ -1904,9 +1943,8 @@ func (p *Parser) parseAssign(noIn bool) Expr {
 		return p.parseYield(noIn)
 	}
 	// arrow function shortcuts: ident => / async ident =>
-	if p.isIdentTok(p.tok) || (p.tok.Type == Ident) {
-		pk := p.peek()
-		if pk.Type == Arrow && p.isIdentTok(p.tok) {
+	if p.tok.Type == Ident || p.isIdentTok(&p.tok) {
+		if p.arrowNext() && p.isIdentTok(&p.tok) {
 			id := p.parseBindingIdent(false)
 			saved := p.noInArrow
 			p.noInArrow = noIn
@@ -1915,9 +1953,9 @@ func (p *Parser) parseAssign(noIn bool) Expr {
 			p.noInArrow = saved
 			return r
 		}
-		if p.isIdentName("async") && !pk.NewlineBefore && (pk.Type == Ident || pk.Type == Yield || pk.Type == Await) {
-			pk2 := p.peek2()
-			if pk2.Type == Arrow {
+		if p.isIdentName("async") {
+			pk := p.peek()
+			if !pk.NewlineBefore && (pk.Type == Ident || pk.Type == Yield || pk.Type == Await) && p.peek2().Type == Arrow {
 				p.next()
 				saved := p.ctx
 				tmp := *p.ctx
@@ -2121,7 +2159,21 @@ func (p *Parser) parseBinary(minPrec int, noIn bool) Expr {
 
 func (p *Parser) parseUnary() Expr {
 	p.enter()
-	defer p.leave()
+	var x Expr
+	switch p.tok.Type {
+	case Not, BitNot, Plus, Minus, Typeof, Void, Delete, Inc, Dec, Await:
+		x = p.parsePrefix()
+	}
+	if x == nil {
+		x = p.parsePostfix()
+	}
+	p.leave()
+	return x
+}
+
+// parsePrefix parses a prefix operator and its operand, or returns nil: await
+// may be a name.
+func (p *Parser) parsePrefix() Expr {
 	t := p.tok
 	switch t.Type {
 	case Not, BitNot, Plus, Minus, Typeof, Void, Delete:
@@ -2168,8 +2220,11 @@ func (p *Parser) parseUnary() Expr {
 			p.errorAt(t.Pos, "Unexpected reserved word")
 		}
 	}
+	return nil
+}
+
+func (p *Parser) parsePostfix() Expr {
 	x := p.parseLHSExpressionAllowCall()
-	// postfix
 	if (p.tok.Type == Inc || p.tok.Type == Dec) && !p.tok.NewlineBefore && !p.isBareArrow(x) {
 		op := p.tok
 		x = p.checkSimpleTarget(x, "Invalid left-hand side expression in postfix operation", false)
@@ -2443,7 +2498,7 @@ func (p *Parser) parseTemplate(tagged bool) *TemplateLit {
 			p.errorAt(p.tok.Pos, "Missing } in template expression")
 		}
 		// continue the template after '}'
-		p.ahead = p.ahead[:0]
+		p.nahead = 0
 		p.tok = p.lex.ContinueTemplate(p.tok.Pos)
 	}
 }
@@ -2482,7 +2537,7 @@ func (p *Parser) parsePrimary() Expr {
 	case Template:
 		return p.parseTemplate(false)
 	case Slash, DivAssign:
-		p.ahead = p.ahead[:0]
+		p.nahead = 0
 		rt := p.lex.RescanRegExp(t.Pos)
 		p.tok = rt
 		p.next()
@@ -2516,13 +2571,13 @@ func (p *Parser) parsePrimary() Expr {
 			p.errorAt(t.Pos, "Unexpected strict mode reserved word")
 		}
 	}
-	if p.isIdentTok(t) {
+	if p.isIdentTok(&t) {
 		name := p.tokIdentName(t)
 		if t.Escaped && t.Type == Ident {
 			if keyword(name) != Ident {
 				p.errorAt(t.Pos, "Keyword must not contain escaped characters")
 			}
-			if p.ctx.strict && strictReserved[name] {
+			if p.ctx.strict && strictReserved(name) {
 				p.errorAt(t.Pos, "Keyword must not contain escaped characters")
 			}
 		}
@@ -2533,7 +2588,7 @@ func (p *Parser) parsePrimary() Expr {
 		p.fniPush(name, fniVar)
 		return p.nodes.idents.add(Identifier{pos{t.Pos}, name})
 	}
-	if t.Type == Ident && p.ctx.strict && strictReserved[t.Value] {
+	if t.Type == Ident && p.ctx.strict && strictReserved(t.Value) {
 		p.errorAt(t.Pos, "Unexpected strict mode reserved word")
 	}
 	p.unexpected()
@@ -2806,7 +2861,7 @@ func (p *Parser) parseObjectProperty(o *ObjectLit) *Property {
 	if prop.Computed || !(keyTok.Type == Ident || keyTok.Type == Yield || keyTok.Type == Await) {
 		p.unexpected() // V8 wanted a ':' after the key
 	}
-	if !p.isIdentTok(keyTok) {
+	if !p.isIdentTok(&keyTok) {
 		p.unexpectedTok(keyTok)
 	}
 	if keyTok.Escaped {
