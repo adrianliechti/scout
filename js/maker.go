@@ -89,6 +89,7 @@ type supply[T any] struct {
 	since  time.Time
 	fast   int // of the last lists as many times shelfAfter were made in time
 	doubts int // how often the kind has changed
+	skip   int // how many objects get does not look for a shelf
 }
 
 // A shelf is a ring of objects: the maker has put made of them there, and the
@@ -112,19 +113,59 @@ type shelf[T any] struct {
 
 // refill gives an empty stock new objects.
 func (p *supply[T]) refill(m *maker) {
-	if s := p.shelf.Swap(nil); s != nil {
-		some := p.take(s)
-		p.shelf.Store(s)
-		if some {
-			return
-		}
+	if p.restock() {
+		return
 	}
 	if size := min(2*len(p.own)+1, aheadMax); size != len(p.own) {
 		p.own = make([]*T, size)
 	}
 	p.fill(p.own)
 	p.to.list, p.to.n = p.own, len(p.own)
-	if p.count++; p.count%shelfAfter != 0 || !useMaker || p.shelf.Load() != nil {
+	if p.count++; p.count%shelfAfter == 0 {
+		p.open(m)
+	}
+}
+
+// getSkip is how many objects get leaves to its caller before it looks again
+// whether there are any.
+const getSkip = 16
+
+// get returns an object for Go code, which makes it itself if that is nil.
+func (p *supply[T]) get(m *maker) *T {
+	s := p.to
+	if s.n == 0 {
+		if p.skip > 0 {
+			p.skip--
+			return nil
+		}
+		if !p.restock() {
+			p.skip = getSkip - 1
+			if p.count++; p.count%(shelfAfter*aheadMax/getSkip) == 0 {
+				p.open(m)
+			}
+			return nil
+		}
+	}
+	s.n--
+	o := s.list[s.n]
+	s.list[s.n] = nil
+	return o
+}
+
+// restock fills the empty stock from the shelf, if there is one with something.
+func (p *supply[T]) restock() bool {
+	s := p.shelf.Swap(nil)
+	if s == nil {
+		return false
+	}
+	some := p.take(s)
+	p.shelf.Store(s)
+	return some
+}
+
+// open gets a shelf, if the last objects were made fast enough.
+func (p *supply[T]) open(m *maker) {
+	if !useMaker || p.shelf.Load() != nil {
 		return
 	}
 	now := time.Now()
@@ -300,4 +341,41 @@ func (m *maker) end() bool {
 	defer m.mu.Unlock()
 	m.running = len(m.added) > 0
 	return !m.running
+}
+
+// A kind is one of the zero values of a type that Go code makes a lot of.
+type kind[T any] struct {
+	stock  stock[T]
+	supply supply[T]
+}
+
+// zero is new(T).
+func (k *kind[T]) zero(r *Runtime) *T {
+	if k.supply.to == nil {
+		k.supply.to, k.supply.fill = &k.stock, fillZero[T]
+	}
+	if o := k.supply.get(&r.maker); o != nil {
+		return o
+	}
+	return new(T)
+}
+
+func fillZero[T any](list []*T) {
+	for i := range list {
+		list[i] = new(T)
+	}
+}
+
+// kinds are what the shelves for Go code are for.
+type kinds struct {
+	match1      kind[matchObject[[1]Value]]
+	match2      kind[matchObject[[2]Value]]
+	match4      kind[matchObject[[4]Value]]
+	coroutine6  kind[coroutineWith[[6]Value]]
+	coroutine10 kind[coroutineWith[[10]Value]]
+	coroutine14 kind[coroutineWith[[14]Value]]
+	coroutine22 kind[coroutineWith[[22]Value]]
+	extended    kind[extObject]
+	promise     kind[promiseObject]
+	iter        kind[iterRecord]
 }

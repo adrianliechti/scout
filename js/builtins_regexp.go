@@ -612,16 +612,19 @@ func sameSlots(a, b []Value) bool {
 }
 
 // newMatch allocates the array for a match with n substrings.
-func newMatch(n int) (*Object, []Value) {
+func (r *Runtime) newMatch(n int) (*Object, []Value) {
 	switch {
 	case n == 1:
-		return newMatchOf(&matchObject[[1]Value]{}, func(b *[1]Value) []Value { return b[:] })
+		m := r.kinds.match1.zero(r)
+		return m.init(m.vals[:])
 	case n == 2:
-		return newMatchOf(&matchObject[[2]Value]{}, func(b *[2]Value) []Value { return b[:] })
+		m := r.kinds.match2.zero(r)
+		return m.init(m.vals[:])
 	case n <= 4:
-		return newMatchOf(&matchObject[[4]Value]{}, func(b *[4]Value) []Value { return b[:n:n] })
+		m := r.kinds.match4.zero(r)
+		return m.init(m.vals[:n:n])
 	}
-	return newMatchOf(&matchObject[[0]Value]{}, func(*[0]Value) []Value { return make([]Value, n) })
+	return new(matchObject[[0]Value]).init(make([]Value, n))
 }
 
 type matchObject[B any] struct {
@@ -630,9 +633,9 @@ type matchObject[B any] struct {
 	vals    B
 }
 
-func newMatchOf[B any](m *matchObject[B], vals func(*B) []Value) (*Object, []Value) {
-	m.slots, m.arr = m.slotBuf[:], vals(&m.vals)
-	return &m.Object, m.arr
+func (m *matchObject[B]) init(vals []Value) (*Object, []Value) {
+	m.slots, m.arr = m.slotBuf[:], vals
+	return &m.Object, vals
 }
 
 // fastMatch is RegExpExec for fastRegExp objects.
@@ -812,7 +815,7 @@ func (r *Runtime) regexpBuiltinExec(rx *Object, s *String) Value {
 // matchResult makes the array that exec returns for a match.
 func (r *Runtime) matchResult(d *regexpData, s *String, caps []int) *Object {
 	n := d.re.NumGroups()
-	a, vals := newMatch(n + 1)
+	a, vals := r.newMatch(n + 1)
 	for i := range vals {
 		if caps[2*i] >= 0 {
 			vals[i] = strVal(r.substr(s, caps[2*i], caps[2*i+1]))

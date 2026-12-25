@@ -168,7 +168,7 @@ func (r *Runtime) getIteratorDesc(v Value, async bool, desc string) *iterRecord 
 		if !it.IsObject() {
 			panic(r.newTypeError("Result of the Symbol.asyncIterator method is not an object"))
 		}
-		return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}
+		return r.iterRecordOf(it)
 	}
 	if v.IsObject() && r.isPlainArrayIteration(v.obj()) {
 		return &iterRecord{arr: v.obj()}
@@ -181,7 +181,15 @@ func (r *Runtime) getIteratorDesc(v Value, async bool, desc string) *iterRecord 
 	if !it.IsObject() {
 		panic(r.newTypeError("Result of the Symbol.iterator method is not an object"))
 	}
-	return &iterRecord{iter: it.obj(), next: r.get(it.obj(), atomNext, it)}
+	return r.iterRecordOf(it)
+}
+
+// iterRecordOf is GetIteratorDirect.
+func (r *Runtime) iterRecordOf(it Value) *iterRecord {
+	next := r.get(it.obj(), atomNext, it)
+	rec := r.kinds.iter.zero(r)
+	rec.iter, rec.next = it.obj(), next
+	return rec
 }
 
 // notIterable builds V8's "is not iterable" TypeError: with the expression

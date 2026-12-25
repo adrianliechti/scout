@@ -113,8 +113,10 @@ type extObject struct {
 }
 
 // newExtObject makes an object of o and x.
-func newExtObject(o Object, x objExt) *Object {
-	p := &extObject{Object: o, x: x}
+func newExtObject(o Object, x objExt) *Object { return new(extObject).init(o, x) }
+
+func (p *extObject) init(o Object, x objExt) *Object {
+	p.Object, p.x = o, x
 	p.ext = &p.x
 	if x.exotic != nil {
 		p.flags |= objExotic
@@ -460,8 +462,13 @@ func (r *Runtime) freshAhead(f *freshObjects, proto *Object) {
 
 // newLiteralObject creates an ordinary object with shape s (whose entries
 // are plain data properties) and the given slot values, in one allocation
-// for up to 8 properties.
+// for up to 12 properties.
 func (r *Runtime) newLiteralObject(s *Shape, vals []Value) *Object {
+	if o := r.madeObject(len(vals), false); o != nil {
+		copy(o.slots, vals)
+		o.shape = s
+		return o
+	}
 	o, slots := objectWith(len(vals))
 	copy(slots, vals)
 	o.shape, o.slots, o.proto, o.flags = s, slots, r.objectProto, objExtensible
@@ -472,6 +479,10 @@ func (r *Runtime) newLiteralObject(s *Shape, vals []Value) *Object {
 func (r *Runtime) newArrayOf(vals []Value) *Object {
 	if len(vals) == 0 {
 		return r.newArrayFrom(nil)
+	}
+	if o := r.madeObject(len(vals), true); o != nil {
+		copy(o.arr, vals)
+		return o
 	}
 	o, arr := objectWith(len(vals))
 	copy(arr, vals)
@@ -520,6 +531,9 @@ func objectWith(n int) (o *Object, slots []Value) {
 		o, slots = &p.Object, p.buf[:n]
 	case n <= 8:
 		p := &object8{}
+		o, slots = &p.Object, p.buf[:n]
+	case n <= madeSlots: // (compiled code relies on them being together)
+		p := &object12{}
 		o, slots = &p.Object, p.buf[:n]
 	default:
 		o, slots = &Object{}, make([]Value, n)
