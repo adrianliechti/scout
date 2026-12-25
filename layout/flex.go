@@ -1,8 +1,9 @@
 package layout
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 )
 
 // Flex layout (css-flexbox-1 §9): flex base sizes, line breaking,
@@ -53,15 +54,33 @@ func (lc *lctx) flexGaps(b *Box, cw, ch float64, row bool) (mainGap, crossGap fl
 	return rg, cg
 }
 
+// flexOrder returns in-flow children in order-modified document order.
+// Callers only read the list. The common case can use Children directly.
 func flexOrder(b *Box) []*Box {
-	var items []*Box
+	n, ordered := 0, true
+	var prev *Box
 	for _, ch := range b.Children {
 		if ch.isOutOfFlow() {
 			continue
 		}
-		items = append(items, ch)
+		if prev != nil && prev.Style.Order > ch.Style.Order {
+			ordered = false
+		}
+		prev = ch
+		n++
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Style.Order < items[j].Style.Order })
+	if ordered && n == len(b.Children) {
+		return b.Children
+	}
+	items := make([]*Box, 0, n)
+	for _, ch := range b.Children {
+		if !ch.isOutOfFlow() {
+			items = append(items, ch)
+		}
+	}
+	if !ordered {
+		slices.SortStableFunc(items, func(a, b *Box) int { return cmp.Compare(a.Style.Order, b.Style.Order) })
+	}
 	return items
 }
 

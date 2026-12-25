@@ -234,12 +234,16 @@ func (lc *lctx) gridSetup(b *Box, cw, ch float64) (cols, rows []TrackSize, items
 		}
 	}
 	colFlow := st.GridAutoFlow == FlowColumn || st.GridAutoFlow == FlowColumnDense
-	for _, ib := range flexOrder(b) {
-		it := &gridItem{b: ib}
+	boxes := flexOrder(b)
+	placed := make([]gridItem, len(boxes))
+	items = make([]*gridItem, len(boxes))
+	for i, ib := range boxes {
+		it := &placed[i]
+		it.b = ib
 		ist := ib.Style
 		it.c0, it.c1, it.fixedCol = resolveLines(ist.GridColumnStart, ist.GridColumnEnd, len(cols), cnames)
 		it.r0, it.r1, it.fixedRow = resolveLines(ist.GridRowStart, ist.GridRowEnd, len(rows), rnames)
-		items = append(items, it)
+		items[i] = it
 	}
 	// items placed before the explicit grid make implicit tracks there
 	leadC, leadR := 0, 0
@@ -467,11 +471,18 @@ type subgrid struct {
 // percentages.
 func (lc *lctx) sizingItems(items []*gridItem, axis int, base float64) []*gridItem {
 	var out []*gridItem
-	for _, it := range items {
+	for i, it := range items {
 		sg := it.b.sub
 		if sg == nil || sg.n[axis] == 0 {
-			out = append(out, it)
+			if out != nil {
+				out = append(out, it)
+			}
 			continue
+		}
+		// Only a subgrid replaces items in the placement list.
+		if out == nil {
+			out = make([]*gridItem, i, len(items))
+			copy(out, items[:i])
 		}
 		st := it.b.Style
 		s, e, own, off := Left, Right, st.ColumnGap, it.c0
@@ -508,6 +519,9 @@ func (lc *lctx) sizingItems(items []*gridItem, axis int, base float64) []*gridIt
 			*l0, *l1 = *l0+off, *l1+off
 			out = append(out, &v)
 		}
+	}
+	if out == nil {
+		return items
 	}
 	return out
 }
