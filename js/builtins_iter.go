@@ -34,7 +34,7 @@ func (r *Runtime) initIterators() {
 				cap.doResolve(r, Undefined)
 				return
 			}
-			res := r.call(m, this, Undefined)
+			res := r.call(m, this)
 			p := r.promiseResolve(r.promiseCtor, res)
 			onOK := r.newNativeFunc("", 1, func(r *Runtime, _ Value, _ []Value) Value { return Undefined })
 			r.performPromiseThen(p.obj(), objVal(onOK), Undefined, cap)

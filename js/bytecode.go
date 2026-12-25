@@ -204,9 +204,9 @@ const (
 	OpArguments // A=1 mapped
 	OpRestArgs  // A=start index
 	OpDebugger
-	OpUsing   // A=kind (0 sync, 1 async) B=stack loc: v -> v
-	OpDispose // A=stack loc: (runs disposal; rethrows)
-	OpDisposeAsync
+	OpUsing              // A=kind (0 sync, 1 async) B=stack loc: v -> v
+	OpDispose            // A=stack loc: (runs disposal; rethrows)
+	OpDisposeAsync       // A=stack loc B=prior throw on stack C=value to await; pushes whether to await
 	OpCreateDisposeStack // A=loc
 	OpObjectLit          // A=n B=literal key list C=cache: v1..vn -> obj
 

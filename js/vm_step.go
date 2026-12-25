@@ -1122,10 +1122,13 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		ds := (*disposeStack)(regs[in.a].p)
 		if in.b == 1 {
 			sp--
-			stack[sp] = r.disposeResourcesAsync(ds, stack[sp], true)
-		} else {
-			stack[sp] = r.disposeResourcesAsync(ds, Undefined, false)
+			ds.suppress(r, stack[sp])
 		}
+		v, more := ds.next(r)
+		if !more {
+			ds.rethrow(r)
+		}
+		regs[in.c], stack[sp] = v, Bool(more)
 		sp++
 	default:
 		panic(r.newErrorException(errInternal, "invalid opcode %s", []any{in.op}))

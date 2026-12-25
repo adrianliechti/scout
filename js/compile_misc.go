@@ -537,9 +537,7 @@ func (fs *funcState) endDispose(ds *disposeScope) {
 	fs.jump(OpJmp, end, 0)
 	fs.bindDepth(ds.catchL, d+1)
 	if ds.e.async {
-		fs.emit(OpDisposeAsync, int32(ds.e.disposeLoc), 1)
-		fs.op(OpAwait)
-		fs.op(OpThrow)
+		fs.emitAsyncDispose(ds.e, true)
 	} else {
 		fs.emit(OpDispose, int32(ds.e.disposeLoc), 1)
 	}
@@ -572,10 +570,34 @@ func (fs *funcState) emitUsing(async bool, sc *scope) {
 
 func (fs *funcState) emitDisposeCall(e *ctrlEntry) {
 	if e.async {
-		fs.emit(OpDisposeAsync, int32(e.disposeLoc), 0)
-		fs.op(OpAwait)
-		fs.op(OpPop)
+		fs.emitAsyncDispose(e, false)
 	} else {
 		fs.emit(OpDispose, int32(e.disposeLoc), 0)
 	}
+}
+
+// emitAsyncDispose waits only when DisposeResources reaches an Await.
+// Rejections and the original abrupt completion both enter at failed.
+func (fs *funcState) emitAsyncDispose(e *ctrlEntry, abrupt bool) {
+	next, failed, check, done := fs.newLabel(), fs.newLabel(), fs.newLabel(), fs.newLabel()
+	loc, value := int32(e.disposeLoc), int32(fs.newReg())
+	depth := fs.depth
+	if abrupt {
+		depth--
+		fs.jump(OpJmp, failed, 0)
+	}
+	fs.bindDepth(next, depth)
+	fs.emit3(OpDisposeAsync, loc, 0, value)
+	fs.jump(OpJmp, check, 0)
+	fs.bindDepth(failed, depth+1)
+	fs.emit3(OpDisposeAsync, loc, 1, value)
+	fs.bindDepth(check, depth+1)
+	fs.jump(OpJmpFalse, done, 0)
+	fs.labelRef(fs.emit(OpTry, 0, 0), failed, 0)
+	fs.emit(OpGetLoc, value, 0)
+	fs.op(OpAwait)
+	fs.op(OpEndTry)
+	fs.op(OpPop)
+	fs.jump(OpJmp, next, 0)
+	fs.bindDepth(done, depth)
 }

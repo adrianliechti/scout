@@ -1546,6 +1546,8 @@ func (c *jitCompiler) step(pc int, in *instr) bool {
 	switch in.op {
 	case OpCreateDisposeStack:
 		c.locals[in.a] = local{freg: noReg}
+	case OpDisposeAsync:
+		c.locals[in.c] = local{freg: noReg}
 	}
 	c.resumes = true
 	return false
