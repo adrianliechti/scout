@@ -683,16 +683,20 @@ func (c *Context) fontDownload(u *url.URL, referrer string, then func(*font.Font
 		c.fontTask(func() { settle(nil) })
 		return
 	}
-	cacheKey := fontCacheKey(u)
-	if fo := p.b.fonts.get(cacheKey); fo != nil {
-		c.fontTask(func() { settle(fo) })
-		return
-	}
 	if referrer == "" {
 		referrer = c.url.String()
 	}
 	req := resourceRequest{url: u, typ: "Font", loaderID: c.loaderID, referrer: referrer, dest: "font",
 		mode: "cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c}
+	cacheKey := fontCacheKey(u)
+	if fo := p.b.fonts.get(cacheKey); fo != nil {
+		// (another page's: this one may not be allowed to have it)
+		if _, err := p.admit(&req, u, false); err != nil {
+			fo = nil
+		}
+		c.fontTask(func() { settle(fo) })
+		return
+	}
 	c.corsRequest(&req, "anonymous")
 	c.noteFetched(key)
 	timeout := p.resourceTimeout()

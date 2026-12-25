@@ -42,6 +42,14 @@ func (p *Page) jsRuntime() *js.Runtime {
 	rt.SetModuleFetcher(p.fetchModule)
 	rt.SetImportMeta(p.importMetaHook)
 	rt.SetImportScheduler(p.importScheduler)
+	rt.SetCodeGeneration(func(re *js.Realm, src string) error {
+		if c := ctxOf(re); c != nil {
+			if why, ok := c.evalAllowed(src, false); !ok {
+				return js.EvalError("%s", why)
+			}
+		}
+		return nil
+	})
 	p.rt = rt
 	return rt
 }

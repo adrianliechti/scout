@@ -184,7 +184,7 @@ func (c *Context) installHTMLClasses() {
 		cl.getter("dataset", func(this js.Value) (js.Value, error) { return c.dataset(c.thisElement(this)), nil })
 		cl.accessor("style", func(this js.Value) (js.Value, error) { return c.styleObject(c.thisElement(this)), nil },
 			func(this js.Value, v js.Value) error {
-				c.setAttribute(c.thisElement(this), "style", toStr(v))
+				c.setStyleText(c.thisElement(this), toStr(v))
 				return nil
 			})
 		c.focusMethods(cl)
@@ -411,7 +411,7 @@ func (c *Context) installHTMLClasses() {
 	svg.getter("dataset", func(this js.Value) (js.Value, error) { return c.dataset(c.thisElement(this)), nil })
 	svg.accessor("style", func(this js.Value) (js.Value, error) { return c.styleObject(c.thisElement(this)), nil },
 		func(this js.Value, v js.Value) error {
-			c.setAttribute(c.thisElement(this), "style", toStr(v))
+			c.setStyleText(c.thisElement(this), toStr(v))
 			return nil
 		})
 	c.focusMethods(svg)
@@ -430,7 +430,7 @@ func (c *Context) installHTMLClasses() {
 	math.getter("dataset", func(this js.Value) (js.Value, error) { return c.dataset(c.thisElement(this)), nil })
 	math.accessor("style", func(this js.Value) (js.Value, error) { return c.styleObject(c.thisElement(this)), nil },
 		func(this js.Value, v js.Value) error {
-			c.setAttribute(c.thisElement(this), "style", toStr(v))
+			c.setStyleText(c.thisElement(this), toStr(v))
 			return nil
 		})
 	math.accessor("nonce", func(this js.Value) (js.Value, error) { return js.Str(attr(c.thisElement(this), "nonce")), nil },

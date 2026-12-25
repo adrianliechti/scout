@@ -2,6 +2,7 @@ package browser
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +45,9 @@ type ScreenshotOptions struct {
 	Scale float64
 	// ImageTimeout bounds fetching images (default 5s).
 	ImageTimeout time.Duration
+	// Print says that the image is for a printer or a PDF file: Hooks.Print
+	// is asked about it, not Hooks.Screenshot.
+	Print bool
 }
 
 // Rect is a rectangle in CSS px.
@@ -96,8 +100,12 @@ func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image
 			_ = p.Do(func(*Context) { restore() })
 		}
 	}()
+	var refused error
 	err := p.Do(func(c *Context) {
 		if c == nil {
+			return
+		}
+		if refused = c.mayCapture(o); refused != nil { // hooks.go
 			return
 		}
 		if o.FullPage && o.Selector == "" && o.Element == nil && (o.Clip == nil || o.Clip.Width <= 0) {
@@ -107,7 +115,7 @@ func (p *Page) ScreenshotImage(ctx context.Context, o ScreenshotOptions) (*image
 		reqs = c.paintImageRequests()
 		loads = c.fontsPending()
 	})
-	if err != nil {
+	if err = cmp.Or(refused, err); err != nil {
 		return nil, err
 	}
 	// 2. fetch the images (off the event loop), and meanwhile wait for the

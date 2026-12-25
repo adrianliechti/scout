@@ -18,21 +18,19 @@ type documentRefresh struct {
 }
 
 func (c *Context) metaConnected(n *html.Node) {
-	if n.Namespace != "" || !strings.EqualFold(attr(n, "http-equiv"), "refresh") {
+	if n.Namespace != "" {
 		return
 	}
-	for f := c.bctx(); f != nil; f = f.parent {
-		if f.element != nil {
-			if v, ok := getAttr(f.element, "sandbox"); ok && !hasToken(v, "allow-scripts") {
-				return // sandboxed automatic features
-			}
-		}
+	switch strings.ToLower(strings.TrimSpace(attr(n, "http-equiv"))) {
+	case "content-security-policy":
+		c.metaPolicy(n) // security_policy.go
+	case "refresh":
+		c.setRefresh(attr(n, "content"))
 	}
-	c.setRefresh(attr(n, "content"))
 }
 
 func (c *Context) setRefresh(value string) {
-	if value == "" || c.refresh != nil || !c.fullyActive() {
+	if value == "" || c.refresh != nil || !c.fullyActive() || c.sandboxed(sandboxScripts) { // (and so without automatic features)
 		return
 	}
 	delay, target, ok := parseRefresh(value)

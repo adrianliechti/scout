@@ -64,6 +64,10 @@ type Options struct {
 	// ContentBlocker optionally blocks subresources and hides elements
 	// according to filter lists. With nil, no content is filtered.
 	ContentBlocker *ContentBlocker
+	// Hooks are the application's rules for what pages do: the requests
+	// they make, copying and pasting, printing, downloads, uploads and
+	// screenshots. See Hooks.
+	Hooks Hooks
 	// ViewportWidth/Height are reported to scripts (window.innerWidth...).
 	ViewportWidth, ViewportHeight int
 	// Languages are the preferred languages (navigator.languages and
@@ -167,6 +171,7 @@ type Browser struct {
 	blobs    sync.Map           // blob URL store: URL -> blobEntry (blob_urls.go)
 	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
 	hints    map[string]hintSet // the client hints origins asked for (client_hints.go)
+	hsts     *hstsStore         // the hosts to reach over https only (hsts.go)
 }
 
 // New creates a Browser.
@@ -202,7 +207,12 @@ func New(opts Options) *Browser {
 	var transport *http.Transport
 	var jar *CookieJar
 	client := opts.HTTPClient
-	if client == nil {
+	hsts := &hstsStore{}
+	if client != nil {
+		cl := *client
+		cl.Transport = &hstsTransport{next: cl.Transport, store: hsts}
+		client = &cl
+	} else {
 		client = &http.Client{Timeout: opts.NavigationTimeout, Transport: opts.Transport}
 		if tr, ok := http.DefaultTransport.(*http.Transport); ok && opts.Transport == nil {
 			// A large module graph can otherwise open hundreds of sockets
@@ -215,7 +225,7 @@ func New(opts Options) *Browser {
 		// Cookies travel as raw headers (cookies.go), past net/http's
 		// cookie parsing.
 		jar = newCookieJar()
-		client.Transport = &cookieTransport{next: client.Transport, jar: jar}
+		client.Transport = &cookieTransport{next: &hstsTransport{next: client.Transport, store: hsts}, jar: jar}
 	}
 	var cache *httpCache
 	if opts.Cache != nil {
@@ -242,6 +252,7 @@ func New(opts Options) *Browser {
 		origins:       map[string]*originStorage{},
 		pages:         map[string]*Page{},
 		contexts:      map[string]bool{},
+		hsts:          hsts,
 	}
 	if opts.Storage != nil {
 		b.profile = openProfile(b, opts.Storage)

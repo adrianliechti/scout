@@ -410,6 +410,26 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
   (content_coding.go, internal/codec). Bodies of `fetch` and
   `XMLHttpRequest` are read as they arrive (fetch_stream.go); a response
   that is complete within a moment is handed over whole.
+- What a document may load and run is up to its policy container
+  (security_policy.go): its Content Security Policies (csp.go, from the
+  headers, `<meta>` and the document that made it), mixed content and
+  `upgrade-insecure-requests`. Every request goes through `Page.admit`
+  before a service worker, a preflight or the cache can answer it, and again
+  for each redirect: upgrades, mixed content, CSP, `form-action`, HSTS
+  (hsts.go, kept in the profile), then the content blocker, the page's
+  request filter and `Hooks.Request` (hooks.go), which see the final URL. A
+  new kind of request sets `client` (or `owner`) and its `typ`, and
+  `cspDirective` knows its directive. What only the element knows (nonces,
+  integrity, whether the parser made it) is asked where the element asks:
+  scripts.go, css_link.go. Inline code goes through `inlineAllowed`, `eval`
+  through the engine's `SetCodeGeneration` hook; an automation client's code
+  and isolated worlds are exempt. Not there: Trusted Types, `report-to` and
+  an HSTS preload list.
+- A document's sandbox (sandbox.go) is fixed when it is made: the flags of
+  its iframe, of the documents around it or that opened it, and of its
+  policy. A response that must not be framed (`X-Frame-Options`,
+  `frame-ancestors`), or that is refused, leaves an empty document of an
+  opaque origin, and the frame's load event fires as in Chrome.
 - Scripts' requests to other origins follow CORS (cors.go): a preflight
   goes ahead of one that a form or link could not make, redirects are
   checked, and documents without an address of their own (srcdoc, blank,

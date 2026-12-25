@@ -121,6 +121,34 @@ type scriptFetch struct {
 	raw    []byte // the body when not ASCII-only, for classic scripts (encoding.go)
 	text   *scriptText
 	ctype  string // the response's Content-Type
+	opaque bool   // from another origin, without CORS: its hash stays secret
+}
+
+// refusedScript is the fetch of a script that is not made.
+func refusedScript(u *url.URL, err error) *scriptFetch {
+	f := &scriptFetch{done: make(chan struct{}), url: u, reqURL: u.String(), err: err}
+	close(f.done)
+	return f
+}
+
+// checkIntegrity fails the finished download f unless it has the integrity
+// that its <script> asks for (integrity.go).
+func (f *scriptFetch) checkIntegrity(metadata string) {
+	if f.err != nil || metadata == "" {
+		return
+	}
+	body := f.raw
+	if body == nil {
+		body = []byte(f.src)
+	}
+	f.err = checkIntegrity(metadata, f.url, body, f.opaque)
+}
+
+// scriptSubject is what the policy of n's document gets to know of the
+// <script> or script <link> n.
+func (c *Context) scriptSubject(n *html.Node) cspSubject {
+	return cspSubject{directive: "script-src-elem", nonce: nonceOf(n), integrity: attr(n, "integrity"),
+		parserMade: c.parserScripts.get(n), node: n}
 }
 
 // scriptCORS is the CORS setting of the script fetch for n, a <script> or
@@ -158,21 +186,29 @@ func scriptKey(u *url.URL, cors string) string {
 	return u.String() + "\x00" + cors
 }
 
-// fetchScript fetches a script with CORS setting cors (scriptCORS),
+// fetchScript fetches a script with CORS setting cors (scriptCORS) for by,
 // adopting a preload (the preload scanner's or a <link rel=preload/
 // modulepreload> hint's) of the same request if any.
-func (c *Context) fetchScript(u *url.URL, cors string, importer *url.URL) *scriptFetch {
-	c.noteFetched(u.String())
+func (c *Context) fetchScript(u *url.URL, cors string, importer *url.URL, by cspSubject) *scriptFetch {
 	k := scriptKey(u, cors)
+	if !c.cspAllows(by, c.upgraded(u), true) {
+		delete(c.preloads, k)
+		return refusedScript(u, errCSP)
+	}
+	c.noteFetched(u.String())
 	if f := c.preloads[k]; f != nil {
 		delete(c.preloads, k)
 		return f
 	}
-	return c.startFetch(u, cors, importer)
+	return c.startFetch(u, cors, importer, by)
 }
 
-// preload starts a speculative fetch of u for a later consumer.
-func (c *Context) preload(u *url.URL, cors string) *scriptFetch {
+// preload starts a speculative fetch of u for a later consumer, like by.
+// What the policy refuses is not fetched; the consumer reports it.
+func (c *Context) preload(u *url.URL, cors string, by cspSubject) *scriptFetch {
+	if !c.cspAllows(by, c.upgraded(u), false) {
+		return refusedScript(u, errCSP)
+	}
 	if c.preloads == nil {
 		c.preloads = map[string]*scriptFetch{}
 	}
@@ -180,7 +216,7 @@ func (c *Context) preload(u *url.URL, cors string) *scriptFetch {
 	if f := c.preloads[k]; f != nil {
 		return f
 	}
-	f := c.startFetch(u, cors, nil)
+	f := c.startFetch(u, cors, nil, by)
 	c.preloads[k] = f
 	return f
 }
@@ -225,7 +261,9 @@ func (c *Context) linkConnected(n *html.Node) {
 		return
 	}
 	c.hintedURLs[u.String()] = true
-	f := c.preload(u, scriptCORS(n))
+	by := c.scriptSubject(n)
+	c.cspAllows(by, c.upgraded(u), true) // (reports it)
+	f := c.preload(u, scriptCORS(n), by)
 	go func() {
 		<-f.done
 		c.post(func() {
@@ -242,13 +280,14 @@ func (c *Context) linkConnected(n *html.Node) {
 // no-cors request for a classic script, a cors one for a module or a
 // script with a crossorigin attribute.
 //
-// importer is the module that imports it, if one does: the referrer.
-func (c *Context) startFetch(u *url.URL, cors string, importer *url.URL) *scriptFetch {
+// importer is the module that imports it, if one does: the referrer. The
+// caller has asked the document's policy about by.
+func (c *Context) startFetch(u *url.URL, cors string, importer *url.URL, by cspSubject) *scriptFetch {
 	f := &scriptFetch{done: make(chan struct{}), url: u, reqURL: u.String()}
 	p := c.page
 	p.requestStarted()
 	req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID, referrer: c.referrerTo(u),
-		dest: "script", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c}
+		dest: "script", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c, csp: by}
 	if importer != nil {
 		req.referrer = referrerFor(c.referrerPolicy(), importer, u)
 	}
@@ -258,6 +297,7 @@ func (c *Context) startFetch(u *url.URL, cors string, importer *url.URL) *script
 	if cors == "use-credentials" {
 		c.setCredentialed(u.String())
 	}
+	c.trustScript(u.String(), by)
 	ctx, untrack := c.stoppableLoad() // window.stop() aborts it (navigation.go)
 	origin := c.origin()
 	go func() {
@@ -273,7 +313,8 @@ func (c *Context) startFetch(u *url.URL, cors string, importer *url.URL) *script
 			return
 		}
 		// (orb.go) a no-cors response from another origin is opaque
-		if why := scriptResponseBlocked(res.headers, res.body, cors == "" && responseCrossOrigin(origin, res)); why != "" {
+		f.opaque = cors == "" && responseCrossOrigin(origin, res)
+		if why := scriptResponseBlocked(res.headers, res.body, f.opaque); why != "" {
 			f.err = errors.New(why)
 			return
 		}
@@ -362,6 +403,20 @@ func changesBase(rec *mutationRecord) bool {
 	return slices.ContainsFunc(rec.added, holds) || slices.ContainsFunc(rec.removed, holds)
 }
 
+// baseAllowed reports whether the policy's base-uri allows the <base> n to
+// set u, and tells the page once if not.
+func (c *Context) baseAllowed(n *html.Node, u *url.URL) bool {
+	s := cspSubject{directive: "base-uri", node: n}
+	if c.cspAllows(s, u, false) {
+		return true
+	}
+	if k := u.String(); c.refusedBase != k {
+		c.refusedBase = k
+		c.cspAllows(s, u, true)
+	}
+	return false
+}
+
 func (c *Context) computeBaseURL(fallback *url.URL) *url.URL {
 	if b := findFirst(c.doc, func(n *html.Node) bool { return isTag(n, "base") && hasAttr(n, "href") }); b != nil {
 		href := strings.TrimFunc(attr(b, "href"), func(r rune) bool { return r <= ' ' })
@@ -370,7 +425,7 @@ func (c *Context) computeBaseURL(fallback *url.URL) *url.URL {
 			u := fallback.ResolveReference(r)
 			// HTML "set the frozen base URL": data: and javascript: URLs
 			// can't be base URLs.
-			if u.Scheme != "data" && u.Scheme != "javascript" {
+			if u.Scheme != "data" && u.Scheme != "javascript" && c.baseAllowed(b, u) {
 				return u
 			}
 		}
@@ -412,6 +467,8 @@ type scriptRun struct {
 	delaying    bool       // delays the load event
 	encoding    string     // classic external scripts: the fallback encoding (encoding.go)
 	doc         *html.Node // the preparation-time document
+	by          cspSubject // what the policy knows of it
+	integrity   string     // external scripts: what the download must match
 }
 
 // parserState receives the scripts a parser prepares: the pending
@@ -533,7 +590,7 @@ func (c *Context) loadTree() {
 		if isTag(n, "link") || isScriptElement(n) {
 			pos := &srcPositions{}
 			pos.preloadHint(n)
-			pos.preload(c, base)
+			pos.preload(c, base, n)
 		}
 	}
 
@@ -607,6 +664,7 @@ func (c *Context) whenScriptReady(r *scriptRun, fn func()) {
 			}()
 			return
 		}
+		r.fetch.checkIntegrity(r.integrity)
 	}
 	if r.kind != scriptModule || r.graphLoaded {
 		fn()
@@ -626,7 +684,7 @@ func (c *Context) whenScriptReady(r *scriptRun, fn func()) {
 	if scriptCORS(r.n) == "use-credentials" {
 		cors = "use-credentials"
 	}
-	c.loadModuleGraph(base, code, cors, func() {
+	c.loadModuleGraph(base, code, cors, r.by.imports(), func() {
 		r.graphLoaded = true
 		if !sync && c.disposed {
 			return
@@ -761,6 +819,12 @@ func (c *Context) prepareScript(n *html.Node) {
 	if c.page.scriptsOff() {
 		return // "if scripting is disabled for el, then return" (scripting.go)
 	}
+	if c.sandboxed(sandboxScripts) {
+		if hasAttr(n, "src") || childText(n) != "" {
+			c.scriptsSandboxed("script execution")
+		}
+		return
+	}
 	parserInserted := c.parserScripts.get(n)
 	c.parserScripts.del(n)
 	if parserInserted && !hasAttr(n, "async") {
@@ -787,13 +851,19 @@ func (c *Context) prepareScript(n *html.Node) {
 	if kind == scriptClassic && hasAttr(n, "nomodule") {
 		return
 	}
+	by := c.scriptSubject(n)
+	if !hasSrc && !c.inlineAllowed(inlineCode{directive: "script-src-elem", refused: "execute inline script",
+		src: source, node: n, nonce: by.nonce, element: true}) {
+		c.refusedScripts.set(n, true)
+		return
+	}
 	if importMap {
 		if hasSrc {
 			c.queueScriptError(n)
 		}
 		return // import maps are read from the document (importMap)
 	}
-	r := &scriptRun{n: n, kind: kind, doc: c.ownerDocument(n)}
+	r := &scriptRun{n: n, kind: kind, doc: c.ownerDocument(n), by: by}
 	if hasSrc {
 		if strings.TrimSpace(src) == "" {
 			c.queueScriptError(n)
@@ -804,8 +874,8 @@ func (c *Context) prepareScript(n *html.Node) {
 			c.queueScriptError(n)
 			return
 		}
-		r.external = true
-		r.fetch = c.fetchScript(u, scriptCORS(n), nil)
+		r.external, r.integrity = true, by.integrity
+		r.fetch = c.fetchScript(u, scriptCORS(n), nil, by)
 		if kind == scriptClassic {
 			r.encoding = c.scriptEncoding(n) // encoding.go
 		}
@@ -929,23 +999,6 @@ func (c *Context) undelayLoad() {
 	}
 }
 
-// prefetched returns the speculative fetch of a script if it still matches
-// the script's URL, or nil.
-func (c *Context) prefetched(n *html.Node, f *scriptFetch) *scriptFetch {
-	if f == nil {
-		return nil
-	}
-	src, ok := getAttr(n, "src")
-	if !ok {
-		return nil
-	}
-	u, err := c.resolve(src)
-	if err != nil || u.String() != f.reqURL {
-		return nil
-	}
-	return f
-}
-
 // microtaskCheckpoint runs pending promise jobs. The engine performs one
 // itself when the outermost call into JavaScript returns; this covers jobs
 // queued from Go.
@@ -981,7 +1034,12 @@ func (c *Context) executeScript(r *scriptRun) {
 	var srcURL *url.URL
 	if r.external {
 		<-r.fetch.done
+		r.fetch.checkIntegrity(r.integrity)
 		if r.fetch.err != nil {
+			var bad integrityError
+			if errors.As(r.fetch.err, &bad) {
+				c.consoleError(bad.Error())
+			}
 			c.page.log.Debug("script failed", "url", r.fetch.url.String(), "err", r.fetch.err)
 			c.fire(n, "error", false, false)
 			return
@@ -1019,7 +1077,7 @@ func (c *Context) executeScript(r *scriptRun) {
 		c.runScriptSource("(function () {'use strict';"+p+"\n}).call(undefined)", c.url.String())
 	} else {
 		c.currentScript = nil
-		c.runModule(code, srcURL, !r.external, scriptCORS(n) == "use-credentials")
+		c.runModule(code, srcURL, !r.external, scriptCORS(n) == "use-credentials", r.by)
 	}
 	c.currentScript = prev
 	if r.external && !c.disposed {
@@ -1037,38 +1095,6 @@ func (c *Context) shadowIncludingRootOnly(n *html.Node) *html.Node {
 		n = n.Parent
 	}
 	return n
-}
-
-// executeScriptElement runs a script element right away (frames and
-// legacy callers); f is its pending download, if any.
-func (c *Context) executeScriptElement(n *html.Node, f *scriptFetch) {
-	if c.startedScripts.get(n) || c.disposed {
-		return
-	}
-	c.startedScripts.set(n, true)
-	kind := scriptKindOf(n)
-	if kind == scriptNone {
-		return
-	}
-	r := &scriptRun{n: n, kind: kind}
-	if src, ok := getAttr(n, "src"); ok {
-		if strings.TrimSpace(src) == "" {
-			return
-		}
-		u, err := c.resolve(src)
-		if err != nil {
-			c.fire(n, "error", false, false)
-			return
-		}
-		r.external = true
-		r.fetch = f
-		if r.fetch == nil {
-			r.fetch = c.fetchScript(u, scriptCORS(n), nil)
-		}
-	} else {
-		r.source = childText(n)
-	}
-	c.executeScript(r)
 }
 
 // scriptConnected runs when a script element becomes connected.
@@ -1107,8 +1133,9 @@ func (c *Context) scriptAttrChanged(n *html.Node, name string, had bool) {
 
 // runModule runs module code at u, an inline module script's or the
 // source of one fetched from u; credentialed is for a script with
-// crossorigin=use-credentials, whose imports send cookies to any origin.
-func (c *Context) runModule(code string, u *url.URL, inline, credentialed bool) {
+// crossorigin=use-credentials, whose imports send cookies to any origin,
+// and by is what the policy knows of the script.
+func (c *Context) runModule(code string, u *url.URL, inline, credentialed bool, by cspSubject) {
 	key := u.String()
 	if inline {
 		// A unique key per inline script (a pointer could be reused after
@@ -1118,6 +1145,7 @@ func (c *Context) runModule(code string, u *url.URL, inline, credentialed bool) 
 	if credentialed {
 		c.setCredentialed(key)
 	}
+	c.trustScript(key, by)
 	_, _ = c.guard(func() (js.Value, error) {
 		c.realm().LoadModule(key, code, func(ns *js.Object, err error) {
 			if err != nil && !c.disposed {
@@ -1130,7 +1158,9 @@ func (c *Context) runModule(code string, u *url.URL, inline, credentialed bool) 
 
 // importMap resolves a bare specifier using <script type=importmap>.
 func (c *Context) importMap(spec string) string {
-	n := findFirst(c.doc, func(n *html.Node) bool { return isTag(n, "script") && attr(n, "type") == "importmap" })
+	n := findFirst(c.doc, func(n *html.Node) bool {
+		return isTag(n, "script") && attr(n, "type") == "importmap" && !c.refusedScripts.get(n)
+	})
 	if n == nil {
 		return ""
 	}
@@ -1282,7 +1312,7 @@ func scriptHint(n *html.Node, ref string) string {
 // preload starts the preload scanner's fetches (the source's external
 // scripts and style sheets), resolved against base and then the first
 // <base>.
-func (sp *srcPositions) preload(c *Context, base *url.URL) {
+func (sp *srcPositions) preload(c *Context, base *url.URL, n *html.Node) {
 	for _, ref := range sp.preloads {
 		href, cors := strings.TrimLeft(ref, "\x00\x01"), ""
 		if ref[0] == 2 {
@@ -1296,9 +1326,9 @@ func (sp *srcPositions) preload(c *Context, base *url.URL) {
 		case 0:
 			base = base.ResolveReference(r)
 		case 1:
-			c.cssPreload(base.ResolveReference(r), "")
+			c.cssPreload(base.ResolveReference(r), "", cssSubject(n))
 		default:
-			c.preload(base.ResolveReference(r), cors)
+			c.preload(base.ResolveReference(r), cors, c.specSubject(n))
 		}
 	}
 	sp.preloads = nil

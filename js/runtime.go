@@ -216,6 +216,7 @@ type Runtime struct {
 	moduleFetcher    ModuleFetcher
 	rejectionTracker func(p *Object, op int)
 	importMeta       func(m *moduleRecord, meta *Object)
+	codeGeneration   func(re *Realm, src string) error // SetCodeGeneration
 	importScheduler  func(re *Realm, cont func())
 	errorReporter    func(err error)
 	noAutoJobs       bool

@@ -40,7 +40,13 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer string, done func(n
 	if referrer == "" && c.importCredentials || c.credentialed[referrer] {
 		cors = "use-credentials"
 	}
-	f := c.moduleSource(target, cors, base)
+	by := c.importTrust
+	if t, ok := c.scriptTrust[referrer]; ok && by.directive == "" {
+		by = t
+	}
+	by = by.imports()
+	by.parserMade = false // (what import() loads; the other imports are loading already)
+	f := c.moduleSource(target, cors, base, by)
 	finish := func() {
 		if f.err != nil {
 			done("", "", js.TypeError("Failed to fetch dynamically imported module: %s", target))
@@ -72,15 +78,15 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer string, done func(n
 
 // moduleSource returns the (pending) download of the module at u, shared by
 // every import of it in this realm: a cors request with the credentials of
-// the importing script's (scriptCORS), at base.
-func (c *Context) moduleSource(u *url.URL, cors string, base *url.URL) *scriptFetch {
+// the importing script's (scriptCORS), at base, for by.
+func (c *Context) moduleSource(u *url.URL, cors string, base *url.URL, by cspSubject) *scriptFetch {
 	if c.moduleSrc == nil {
 		c.moduleSrc = map[string]*scriptFetch{}
 	}
 	key := u.String()
 	f := c.moduleSrc[key]
 	if f == nil {
-		f = c.fetchScript(u, cors, base)
+		f = c.fetchScript(u, cors, base, by)
 		c.moduleSrc[key] = f
 	}
 	return f
@@ -95,6 +101,24 @@ func (c *Context) setCredentialed(k string) {
 	c.credentialed[k] = true
 }
 
+// trustScript records what the document's policy knows of the script at URL
+// or module name k, which what it imports inherits.
+func (c *Context) trustScript(k string, by cspSubject) {
+	if by.nonce == "" && !by.parserMade {
+		return
+	}
+	if c.scriptTrust == nil {
+		c.scriptTrust = map[string]cspSubject{}
+	}
+	c.scriptTrust[k] = by
+}
+
+// imports is what the policy knows of the scripts that the script by
+// imports: its nonce is theirs too.
+func (by cspSubject) imports() cspSubject {
+	return cspSubject{directive: "script-src-elem", nonce: by.nonce, parserMade: by.parserMade, node: by.node}
+}
+
 // importScheduler runs an import() from a task of its own: even a module
 // map hit settles in a later task, as in browsers.
 func (p *Page) importScheduler(re *js.Realm, cont func()) {
@@ -105,14 +129,18 @@ func (p *Page) importScheduler(re *js.Realm, cont func()) {
 	}
 	// An import() from a classic script uses its credentials mode.
 	cred := c.currentScript != nil && scriptCORS(c.currentScript) == "use-credentials"
+	var by cspSubject
+	if c.currentScript != nil {
+		by = c.scriptSubject(c.currentScript)
+	}
 	c.post(func() {
 		if c.disposed {
 			// The fetcher rejects it ("inactive browsing context").
 			cont()
 			return
 		}
-		c.importCredentials = cred
-		defer func() { c.importCredentials = false }()
+		c.importCredentials, c.importTrust = cred, by
+		defer func() { c.importCredentials, c.importTrust = false, cspSubject{} }()
 		_, _ = c.guard(func() (js.Value, error) {
 			cont()
 			return js.Undefined, nil
@@ -307,8 +335,9 @@ func moduleClauseByte(b byte) bool {
 // loadModuleGraph fetches every module statically imported (transitively)
 // by code at base, then calls then: synchronously when nothing needs
 // downloading, else from a task once everything arrived. The imports are
-// cors requests with credentials cors (scriptCORS), the root script's.
-func (c *Context) loadModuleGraph(base *url.URL, code, cors string, then func()) {
+// cors requests with credentials cors (scriptCORS), the root script's, for
+// by.
+func (c *Context) loadModuleGraph(base *url.URL, code, cors string, by cspSubject, then func()) {
 	pending := 0
 	finished := false
 	visited := map[string]bool{}
@@ -330,7 +359,7 @@ func (c *Context) loadModuleGraph(base *url.URL, code, cors string, then func())
 				continue
 			}
 			visited[key] = true
-			f := c.moduleSource(target, cors, base)
+			f := c.moduleSource(target, cors, base, by)
 			select {
 			case <-f.done:
 				if f.err == nil {

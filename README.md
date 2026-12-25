@@ -124,7 +124,8 @@ Reading commands take their snapshot shortly after `DOMContentLoaded` and
 then stop the page's scripts. For pages that render late, use `-until load`,
 `-until idle`, `-wait 2s` or `-wait-for SELECTOR`. `-no-js` skips
 JavaScript entirely, which is fastest for server-rendered pages. Run
-`scout help` for all flags, and `scout <server> -h` for a server's.
+`scout help` for the commands, and `scout help <command>` for the flags of
+a command or server.
 
 When a site's bot check rejects scout, `-trace-probes FILE` writes what the
 page's scripts looked at: every native call, and every computed property
@@ -214,7 +215,11 @@ Tools: `browser_navigate`, `browser_state`, `browser_click`, `browser_type`,
 `browser_eval`, `browser_screenshot`, `browser_tabs`, `browser_switch_tab`
 and `browser_close_tab`.
 
-To restrict navigation, use `-allow-domain` and `-block-domain`.
+To restrict the agent to some sites, use `-allow-domain` and
+`-block-domain`. They cover subdomains, and everything the pages request:
+links, redirects, forms and popups as well as scripts, style sheets, images,
+frames, `fetch` and WebSockets. A page that needs files of other sites, such
+as a CDN, works in full only when those are allowed too.
 `-no-eval` removes the JavaScript tool.
 
 ## CDP server
@@ -292,6 +297,32 @@ if err != nil {
 }
 fmt.Println(res) // e.g. clicked [1] link "Learn more" -> navigated to …
 ```
+
+`browser.Options.Hooks` are an application's own rules. Each function is
+asked before the browser acts, with the document that wants to, and an error
+keeps it from happening. `Copy`, `Paste` and `Upload` may also change what
+goes through:
+
+```go
+b := browser.New(browser.Options{Hooks: browser.Hooks{
+	// every request of every page: navigations, redirects, scripts, fetch…
+	Request: func(r browser.RequestInfo) error {
+		if !strings.HasSuffix(r.URL.Hostname(), ".example.com") {
+			return errors.New("not a company site")
+		}
+		return nil
+	},
+	Copy: func(from browser.ActionSource, item browser.ClipboardItem) (browser.ClipboardItem, error) {
+		delete(item, "text/html") // plain text only
+		return item, nil
+	},
+	Download:   func(d browser.DownloadInfo) error { return errors.New("no downloads") },
+	Screenshot: func(browser.ActionSource) error { return errors.New("no screenshots") },
+	// also: Paste, Print, Upload
+}})
+```
+
+`Page.SetRequestFilter` is `Request` for a single page.
 
 Pages fetch web fonts when something paints them (screenshots, the
 desktop apps), as they fetch images; until then layout measures text in

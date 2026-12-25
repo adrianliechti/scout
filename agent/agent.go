@@ -29,8 +29,10 @@ type Options struct {
 	// (default 80ms); SettleMax caps the wait when no navigation is pending
 	// (default 1s). NavigationWait caps waiting for a navigation (default 30s).
 	SettleQuiet, SettleMax, NavigationWait time.Duration
-	// AllowedDomains, if not empty, restricts navigations to these hosts and
-	// their subdomains. BlockedDomains are never navigated to.
+	// AllowedDomains, if not empty, restricts the session to these hosts and
+	// their subdomains. Nothing is ever asked of BlockedDomains. Both are for
+	// all requests of the session's pages, not only those of the agent:
+	// links, redirects, forms, frames, scripts, images, fetch, WebSockets...
 	AllowedDomains, BlockedDomains []string
 	// WaitUntil is when Navigate returns:
 	//   - "" or "idle": the load event, then until the network and the DOM
@@ -122,6 +124,9 @@ func (s *Session) newTab() *Tab {
 		id = id[len(id)-4:]
 	}
 	t.ID = id
+	if len(s.opts.AllowedDomains)+len(s.opts.BlockedDomains) > 0 {
+		p.SetRequestFilter(t.allowRequest)
+	}
 	t.unsub = p.Subscribe(t.onEvent)
 	s.mu.Lock()
 	s.tabs = append(s.tabs, t)
@@ -178,18 +183,20 @@ func (t *Tab) onEvent(ev browser.Event) {
 			t.mu.Unlock()
 		}
 	case browser.WindowOpenEvent:
-		go t.s.openPopup(t, e.URL, e.Origin)
+		go t.s.openPopup(t, e)
 	}
 }
 
-func (s *Session) openPopup(opener *Tab, u, origin string) {
+func (s *Session) openPopup(opener *Tab, e browser.WindowOpenEvent) {
+	u := e.URL
 	if err := s.checkURL(u); err != nil {
 		opener.note("[popup blocked] %s: %v", u, err)
 		return
 	}
 	nt := s.newTab()
+	nt.Page.SetSandbox(e.Sandbox)
 	if u != "" && u != "about:blank" {
-		nt.Page.StartNavigationFrom(origin, u, opener.Page.URL(), func(string, error) {})
+		nt.Page.StartNavigationFrom(e.Origin, u, opener.Page.URL(), func(string, error) {})
 	}
 	opener.note("[new tab %s] opened %s; it is now the active tab", nt.ID, u)
 }
@@ -309,6 +316,15 @@ func hostMatches(host string, domains []string) bool {
 	return false
 }
 
+// allowRequest is the domain policy for what the tab's page requests.
+func (t *Tab) allowRequest(r browser.RequestInfo) error {
+	err := t.s.checkParsed(r.URL)
+	if err != nil && r.Type == "Popup" {
+		t.note("[popup blocked] %s: %v", r.URL, err)
+	}
+	return err
+}
+
 func (s *Session) checkURL(raw string) error {
 	if raw == "" || raw == "about:blank" {
 		return nil
@@ -317,8 +333,15 @@ func (s *Session) checkURL(raw string) error {
 	if err != nil {
 		return fmt.Errorf("invalid URL %q", raw)
 	}
+	if u.Scheme == "ws" || u.Scheme == "wss" {
+		return fmt.Errorf("scheme %q is not allowed", u.Scheme)
+	}
+	return s.checkParsed(u)
+}
+
+func (s *Session) checkParsed(u *url.URL) error {
 	switch u.Scheme {
-	case "http", "https":
+	case "http", "https", "ws", "wss":
 	case "about", "data":
 		return nil
 	case "file":
@@ -598,6 +621,9 @@ func (r Result) String() string {
 
 func (s *Session) act(ctx context.Context, t *Tab, what string, fn func(c *browser.Context) error) (Result, error) {
 	before := t.snap()
+	t.mu.Lock()
+	t.navErr = "" // (an earlier action's)
+	t.mu.Unlock()
 	if err := t.do(fn); err != nil {
 		return Result{Notes: t.takeNotes()}, err
 	}

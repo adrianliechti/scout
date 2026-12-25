@@ -596,14 +596,14 @@ func (c *Context) hiddenBy(n *html.Node, connected bool, st *cssState) bool {
 	}
 	if hasAttr(n, "hidden") {
 		// The hidden attribute can be overridden by an inline display.
-		for _, p := range parseStyle(attr(n, "style")) {
+		for _, p := range parseStyle(c.styleAttr(n)) {
 			if p.name == "display" && p.value != "none" {
 				return false
 			}
 		}
 		return true
 	}
-	if s, ok := getAttr(n, "style"); ok && s != "" {
+	if s := c.styleAttr(n); s != "" {
 		for _, p := range parseStyle(s) {
 			if p.name == "display" && strings.HasPrefix(p.value, "none") {
 				return true

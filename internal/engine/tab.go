@@ -395,7 +395,7 @@ func (t *Tab) Capture(ctx context.Context) (*Capture, error) {
 	if w*h*scale*scale > maxCapturePixels {
 		most = math.Floor(maxCapturePixels / (w * scale * scale))
 	}
-	img, err := t.page.ScreenshotImage(ctx, browser.ScreenshotOptions{FullPage: true, Scale: scale, MaxHeight: most})
+	img, err := t.page.ScreenshotImage(ctx, browser.ScreenshotOptions{FullPage: true, Scale: scale, MaxHeight: most, Print: true})
 	if err != nil {
 		return nil, err
 	}

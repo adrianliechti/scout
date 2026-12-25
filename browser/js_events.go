@@ -1850,6 +1850,11 @@ func (c *Context) eventHandler(t *js.Object, typ string) js.Value {
 	if v, ok := hc[key]; ok {
 		return v
 	}
+	if c.scriptsSandboxed("script execution") || !c.inlineAllowed(inlineCode{directive: "script-src-attr",
+		refused: "execute inline event handler", src: code, node: n}) {
+		hc[key] = js.Undefined
+		return js.Undefined
+	}
 	params := "event"
 	if t == c.window() && typ == "error" {
 		params = "event, source, lineno, colno, error"

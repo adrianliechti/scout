@@ -274,6 +274,7 @@ func (c *Context) cssInserted(n *html.Node) {
 		if !st.animRules || !st.transRules {
 			c.cssStyleAttrRules(e)
 		}
+		c.styleAttr(e) // (has a policy decide)
 		if e.Namespace != "" {
 			return
 		}
@@ -328,6 +329,10 @@ func (c *Context) cssStyleAttrRules(n *html.Node) {
 // cssAttrChanged runs after an attribute of n changed.
 func (c *Context) cssAttrChanged(n *html.Node, name string) {
 	if name == "style" {
+		if c.mainWorld != nil {
+			c.allowStyle(n, attr(n, "style")) // an automation client's
+		}
+		c.styleAttr(n)
 		c.cssStyleAttrRules(n)
 	}
 	c.cssAnimSchedule()

@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/pprof"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -41,19 +42,14 @@ func runPage(cmd string, args []string) {
 		cmd = "markdown"
 	}
 	var o options
-	fs := newFlags(&o)
-	pos, err := parseInterleaved(fs, args)
-	if err != nil {
-		os.Exit(2)
+	pos, err := parseInterleaved(newFlags(cmd, &o), args)
+	if errors.Is(err, flag.ErrHelp) {
+		pageHelp(os.Stdout, cmd)
+		return
 	}
-	if cmd == "screenshot" {
-		// screenshots wait for the load event (images, late layout) unless
-		// told otherwise
-		set := false
-		fs.Visit(func(f *flag.Flag) { set = set || f.Name == "until" })
-		if !set {
-			o.until = "load"
-		}
+	if err != nil { // (the flag package told what)
+		fmt.Fprintf(os.Stderr, "run \"scout help %s\" for its flags\n", cmd)
+		os.Exit(2)
 	}
 	want := 1
 	if cmd == "eval" {
@@ -114,21 +110,68 @@ func runPage(cmd string, args []string) {
 	}
 }
 
-func newFlags(o *options) *flag.FlagSet {
-	fs := flag.NewFlagSet("scout", flag.ContinueOnError)
+// pageCommands are the commands that read a page, with what they print and
+// the flags that only some of them use. They accept the others too.
+var pageCommands = map[string]struct{ args, about, flags string }{
+	"markdown":   {"<url|file|->", "Prints the page's content as Markdown. scout md is short for it.", "selector links images meta no-js"},
+	"text":       {"<url|file|->", "Prints the page's content as plain text.", "selector no-js"},
+	"html":       {"<url|file|->", "Prints the DOM serialized as HTML, after scripts ran.", "selector no-js"},
+	"state":      {"<url|file|->", "Prints what an AI agent sees: content plus interactive [id]s.", "max no-js"},
+	"eval":       {"<url|file|-> <expression>", "Prints the value of a JavaScript expression evaluated in the page.", ""},
+	"screenshot": {"<url|file|->", "Renders the page to a PNG or JPEG.", "o full selector scale quality no-js"},
+}
+
+// pageHelp prints the help of a page command: the flags that it uses, its
+// own ones first.
+func pageHelp(w io.Writer, cmd string) {
+	c := pageCommands[cmd]
+	fmt.Fprintf(w, "usage: scout %s [flags] %s\n\n%s\n", cmd, c.args, c.about)
+	some := map[string]bool{}
+	for _, c := range pageCommands {
+		for _, name := range strings.Fields(c.flags) {
+			some[name] = true
+		}
+	}
+	var own, common flag.FlagSet
+	own.SetOutput(w)
+	common.SetOutput(w)
+	newFlags(cmd, &options{}).VisitAll(func(f *flag.Flag) {
+		switch {
+		case slices.Contains(strings.Fields(c.flags), f.Name):
+			own.Var(f.Value, f.Name, f.Usage)
+		case !some[f.Name]:
+			common.Var(f.Value, f.Name, f.Usage)
+		}
+	})
+	if c.flags != "" {
+		fmt.Fprintln(w, "\nflags:")
+		own.PrintDefaults()
+	}
+	fmt.Fprintln(w, "\nflags of all page commands:")
+	common.PrintDefaults()
+}
+
+// newFlags returns the flags of the page command cmd.
+func newFlags(cmd string, o *options) *flag.FlagSet {
+	until := "dcl"
+	if cmd == "screenshot" {
+		until = "load" // (images, late layout)
+	}
+	fs := flag.NewFlagSet("scout "+cmd, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
+	fs.Usage = func() {} // (runPage prints the help)
 	fs.StringVar(&o.config, "config", "", configHelp)
-	fs.StringVar(&o.selector, "selector", "", "only this element (CSS selector): markdown, text, html, screenshot")
-	fs.StringVar(&o.out, "o", "screenshot.png", "screenshot: output file (.png, .jpg or .jpeg; - for stdout)")
-	fs.BoolVar(&o.full, "full", false, "screenshot: the whole page, not just the viewport")
-	fs.Float64Var(&o.scale, "scale", 1, "screenshot: device scale factor, e.g. 2 for retina")
-	fs.IntVar(&o.quality, "quality", 85, "screenshot: JPEG quality (1-100)")
-	fs.BoolVar(&o.links, "links", true, "markdown: include link URLs")
-	fs.BoolVar(&o.images, "images", false, "markdown: include images")
-	fs.BoolVar(&o.meta, "meta", true, "markdown: start with the page's metadata (title, author, date, description) as front matter")
-	fs.IntVar(&o.max, "max", 0, "state: character budget (default 6000)")
+	fs.StringVar(&o.selector, "selector", "", "only this element (CSS selector)")
+	fs.StringVar(&o.out, "o", "screenshot.png", "output file (.png, .jpg or .jpeg; - for stdout)")
+	fs.BoolVar(&o.full, "full", false, "the whole page, not just the viewport")
+	fs.Float64Var(&o.scale, "scale", 1, "device scale factor, e.g. 2 for retina")
+	fs.IntVar(&o.quality, "quality", 85, "JPEG quality (1-100)")
+	fs.BoolVar(&o.links, "links", true, "include link URLs")
+	fs.BoolVar(&o.images, "images", false, "include images")
+	fs.BoolVar(&o.meta, "meta", true, "start with the page's metadata (title, author, date, description) as front matter")
+	fs.IntVar(&o.max, "max", 0, "character budget (default 6000)")
 	fs.StringVar(&o.waitFor, "wait-for", "", "wait until an element matching this CSS selector exists")
-	fs.StringVar(&o.until, "until", "dcl", "when the page counts as loaded: dcl (DOMContentLoaded), load, or idle (network quiet too); then up to 500ms for scripts to render, unless idle")
+	fs.StringVar(&o.until, "until", until, "when the page counts as loaded: dcl (DOMContentLoaded), load, or idle (network quiet too); then up to 500ms for scripts to render, unless idle")
 	fs.DurationVar(&o.wait, "wait", 0, "extra time to let the page run after loading, e.g. 2s")
 	fs.BoolVar(&o.noJS, "no-js", false, "do not run the page's JavaScript (fastest for server-rendered pages)")
 	fs.DurationVar(&o.timeout, "timeout", 30*time.Second, "navigation and wait timeout")

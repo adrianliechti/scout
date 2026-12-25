@@ -34,7 +34,16 @@ func (c *Context) installWasmNatives(n *js.Object) {
 	c.onDispose = append(c.onDispose, c.wasmDispose)
 
 	// Modules
+	allowed := func() error { // (by the page's policy)
+		if why, ok := c.evalAllowed("", true); !ok {
+			return &wasmError{"CompileError", why}
+		}
+		return nil
+	}
 	set("wasmCompile", func(call *js.Call) (js.Value, error) {
+		if err := allowed(); err != nil {
+			return fail(err, call.String(1))
+		}
 		h, err := store().compile(bytesArg(call.Arg(0)), wasmOptionsOf(call, 2))
 		if err != nil {
 			return fail(err, call.String(1))
@@ -44,8 +53,13 @@ func (c *Context) installWasmNatives(n *js.Object) {
 	set("wasmCompileAsync", func(call *js.Call) (js.Value, error) {
 		bin, api, opts := bytesArg(call.Arg(0)), call.String(1), wasmOptionsOf(call, 2)
 		p, resolve, reject := vm.NewPromise()
+		refused := allowed()
 		go func() {
-			h, err := store().compile(bin, opts)
+			var h int64
+			err := refused
+			if err == nil {
+				h, err = store().compile(bin, opts)
+			}
 			c.post(func() {
 				if c.disposed {
 					return

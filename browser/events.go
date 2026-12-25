@@ -124,8 +124,13 @@ type BindingCalledEvent struct {
 type PageClosedEvent struct{}
 
 // WindowOpenEvent: page script called window.open or followed target=_blank,
-// in a document of Origin (for Page.StartNavigationFrom).
-type WindowOpenEvent struct{ URL, Origin string }
+// in a document of Origin (for Page.StartNavigationFrom). Sandbox is what
+// the window's documents may not do: a page that shows it gets it first
+// (Page.SetSandbox).
+type WindowOpenEvent struct {
+	URL, Origin string
+	Sandbox     Sandbox
+}
 
 // ContextMenuEvent: the right mouse button opened a context menu over
 // Target, an element of Context's document, and no listener canceled the
@@ -205,4 +210,5 @@ func (DialogEvent) pageEvent()             {}
 func (BindingCalledEvent) pageEvent()      {}
 func (PageClosedEvent) pageEvent()         {}
 func (WindowOpenEvent) pageEvent()         {}
+func (PrintEvent) pageEvent()              {}
 func (ContextMenuEvent) pageEvent()        {}
