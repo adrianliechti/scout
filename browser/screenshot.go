@@ -444,6 +444,13 @@ type imageUse struct {
 	node *html.Node
 }
 
+// imageDistance measures the painted box, as lazy loading does. A slide in
+// view can be far along a track that a transform moves into the viewport.
+func (c *Context) imageDistance(b *layout.Box, vw, vh float64) float64 {
+	r := c.toViewport(b, b.Xform().Rect(b.BorderBox()))
+	return max(0, -(r.x+r.w), r.x-vw) + max(0, -(r.y+r.h), r.y-vh)
+}
+
 // missingImages calls fn with the images the rendered document shows
 // that are not loaded yet, once per URL in document order, with their uses
 // together: whether one lays a box out, and the one nearest the viewport.
@@ -466,8 +473,7 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 			return
 		}
 		measured = true
-		r := c.toViewport(at, at.BorderBox())
-		dist = max(0, -(r.x+r.w), r.x-vw) + max(0, -(r.y+r.h), r.y-vh)
+		dist = c.imageDistance(at, vw, vh)
 	}
 	add := func(u string, layout, img bool) {
 		if u == "" {

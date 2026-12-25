@@ -193,3 +193,78 @@ func TestImageLoaderViewportFirst(t *testing.T) {
 		}
 	}
 }
+
+// A carousel translates a track of slides into view. The element and the
+// compositor must agree on which slide is close enough to load.
+func TestImageLoaderTransformedSlide(t *testing.T) {
+	green := color.RGBA{0, 160, 0, 255}
+	body := solidPNG(t, green)
+	b := New(Options{LoadImages: true, Transport: siteFunc(func(r *http.Request) *http.Response {
+		switch r.URL.Path {
+		case "/":
+			return siteResponse(r, 200, "text/html", []byte(`<!doctype html><body style="margin:0">
+				<div style="width:100px;overflow:hidden">
+				  <div style="width:4200px;transform:translate3d(-4000px,0,0)">
+				    <img loading=lazy src=/away.png style="position:absolute;width:40px;height:40px">
+				    <picture><img loading=lazy src=/here.png style="display:block;margin-left:4000px;width:40px;height:40px"></picture>
+				  </div>
+				</div>`))
+		case "/here.png", "/away.png":
+			return siteResponse(r, 200, "image/png", body)
+		}
+		return siteResponse(r, 404, "text/plain", nil)
+	})})
+	defer b.Close()
+	p := b.NewPage()
+	p.SetViewport(100, 60)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.Navigate(ctx, "http://site.test/"); err != nil {
+		t.Fatal(err)
+	}
+	got := await(t, p, `(async () => {
+		const [away, here] = document.images;
+		await here.decode();
+		return [here.naturalWidth, here.getBoundingClientRect().x, away.complete].join(" ");
+	})()`)
+	if got != "8 0 false" {
+		t.Fatalf("unexpected slide sizes or loading state: %s", got)
+	}
+	var dist float64
+	if err := p.Do(func(c *Context) {
+		c.missingImages(func(u string, use imageUse) {
+			if strings.HasSuffix(u, "/here.png") {
+				dist = use.dist
+			}
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if dist != 0 {
+		t.Fatalf("visible slide is %gpx from the viewport", dist)
+	}
+
+	changed := make(chan struct{}, 1)
+	cp := p.NewCompositor(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	w := newTestWindow(t)
+	for {
+		f, err := cp.Frame(CompositeOptions{Scale: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		if w.compose(0, 0).RGBAAt(15, 15) == green {
+			break
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			t.Fatal("the visible slide never painted")
+		}
+	}
+}

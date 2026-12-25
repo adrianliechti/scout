@@ -150,8 +150,7 @@ func (l *imageLoader) update(c *Context, changed bool) {
 				continue
 			}
 			if b := c.lyBox(f.element); b != nil {
-				r := c.toViewport(b, b.BorderBox())
-				walk(f.ctx, off+max(0, -(r.x+r.w), r.x-vw)+max(0, -(r.y+r.h), r.y-vh), depth+1)
+				walk(f.ctx, off+c.imageDistance(b, vw, vh), depth+1)
 			}
 		}
 	}
