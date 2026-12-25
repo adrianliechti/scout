@@ -96,8 +96,8 @@ func (si *sourceInfo) importReferrer() string {
 // capture describes how a closure obtains one captured cell from the frame
 // that creates it.
 type capture struct {
-	fromCell bool // parent's own cell (else parent's closure slot)
-	idx      int
+	fromCell bool  // parent's own cell (else parent's closure slot)
+	idx      int32 // same width as the bytecode slot operand
 }
 
 // evalVar describes one binding visible at a direct eval call site.
@@ -346,13 +346,15 @@ type ctrlEntry struct {
 
 // funcState holds per-function compilation state.
 type funcState struct {
-	c       *compiler
-	parent  *funcState
-	f       *parser.Func
-	scope   *scope
-	strict  bool
-	isArrow bool
-	hasEval bool
+	c        *compiler
+	parent   *funcState
+	f        *parser.Func
+	scope    *scope
+	strict   bool
+	isArrow  bool
+	hasEval  bool
+	dummy    bool // eval-outer dummy parent
+	inParams bool // emitting non-simple parameter initializers
 	// body is the scope of what the body declares, if it isn't in scope
 	body    *scope
 	kind    parser.FuncKind
@@ -362,32 +364,30 @@ type funcState struct {
 	isEval  bool
 	module  bool
 
-	code       *funcCode
-	insts      []instr
-	pos        []int32
-	consts     []Value
-	constStr   map[string]int
-	constNum   map[uint64]int
-	nregs      int
-	ncells     int
-	depth      int
-	maxDepth   int
-	bound      int // where a label was bound last
-	captures   []capture
-	captured   []*variable       // of captures
-	captureIdx map[*variable]int // the place in them if they are many
-	ctrl       *ctrlEntry
-	curPos     int
-	ncache     int
-	litKeys    [][]Atom
-	chainL     *label
+	code          *funcCode
+	insts         []instr
+	pos           []int32
+	consts        []Value
+	constStr      map[string]int
+	constNum      map[uint64]int
+	nregs         int
+	ncells        int
+	depth         int
+	maxDepth      int
+	bound         int // where a label was bound last
+	captures      []capture
+	captured      []*variable       // of captures
+	firstCaptured [2]*variable      // initial storage for captured, local to compilation
+	captureIdx    map[*variable]int // the place in them if they are many
+	ctrl          *ctrlEntry
+	curPos        int
+	ncache        int
+	litKeys       [][]Atom
+	chainL        *label
 	// completionReg receives expression statement values in programs (-1)
 	completionReg int
-	// eval-outer dummy parent
-	dummy bool
 	// evalVarDefs lists var/function names declared by a sloppy direct eval
 	evalVarDefs []string
-	inParams    bool // emitting non-simple parameter initializers
 
 	// patSrc is the expression whose value an array pattern destructures,
 	// for V8's "x is not iterable" (emitArrayPattern takes it once)
@@ -893,16 +893,16 @@ func (fs *funcState) captureIndex(v *variable) int {
 	var cp capture
 	if v.sc.fn == fs.parent {
 		if v.cloIdx >= 0 {
-			cp = capture{fromCell: false, idx: v.cloIdx}
+			cp = capture{fromCell: false, idx: int32(v.cloIdx)}
 		} else {
 			if !v.isCell {
 				// should not happen: captured variables are cells
 				v.isCell = true
 			}
-			cp = capture{fromCell: true, idx: v.idx}
+			cp = capture{fromCell: true, idx: int32(v.idx)}
 		}
 	} else {
-		cp = capture{fromCell: false, idx: fs.parent.captureIndex(v)}
+		cp = capture{fromCell: false, idx: int32(fs.parent.captureIndex(v))}
 	}
 	fs.addCapture(v, cp)
 	return len(fs.captures) - 1
@@ -910,11 +910,14 @@ func (fs *funcState) captureIndex(v *variable) int {
 
 func (fs *funcState) addCapture(v *variable, cp capture) {
 	fs.captures = append(fs.captures, cp)
+	if fs.captured == nil {
+		fs.captured = fs.firstCaptured[:0]
+	}
 	fs.captured = append(fs.captured, v)
 	if fs.captureIdx != nil {
 		fs.captureIdx[v] = len(fs.captures) - 1
 	} else if len(fs.captured) > 16 {
-		fs.captureIdx = map[*variable]int{}
+		fs.captureIdx = make(map[*variable]int, len(fs.captured))
 		for i, v := range fs.captured {
 			fs.captureIdx[v] = i
 		}

@@ -15,14 +15,14 @@ type evalContext struct {
 func (fs *funcState) capFor(v *variable) capture {
 	if v.sc.fn == fs {
 		if v.cloIdx >= 0 {
-			return capture{fromCell: false, idx: v.cloIdx}
+			return capture{fromCell: false, idx: int32(v.cloIdx)}
 		}
 		if !v.allocated {
 			fs.allocVar(v)
 		}
-		return capture{fromCell: true, idx: v.idx}
+		return capture{fromCell: true, idx: int32(v.idx)}
 	}
-	return capture{fromCell: false, idx: fs.captureIndex(v)}
+	return capture{fromCell: false, idx: int32(fs.captureIndex(v))}
 }
 
 // makeEvalScope snapshots the scope chain at a direct eval call site.
@@ -126,7 +126,7 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 	fs.captures = make([]capture, len(ev.scope.vars))
 	for i, evv := range ev.scope.vars {
 		s := scopes[evv.scopeDepth]
-		v := &variable{name: evv.name, kind: evv.kind, tdz: evv.tdz, isConst: evv.isConst, sc: s, cloIdx: -1, modCell: -1,
+		v := &variable{name: evv.name, kind: evv.kind, tdz: evv.tdz, isConst: evv.isConst, sc: s, cloIdx: -1,
 			idx: i, allocated: true, isCell: true, captured: true, inVarScope: evv.inVarScope, used: true}
 		switch {
 		case evv.withObj:
@@ -140,7 +140,7 @@ func (c *compiler) setupEvalScopes(fs *funcState, ev *evalContext) *scope {
 				s.add(v)
 			}
 		}
-		fs.captures[i] = capture{idx: i}
+		fs.captures[i] = capture{idx: int32(i)}
 	}
 	if len(scopes) > 0 {
 		fs.scope.parent = scopes[0]

@@ -48,17 +48,20 @@ const (
 
 // variable is a binding in a scope.
 type variable struct {
-	name     string
+	name string
+	sc   *scope
+	// outer is the parameter (or arguments) that gives a variable of the
+	// body's own scope its first value.
+	outer *variable
+	idx   int // register index (or cell index when isCell)
+	// closure index for variables that live in the function's closure
+	// (eval outer variables, module imports); -1 otherwise.
+	cloIdx   int
 	kind     varKind
-	sc       *scope
 	captured bool
 	used     bool
 	isCell   bool
-	idx      int // register index (or cell index when isCell)
-	// closure index for variables that live in the function's closure
-	// (eval outer variables, module imports); -1 otherwise.
-	cloIdx int
-	tdz    bool
+	tdz      bool
 	// ready: its declaration has been compiled, so what is compiled after
 	// it in the same function (but not in the cases of a switch, which can
 	// be jumped to) runs once the variable has its value.
@@ -71,24 +74,20 @@ type variable struct {
 	inVarScope bool
 	// allocated reports whether storage has been assigned.
 	allocated bool
-	// outer is the parameter (or arguments) that gives a variable of the
-	// body's own scope its first value.
-	outer *variable
-	// module export cell index for module top-level variables (-1)
-	modCell int
 }
 
 // scope is a lexical environment known at compile time.
 type scope struct {
-	kind   scopeKind
-	parent *scope
-	fn     *funcState
-	order  []*variable
-	vars   map[string]*variable // the variables by name if they are many
+	kind scopeKind
 	// implicit is set in the scope of a function that has this, new.target
 	// and so on, and args if it has an arguments object: they are declared
 	// when something refers to them (get)
 	implicit, args bool
+	parent         *scope
+	fn             *funcState
+	order          []*variable
+	first          [1]*variable         // initial storage for order, often the only binding
+	vars           map[string]*variable // the variables by name if they are many
 	// withVar holds the with-object (scWith).
 	withVar *variable
 	// varObj is the eval variable object of a function scope whose function
@@ -126,7 +125,7 @@ func (s *scope) newVariable(name string, kind varKind) *variable {
 	} else {
 		v = new(variable)
 	}
-	*v = variable{name: name, kind: kind, sc: s, cloIdx: -1, modCell: -1}
+	*v = variable{name: name, kind: kind, sc: s, cloIdx: -1}
 	return v
 }
 
@@ -154,11 +153,16 @@ func (s *scope) declare(name string, kind varKind) *variable {
 	return v
 }
 
+const linearScopeLimit = 8
+
 func (s *scope) add(v *variable) {
+	if s.order == nil {
+		s.order = s.first[:0]
+	}
 	s.order = append(s.order, v)
 	if s.vars != nil {
 		s.vars[v.name] = v
-	} else if len(s.order) > 8 {
+	} else if len(s.order) > linearScopeLimit {
 		s.vars = make(map[string]*variable, 16)
 		for _, v := range s.order {
 			s.vars[v.name] = v

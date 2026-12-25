@@ -536,7 +536,7 @@ func (c *jitCompiler) closure(pc int, in *instr) {
 				own = true
 				a.Ld64(jT2, jFrame, offFrameCells)
 			}
-			a.BrMem64Imm(masm.EQ, jT2, int32(cp.idx)*ptrSize, 0, leave)
+			a.BrMem64Imm(masm.EQ, jT2, cp.idx*ptrSize, 0, leave)
 		}
 	}
 	p, q := c.allocP(), masm.R(0)
@@ -559,7 +559,7 @@ func (c *jitCompiler) closure(pc int, in *instr) {
 			if cp.fromCell {
 				from = jT2
 			}
-			a.Ld64(jT1, from, int32(cp.idx)*ptrSize)
+			a.Ld64(jT1, from, cp.idx*ptrSize)
 			a.St64(p, int32(i)*ptrSize, jT1)
 		}
 	}

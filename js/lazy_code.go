@@ -276,8 +276,14 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 	outer := newScope(scEvalOuter, nil, &funcState{c: c, dummy: true, completionReg: -1})
 	rs := &resolver{c: c}
 	vars := make([]variable, len(l.vars))
+	if len(vars) > len(outer.first) {
+		outer.order = make([]*variable, 0, len(vars))
+		if len(vars) > linearScopeLimit {
+			outer.vars = make(map[string]*variable, len(vars))
+		}
+	}
 	for i, x := range l.vars {
-		vars[i] = variable{name: x.name, kind: x.kind, tdz: x.tdz, isConst: x.isConst, sc: outer, idx: i, cloIdx: -1, modCell: -1,
+		vars[i] = variable{name: x.name, kind: x.kind, tdz: x.tdz, isConst: x.isConst, sc: outer, idx: i, cloIdx: -1,
 			allocated: true, isCell: true, captured: true, used: true}
 		outer.add(&vars[i])
 	}
