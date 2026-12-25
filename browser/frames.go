@@ -1597,6 +1597,10 @@ func (c *Context) frameViewport() (float64, float64, bool) {
 	if o.disposed {
 		return 0, 0, true
 	}
+	if c.inFrameViewport {
+		size := c.measuringViewport
+		return size[0], size[1], true
+	}
 	live := o.realmIfMade == nil || c.page.paintingFrames // (a frame of the page needs a realm)
 	if f.remote == c && !live {
 		return f.size[0], f.size[1], true
@@ -1616,14 +1620,24 @@ func (c *Context) frameViewport() (float64, float64, bool) {
 // content box, or 0x0 when it is not rendered. laid is false for the size
 // it declares, during a layout that asks for it.
 func (c *Context) frameSize(el *html.Node) (w, h float64, laid bool) {
+	// Both the style checks and layout below ask for our viewport
+	// several times. In nested frames, measuring the entire parent
+	// chain for each of those reads takes exponential work. Its size
+	// stays fixed during this measurement, never across script calls.
+	outer := !c.inFrameViewport
+	if outer {
+		if f := c.bctx(); f != nil && f.parent != nil {
+			c.measuringViewport[0], c.measuringViewport[1] = c.viewport()
+		}
+		c.inFrameViewport = true
+		defer func() { c.inFrameViewport = false }()
+	}
 	if !c.isRendered(el) {
 		return 0, 0, true
 	}
 	// the element's laid-out content box, as in Chrome
-	if !c.inFrameViewport {
-		c.inFrameViewport = true
+	if outer {
 		b := c.layoutTree().Box(el)
-		c.inFrameViewport = false
 		if b != nil {
 			cb := b.ContentBox()
 			return math.Floor(cb.W), math.Floor(cb.H), true

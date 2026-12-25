@@ -126,6 +126,7 @@ type docState struct {
 	worldState     // world.go
 	doc            *html.Node
 	url            *url.URL
+	urlOrigin      string // serialized once, before inherited and sandboxed origins
 	// scripting is whether scripting was enabled when the document was
 	// created: it decides how <noscript> parses, renders and serializes
 	scripting      bool
@@ -157,7 +158,8 @@ type docState struct {
 	// computing styles (css_viewport.go).
 	unitReads cssUnitReads
 	// inFrameViewport: laying out for a child frame's viewport (frames.go)
-	inFrameViewport bool
+	inFrameViewport   bool
+	measuringViewport [2]float64
 
 	idleEmitted     bool
 	readyState      string
@@ -383,6 +385,7 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 			scripting:         scripting,
 			doc:               doc,
 			url:               u,
+			urlOrigin:         documentURLOrigin(u),
 			loaderID:          loaderID,
 			mimeType:          mimeType,
 			readyState:        "loading",
@@ -470,13 +473,17 @@ func (c *Context) origin() string {
 	if o, ok := c.originOverride(); ok {
 		return o
 	}
-	switch c.url.Scheme {
-	case "http", "https", "ws", "wss":
-		return c.url.Scheme + "://" + c.url.Host
+	return c.urlOrigin
+}
+
+// The document's origin is fixed even as its URL changes with history.
+// Keep originOverride above authoritative for inherited and opaque origins.
+func documentURLOrigin(u *url.URL) string {
+	switch u.Scheme {
+	case "http", "https", "ws", "wss", "blob":
+		return urlOrigin(u)
 	case "file":
 		return "file://"
-	case "blob": // a blob URL's origin is its creator's (blob:https://host/uuid)
-		return urlOrigin(c.url)
 	}
 	return "null"
 }
