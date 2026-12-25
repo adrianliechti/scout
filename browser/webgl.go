@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unsafe"
 	"weak"
@@ -101,25 +100,20 @@ var (
 // glContext is a WebGLRenderingContext or WebGL2RenderingContext.
 type glContext struct {
 	*webgl.Context
-	c       *Context
-	name    string // of its interface
-	canvas  js.Value
-	surface *cvSurface
-	exts    map[string]*js.Object
+	c      *Context
+	name   string // of its interface
+	canvas js.Value
+	canvasBuffers
+	exts map[string]*js.Object
 	// the color spaces of the drawing buffer and of images as they are
 	// uploaded
 	space, unpackSpace string
 	calls              [4]glCall // one for each call in progress, usually one
 	depth              int
-	watched            bool // something paints the canvas
-	// reading is what the canvas shows, until surface.img has it; lent is the
-	// image that a window has from the last one
-	reading    *glReading
-	lent       *image.RGBA
-	images     []*image.RGBA
-	restorable bool  // lost by loseContext()
-	broken     bool  // the driver failed
-	used       int64 // when it was used last, by the agent's clock
+	watched            bool  // something paints the canvas
+	restorable         bool  // lost by loseContext()
+	broken             bool  // the driver failed
+	used               int64 // when it was used last, by the agent's clock
 }
 
 type glExtension struct {
@@ -186,7 +180,7 @@ func (c *Context) newGL(canvas js.Value, s *cvSurface, v2 bool, a webgl.Attribut
 		d.Close()
 		return nil
 	}
-	g := &glContext{Context: webgl.New(d, v2, a, s.w, s.h), c: c, name: "WebGLRenderingContext", canvas: canvas, surface: s, space: "srgb", unpackSpace: "srgb"}
+	g := &glContext{Context: webgl.New(d, v2, a, s.w, s.h), c: c, name: "WebGLRenderingContext", canvas: canvas, canvasBuffers: canvasBuffers{surface: s}, space: "srgb", unpackSpace: "srgb"}
 	if v2 {
 		g.name = "WebGL2RenderingContext"
 	}
@@ -286,7 +280,7 @@ func (g *glContext) show() (img *image.RGBA) {
 			}
 		}()
 		if w, h := g.Size(); s.img == nil || s.img == g.lent || s.img.Rect.Dx() != w || s.img.Rect.Dy() != h {
-			s.img = g.spare()
+			s.img = g.spare(g.Size())
 		}
 		g.Present(s.img.Pix)
 		if g.unmultiplied() {
@@ -296,30 +290,10 @@ func (g *glContext) show() (img *image.RGBA) {
 	return s.img
 }
 
-// A glReading is what a canvas shows on its way from the GPU. Whoever needs
-// it finishes it, on any goroutine.
-type glReading struct {
-	img         *image.RGBA
-	once        sync.Once
-	wait        func(pix []byte) error
-	premultiply bool
-}
-
-func (r *glReading) finish() {
-	r.once.Do(func() {
-		// (the driver tells the page about a failure, as it waits for the
-		// same later)
-		if r.wait(r.img.Pix) == nil && r.premultiply {
-			toPremultiplied(r.img)
-		}
-		r.wait = nil
-	})
-}
-
 // showLater is show for the painter of a window, which waits for the GPU in
 // the page's stead. It has the image until the next reading. nil: the driver
 // can't do that, or there is nothing new to read.
-func (g *glContext) showLater() (r *glReading) {
+func (g *glContext) showLater() (r *canvasReading) {
 	g.watched = true
 	defer func() {
 		if e := recover(); e != nil {
@@ -335,42 +309,9 @@ func (g *glContext) showLater() (r *glReading) {
 	if wait == nil {
 		return nil
 	}
-	r = &glReading{img: g.spare(), wait: wait, premultiply: g.unmultiplied()}
+	r = &canvasReading{img: g.spare(g.Size()), wait: wait, premultiply: g.unmultiplied()}
 	g.reading, g.lent = r, r.img
 	return r
-}
-
-// settle waits for the reading there is.
-func (g *glContext) settle() {
-	if r := g.reading; r != nil {
-		g.reading = nil
-		r.finish()
-		g.surface.img = r.img
-	}
-}
-
-// spare returns an image for what the canvas shows, other than the one it
-// has and the one that a window may be taking.
-func (g *glContext) spare() *image.RGBA {
-	w, h := g.Size()
-	keep := g.images[:0]
-	var out *image.RGBA
-	for _, im := range g.images {
-		if im.Rect.Dx() != w || im.Rect.Dy() != h {
-			continue
-		}
-		keep = append(keep, im)
-		if im != g.surface.img && im != g.lent {
-			out = im
-		}
-	}
-	clear(g.images[len(keep):])
-	g.images = keep
-	if out == nil {
-		out = image.NewRGBA(image.Rect(0, 0, w, h))
-		g.images = append(g.images, out)
-	}
-	return out
 }
 
 // glows tells whether colors are greater than their alpha.

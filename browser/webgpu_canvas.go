@@ -3,16 +3,18 @@ package browser
 import (
 	"image"
 	"time"
+	"weak"
 
 	"github.com/adrianliechti/scout/gpu"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/webgpu"
 )
 
-// A canvas owns a texture only until presentation. Its cvSurface retains
-// the displayed image for paint, snapshots, and use as an image source.
+// A submitted texture expires at the frame boundary. Its image can stay
+// on the GPU until a painter or a JS snapshot actually needs its pixels.
 type gpuCanvas struct {
-	surface            *cvSurface
+	canvasBuffers
+	front              *webgpu.CanvasImage
 	device             *gpuDevice
 	desc               webgpu.TextureDescriptor
 	alpha, space, tone string
@@ -43,18 +45,83 @@ func (d *gpuDevice) present() {
 			continue
 		}
 		s := g.surface
-		if !s.alloc() {
+		if s.w <= 0 || s.h <= 0 || s.w > cvMaxPixels/s.h {
 			continue
 		}
-		if err := d.core.ReadCanvas(g.texture, s.img.Pix); err != nil {
-			d.report(err)
-			continue
-		}
-		g.texture.Dirty = false
-		s.keepOpaque(s.bounds())
-		s.glow = !s.opaque && glows(s.img.Pix)
+		g.front.Release()
+		g.front = g.texture.Present()
+		s.glow = !s.opaque
 		s.changed()
 	}
+}
+
+func (g *gpuCanvas) reset() {
+	g.expire()
+	g.front.Release()
+	g.front = nil
+	// A window already waiting for a frame owns its reading. Do not
+	// reuse its storage for a resized canvas or a transferred bitmap.
+	g.canvasBuffers = canvasBuffers{surface: g.surface}
+}
+
+func (g *gpuCanvas) show() {
+	g.settle()
+	if g.front == nil {
+		return
+	}
+	s := g.surface
+	if s.img == nil || s.img == g.lent {
+		s.img = g.spare(s.w, s.h)
+	}
+	if err := g.front.Read(s.img.Pix); err != nil {
+		g.device.report(err)
+	} else if s.opaque {
+		opaquePixels(s.img.Pix)
+	}
+	g.front.Release()
+	g.front = nil
+}
+
+func (g *gpuCanvas) showLater() *canvasReading {
+	if g.front == nil {
+		return nil
+	}
+	wait := g.front.ReadLater()
+	if wait == nil {
+		return nil
+	}
+	g.front.Release()
+	g.front = nil
+	g.settle()
+	s := g.surface
+	r := &canvasReading{img: g.spare(s.w, s.h), wait: wait, opaque: s.opaque}
+	g.reading, g.lent = r, r.img
+	return r
+}
+
+// Keep a weak list for explicit device destruction, when any remaining
+// images must be preserved before the driver releases its textures.
+func (g *gpuCanvas) configure(d *gpuDevice) {
+	if g.device == d {
+		return
+	}
+	ref := weak.Make(g)
+	if g.device != nil {
+		delete(g.device.canvases, ref)
+	}
+	g.device = d
+	if d == nil {
+		return
+	}
+	if d.canvases == nil {
+		d.canvases = make(map[weak.Pointer[gpuCanvas]]bool)
+	}
+	for c := range d.canvases {
+		if c.Value() == nil {
+			delete(d.canvases, c)
+		}
+	}
+	d.canvases[ref] = true
 }
 
 func (k *gpuCall) canvasCall(g *gpuCanvas) js.Value {
@@ -90,14 +157,13 @@ func (k *gpuCall) canvasCall(g *gpuCanvas) js.Value {
 		if usage == 0 || usage >= webgpu.RenderAttachment*2 {
 			k.invalid("invalid canvas texture usage")
 		}
-		g.expire()
-		g.device, g.alpha, g.space, g.tone = k.d, alpha, space, tone
+		g.configure(k.d)
+		g.alpha, g.space, g.tone = alpha, space, tone
 		g.desc = webgpu.TextureDescriptor{Format: format, Dimension: "2d", MipLevelCount: 1, SampleCount: 1, Usage: usage, ViewFormats: views}
 		s.cs, s.float, s.opaque = predefinedColorSpace(space), false, alpha == "opaque"
 		s.resize(s.w, s.h)
 	case "unconfigure":
-		g.expire()
-		g.device = nil
+		g.configure(nil)
 		s.opaque = false
 		s.resize(s.w, s.h)
 	case "getConfiguration":

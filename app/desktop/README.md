@@ -22,7 +22,7 @@ task test            # run the window and engine tests
 ```
 
 On Apple silicon Macs, the desktop build and the Homebrew `scout-app`
-cask use Metal for WebGL 1 and 2. The build sets the `metal` Go tag
+cask use Metal for WebGPU and WebGL 1 and 2. The build sets the `metal` Go tag
 automatically. If Metal cannot open a device, Scout draws in software.
 
 On macOS, `task setup:signing` creates a **Scout** identity in Keychain

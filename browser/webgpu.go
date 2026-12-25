@@ -42,6 +42,8 @@ type gpuAdapter struct {
 type gpuDevice struct {
 	features []string
 	mapped   map[weak.Pointer[gpuBuffer]]bool
+	canvases map[weak.Pointer[gpuCanvas]]bool
+	waits    []gpuWait
 	c        *Context
 	core     *webgpu.Device
 	self     js.Value
@@ -91,7 +93,7 @@ func (c *Context) installWebGPU(n *js.Object) {
 		if s == nil {
 			return js.Null
 		}
-		s.gpu = &gpuCanvas{surface: s}
+		s.gpu = &gpuCanvas{canvasBuffers: canvasBuffers{surface: s}}
 		return c.gpuWrap(&gpuObject{name: "GPUCanvasContext", value: s.gpu, props: map[string]js.Value{"canvas": call.Arg(0)}})
 	})
 }
@@ -116,6 +118,9 @@ func gpuOptionalFeatures(d *webgpu.Device) []string {
 	features := []string{"primitive-index", "indirect-first-instance", "bgra8unorm-storage", "depth32float-stencil8", "rg11b10ufloat-renderable"}
 	if d.SupportsFloat32Filtering() {
 		features = append(features, "float32-filterable")
+	}
+	if d.SupportsShaderF16() {
+		features = append(features, "shader-f16")
 	}
 	if d.SupportsTimestamps() {
 		features = append(features, "timestamp-query")
@@ -160,9 +165,9 @@ func (c *Context) gpuRequest(fallback bool) js.Value {
 	runtime.AddCleanup(core, gpu.Driver.Close, driver)
 	g.live = append(g.live, weak.Make(core))
 	i := driver.Info()
-	description := "Scout Metal"
-	if i.Software {
-		description = "Scout software renderer"
+	description := "Scout software renderer"
+	if !i.Software {
+		description = strings.TrimSpace("Scout " + i.Backend)
 	}
 	info := c.gpuRecord("GPUAdapterInfo", map[string]js.Value{
 		"vendor": js.Str(strings.ToLower(i.Vendor)), "architecture": js.Str(""), "device": js.Str(""),
@@ -234,6 +239,14 @@ func (d *gpuDevice) lose(reason, message string) {
 		}
 	}
 	d.mapped = nil
+	if !d.core.Destroyed() {
+		for ref := range d.canvases {
+			if g := ref.Value(); g != nil && g.device == d {
+				g.show()
+			}
+		}
+	}
+	d.canvases = nil
 	d.core.Close()
 	resolve(d.c.gpuRecord("GPUDeviceLostInfo", map[string]js.Value{"reason": js.Str(reason), "message": js.Str(message)}))
 }

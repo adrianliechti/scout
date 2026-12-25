@@ -27,6 +27,58 @@ func (k *gpuCall) data(v js.Value) []byte {
 	return nil
 }
 
+// Map and queue promises are delivered in issue order, even if a
+// later submission completes before the first waiter's task runs.
+type gpuWait struct {
+	fence     *gpu.Fence
+	callbacks []func()
+}
+
+func (d *gpuDevice) afterWork(fn func()) {
+	f := d.core.Fence()
+	n := len(d.waits)
+	if n > 0 && d.waits[n-1].fence == f {
+		w := &d.waits[n-1]
+		w.callbacks = append(w.callbacks, fn)
+		return
+	}
+	d.waits = append(d.waits, gpuWait{f, []func(){fn}})
+	if n == 0 {
+		d.waitNext()
+	}
+}
+
+func (d *gpuDevice) waitNext() {
+	f := d.waits[0].fence
+	if f == nil {
+		d.c.queueTask(0, d.workDone)
+		return
+	}
+	go func() {
+		<-f.Done
+		d.c.post(func() {
+			if !d.c.disposed {
+				d.c.queueTask(0, d.workDone)
+			}
+		})
+	}()
+}
+
+func (d *gpuDevice) workDone() {
+	w := d.waits[0]
+	d.waits[0] = gpuWait{}
+	d.waits = d.waits[1:]
+	if len(d.waits) > 0 {
+		d.waitNext()
+	}
+	if w.fence != nil && w.fence.Err != nil {
+		d.lose("unknown", w.fence.Err.Error())
+	}
+	for _, fn := range w.callbacks {
+		fn()
+	}
+}
+
 func (k *gpuCall) queueCall() js.Value {
 	d := k.d
 	switch k.op {
@@ -67,7 +119,9 @@ func (k *gpuCall) queueCall() js.Value {
 		k.check(err)
 		d.present()
 	case "onSubmittedWorkDone":
-		d.core.Finish()
+		promise, resolve, _ := k.c.realm().NewPromise()
+		d.afterWork(func() { resolve(js.Undefined) })
+		return promise.Value()
 	case "drawElementImageToTexture":
 		k.c.throwDOM("NotSupportedError", "Element image uploads are unavailable.")
 	}

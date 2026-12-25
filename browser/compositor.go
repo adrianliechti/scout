@@ -77,8 +77,9 @@ type Compositor struct {
 	looks     map[*html.Node]canvasLook // of all canvases, in the last layering
 	pause     time.Duration             // canvasPause
 	took      time.Duration             // the last frame, on the loop
-	readings  []*glReading              // bitmaps of the frame that the GPU has yet to deliver
+	readings  []layerReading            // bitmaps of the frame that the GPU has yet to deliver
 	fades     []canvasFade              // those of them to fade
+	overlays  func(*CompositorFrame)    // fixed layers that sample those bitmaps
 
 	// frames off the event loop (compositor_raster.go)
 	mu      sync.Mutex      // the frames' state, above: a frame on the loop or off it holds it
@@ -656,8 +657,9 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		}
 	}
 	paints := time.Now()
-	cp.paint(jobs, tree, opt, o, &f, func(l *compLayer) []layout.DisplayItem { return l.items })
 	cp.canvasContents(c, &f)
+	nowJobs := cp.deferBackdrops(c, jobs, tree, opt, o)
+	cp.paint(nowJobs, tree, opt, o, &f, func(l *compLayer) []layout.DisplayItem { return l.items })
 	if relayered {
 		// what animations cost, for how often they run (cssUnseen)
 		cost := paints.Sub(start) + time.Since(paints)*time.Duration(min(cp.workers, len(jobs)))
@@ -669,7 +671,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	cp.popupLayer(c, scale, &f)
 	cp.last = f.metrics()
 	if o.Window != nil && !cp.animating(now, relayered, now.Sub(c.page.userScrolled) < scrollingFor) {
-		cp.snapshot(c, tree, opt)
+		cp.snapshot(c, tree, opt, false)
 	}
 	return f, nil
 }
@@ -826,7 +828,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	var layers []*compLayer
 	videos := 0
 	canvases := maxCanvasLayers // that may get a layer
-	if !busy || blendsBelow(list) {
+	if !busy || blendsInTiles(list) {
 		canvases = 0
 	}
 	looks := cp.looks
@@ -936,6 +938,12 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 				continue
 			}
 		}
+		// Keep independent fixed backdrops above a changing canvas small:
+		// two buttons at opposite corners needn't repaint a window-sized
+		// bitmap every frame. Never split an opacity group.
+		if canvases < maxCanvasLayers && cur == fixed.last && cur != nil && cur.splitBackdrop(list, open) {
+			cur = nil
+		}
 		l := layerFor(b)
 		if l.Kind == FixedLayer {
 			sig.area = sig.area.Sub(view)
@@ -1044,6 +1052,15 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		layers[0].damage(d, ts)
 		damaged[layers[0]] = []image.Rectangle{d}
 	}
+	if !same {
+		// A layer that disappeared or changed order can no longer
+		// report the damage to the layers that sampled it.
+		for _, l := range layers {
+			if l.backdrop && l.Kind != DocumentLayer {
+				l.stale = true
+			}
+		}
+	}
 	staleBackdrops(layers, damaged, opt)
 	was := cp.layers
 	cp.layers = layers
@@ -1110,7 +1127,14 @@ func (cp *Compositor) rehighlight(tree *layout.Tree, opt paint.Options, ts int) 
 func staleBackdrops(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, opt paint.Options) {
 	s := opt.Scale
 	var changed []image.Rectangle // in the viewport, device px
+	canvasChanged := false
 	for _, l := range layers {
+		if l.Kind == CanvasLayer {
+			// A canvas can move or fade as well as change its bitmap.
+			// Its new bounds alone needn't cover the affected backdrops.
+			canvasChanged = canvasChanged || l.stale
+			continue
+		}
 		if l.Kind == DocumentLayer {
 			view := image.Pt(int(math.Floor(opt.ScrollX*s)), int(math.Floor(opt.ScrollY*s)))
 			for _, d := range damaged[l] {
@@ -1128,12 +1152,23 @@ func staleBackdrops(layers []*compLayer, damaged map[*compLayer][]image.Rectangl
 		}
 		r = r.Inset(-2) // (rounded)
 		if l.backdrop && !l.stale {
-			l.stale = overlapsAny(changed, r)
+			l.stale = canvasChanged || overlapsAny(changed, r)
 		}
 		if l.stale {
 			changed = append(changed, r)
 		}
 	}
+}
+
+func (l *compLayer) splitBackdrop(list []layout.DisplayItem, open []int) bool {
+	if len(open) == 0 {
+		return l.backdrop && len(l.open) > 0
+	}
+	if len(l.open) > 0 && open[0] == l.open[0] {
+		return false
+	}
+	g := &list[open[0]]
+	return l.backdrop || g.Effects && (len(g.Box.Style.BackdropFilter) != 0 || g.Box.Style.Blend != layout.BlendNormal)
 }
 
 // add adds a display item to the layer, in the opacity groups it is in
@@ -1364,7 +1399,7 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f
 		}
 		var loopOnly []image.Rectangle
 		if snap != nil {
-			if _, ok := snap.items[l]; !ok {
+			if _, ok := snap.items[l]; !ok || l.Kind != DocumentLayer {
 				continue
 			}
 			loopOnly = snap.loopOnly[l]

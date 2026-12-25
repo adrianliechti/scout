@@ -211,11 +211,14 @@ func (s *cvSurface) keepOpaque(r image.Rectangle) {
 	}
 }
 
-func (s *cvSurface) allocated() bool { return s.f != nil || (s.img != nil && !s.float) || s.gl != nil }
+func (s *cvSurface) allocated() bool {
+	return s.f != nil || (s.img != nil && !s.float) || s.gl != nil ||
+		s.gpu != nil && (s.gpu.front != nil || s.gpu.reading != nil)
+}
 
 func (s *cvSurface) resize(w, h int) {
 	if s.gpu != nil {
-		s.gpu.expire()
+		s.gpu.reset()
 	}
 	if s.gl != nil {
 		if w == s.w && h == s.h {
@@ -229,6 +232,9 @@ func (s *cvSurface) resize(w, h int) {
 
 // pix returns the surface's pixels (not copied).
 func (s *cvSurface) pix() cvPix {
+	if s.gpu != nil {
+		s.gpu.show()
+	}
 	if s.gl != nil {
 		return cvPix{w: s.w, h: s.h, img: s.gl.read(), cs: s.cs, glow: s.glow}
 	}
@@ -240,6 +246,9 @@ func (s *cvSurface) pix() cvPix {
 
 // u8 returns the surface's pixels as 8-bit values in its color space.
 func (s *cvSurface) u8() *image.RGBA {
+	if s.gpu != nil {
+		s.gpu.show()
+	}
 	if s.gl != nil {
 		return s.gl.read()
 	}
@@ -256,18 +265,27 @@ func (s *cvSurface) u8() *image.RGBA {
 }
 
 // displayLater is display for the painter of a window that waits for the GPU
-// itself (glContext.showLater), or nil.
-func (s *cvSurface) displayLater() *glReading {
-	if s.gl == nil || s.float || !sameSpace(s.cs, spSRGB) {
+// itself, or nil.
+func (s *cvSurface) displayLater() *canvasReading {
+	if s.float || !sameSpace(s.cs, spSRGB) {
 		return nil
 	}
-	return s.gl.showLater()
+	if s.gpu != nil {
+		return s.gpu.showLater()
+	}
+	if s.gl != nil {
+		return s.gl.showLater()
+	}
+	return nil
 }
 
 // display returns the surface's pixels as 8-bit sRGB, for painting.
 func (s *cvSurface) display() *image.RGBA {
 	if !s.allocated() {
 		return nil
+	}
+	if s.gpu != nil {
+		s.gpu.show()
 	}
 	img := s.img
 	if s.gl != nil {

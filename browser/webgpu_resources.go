@@ -167,11 +167,10 @@ func (k *gpuCall) bufferCall(b *gpuBuffer) js.Value {
 		promise, resolve, reject := k.c.realm().NewPromise()
 		b.begin(d, mode, offset, size)
 		b.state, b.pending, b.reject = "pending", promise, reject
-		k.c.queueTask(0, func() {
+		d.afterWork(func() {
 			if b.pending != promise {
 				return
 			}
-			d.core.Finish()
 			b.state, b.pending, b.reject = "mapped", nil, nil
 			resolve(js.Undefined)
 		})
