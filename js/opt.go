@@ -444,6 +444,10 @@ func (j *optJob) collect(r *Runtime, ci *codeInst, fc *funcCode, depth int) {
 			if shape := ci.caches[in.c].next; shape != nil {
 				s.object = &madeObject{proto: r.objectProto, root: shape, n: int(in.a)}
 			}
+		case OpRegExp:
+			if s.n > 0 {
+				s.object = r.madeRegExp(fc.consts[in.a].str(), fc.consts[in.b].str())
+			}
 		}
 		if s.via != nil {
 			t := *s.via

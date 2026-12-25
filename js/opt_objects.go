@@ -31,6 +31,8 @@ type madeObject struct {
 	inst  *codeInst
 	shape *Shape
 	init  *Object
+	// regexp is of a literal of a regular expression.
+	regexp *madeRegExp
 }
 
 // madeBy returns what the call s of a constructor makes, or nil if that is not
@@ -175,6 +177,69 @@ func (b *builder) literal(in *instr) bool {
 	b.setFresh(o, &freshObject{shape: m.root, vals: vals})
 	b.stack = b.stack[:first]
 	b.push(b.objectValue(o))
+	return true
+}
+
+// regexp compiles OpRegExp.
+func (b *builder) regexp() bool {
+	m := b.site().object
+	if m == nil {
+		return false
+	}
+	o := b.newObject(m)
+	last := b.constant(Number(0))
+	b.remember(memKey2{place2{memSlot, 0}, b.slots(o).plain(), nil, 0}, last)
+	b.setFresh(o, &freshObject{shape: m.root, vals: []*value{last}})
+	b.push(b.objectValue(o))
+	return true
+}
+
+// lent returns what the call s from base on is to be called with in place of a
+// new regular expression: the function, and where the other object goes.
+func (b *builder) lent(s *feedback, base int) (x *madeRegExp, call, at int) {
+	if s.other || s.fn == nil {
+		return nil, 0, 0
+	}
+	for _, at := range []int{base, base + 2} {
+		if at >= len(b.stack) {
+			break
+		}
+		o := b.best(b.stack[at]).made()
+		if o == nil || o.object.regexp == nil {
+			continue
+		}
+		// (it has to be as it was made, and be so after the call too)
+		f, x := b.facts.fresh[o], o.object.regexp
+		if f == nil || f.shape != o.object.root || f.vals[0].plain().op != oInt || f.vals[0].plain().imm != 0 || x.d.sticky {
+			continue
+		}
+		for call, c := range x.calls {
+			if c.fn == s.fn && (call >= regexpMatch) == (at != base) && (call >= regexpMatch || !x.d.global) {
+				return x, call, at
+			}
+		}
+	}
+	return nil, 0, 0
+}
+
+// lend compiles a call of a builtin for a regular expression that nothing else
+// knows, if this is one.
+func (b *builder) lend(s *feedback, base, argc int) bool {
+	x, call, at := b.lent(s, base)
+	if x == nil {
+		return false
+	}
+	if b.isFunction(b.best(b.stack[base+1]), s) == nil {
+		b.stack = b.then
+		return false
+	}
+	fn := x.calls[call].borrowed
+	b.keep = append(b.keep, fn, x.lent)
+	b.stack = slices.Clone(b.stack)
+	b.stack[base+1] = b.objectValue(b.address(addressOf(fn), fn))
+	b.stack[at] = b.objectValue(b.address(addressOf(x.lent), x.lent))
+	b.then, b.before = b.stack, nil // (what the call finds)
+	b.calling(base, argc, 0)
 	return true
 }
 
@@ -384,6 +449,12 @@ func (s *state) eachValue(do func(*value)) {
 func (e *optEmitter) newObject(m *mop, out masm.R) {
 	a, x := e.a, m.v.object
 	slow, back := a.NewLabel(), a.NewLabel()
+	if x.regexp != nil {
+		a.Jmp(slow)
+		a.Bind(back)
+		e.madeByGo(m, x, out, slow, back)
+		return
+	}
 	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
 	list, n := int32(offFreshList), int32(offFreshN)
 	if x.inst != nil {
@@ -409,14 +480,22 @@ func (e *optEmitter) newObject(m *mop, out masm.R) {
 		a.St64(out, offObjShape, jT0)
 	}
 	a.Bind(back)
+	e.madeByGo(m, x, out, slow, back)
+}
+
+// madeByGo has Go make an object at slow.
+func (e *optEmitter) madeByGo(m *mop, x *madeObject, out masm.R, slow, back masm.Label) {
 	e.objects = append(e.objects, x)
-	e.helpAnd(m, 0, exitNew, int32(len(e.objects)-1), slow, back, func() { a.Ld64(out, jState, offJitGot) })
+	e.helpAnd(m, 0, exitNew, int32(len(e.objects)-1), slow, back, func() { e.a.Ld64(out, jState, offJitGot) })
 }
 
 // make returns a new object of m.
 func (r *Runtime) make(m *madeObject) *Object {
 	if m.inst != nil {
 		return r.takeFreshOf(&m.inst.fresh, m.proto)
+	}
+	if m.regexp != nil {
+		return r.newRegExpOf(m.regexp.d)
 	}
 	var vals [madeSlots]Value
 	o := r.newLiteralObject(m.root, vals[:m.n])
@@ -453,10 +532,14 @@ func (u *unmade) get(i uint32) Value {
 	}
 	x := &u.objs[i]
 	var o *Object
-	if m := x.object; m.inst != nil {
-		o = u.r.newObjectRoom(m.proto, m.root, max(m.inst.fresh.slots, int(x.n)))
-	} else {
-		o = u.r.newObjectRoom(m.proto, m.root, int(x.n))
+	switch m := x.object; {
+	case m.inst != nil:
+		o = newObjectRoom(m.proto, m.root, max(m.inst.fresh.slots, int(x.n)))
+	case m.regexp != nil:
+		o = u.r.newRegExpOf(m.regexp.d)
+		o.slots = o.slots[:0]
+	default:
+		o = newObjectRoom(m.proto, m.root, int(x.n))
 	}
 	u.done[i] = o // (it may be in itself)
 	unmadeCount.Add(1)

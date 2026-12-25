@@ -398,7 +398,7 @@ func (r *Runtime) initString() {
 	r.setOwn(proto, r.atoms.internGo("trimLeft"), objVal(ts), propHidden)
 	r.setOwn(proto, r.atoms.internGo("trimRight"), objVal(te), propHidden)
 	// split/replace/match/search dispatch to Symbol methods
-	r.defineFunc(proto, "split", 2, func(r *Runtime, this Value, args []Value) Value {
+	r.realm.regexpCalls[regexpSplit].fn = r.defineFunc(proto, "split", 2, func(r *Runtime, this Value, args []Value) Value {
 		r.requireObjectCoercible(this)
 		sep, limit := arg(args, 0), arg(args, 1)
 		if sep.IsObject() { // only objects are asked for Symbol.split
@@ -444,7 +444,7 @@ func (r *Runtime) initString() {
 		vals.add(strVal(r.substr(s, p, n)), n)
 		return objVal(vals.array(r))
 	})
-	r.defineFunc(proto, "replace", 2, func(r *Runtime, this Value, args []Value) Value {
+	r.realm.regexpCalls[regexpReplace].fn = r.defineFunc(proto, "replace", 2, func(r *Runtime, this Value, args []Value) Value {
 		r.requireObjectCoercible(this)
 		sv, rv := arg(args, 0), arg(args, 1)
 		if sv.IsObject() {
@@ -528,8 +528,8 @@ func (r *Runtime) initString() {
 		}
 		return strVal(b.String())
 	})
-	regexpDispatch := func(name string, sym Atom, flags string) {
-		r.defineFunc(proto, name, 1, func(r *Runtime, this Value, args []Value) Value {
+	regexpDispatch := func(name string, sym Atom, flags string) *Object {
+		return r.defineFunc(proto, name, 1, func(r *Runtime, this Value, args []Value) Value {
 			r.requireObjectCoercible(this)
 			rx := arg(args, 0)
 			if name == "match" && rx.IsObject() && this.IsString() {
@@ -558,9 +558,9 @@ func (r *Runtime) initString() {
 			return r.invoke(objVal(re), sym, strVal(s))
 		})
 	}
-	regexpDispatch("match", symMatch, "")
+	r.realm.regexpCalls[regexpMatch].fn = regexpDispatch("match", symMatch, "")
 	regexpDispatch("matchAll", symMatchAll, "g")
-	regexpDispatch("search", symSearch, "")
+	r.realm.regexpCalls[regexpSearch].fn = regexpDispatch("search", symSearch, "")
 
 	// String.prototype[Symbol.iterator]
 	sip := r.newObjectProto(r.iteratorProto, classObject)

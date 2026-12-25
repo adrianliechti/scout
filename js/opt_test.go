@@ -225,6 +225,36 @@ function f(x) { const a = new A(x); a.r += x; return a.a + a.j + a.q + a.r; } fo
 function P(a) { this.a = a; } function g(v) { if (v > 40) throw v; return v; }
 function f(x) { const p = new P(x), q = { n: 1, p }; try { p.a += 1; q.n = 2; g(x); q.n = 3; } catch (e) { return q.n + ':' + q.p.a + e; } finally { p.a *= 2; } return q.n + ':' + p.a; }
 for (let i = 0; i < 400; i++) warm([i % 40]); log(F(1), F(41), F(0.5), F('50'));`,
+		"private methods": `
+class V { #x; #y; constructor(x, y) { this.#x = x; this.#y = y; } #len() { return this.#x * 2 + this.#y; } get #half() { return this.#x / 2; } set #half(v) { this.#x = v * 2; } get #only() { return 7; }
+  static #of(x, y) { return new V(x, y); } unit() { const l = this.#len(); return V.#of(this.#x + l, this.#y); } sum() { this.#half += 1; return this.#x + this.#y + this.#half; } same(o) { return o.#len === this.#len && #len in o; } wrong() { this.#only = 1; } bad() { this.#len = 1; } }
+class W extends V { #len() { return 100; } constructor(x) { super(x, 1); this.z = this.#len(); } }
+function f(x, y) { const v = new V(x, y), w = new W(x); return [v.unit().sum(), v.same(w), w.z + w.sum()].join(); }
+for (let i = 0; i < 400; i++) warm([i, 2]); log(F(1, 2), F(0.5, 2), F('s', 2), F(1, { valueOf() { return 5; } }), F(undefined, null));
+for (const g of [() => new V(1, 1).wrong(), () => new V(1, 1).bad(), () => new V(1, 1).same({}), () => f(1n, 2n)]) for (let i = 0; i < 60; i++) try { g(); } catch (e) { if (i === 0 || i === 59) log(e); }
+let twice; class Back { constructor(o) { return o; } } class T extends Back { #m() { return 1; } static call(o) { return o.#m(); } }
+function g(o) { return T.call(new T(o)); } for (let i = 0; i < 400; i++) g({}); const o = {}; log(g(o)); try { g(o); } catch (e) { log(e); } try { g(Object.preventExtensions({ a: 1 })); } catch (e) { log(e); }`,
+		"regular expressions": `
+function scan(s, re) { const m = s.match(re); return m ? m[0] + m.index : null; }
+function f(s, y) { let r = /b+/.test(s) + '' + /(a)(b)?/.exec(s) + scan(s, /[0-9]+/) + scan(s, /[a-z]/g); r += s.replace(/a/g, 'x').replace(/x/, y) + s.search(/b/) + s.split(/,/).length + s.split(/b/, 1); return r; }
+for (let i = 0; i < 400; i++) warm(['ab' + i + ',b', 'y']);
+log(F('aabb12', 'z'), F('', ''), F('b,,', 5), F('gr\u00fc\u00dfe', '$&$&'), F('ab', (m) => m + /x/.test(m) + 'x'.replace(/x/g, 'q')), F('ab', { toString() { return 'obj'; } }), F('ab', Symbol.iterator.description));
+try { F('ab', Symbol()); } catch (e) { log(e); } try { F({ match() { return null; } }, 1); } catch (e) { log(e); } try { F(null, 1); } catch (e) { log(e); }
+log(RegExp.lastMatch, RegExp.$1);
+const proto = RegExp.prototype, seen = [], exec = proto.exec; proto.exec = function (s) { seen.push(this); return exec.call(this, s); };
+log(F('aabb12', 'z')); proto.exec = exec; log(seen.length, new Set(seen).size, seen.every((r) => r.lastIndex === 0 && r instanceof RegExp)); log(F('aabb12', 'z'));
+const match = Object.getOwnPropertyDescriptor(proto, Symbol.match); let kept = []; Object.defineProperty(proto, Symbol.match, { value(s) { kept.push(this); this.own = 1; return null; }, configurable: true });
+log(F('ab', 'z')); log(kept.length === new Set(kept).size, kept.length); Object.defineProperty(proto, Symbol.match, match); log(F('ab', 'z'), kept.map((r) => r.source + r.flags + r.own).slice(-2));
+const species = Object.getOwnPropertyDescriptor(RegExp, Symbol.species); Object.defineProperty(RegExp, Symbol.species, { value: function (r, fl) { kept = r; return new RegExp(r, fl); }, configurable: true });
+log(F('a,b', 'z')); const one = kept; F('a,b', 'z'); log(one !== kept, one.source); Object.defineProperty(RegExp, Symbol.species, species); String.prototype.match = function (r) { return [r === kept, (kept = r).source]; }; log(F('a,b', 'z'), kept.lastIndex);`,
+		"regular expressions that are kept": `
+let kept; function keep(r) { kept = r; return r; }
+function f(s, y) { const re = /a(b)?/g, one = /b/; let r = ''; if (re.test(s)) r += re.lastIndex; if (re.test(s)) r += re.lastIndex; re.lastIndex = 1; r += re.exec(s) + ':' + re.lastIndex; one.lastIndex = y; r += one.test(s) + '' + one.lastIndex;
+  const o = { re: /c/i, n: 1 }; r += o.re.test(s); if (y === 7) keep(o.re); const p = /d/y; r += p.test(s) + p.lastIndex + p.source + /e/.flags; one.exec = () => ['own']; return r + one.exec(s) + String(s.match(one)); }
+for (let i = 0; i < 400; i++) warm(['abab', i % 5]);
+log(F('abab', 1), F('xab', 7)); const k = kept; log(F('Cab', 7), k !== kept, kept.test('c'), kept.lastIndex, Object.getPrototypeOf(kept) === RegExp.prototype, F('abdab', 'x'), F('d', undefined));
+function g(s, n) { let c = 0; const re = /a/g; for (let i = 0; i < n; i++) { while (re.test(s)) c++; c += /b/.exec(s) ? 1 : 0; } return c; } for (let i = 0; i < 300; i++) g('aab', 9); log(g('aab', 9), g('', 3), g('baa', 100));
+function where(s) { return /x/.exec(s); } for (let i = 0; i < 3000; i++) where('x'); try { where({ toString() { throw new Error('mine'); } }); } catch (e) { log(e.stack.split('\n').slice(0, 5).join('|').replace(/\(.*?([^/]*)\)/g, '($1)')); }`,
 		"operands that are a variable": `
 class Q { constructor(l, n) { this.l = l; this.n = n; } get size() { let s = 0; for (let i = 0; i < this.n; i++) s += this.l; return s; } make(x) { return [x, this.size]; } count(x, y) { return x + y * this.size; } }
 function f(l, n) { const q = new Q(l, n), r = q.make(n); return r[0] + ' ' + r[1] + ' ' + q.count(n, 2); }

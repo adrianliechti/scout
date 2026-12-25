@@ -575,8 +575,8 @@ const (
 	offCodeSpecial  = int32(unsafe.Offsetof(funcCode{}.jitted) + unsafe.Offsetof(jitted{}.special))
 	offCodeDerived  = int32(unsafe.Offsetof(funcCode{}.isDerived))
 	offInstCaches   = int32(unsafe.Offsetof(codeInst{}.caches))
-	offFreshList    = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.list))
-	offFreshN       = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.n))
+	offFreshList    = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.stock) + unsafe.Offsetof(stock[Object]{}.list))
+	offFreshN       = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.stock) + unsafe.Offsetof(stock[Object]{}.n))
 	offFreshProto   = int32(unsafe.Offsetof(codeInst{}.fresh) + unsafe.Offsetof(freshObjects{}.proto))
 
 	offCacheShape  = int32(unsafe.Offsetof(propCache{}.shape))

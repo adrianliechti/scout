@@ -9,25 +9,22 @@ import "unsafe"
 // instead: it takes them from lists, and only leaves for Go when one is
 // empty. Each is an allocation of its own, as it lives as long as it likes.
 
-// aheadMax is how many of a kind are made at once.
-const aheadMax = 32
-
 // cellGroups is up to how many variables of a scope, which are allocated
 // together, are made ahead.
 const cellGroups = 4
 
-// madeClosures are functions of the code of an instance that nobody has yet.
-// Only their cells are missing. They are taken from the end, n are left.
+// madeClosures are functions of the code of an instance. Only their cells are
+// missing.
 type madeClosures struct {
-	list []*closureObject
-	n    int
+	stock[closureObject]
+	supply supply[closureObject]
 }
 
 // madeCells are as many Cells together as the index in jitState.cells and one:
 // these are the first of each, with undefined.
 type madeCells struct {
-	list []*Cell
-	n    int
+	stock[Cell]
+	supply *supply[Cell]
 }
 
 // madeSlots is for up to how many properties or elements objects are made
@@ -38,8 +35,8 @@ const madeSlots = 8
 // as the index in realm.made, or from madeSlots+1 on arrays of so many
 // elements. All that the former need is their shape and the values.
 type madeObjects struct {
-	list []*Object
-	n    int
+	stocks   [2 * (madeSlots + 1)]stock[Object]
+	supplies [2 * (madeSlots + 1)]*supply[Object]
 }
 
 // objectsAhead makes objects or arrays with n values.
@@ -47,28 +44,39 @@ func (r *Runtime) objectsAhead(n int, arrays bool) {
 	if n > madeSlots {
 		return
 	}
-	m := &r.realm.made[n]
+	i := n
 	if arrays {
-		m = &r.realm.made[madeSlots+1+n]
+		i += madeSlots + 1
 	}
-	if m.n > 0 {
+	s, p := &r.realm.made.stocks[i], r.realm.made.supplies[i]
+	if s.n > 0 {
 		return
 	}
-	if size := min(2*len(m.list)+1, aheadMax); size != len(m.list) {
-		m.list = make([]*Object, size)
-	}
-	var vals [madeSlots]Value
-	for i := range m.list {
-		switch {
-		case arrays:
-			m.list[i] = r.newArrayOf(vals[:n])
-		case n > 0:
-			m.list[i] = r.newLiteralObject(r.rootShape, vals[:n])
-		default:
-			m.list[i] = r.NewObject()
+	if p == nil {
+		like := Object{shape: r.rootShape, proto: r.objectProto, flags: objExtensible}
+		if arrays {
+			like = Object{shape: r.rootShape, proto: r.arrayProto, class: classArray, flags: objExtensible | objFastArray}
 		}
+		p = &supply[Object]{to: s, fill: func(list []*Object) {
+			for i := range list {
+				if n == 0 {
+					o := like
+					list[i] = &o
+					continue
+				}
+				o, vals := objectWith(n)
+				*o = like
+				if arrays {
+					o.arr = vals
+				} else {
+					o.slots = vals
+				}
+				list[i] = o
+			}
+		}}
+		r.realm.made.supplies[i] = p
 	}
-	m.n = len(m.list)
+	p.refill(&r.maker)
 }
 
 // closuresAhead makes functions like the one that compiled code left for,
@@ -80,20 +88,23 @@ func (r *Runtime) closuresAhead(fr *frame, idx int) {
 	}
 	inst := fr.inst.child(fr.code, idx)
 	if inst.made == nil {
-		inst.made = &madeClosures{}
+		m := &madeClosures{}
+		like, n := &closureObject{}, len(fc.captures)
+		r.initClosure(like, fc, inst)
+		m.supply = supply[closureObject]{to: &m.stock, fill: func(list []*closureObject) {
+			for i := range list {
+				co := newClosureObject(n)
+				co.Object = like.Object
+				co.closure.code, co.closure.inst, co.closure.realm = like.closure.code, like.closure.inst, like.closure.realm
+				list[i] = co
+			}
+		}}
+		inst.made = m
 	}
-	m := inst.made
-	if m.n > 0 {
+	if inst.made.n > 0 {
 		return // it left for another reason
 	}
-	if size := min(2*len(m.list)+1, aheadMax); size != len(m.list) {
-		m.list = make([]*closureObject, size)
-	}
-	for i := range m.list {
-		m.list[i] = newClosureObject(len(fc.captures))
-		r.initClosure(m.list[i], fc, inst)
-	}
-	m.n = len(m.list)
+	inst.made.supply.refill(&r.maker)
 }
 
 // cellsAhead makes groups of n Cells.
@@ -105,36 +116,37 @@ func (r *Runtime) cellsAhead(n int) {
 	if m.n > 0 {
 		return
 	}
-	if m.list == nil {
-		m.list = make([]*Cell, aheadMax)
+	if m.supply == nil {
+		m.supply = &supply[Cell]{to: &m.stock, fill: func(list []*Cell) {
+			for i := range list {
+				switch n {
+				case 1:
+					list[i] = &Cell{}
+				case 2:
+					list[i] = &new([2]Cell)[0]
+				case 3:
+					list[i] = &new([3]Cell)[0]
+				default:
+					list[i] = &new([cellGroups]Cell)[0]
+				}
+			}
+		}}
 	}
-	for i := range m.list {
-		switch n {
-		case 1:
-			m.list[i] = &Cell{}
-		case 2:
-			m.list[i] = &new([2]Cell)[0]
-		case 3:
-			m.list[i] = &new([3]Cell)[0]
-		default:
-			m.list[i] = &new([cellGroups]Cell)[0]
-		}
-	}
-	m.n = len(m.list)
+	m.supply.refill(&r.maker)
 }
 
 const (
 	offInstMade     = int32(unsafe.Offsetof(codeInst{}.made))
 	offInstChildren = int32(unsafe.Offsetof(codeInst{}.children))
-	offMadeList     = int32(unsafe.Offsetof(madeClosures{}.list))
-	offMadeN        = int32(unsafe.Offsetof(madeClosures{}.n))
-	offCellsList    = int32(unsafe.Offsetof(madeCells{}.list))
-	offCellsN       = int32(unsafe.Offsetof(madeCells{}.n))
+	offMadeList     = int32(unsafe.Offsetof(madeClosures{}.stock) + unsafe.Offsetof(stock[closureObject]{}.list))
+	offMadeN        = int32(unsafe.Offsetof(madeClosures{}.stock) + unsafe.Offsetof(stock[closureObject]{}.n))
+	offCellsList    = int32(unsafe.Offsetof(madeCells{}.stock) + unsafe.Offsetof(stock[Cell]{}.list))
+	offCellsN       = int32(unsafe.Offsetof(madeCells{}.stock) + unsafe.Offsetof(stock[Cell]{}.n))
 	madeCellsSize   = int32(unsafe.Sizeof(madeCells{}))
-	offRealmMade    = int32(unsafe.Offsetof(realm{}.made))
-	offObjectsList  = int32(unsafe.Offsetof(madeObjects{}.list))
-	offObjectsN     = int32(unsafe.Offsetof(madeObjects{}.n))
-	madeObjectsSize = int32(unsafe.Sizeof(madeObjects{}))
+	offRealmMade    = int32(unsafe.Offsetof(realm{}.made) + unsafe.Offsetof(madeObjects{}.stocks))
+	offObjectsList  = int32(unsafe.Offsetof(stock[Object]{}.list))
+	offObjectsN     = int32(unsafe.Offsetof(stock[Object]{}.n))
+	madeObjectsSize = int32(unsafe.Sizeof(stock[Object]{}))
 	objectSize      = int32(unsafe.Offsetof(object1{}.buf)) // (that of the others too)
 
 	offIterIter  = int32(unsafe.Offsetof(iterRecord{}.iter))

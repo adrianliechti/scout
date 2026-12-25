@@ -241,6 +241,7 @@ type Runtime struct {
 	framePool      []*frame   // the frames of ordinary calls, by depth
 	jit            jitState   // (jit.go)
 	optim          optimState // of the optimizer (opt.go)
+	maker          maker
 	// recompiled has the builtin scripts the runtime compiled for itself
 	// (scriptInst)
 	recompiled map[*Script]*funcCode
@@ -277,7 +278,7 @@ type realm struct {
 	// globalSites is where recent globals were found (lookupGlobal)
 	globalSites [256]globalSite
 	// made are objects for the literals of compiled code (jit_ahead.go)
-	made      [2 * (madeSlots + 1)]madeObjects
+	made      madeObjects
 	globalVar map[Atom]bool
 	modules   map[string]*moduleRecord
 	// jobsDisabled drops the realm's jobs (SetJobsEnabled)
@@ -288,6 +289,7 @@ type realm struct {
 	// legacyRE holds the legacy RegExp static properties (RegExp.$1, …)
 	legacyRE       legacyRegExp
 	regexpLiterals [64]regexpLiteral
+	regexpCalls    [regexpCallCount]regexpCall
 	promiseIntact  promiseIntact
 	// moduleAliases maps (referrer, specifier) to loaded modules;
 	// moduleFetches holds in-flight fetches (api_module.go).

@@ -368,6 +368,8 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 	case OpDefPrivate:
 		if in.a == 0 {
 			s.watchPut(r, st[sp-3])
+		} else {
+			s.watchPut(r, st[sp-2])
 		}
 	case OpGetElem, OpGetElem2:
 		s.watchElem(st[sp-2], st[sp-1], false)
