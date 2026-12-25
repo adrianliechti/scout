@@ -154,7 +154,7 @@ func TestOrderedMap(t *testing.T) {
 		m := newOrderedMap()
 		want := map[int]int{}
 		order := []int{}
-		check := func(when string) {
+		checkTable := func(m *orderedMap, when string) {
 			t.Helper()
 			if int(m.size) != len(want) {
 				t.Fatalf("%d keys, %s: size %d, want %d", n, when, m.size, len(want))
@@ -180,6 +180,14 @@ func TestOrderedMap(t *testing.T) {
 				}
 				at++
 			}
+		}
+		check := func(when string) {
+			t.Helper()
+			checkTable(m, when)
+			copy := m.clone()
+			checkTable(copy, when+" (copy)")
+			copy.clear()
+			checkTable(m, when+" (after clearing copy)")
 		}
 		set := func(i, v int) {
 			if _, in := want[i]; !in {
@@ -235,5 +243,24 @@ func TestOrderedMap(t *testing.T) {
 		if e := c.next(); e == nil || e.value.Float() != 1 {
 			t.Error("an iterator goes on after clear")
 		}
+	}
+}
+
+func TestSetDifferenceSnapshot(t *testing.T) {
+	got := runJS(t, `
+ const s=new Set(Array.from({length:128},(_,i)=>i)), seen=[];
+ const diff=s.difference({
+   size:128,
+   keys(){throw Error("wrong branch")},
+   has(k){
+     if(!seen.length){s.clear();s.add(999)}
+     seen.push(k);
+     return k<125;
+   }
+ });
+ [seen.length,seen.every((v,i)=>i===v),...diff,...s].join()
+ `)
+	if got != "128,true,125,126,127,999" {
+		t.Fatal(got)
 	}
 }

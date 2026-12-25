@@ -166,6 +166,50 @@ type mapMove struct {
 	all  bool
 }
 
+func (m *orderedMap) allocEntries(n int) {
+	m.entries, m.first = make([]mapEntry, 0, n), 0
+	if n == mapSmall {
+		m.little = [mapSmall]uint32{}
+		m.buckets = m.little[:]
+	} else {
+		m.buckets = make([]uint32, n)
+	}
+}
+
+// appendEntry copies a known unique entry into a map with enough space.
+// The caller sets the size once for the whole table.
+func (m *orderedMap) appendEntry(e *mapEntry) {
+	b := &m.buckets[e.hash&uint32(len(m.buckets)-1)]
+	m.entries = append(m.entries, mapEntry{e.key, e.value, e.hash, *b})
+	*b = uint32(len(m.entries))
+}
+
+// clone takes a snapshot without growing the new table or rehashing keys.
+// A dense table with the same capacity already has the right bucket chains.
+func (m *orderedMap) clone() *orderedMap {
+	dst := newOrderedMap()
+	if m.size == 0 {
+		return dst
+	}
+	n := mapSmall
+	for n < int(m.size) {
+		n *= 2
+	}
+	dst.allocEntries(n)
+	dst.size = m.size
+	if len(m.entries) == int(m.size) && cap(m.entries) == n {
+		dst.entries = append(dst.entries, m.entries...)
+		copy(dst.buckets, m.buckets)
+		return dst
+	}
+	for i := m.first; i < uint32(len(m.entries)); i++ {
+		if e := &m.entries[i]; !e.key.isEmpty() {
+			dst.appendEntry(e)
+		}
+	}
+	return dst
+}
+
 // resize gives the map room for more entries, but for no more than it needs,
 // and leaves out those that were deleted.
 func (m *orderedMap) resize() {
@@ -174,13 +218,7 @@ func (m *orderedMap) resize() {
 		n *= 2
 	}
 	old := m.entries
-	m.entries, m.first = make([]mapEntry, 0, n), 0
-	if n == mapSmall {
-		m.little = [mapSmall]uint32{}
-		m.buckets = m.little[:]
-	} else {
-		m.buckets = make([]uint32, n)
-	}
+	m.allocEntries(n)
 	var gone []uint32
 	for i := range old {
 		e := &old[i]
@@ -188,9 +226,7 @@ func (m *orderedMap) resize() {
 			gone = append(gone, uint32(i))
 			continue
 		}
-		b := &m.buckets[e.hash&uint32(n-1)]
-		m.entries = append(m.entries, mapEntry{e.key, e.value, e.hash, *b})
-		*b = uint32(len(m.entries))
+		m.appendEntry(e)
 	}
 	to := unsafe.SliceData(m.entries)
 	if gone == nil {
@@ -588,15 +624,6 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		o.extend().internal = m
 		return objVal(o)
 	}
-	copyMap := func(m *orderedMap) *orderedMap {
-		n := newOrderedMap()
-		for i := range m.entries {
-			if e := &m.entries[i]; !e.key.isEmpty() {
-				n.set(e.key, e.key)
-			}
-		}
-		return n
-	}
 	canon := func(v Value) Value {
 		if v.IsNumber() && v.num() == 0 {
 			return Number(0)
@@ -607,7 +634,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		m := r.thisMap(this, classSet, "union")
 		rec := r.getSetRecord(arg(args, 0))
 		it := r.setRecordKeys(rec)
-		res := copyMap(m)
+		res := m.clone()
 		for {
 			v, ok := r.iterStep(it)
 			if !ok {
@@ -648,9 +675,11 @@ func (r *Runtime) initSetMethods(sp *Object) {
 	r.defineFunc(sp, "difference", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "difference")
 		rec := r.getSetRecord(arg(args, 0))
-		res := copyMap(m)
+		res := m.clone()
 		if float64(m.size) <= rec.size {
-			c := m.cursor()
+			// other.has may change the receiver. Visit the original values
+			// on the copy, following any compaction caused by removals.
+			c := res.cursor()
 			for e := c.next(); e != nil; e = c.next() {
 				k := e.key
 				if toBoolean(r.call(rec.has, objVal(rec.obj), k)) {
@@ -673,7 +702,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		m := r.thisMap(this, classSet, "symmetricDifference")
 		rec := r.getSetRecord(arg(args, 0))
 		it := r.setRecordKeys(rec)
-		res := copyMap(m)
+		res := m.clone()
 		for {
 			v, ok := r.iterStep(it)
 			if !ok {
