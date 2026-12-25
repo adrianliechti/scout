@@ -80,7 +80,7 @@ func (a *allocator) exitOf(v *value) *optExit {
 	}
 	t := &a.tables
 	for s := v.state; s != nil; s = s.up {
-		f := optFrame{pc: s.pc, sp: int32(len(s.vals) - s.fr.fc.nlocals), first: int32(len(t.vals)), n: int32(len(s.vals)), args: -1}
+		f := optFrame{pc: s.pc, sp: int32(len(s.vals) - int(s.fr.fc.nlocals)), first: int32(len(t.vals)), n: int32(len(s.vals)), args: -1}
 		for i, v := range s.vals {
 			var l optLoc
 			switch {
@@ -199,7 +199,7 @@ func (e *optEmitter) outOfLine(f func()) { e.later = append(e.later, f) }
 // frames and closures have to say that it is for them.
 func (e *optEmitter) emit(number uint32, homes int) {
 	a := e.a
-	e.base = int32(e.job.fc.frameSize + homes)
+	e.base = int32(int(e.job.fc.frameSize) + homes)
 	e.total = e.base + max(e.al.slots[0], e.al.slots[1])
 	e.ret, e.entry = a.NewLabel(), a.NewLabel()
 	a.Bind(e.entry)
@@ -1547,7 +1547,7 @@ func (e *optEmitter) exitData(in *instr, pc, sp, place int32, next masm.Label) {
 func (e *optEmitter) call(m *mop) {
 	a, v := e.a, m.v
 	base, argc := int32(v.imm), int32(v.aux)
-	slot := func(i int32) int32 { return (int32(v.fr.at+v.fr.fc.nlocals) + base + i) * valSize }
+	slot := func(i int32) int32 { return (int32(v.fr.at+int(v.fr.fc.nlocals)) + base + i) * valSize }
 	in, place := &v.fr.fc.code[v.pc], e.place(v.fr, v.pc)
 	sp := base + argc + 2
 	if v.cc != 0 {
@@ -1685,7 +1685,7 @@ func (e *optEmitter) fragment(m *mop) {
 	})
 }
 
-func (s *state) sp() int32 { return int32(len(s.vals) - s.fr.fc.nlocals) }
+func (s *state) sp() int32 { return int32(len(s.vals) - int(s.fr.fc.nlocals)) }
 
 // genReturn returns the value in T0 and T1 from the function (see
 // jitCompiler.genReturn).
@@ -1721,7 +1721,7 @@ func (e *optEmitter) genReturn() {
 		a.Br64Imm(masm.NE, n, 0, loop)
 		a.Clear(p, 0, words%12)
 	}
-	if n := e.job.fc.ncells; n > 0 {
+	if n := int(e.job.fc.ncells); n > 0 {
 		a.Ld64(masm.P(0), jFrame, offFrameCells)
 		a.Clear(masm.P(0), 0, n)
 	}

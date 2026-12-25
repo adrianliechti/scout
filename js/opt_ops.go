@@ -2288,13 +2288,13 @@ func (b *builder) inline(s *feedback, base int, this, fn *value, args []*value, 
 		}
 	}
 	fr := &inlineFrame{fc: fc, inst: s.clo.inst, sites: sites, info: info, up: b.fr, call: b.stateNow(), this: this, fn: at,
-		at: b.fr.at + b.fr.fc.nlocals + b.fr.fc.maxStack + 2, args: args, own: own && fc.readsArgs, often: often}
+		at: b.fr.at + int(b.fr.fc.nlocals) + int(b.fr.fc.maxStack) + 2, args: args, own: own && fc.readsArgs, often: often}
 	b.keep = append(b.keep, s.clo.inst)
 	locals, stack, pc, path, up := b.locals, b.stack[:base], b.pc, b.path, b.fr
 	b.locals, b.stack = make([]*value, fc.nlocals), nil
 	for i := range b.locals {
 		b.locals[i] = b.constant(Undefined)
-		if i < fc.nparams && i < len(args) {
+		if i < int(fc.nparams) && i < len(args) {
 			b.locals[i] = args[i]
 		}
 	}

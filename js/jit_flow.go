@@ -321,7 +321,7 @@ func (c *jitCompiler) zeroed(pc, at int, writes []uint8, locals, all []local) (z
 	}
 	for i, w := range writes {
 		not := c.not.of(pc, i)
-		if w != 1 || locals[i].num || i < c.fc.nparams || not.num || not.set || c.live(pc, i) || c.live(at, i) {
+		if w != 1 || locals[i].num || i < int(c.fc.nparams) || not.num || not.set || c.live(pc, i) || c.live(at, i) {
 			continue
 		}
 		zero = append(zero, int32(i))
@@ -340,7 +340,7 @@ func (c *jitCompiler) setZero(zero []int32) {
 // live says whether what local i has when the code gets to pc, which
 // something jumps to, may be used.
 func (c *jitCompiler) live(pc, i int) bool {
-	words := (c.fc.nlocals + 63) / 64
+	words := (int(c.fc.nlocals) + 63) / 64
 	if c.lives == nil {
 		c.findLives(words)
 	}
@@ -386,7 +386,7 @@ func (c *jitCompiler) findLives(words int) {
 				add(at(int32(pc + 1)))
 			}
 			use := func(i int32) {
-				if i >= 0 && int(i) < c.fc.nlocals {
+				if i >= 0 && int(i) < int(c.fc.nlocals) {
 					now[i/64] |= 1 << (i % 64)
 				}
 			}

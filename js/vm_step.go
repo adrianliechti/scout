@@ -210,7 +210,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 			panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 		}
 	case OpGlobalDecl:
-		r.globalDeclInstantiation(code.globalDecls[in.a])
+		r.globalDeclInstantiation(code.extra.globalDecls[in.a])
 
 	case OpWithGet:
 		sp--
@@ -450,7 +450,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		s := pc.next
 		if s == nil {
 			s = r.rootShape
-			for _, k := range code.litKeys[in.b] {
+			for _, k := range code.extra.litKeys[in.b] {
 				s = s.withProp(k, propDefault)
 			}
 			pc.next = s

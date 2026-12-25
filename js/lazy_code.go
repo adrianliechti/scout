@@ -247,7 +247,7 @@ func (fs *funcState) lazyFunction(fc *funcCode) {
 		add(p.name)
 	}
 	fc.captures = fs.captures
-	fc.nparams, fc.length = info.nparams, info.length
+	fc.nparams, fc.length = int32(info.nparams), int32(info.length)
 	fc.bindThis = !fc.strict && !fc.isArrow
 	fc.special = fc.bindThis || fc.isClassCtor
 	fc.lazy = l
@@ -267,7 +267,10 @@ func (r *Runtime) compileLazy(fc *funcCode) {
 	if err != nil {
 		panic(err)
 	}
-	cr := r.compileRuntime()
+	cr := r
+	if fc.img != nil {
+		cr = r.compileRuntime()
+	}
 	c := newCompiler(cr, nil, fc.source)
 	c.module = l.module
 	outer := newScope(scEvalOuter, nil, &funcState{c: c, dummy: true, completionReg: -1})

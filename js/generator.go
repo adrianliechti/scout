@@ -57,7 +57,7 @@ func (r *Runtime) newCoroutine(f *Object, c *closure, this Value, args []Value) 
 	if c.code.lazy != nil {
 		r.compileLazy(c.code)
 	}
-	co, buf := newCoroutineObject(c.code.nlocals + c.code.maxStack)
+	co, buf := newCoroutineObject(int(c.code.nlocals) + int(c.code.maxStack))
 	gs := &co.gs
 	gs.fr, gs.kind = &co.fr, coSyncGen
 	if c.code.isAsync {

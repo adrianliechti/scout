@@ -1693,7 +1693,7 @@ func (c *jitCompiler) getArgument(pc int, mapped bool) {
 	a, s := c.a, c.slow(pc)
 	key, params := c.pop(), 0
 	if mapped {
-		params = c.fc.nparams
+		params = int(c.fc.nparams)
 	}
 	if key.how == isConst && key.num {
 		if n := key.val.num(); n >= 0 && n < float64(params) && n == math.Trunc(n) {

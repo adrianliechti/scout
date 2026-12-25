@@ -56,7 +56,7 @@ func (r *Runtime) evalCall(fr *frame, this, fn Value, args []Value, scopeIdx int
 	if !x.IsString() {
 		return x
 	}
-	es := fr.code.evalScopes[scopeIdx]
+	es := fr.code.extra.evalScopes[scopeIdx]
 	cells := make([]*Cell, len(es.vars))
 	for i, ev := range es.vars {
 		if ev.cap.fromCell {

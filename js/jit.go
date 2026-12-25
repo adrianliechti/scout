@@ -158,7 +158,7 @@ type jitted struct {
 	jitTries atomic.Int32 // how often it was compiled; negative: never again
 	jitBusy  atomic.Bool  // it is being compiled
 	// frameSize is nlocals + maxStack.
-	frameSize int
+	frameSize int32
 	// bindThis says that calls make this an object (sloppy functions).
 	bindThis bool
 	// special says that there is something about calls: that, or that it is

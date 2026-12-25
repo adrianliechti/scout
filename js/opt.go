@@ -313,8 +313,8 @@ func (r *Runtime) inPlace(fr *frame) *frame {
 
 func (r *Runtime) viewPlace(v, fr *frame, place int32) (up int32) {
 	p := &r.optimized(fr).places[place-1]
-	at, nl := int(p.at), p.code.nlocals
-	all := at + nl + p.code.maxStack
+	at, nl := int(p.at), int(p.code.nlocals)
+	all := at + nl + int(p.code.maxStack)
 	fn := fr.buf[at-1].obj()
 	v.code, v.inst, v.fnObj, v.clo, v.this = p.code, p.inst, fn, fn.closure(), fr.buf[at-2]
 	v.buf, v.regs, v.stack = fr.buf[at:all:all], fr.buf[at:at+nl:at+nl], fr.buf[at+nl:all:all]
@@ -749,7 +749,7 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 				fr.inst.caches = make([]propCache, max(1, fr.code.ncache))
 			}
 		}
-		nl := fr.code.nlocals
+		nl := int(fr.code.nlocals)
 		for k, l := range c.tables.vals[f.first : f.first+f.n] {
 			switch {
 			case l.rep == repNone && (i == 0 || k >= nl):
@@ -779,10 +779,10 @@ func (r *Runtime) gaveUp(fr *frame, rec *optRecord) {
 		}
 		to := uint8(levelAny)
 		var v Value
-		if k.i < fr.code.nlocals {
+		if k.i < int(fr.code.nlocals) {
 			v = fr.regs[k.i]
 		} else {
-			v = fr.stack[k.i-fr.code.nlocals]
+			v = fr.stack[k.i-int(fr.code.nlocals)]
 		}
 		if v.IsNumber() {
 			to = levelFloat

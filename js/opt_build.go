@@ -291,7 +291,7 @@ func (b *builder) build() {
 	b.locals = make([]*value, j.fc.nlocals)
 	b.pc = j.pc
 	for i := range b.locals {
-		if j.pc == 0 && i >= j.fc.nparams {
+		if j.pc == 0 && i >= int(j.fc.nparams) {
 			b.locals[i] = b.constant(Undefined)
 			b.facts.home[i] = b.locals[i]
 			continue
@@ -302,7 +302,7 @@ func (b *builder) build() {
 		b.locals[i] = b.fromHome(i, j.start[i])
 	}
 	for i := range fr.info.depth[j.pc] {
-		b.stack = append(b.stack, b.fromHome(j.fc.nlocals+int(i), 0))
+		b.stack = append(b.stack, b.fromHome(int(j.fc.nlocals)+int(i), 0))
 	}
 	var rets []edge
 	b.run(&rets, j.pc)
@@ -465,7 +465,7 @@ func (in *codeInfo) findTries(fc *funcCode) bool {
 
 // findLive finds the variables whose values are used, by instruction.
 func (in *codeInfo) findLive(fc *funcCode) {
-	n, w := len(fc.code), (fc.nlocals+63)/64
+	n, w := len(fc.code), (int(fc.nlocals)+63)/64
 	in.live = make([][]uint64, n+1)
 	all := make([]uint64, (n+1)*w)
 	for i := range in.live {
@@ -1358,7 +1358,7 @@ func (b *builder) materialize() {
 		for f := b.fr; f.up != nil; f = f.up {
 			b.storeHome(f.at-2, f.this)
 			b.storeHome(f.at-1, b.objectValue(f.fn))
-			b.homes = max(b.homes, f.at+f.fc.nlocals+f.fc.maxStack-b.job.fc.frameSize)
+			b.homes = max(b.homes, f.at+int(f.fc.nlocals)+int(f.fc.maxStack)-int(b.job.fc.frameSize))
 		}
 		up := s.up
 		for up.up != nil {

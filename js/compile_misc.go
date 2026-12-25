@@ -94,8 +94,9 @@ func (fs *funcState) makeEvalScope(sc *scope) int32 {
 		}
 		depth++
 	}
-	fs.code.evalScopes = append(fs.code.evalScopes, es)
-	return int32(len(fs.code.evalScopes) - 1)
+	x := fs.code.more()
+	x.evalScopes = append(x.evalScopes, es)
+	return int32(len(x.evalScopes) - 1)
 }
 
 // setupEvalScopes builds the synthetic outer scopes of direct eval code

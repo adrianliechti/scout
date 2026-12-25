@@ -146,50 +146,67 @@ type funcCode struct {
 	jitted // (jit.go)
 }
 
-// codeBody is what the compiler makes of a function.
+// codeBody is what the compiler makes of a function. Pages have tens of
+// thousands of them, and call few: it is small, and extra has what most
+// functions have nothing of.
 type codeBody struct {
-	name        string
-	inferred    string // the name V8 would infer for an anonymous function
-	code        []instr
-	pos         []int32
-	consts      []Value
-	funcs       []*funcCode
-	length      int // the "length" property
-	nparams     int // parameter registers
-	nlocals     int
-	ncells      int
-	maxStack    int
-	captures    []capture
-	kind        parser.FuncKind
-	strict      bool
-	isArrow     bool
-	isAsync     bool
-	awaits      bool // it is async and has an await
-	readsArgs   bool // it can see arguments beyond its parameters
-	isGen       bool
-	isProgram   bool
-	isModule    bool
-	isEvalCode  bool // direct or indirect eval code
-	usesThis    bool
-	mappedArgs  bool
-	source      *sourceInfo
-	start, end  int
-	funcPos     int
-	evalScopes  []*evalScope
-	globalDecls []*globalDecl
-	ncache      int
-	litKeys     [][]Atom // property keys of OpObjectLit literals
-	// hasSimpleParams / class info
+	name     string
+	inferred string // the name V8 would infer for an anonymous function
+	code     []instr
+	pos      []int32
+	consts   []Value
+	funcs    []*funcCode
+	captures []capture
+	source   *sourceInfo
+	nameStr  *String
+	extra    *codeExtra
+
+	start, end int32
+	funcPos    int32
+	length     int32 // the "length" property
+	nparams    int32 // parameter registers
+	nlocals    int32
+	ncells     int32
+	maxStack   int32
+	ncache     int32
+
+	kind       parser.FuncKind
+	strict     bool
+	isArrow    bool
+	isAsync    bool
+	awaits     bool // it is async and has an await
+	readsArgs  bool // it can see arguments beyond its parameters
+	isGen      bool
+	isProgram  bool
+	isModule   bool
+	isEvalCode bool // direct or indirect eval code
+	usesThis   bool
+	mappedArgs bool
+	// class info
 	isClassCtor bool
 	isDerived   bool
 	hasFields   bool
-	// homeObjectNeeded reports whether the function uses super
+	// needsHome reports whether the function uses super
 	needsHome bool
-	// sourceText override (e.g. for default class constructors)
+}
+
+type codeExtra struct {
+	litKeys     [][]Atom // property keys of OpObjectLit literals
+	evalScopes  []*evalScope
+	globalDecls []*globalDecl
+	// srcText is the text of the function if it isn't what is from start to
+	// end (that of a default class constructor)
 	srcText string
 	// paramCells maps parameter index -> cell index for mapped arguments
 	paramCells []int
-	nameStr    *String
+}
+
+// more returns the extra of a function that is being compiled.
+func (b *codeBody) more() *codeExtra {
+	if b.extra == nil {
+		b.extra = &codeExtra{}
+	}
+	return b.extra
 }
 
 // ofEngine reports whether fc is of a builtin in script_builtins.js.
@@ -251,10 +268,10 @@ func (ci *codeInst) child(fc *funcCode, i int) *codeInst {
 }
 
 func (fc *funcCode) sourceText() string {
-	if fc.srcText != "" {
-		return fc.srcText
+	if fc.extra != nil && fc.extra.srcText != "" {
+		return fc.extra.srcText
 	}
-	if fc.source == nil || fc.end <= fc.start || fc.end > len(fc.source.src) {
+	if fc.source == nil || fc.end <= fc.start || int(fc.end) > len(fc.source.src) {
 		return ""
 	}
 	return fc.source.src[fc.start:fc.end]
@@ -266,7 +283,7 @@ func (fc *funcCode) offset(pc int) int {
 		pc = len(fc.pos) - 1
 	}
 	if pc < 0 {
-		return fc.funcPos
+		return int(fc.funcPos)
 	}
 	return int(fc.pos[pc])
 }
@@ -280,7 +297,7 @@ func (fc *funcCode) position(pc int) (int, int) {
 		pc = len(fc.pos) - 1
 	}
 	if pc < 0 {
-		return fc.source.position(fc.funcPos)
+		return fc.source.position(int(fc.funcPos))
 	}
 	return fc.source.position(int(fc.pos[pc]))
 }
@@ -1278,7 +1295,8 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 	fc.isEvalCode = fs.isEval
 	fc.isAsync = fs.isAsync
 	if len(gd.vars)+len(gd.funcs)+len(gd.lexical) > 0 {
-		fc.globalDecls = append(fc.globalDecls, gd)
+		x := fc.more()
+		x.globalDecls = append(x.globalDecls, gd)
 		fs.emit(OpGlobalDecl, 0, 0)
 	}
 	fs.emitEvalVarDefs()
@@ -1323,8 +1341,8 @@ func (fs *funcState) newCode() *funcCode {
 	fc := &funcCode{codeBody: codeBody{source: fs.c.src, strict: fs.strict, isArrow: fs.isArrow, isAsync: fs.isAsync, isGen: fs.isGen, kind: fs.kind}}
 	fs.code = fc
 	if fs.f != nil {
-		fc.start, fc.end = fs.f.Start, fs.f.End
-		fc.funcPos = fs.f.Pos()
+		fc.start, fc.end = int32(fs.f.Start), int32(fs.f.End)
+		fc.funcPos = int32(fs.f.Pos())
 		if fs.f.Name != nil {
 			fc.name = fs.f.Name.Name
 		}
@@ -1358,15 +1376,17 @@ func (fs *funcState) finish(fc *funcCode) {
 	clear(fs.constNum)
 	fs.c.bufs = append(fs.c.bufs, codeBufs{fs.insts[:0], fs.pos[:0], fs.consts[:0], fs.constStr, fs.constNum})
 	fs.insts, fs.pos, fs.consts, fs.constStr, fs.constNum = nil, nil, nil, nil, nil
-	fc.nlocals = fs.nregs
-	fc.ncells = fs.ncells
-	fc.maxStack = fs.maxDepth + 4
+	fc.nlocals = int32(fs.nregs)
+	fc.ncells = int32(fs.ncells)
+	fc.maxStack = int32(fs.maxDepth + 4)
 	fc.frameSize = fc.nlocals + fc.maxStack
 	fc.bindThis = !fc.strict && !fc.isArrow
 	fc.special = fc.bindThis || fc.isClassCtor
 	fc.captures = fs.captures
-	fc.ncache = fs.ncache
-	fc.litKeys = fs.litKeys
+	fc.ncache = int32(fs.ncache)
+	if fs.litKeys != nil {
+		fc.more().litKeys = fs.litKeys
+	}
 }
 
 // programPrologue initializes top-level bindings of a program.
@@ -1501,7 +1521,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			nparams--
 		}
 	}
-	fc.nparams = nparams
+	fc.nparams = int32(nparams)
 	fs.nregs = nparams
 	length := 0
 	for _, p := range f.Params {
@@ -1522,7 +1542,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			break
 		}
 	}
-	fc.length = length
+	fc.length = int32(length)
 	// sloppy functions with simple params and an arguments object use a
 	// mapped arguments object: parameters must be cells
 	argsVar := sc.find("arguments")
@@ -1557,17 +1577,18 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		}
 	}
 	if mapped {
-		fc.paramCells = make([]int, len(f.Params))
+		cells := make([]int, len(f.Params))
+		fc.more().paramCells = cells
 		seen := map[string]bool{}
 		for i := len(f.Params) - 1; i >= 0; i-- {
-			fc.paramCells[i] = -1
+			cells[i] = -1
 			id, ok := f.Params[i].(*parser.Identifier)
 			if !ok || seen[id.Name] {
 				continue
 			}
 			seen[id.Name] = true
 			if v := sc.get(id.Name); v != nil && v.isCell {
-				fc.paramCells[i] = v.idx
+				cells[i] = v.idx
 			}
 		}
 	}

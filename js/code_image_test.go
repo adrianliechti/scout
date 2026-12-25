@@ -32,7 +32,7 @@ func TestAtomOperands(t *testing.T) {
 	seen := map[Op]bool{}
 	var compare func(name string, a, b *funcCode)
 	compare = func(name string, a, b *funcCode) {
-		if len(a.code) != len(b.code) || len(a.funcs) != len(b.funcs) || len(a.litKeys) != len(b.litKeys) {
+		if len(a.code) != len(b.code) || len(a.funcs) != len(b.funcs) {
 			t.Fatalf("%s: %s was compiled in another way", name, a.name)
 		}
 		for i, x := range a.code {

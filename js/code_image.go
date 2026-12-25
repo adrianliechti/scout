@@ -42,7 +42,7 @@ type funcImage struct {
 	funcs   []*codeImage
 	lazy    *lazyCode
 
-	frameSize         int
+	frameSize         int32
 	bindThis, special bool
 }
 
@@ -145,15 +145,20 @@ func (b *codeBody) mapAtoms(to func(Atom) Atom) {
 		}
 		return l
 	}
-	b.litKeys = slices.Clone(b.litKeys)
-	for i, l := range b.litKeys {
-		b.litKeys[i] = list(l)
+	if b.extra == nil {
+		return
 	}
-	b.globalDecls = slices.Clone(b.globalDecls)
-	for i, d := range b.globalDecls {
+	x := *b.extra
+	b.extra = &x
+	x.litKeys = slices.Clone(x.litKeys)
+	for i, l := range x.litKeys {
+		x.litKeys[i] = list(l)
+	}
+	x.globalDecls = slices.Clone(x.globalDecls)
+	for i, d := range x.globalDecls {
 		c := *d
 		c.vars, c.funcs, c.lexical = list(d.vars), list(d.funcs), list(d.lexical)
-		b.globalDecls[i] = &c
+		x.globalDecls[i] = &c
 	}
 }
 

@@ -584,7 +584,7 @@ func (r *Runtime) addSourcePositions() {
 	r.defineGetter(fp, r.atoms.internGo("lineNumber"), "lineNumber", func(r *Runtime, this Value, args []Value) Value {
 		if this.IsObject() {
 			if c := this.obj().closure(); c != nil {
-				l, _ := c.code.source.position(c.code.funcPos)
+				l, _ := c.code.source.position(int(c.code.funcPos))
 				return Int(int64(l))
 			}
 		}
@@ -593,7 +593,7 @@ func (r *Runtime) addSourcePositions() {
 	r.defineGetter(fp, r.atoms.internGo("columnNumber"), "columnNumber", func(r *Runtime, this Value, args []Value) Value {
 		if this.IsObject() {
 			if c := this.obj().closure(); c != nil {
-				_, col := c.code.source.position(c.code.funcPos)
+				_, col := c.code.source.position(int(c.code.funcPos))
 				return Int(int64(col))
 			}
 		}
