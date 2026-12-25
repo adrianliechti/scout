@@ -38,7 +38,7 @@ type framePart struct {
 // clipped to its content box.
 func (c *Context) frameVideos(b *layout.Box) []frameVideo {
 	f := c.frameOf(b.Node)
-	if f == nil || f.ctx == nil || f.ctx.disposed {
+	if f == nil || f.ctx == nil || f.ctx.disposed || !c.videoInFullscreen(b) {
 		return nil
 	}
 	cc := f.ctx
@@ -191,7 +191,7 @@ func (c *Context) framePartImage(n *html.Node, part framePart, scale float64) im
 		}
 	}
 	// the video the part starts after: its controls are above its layer
-	if part.from != nil && start > 0 && hasControls(part.from) {
+	if part.from != nil && start > 0 && cc.hasControls(part.from) {
 		items = append(items, list[start-1])
 	}
 	items = append(items, list[start:end]...)

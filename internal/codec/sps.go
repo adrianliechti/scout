@@ -73,19 +73,29 @@ var maxDpbMbs = map[uint32]int{9: 396, 10: 396, 11: 900, 12: 2376, 13: 2376, 20:
 // back before the next to display is decoded, from its SPS (a NAL unit,
 // header included): 0 when they come in display order.
 func AVCReorder(sps []byte) int {
+	_, _, reorder := AVCInfo(sps)
+	return reorder
+}
+
+// AVCInfo returns the cropped picture size and reordering depth from an
+// SPS. Transport streams have no container header giving the picture size.
+func AVCInfo(sps []byte) (width, height, depth int) {
 	if len(sps) < 4 {
-		return 0
+		return 0, 0, 0
 	}
 	r := &bits{b: rbsp(sps[1:])}
 	profile := r.u(8)
 	constraints := r.u(8)
 	level := r.u(8)
 	r.ue() // seq_parameter_set_id
+	chroma := uint32(1)
+	noReorder := profile == 66
 	switch profile {
-	case 66: // Baseline: no B pictures
-		return 0
 	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:
-		chroma := r.ue()
+		chroma = r.ue()
+		if chroma > 3 {
+			return 0, 0, 0
+		}
 		if chroma == 3 {
 			r.u(1)
 		}
@@ -114,7 +124,7 @@ func AVCReorder(sps []byte) int {
 			}
 		}
 		if constraints&0x10 != 0 && (profile == 44 || profile == 100 || profile == 110 || profile == 122 || profile == 244) {
-			return 0 // the intra profiles
+			noReorder = true // the intra profiles
 		}
 	}
 	r.ue() // log2_max_frame_num_minus4
@@ -135,27 +145,44 @@ func AVCReorder(sps []byte) int {
 	r.u(1) // gaps_in_frame_num_value_allowed_flag
 	w := r.ue() + 1
 	h := r.ue() + 1
+	if w == 0 || h == 0 || w > 4096 || h > 4096 {
+		return 0, 0, 0
+	}
+	cropX, cropY := 1, 1
+	if chroma == 1 || chroma == 2 {
+		cropX = 2
+	}
+	if chroma == 1 {
+		cropY = 2
+	}
 	frameMbsOnly := r.flag()
 	if !frameMbsOnly {
 		r.u(1)
 		h *= 2
+		cropY *= 2
 	}
 	r.u(1) // direct_8x8_inference_flag
+	width, height = int(w)*16, int(h)*16
 	if r.flag() {
-		r.ue()
-		r.ue()
-		r.ue()
-		r.ue()
+		left, right, top, bottom := r.ue(), r.ue(), r.ue(), r.ue()
+		if max(left, right, top, bottom) > 131072 {
+			return 0, 0, 0
+		}
+		width -= int(left+right) * cropX
+		height -= int(top+bottom) * cropY
 	}
-	if pocType == 2 {
-		return 0 // output order is decoding order
+	if r.bad || width <= 0 || height <= 0 {
+		return 0, 0, 0
+	}
+	if noReorder || pocType == 2 {
+		return width, height, 0 // output order is decoding order
 	}
 	dpb := 16
 	if mbs, ok := maxDpbMbs[level]; ok && w*h > 0 {
 		dpb = min(mbs/int(w*h), 16)
 	}
-	if r.bad || !r.flag() { // vui_parameters_present_flag
-		return dpb
+	if !r.flag() { // vui_parameters_present_flag
+		return width, height, dpb
 	}
 	if r.flag() { // aspect_ratio_info_present_flag
 		if r.u(8) == 255 {
@@ -203,7 +230,7 @@ func AVCReorder(sps []byte) int {
 	}
 	r.u(1)                  // pic_struct_present_flag
 	if !r.flag() || r.bad { // bitstream_restriction_flag
-		return dpb
+		return width, height, dpb
 	}
 	r.u(1)
 	r.ue()
@@ -212,9 +239,9 @@ func AVCReorder(sps []byte) int {
 	r.ue()
 	reorder := r.ue()
 	if r.bad || reorder > 16 {
-		return dpb
+		return width, height, dpb
 	}
-	return int(reorder)
+	return width, height, int(reorder)
 }
 
 // HEVCReorder returns how many decoded pictures an HEVC stream may hold

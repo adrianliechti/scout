@@ -14,23 +14,35 @@ import (
 // painter draws over its content (Options.MediaControls): Chrome's, a bar
 // at the bottom of a video, the whole of an audio element.
 type MediaControls struct {
-	Audio    bool    // an audio element's: a light bar, all it shows
-	Playing  bool    // the button pauses
-	Time     float64 // the position, in seconds
-	Duration float64 // NaN: unknown; +Inf: a stream's
-	Buffered float64 // where the data buffered at the position ends
-	Muted    bool
+	Audio        bool    // an audio element's: a light bar, all it shows
+	Playing      bool    // the button pauses
+	Time         float64 // the position, in seconds
+	Duration     float64 // NaN: unknown; +Inf: a stream's
+	Buffered     float64 // where the data buffered at the position ends
+	Muted        bool
+	Fullscreen   bool // show the exit glyph
+	NoFullscreen bool // unavailable or controlslist="nofullscreen"
 }
 
 // MediaControlsParts is where the parts of media controls are, in the
 // content box of the element (CSS px): what a click hits.
 type MediaControlsParts struct {
-	Bar, Play, Time, Timeline, Mute layout.Rect
+	Bar, Play, Time, Timeline, Mute, Fullscreen layout.Rect
 }
 
 // MediaControlsLayout returns the parts of the controls of a media
 // element whose content box is w × h CSS px. long: the time shows hours.
 func MediaControlsLayout(w, h float64, audio, long bool) MediaControlsParts {
+	return mediaControlsLayout(w, h, audio, long, !audio)
+}
+
+// Layout is shared by the painter and the hit test, including when the
+// page has disabled the fullscreen button.
+func (mc MediaControls) Layout(w, h float64) MediaControlsParts {
+	return mediaControlsLayout(w, h, mc.Audio, mc.Duration >= 3600 && !math.IsInf(mc.Duration, 1), !mc.Audio && !mc.NoFullscreen)
+}
+
+func mediaControlsLayout(w, h float64, audio, long, fullscreen bool) MediaControlsParts {
 	const bar, button, pad = 40.0, 32.0, 6.0
 	var p MediaControlsParts
 	p.Bar = layout.Rect{X: 0, Y: math.Max(0, h-bar), W: w, H: math.Min(h, bar)}
@@ -43,17 +55,20 @@ func MediaControlsLayout(w, h float64, audio, long bool) MediaControlsParts {
 	}
 	p.Play = at(pad, button)
 	x := pad + button
-	if w >= 120 {
-		p.Mute = at(w-pad-button, button)
-	}
 	right := w - pad
-	if !p.Mute.Empty() {
-		right = p.Mute.X
+	if fullscreen && w >= 100 {
+		right -= button
+		p.Fullscreen = at(right, button)
 	}
-	if tw := 82.0; w >= 220 {
-		if long {
-			tw = 118
-		}
+	if right-x >= button+32 {
+		right -= button
+		p.Mute = at(right, button)
+	}
+	tw := 82.0
+	if long {
+		tw = 118
+	}
+	if w >= 220 && right-x >= tw+40 {
 		p.Time = at(x+4, tw)
 		x += tw + 8
 	}
@@ -84,7 +99,7 @@ func (p *painter) mediaControls(dst *image.RGBA, b *layout.Box, r frect, mc *Med
 	s := p.s
 	w, h := r.w()/s, r.h()/s
 	long := mc.Duration >= 3600 && !math.IsInf(mc.Duration, 1)
-	parts := MediaControlsLayout(w, h, mc.Audio, long)
+	parts := mc.Layout(w, h)
 	place := func(q layout.Rect) frect {
 		return frect{r.x0 + q.X*s, r.y0 + q.Y*s, r.x0 + (q.X+q.W)*s, r.y0 + (q.Y+q.H)*s}
 	}
@@ -155,6 +170,27 @@ func (p *painter) mediaControls(dst *image.RGBA, b *layout.Box, r frect, mc *Med
 		}
 		k := 6 * s
 		p.fillRounded(clip, frect{x - k, cy - k, x + k, cy + k}, uniformRadii(k), fg)
+	}
+	// Four corners pointing out to enter fullscreen, in to leave.
+	if r := place(parts.Fullscreen); !r.empty() {
+		u := r.w() / 32
+		for _, sx := range []float64{-1, 1} {
+			for _, sy := range []float64{-1, 1} {
+				dx, dy := sx, sy
+				x, y := r.x0+(16+dx*9)*u, r.y0+(16+dy*9)*u
+				if mc.Fullscreen {
+					x -= dx * 6 * u
+					y -= dy * 6 * u
+					dx, dy = -dx, -dy
+				}
+				bar := func(w, h float64) {
+					a, b := x-dx*w*u, y-dy*h*u
+					p.fillRounded(clip, frect{math.Min(x, a), math.Min(y, b), math.Max(x, a), math.Max(y, b)}, radii{}, fg)
+				}
+				bar(7, 2)
+				bar(2, 7)
+			}
+		}
 	}
 	// the volume: a speaker, with its sound or crossed out
 	if mr := place(parts.Mute); !mr.empty() {

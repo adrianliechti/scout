@@ -43,7 +43,7 @@ func (c *Context) hasActivationBehavior(n *html.Node) bool {
 		return d != nil && isTag(d, "details") && firstChildTag(d, "summary") == n
 	case isSVGAnchor(n):
 		return true
-	case isMediaElement(n) && hasAttr(n, "controls"):
+	case c.hasControls(n):
 		return true // (its controls: media_controls.go)
 	}
 	return false

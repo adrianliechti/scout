@@ -536,3 +536,28 @@ func TestTabIcon(t *testing.T) {
 		return v.loc.Title == "Scout" && v.loc.Icon != nil && v.loc.Icon.RGBAAt(16, 16).A != 0
 	})
 }
+
+func TestFullscreenWindow(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := newTestView()
+	tab := NewTab(b, v, browser.Window{}, 480, 320, 1, false, dataURL(`<title>Ready</title>
+	<button style="width:120px;height:80px" onclick="document.documentElement.requestFullscreen()">Size</button>`))
+	defer tab.Close()
+	v.waitFor(t, "ready", func() bool { return v.loc.Title == "Ready" && !v.loc.Loading })
+	tab.Tap(30, 30, func(string) {})
+	full := v.wait(t, "fullscreen", func(s shown) bool { return s.f.Fullscreen })
+	for _, native := range []bool{true, false} {
+		packet, err := EncodeFrame(full.f, full.s, native)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h FrameHeader
+		line, _, _ := strings.Cut(string(packet), "\n")
+		if err := json.Unmarshal([]byte(line), &h); err != nil || !h.Fullscreen {
+			t.Fatalf("native %t: fullscreen=%v, err=%v", native, h.Fullscreen, err)
+		}
+	}
+	tab.ExitFullscreen()
+	v.waitFor(t, "exit", func() bool { return len(v.frames) > 0 && !v.frames[len(v.frames)-1].f.Fullscreen })
+}

@@ -65,6 +65,14 @@ class Tab {
     };
     this.page = new Page(this.panel, (type, data) => this.send(type, data));
     this.page.onzoom = step => zoom(this, step);
+    this.page.onfullscreen = on => {
+      if (this !== active) return;
+      document.body.classList.toggle('fullscreen', on);
+      if (on) {
+        bar.dismiss();
+        this.page.view.focus({ preventScroll: true });
+      }
+    };
     // The start page needs no load, so a new tab is free for the History
     // page at once.
     this.location({ URL: text, Title: '', Loading: !!text });
@@ -104,6 +112,7 @@ class Tab {
     };
     ws.onclose = () => {
       if (ws !== this.socket) return;
+      this.page.setFullscreen(false);
       if (this === active) bar.dismiss();
       if (this.inspector) this.toggleInspector();
       this.retryURL = this.submitted ?? this.loc.URL;
@@ -250,6 +259,7 @@ function newTab(text, { background = false, opener = null, origin = '', sandbox 
 function activate(tab) {
   if (active !== tab) {
     if (active) {
+      active.page.setFullscreen(false);
       address.blur(); // dismiss suggestions and uncover the old tab
       active.button.setAttribute('aria-selected', 'false');
       active.button.tabIndex = -1;
@@ -379,7 +389,9 @@ function command(name) {
     case 'window': return fetch('/window', { method: 'POST' });
     case 'private-window': return fetch('/window?private', { method: 'POST' });
     case 'close': return closeTab(active);
-    case 'address': return bar.focus();
+    case 'address':
+      if (active.page.fullscreen) exitFullscreen();
+      return bar.focus();
     case 'open-pdf':
       if (!privateWindow) active.send('open-pdf');
       return;
@@ -402,7 +414,19 @@ function command(name) {
   }
 }
 
+function exitFullscreen() {
+  if (!active?.page.fullscreen) return;
+  active.send('exit-fullscreen');
+  active.page.setFullscreen(false);
+}
+addEventListener('scout:exit-fullscreen', exitFullscreen);
+
 function shortcut(e) {
+  if (e.key === 'Escape' && active?.page.fullscreen) {
+    e.preventDefault();
+    exitFullscreen();
+    return;
+  }
   const key = e.key.toLowerCase();
   let name;
   if (e.ctrlKey && key === 'tab') {
@@ -462,7 +486,10 @@ for (const id of ['back', 'forward']) {
 addEventListener('shell:command', e => command(e.detail));
 dispatchEvent(new CustomEvent('shell:command-state', { detail: { command: 'open-pdf', enabled: !privateWindow } }));
 addEventListener('keydown', shortcut, true);
-document.addEventListener('visibilitychange', () => active.send('hidden', { Hidden: active.hidden() }));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) active.page.setFullscreen(false);
+  active.send('hidden', { Hidden: active.hidden() });
+});
 const resize = new ResizeObserver(() => active.page.resized());
 addEventListener('resize', () => active.page.resized());
 

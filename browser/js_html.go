@@ -449,6 +449,11 @@ func (c *Context) installHTMLClasses() {
 	c.installSVGClasses(svg, gfx) // svg.go
 	c.defineHandlerProps(c.classes()["Document"].proto, slices.Concat(globalEventHandlers, documentEventHandlers, elementEventHandlers))
 	c.defineHandlerProps(c.classes()["Element"].proto, elementEventHandlers)
+	if c.page != nil && c.page.profile().MaxTouchPoints > 0 {
+		for _, cl := range []*class{he, svg, math, c.classes()["Document"]} {
+			c.defineHandlerProps(cl.proto, touchEventHandlers)
+		}
+	}
 
 	// Specific HTML elements
 	sub := func(name string) *class {

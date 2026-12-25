@@ -85,20 +85,20 @@ func parseHints(h []string) hintSet {
 	return set
 }
 
-// hintPolicy is what a document's Permissions-Policy header says of client
-// hints: for a feature it names, the origins the hint goes to ("*": all).
-// Others go to the document's own origin.
-type hintPolicy map[string][]string
+// permissionsPolicy lists the origins each named response directive
+// permits. An absent directive and an explicit empty list differ.
+type permissionsPolicy map[string][]string
 
-func parseHintPolicy(h http.Header, self string) hintPolicy {
-	var policy hintPolicy
+func parsePermissionsPolicy(h http.Header, self string) permissionsPolicy {
+	var policy permissionsPolicy
 	for _, line := range h.Values("Permissions-Policy") {
 		for line != "" {
 			var directive string
 			// (the lists have no commas; a quoted origin has none either)
 			directive, line, _ = strings.Cut(line, ",")
 			name, value, _ := strings.Cut(strings.TrimSpace(directive), "=")
-			if !strings.HasPrefix(name, "ch-") {
+			name = strings.TrimSpace(name)
+			if name != "fullscreen" && !strings.HasPrefix(name, "ch-") {
 				continue
 			}
 			if i := strings.IndexByte(value, ')'); i >= 0 {
@@ -118,7 +118,7 @@ func parseHintPolicy(h http.Header, self string) hintPolicy {
 				}
 			}
 			if policy == nil {
-				policy = hintPolicy{}
+				policy = permissionsPolicy{}
 			}
 			policy[name] = origins
 		}
@@ -128,7 +128,7 @@ func parseHintPolicy(h http.Header, self string) hintPolicy {
 
 // allowed is the part of set that a document of origin self with this
 // policy sends to origin to.
-func (hp hintPolicy) allowed(set hintSet, self, to string) hintSet {
+func (hp permissionsPolicy) allowed(set hintSet, self, to string) hintSet {
 	if len(hp) == 0 {
 		if self == to {
 			return set
@@ -155,10 +155,10 @@ func (hp hintPolicy) allowed(set hintSet, self, to string) hintSet {
 // go: its origin and policy.
 type hintDocument struct {
 	origin string
-	policy hintPolicy
+	policy permissionsPolicy
 }
 
-func (p *Page) setHintDocument(u *url.URL, policy hintPolicy) {
+func (p *Page) setHintDocument(u *url.URL, policy permissionsPolicy) {
 	p.cfgMu.Lock()
 	p.hintDoc = hintDocument{urlOrigin(u), policy}
 	p.cfgMu.Unlock()

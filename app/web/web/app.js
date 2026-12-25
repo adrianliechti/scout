@@ -25,6 +25,31 @@ function send(Type, data) {
 
 const page = new Page(panel, send);
 page.onzoom = zoom;
+// The browser hosting Scout can decline a request (for example in an
+// embed). The player can still use the whole area available to Scout.
+let requested = false;
+page.onfullscreen = on => {
+  document.body.classList.toggle('fullscreen', on);
+  if (on) {
+    page.view.focus({ preventScroll: true });
+    if (!document.fullscreenElement && document.fullscreenEnabled) {
+      requested = true;
+      document.documentElement.requestFullscreen().catch(() => { requested = false; });
+    }
+  } else if (requested && document.fullscreenElement) {
+    requested = false;
+    document.exitFullscreen().catch(() => {});
+  }
+};
+document.addEventListener('fullscreenchange', () => {
+  if (requested && !document.fullscreenElement) {
+    requested = false;
+    send('exit-fullscreen');
+  } else if (requested && !page.fullscreen) {
+    requested = false;
+    document.exitFullscreen().catch(() => {});
+  }
+});
 
 async function start() {
   const proxy = await findProxy();
@@ -92,6 +117,7 @@ async function compile() {
 }
 
 function fail(message) {
+  page.setFullscreen(false);
   status.hidden = false;
   status.classList.add('error');
   status.textContent = message;

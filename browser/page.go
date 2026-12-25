@@ -1150,7 +1150,7 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	p.loaded = false
 	p.idleGen++
 	p.nextNavTiming = res.timing
-	p.setHintDocument(res.url, res.hints)
+	p.setHintDocument(res.url, res.permissions)
 	var c *Context
 	if links := res.links; links != nil && links.provisional != nil {
 		c, links.provisional = links.provisional, nil

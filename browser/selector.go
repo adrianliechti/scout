@@ -212,6 +212,7 @@ const (
 	pcOptional
 	pcDefined
 	pcModal
+	pcFullscreen
 	pcOpen
 	pcPopoverOpen
 	pcHost
@@ -295,7 +296,7 @@ var pseudoClassNames = map[string]pcKind{
 	"valid": pcValid, "invalid": pcInvalid, "user-valid": pcUserValid, "user-invalid": pcUserInvalid,
 	"in-range": pcInRange, "out-of-range": pcOutOfRange, "required": pcRequired, "optional": pcOptional,
 	"autofill": pcNever, "-webkit-autofill": pcNever, "defined": pcDefined, "modal": pcModal,
-	"open": pcOpen, "popover-open": pcPopoverOpen, "fullscreen": pcNever, "-webkit-full-screen": pcNever,
+	"open": pcOpen, "popover-open": pcPopoverOpen, "fullscreen": pcFullscreen, "-webkit-full-screen": pcFullscreen,
 	"picture-in-picture": pcNever, "host": pcHost, "heading": pcHeading,
 }
 
@@ -2050,6 +2051,8 @@ func (m *selMatcher) matchPseudo(s *simpleSel, n *html.Node) bool {
 		return isTag(n, "input", "select", "textarea", "button") && !(selRequiredApplies(n) && hasAttr(n, "required"))
 	case pcDefined:
 		return c.isDefinedElement(n)
+	case pcFullscreen:
+		return c.fullscreenElement() == n
 	case pcModal:
 		return c.selIsModal(n)
 	case pcOpen:

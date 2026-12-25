@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -101,12 +100,14 @@ func openMediaResource(ctx context.Context, p *Page, req resourceRequest) (*medi
 	case http.StatusPartialContent:
 		start, size, ok := contentRange(resp.Header.Get("Content-Range"))
 		if ok && start == 0 && size >= 0 {
-			r.size = size
 			b, err := io.ReadAll(io.LimitReader(resp.Body, mediaFirst))
 			if err != nil {
 				cancel()
 				return nil, err
 			}
+			// A server may expand URLs in a playlist after computing its
+			// Content-Range. Never truncate bytes we actually received.
+			r.size = max(size, int64(len(b)), resp.ContentLength)
 			r.first, r.read = b, int64(len(b))
 			return r, nil
 		}
@@ -292,9 +293,14 @@ func (r *mediaResource) buffered() int64 {
 
 // head returns the resource's first bytes (for sniffing).
 func (r *mediaResource) head(n int) []byte {
+	// A range response can already contain the entire resource (in
+	// particular a short playlist). Do not request it a second time.
+	if r.size >= 0 && int64(n) > r.size {
+		n = int(r.size)
+	}
 	b := make([]byte, n)
 	k, _ := r.ReadAt(b, 0)
-	return bytes.Clone(b[:k])
+	return b[:k]
 }
 
 // close stops the resource's requests.

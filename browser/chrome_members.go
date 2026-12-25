@@ -9,10 +9,8 @@ import (
 )
 
 // installChromeMembers adds members Chrome has that scripts fingerprinting
-// the browser list or read, with Chrome's values for a page that is not
-// fullscreen, not in Picture-in-Picture, has storage access as a top-level
-// document and has no layout zoom: prefixed and legacy aliases, reflected
-// attributes of features scout does not implement further (CSP embedded
+// the browser list or read. These include prefixed and legacy aliases and
+// reflected attributes of features Scout does not implement further (CSP embedded
 // enforcement, Private State Tokens, Element Timing) and ARIA element
 // references.
 func (c *Context) installChromeMembers() {
@@ -33,7 +31,7 @@ func (c *Context) installChromeMembers() {
 			}
 			return js.Null, nil
 		}, ignore)
-		d.accessor("fullscreen", constant(js.Bool(false)), ignore)
+		d.accessor("fullscreen", c.jsFullscreen, ignore)
 		d.getter("wasDiscarded", constant(js.Bool(false)))
 		d.getter("rootElement", func(this js.Value) (js.Value, error) {
 			if r := documentElement(docOf(this)); r != nil && r.Namespace == "svg" && r.Data == "svg" {
@@ -49,11 +47,13 @@ func (c *Context) installChromeMembers() {
 		// the prefixed Page Visibility and Fullscreen members
 		d.getter("webkitHidden", func(this js.Value) (js.Value, error) { return js.Bool(c.visibility(docOf(this)) == "hidden"), nil })
 		d.getter("webkitVisibilityState", func(this js.Value) (js.Value, error) { return js.Str(c.visibility(docOf(this))), nil })
-		d.getter("webkitFullscreenEnabled", constant(js.Bool(true)))
-		d.getter("webkitFullscreenElement", null)
-		d.getter("webkitCurrentFullScreenElement", null)
-		d.getter("webkitIsFullScreen", constant(js.Bool(false)))
-		for _, name := range []string{"webkitExitFullscreen", "webkitCancelFullScreen", "captureEvents", "releaseEvents", "clear"} {
+		d.getter("webkitFullscreenEnabled", c.jsFullscreenEnabled)
+		d.getter("webkitFullscreenElement", c.jsFullscreenElement)
+		d.getter("webkitCurrentFullScreenElement", c.jsFullscreenElement)
+		d.getter("webkitIsFullScreen", c.jsFullscreen)
+		d.method("webkitExitFullscreen", c.webkitExitFullscreen)
+		d.method("webkitCancelFullScreen", c.webkitExitFullscreen)
+		for _, name := range []string{"captureEvents", "releaseEvents", "clear"} {
 			d.method(name, func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
 		}
 		// Storage Access: a top-level document has it
@@ -76,7 +76,7 @@ func (c *Context) installChromeMembers() {
 		})
 		c.reflectString(e, "elementTiming", "elementtiming")
 		for _, name := range []string{"webkitRequestFullScreen", "webkitRequestFullscreen"} {
-			e.method(name, func(call *js.Call) (js.Value, error) { return js.Undefined, nil })
+			e.method(name, c.webkitRequestFullscreen)
 		}
 		e.method("ariaNotify", func(call *js.Call) (js.Value, error) {
 			if call.Len() < 1 {
@@ -138,7 +138,7 @@ func (c *Context) installChromeMembers() {
 	}
 
 	if sr := cls("ShadowRoot"); sr != nil {
-		sr.getter("fullscreenElement", null)
+		sr.getter("fullscreenElement", c.jsFullscreenElement)
 		sr.getter("pictureInPictureElement", null)
 		sr.getter("pointerLockElement", null)
 		targets := map[*js.Object]js.Value{}

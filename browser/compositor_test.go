@@ -896,7 +896,7 @@ func TestCompositorPrefetchWhileScrolling(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.apply(f)
-		cp.at, cp.moved = cp.at.Add(-tc.elapsed), cp.moved.Add(-tc.elapsed)
+		cp.at = cp.at.Add(-tc.elapsed)
 		scrollPage(t, p, 0, 400)
 		if f, err = cp.Frame(o); err != nil {
 			t.Fatal(err)
@@ -910,6 +910,21 @@ func TestCompositorPrefetchWhileScrolling(t *testing.T) {
 		if bottom < want || bottom >= want+ts {
 			t.Errorf("%s: tiles painted down to %d px, want %d (rounded up to a tile)", tc.name, bottom, want)
 		}
+	}
+}
+
+func TestScrollSpeedBetweenPaints(t *testing.T) {
+	start := time.Now()
+	cp := Compositor{at: start}
+	cp.track(30, start.Add(30*time.Millisecond))
+	cp.track(30, start.Add(59*time.Millisecond)) // an image arrived
+	cp.track(60, start.Add(60*time.Millisecond))
+	if cp.vel != 1000 {
+		t.Fatalf("scroll speed = %v px/s, want 1000", cp.vel)
+	}
+	cp.track(60, start.Add(time.Second))
+	if cp.vel != 0 {
+		t.Fatal("viewport did not come to rest")
 	}
 }
 

@@ -15,9 +15,10 @@ import (
 type touchRealm struct {
 	touches js.ObjectMap[map[string]js.Value]
 	lists   js.ObjectMap[[]js.Value]
-	// eventLists holds a TouchEvent's touches/targetTouches/changedTouches.
-	eventLists map[*eventState]map[string]*js.Object
-	iterate    callable // JS: iterable -> array, or null
+	// A tap has its own pointer and implicit capture, independent of a mouse.
+	nextID, activeID int
+	capture          *html.Node
+	iterate          callable // JS: iterable -> array, or null
 }
 
 // touchFields are Chrome's Touch members (it has no altitudeAngle,
@@ -28,8 +29,7 @@ var touchFields = []eventField{fld("clientX", 'd', 0),
 
 func (c *Context) touchState() *touchRealm {
 	if c.evr.touch == nil {
-		c.evr.touch = &touchRealm{
-			eventLists: map[*eventState]map[string]*js.Object{}}
+		c.evr.touch = &touchRealm{nextID: 2}
 	}
 	return c.evr.touch
 }
@@ -238,20 +238,16 @@ func (c *Context) rangeVisibleFrom(v js.Value, cur *html.Node) bool {
 // TouchEvent; items initializes it.
 func (c *Context) touchList(es *eventState, name string, items []js.Value) js.Value {
 	ts := c.touchState()
-	m := ts.eventLists[es]
-	if m == nil {
-		m = map[string]*js.Object{}
-		ts.eventLists[es] = m
-	}
-	if l := m[name]; l != nil {
-		return l.Value()
+	// Keep lists on the event so releasing it also releases the targets.
+	if v, ok := es.fields[name]; ok {
+		return v
 	}
 	l := c.classes()["TouchList"].instance()
 	for i, t := range items {
 		_ = defineData(l, itoaPos(i), t, false, false, true)
 	}
 	ts.lists.Set(l, items)
-	m[name] = l
+	es.fields[name] = l.Value()
 	return l.Value()
 }
 
@@ -324,9 +320,8 @@ func (c *Context) constructEventExtras(class string, es *eventState, init *js.Ob
 }
 
 // installPointerCapture defines Element's pointer capture methods (Pointer
-// Events §10.1). The only pointer is the mouse (pointerId 1, always active);
-// capture can be set only while one of its buttons is down, and is released
-// implicitly when it goes up.
+// Events §10.1). The mouse has id 1. A finger also has a pointer
+// while it is in contact with the screen.
 func (c *Context) installPointerCapture(elem *class) {
 	const mousePointer = 1
 	pointerID := func(call *js.Call, method string) int64 {
@@ -334,30 +329,40 @@ func (c *Context) installPointerCapture(elem *class) {
 			throwErr(js.TypeError("Failed to execute '" + method + "' on 'Element': 1 argument required, but only 0 present."))
 		}
 		id := int64(int32(toInt(call.Arg(0))))
-		if id != mousePointer {
+		if id != mousePointer && (id <= 0 || c.evr.touch == nil || int(id) != c.evr.touch.activeID) {
 			c.throwDOM("NotFoundError", "Failed to execute '"+method+"' on 'Element': No active pointer with the given id is found.")
 		}
 		return id
 	}
-	captured := func(n *html.Node) bool {
-		return c.pressed != nil && c.evr.pointerCapture == n
+	captured := func(n *html.Node, id int64) bool {
+		if id == mousePointer {
+			return c.pressed != nil && c.evr.pointerCapture == n
+		}
+		t := c.evr.touch
+		return t != nil && id > 0 && int(id) == t.activeID && t.capture == n
 	}
 	elem.method("setPointerCapture", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())
-		pointerID(call, "setPointerCapture")
+		id := pointerID(call, "setPointerCapture")
 		if !c.isConnected(n) {
 			return js.Undefined, js.DOMException("InvalidStateError", "Failed to execute 'setPointerCapture' on 'Element': InvalidStateError")
 		}
-		if c.pressed != nil { // the pointer is in the active buttons state
+		if id != mousePointer {
+			c.evr.touch.capture = n
+		} else if c.pressed != nil { // the pointer is in the active buttons state
 			c.evr.pointerCapture = n
 		}
 		return js.Undefined, nil
 	})
 	elem.method("releasePointerCapture", func(call *js.Call) (js.Value, error) {
 		n := c.thisElement(call.This())
-		pointerID(call, "releasePointerCapture")
-		if captured(n) {
-			c.evr.pointerCapture = nil
+		id := pointerID(call, "releasePointerCapture")
+		if captured(n, id) {
+			if id == mousePointer {
+				c.evr.pointerCapture = nil
+			} else {
+				c.evr.touch.capture = nil
+			}
 		}
 		return js.Undefined, nil
 	})
@@ -366,6 +371,6 @@ func (c *Context) installPointerCapture(elem *class) {
 		if call.Len() < 1 {
 			return js.Undefined, js.TypeError("Failed to execute 'hasPointerCapture' on 'Element': 1 argument required, but only 0 present.")
 		}
-		return js.Bool(toInt(call.Arg(0)) == mousePointer && captured(n)), nil
+		return js.Bool(captured(n, int64(int32(toInt(call.Arg(0)))))), nil
 	})
 }

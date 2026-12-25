@@ -161,6 +161,36 @@ func TestMediaControlsInput(t *testing.T) {
 	}
 }
 
+func TestTapMediaControls(t *testing.T) {
+	ms := newMediaServer(t)
+	p := newMediaPage(t)
+	controlsPage(t, p, ms.URL)
+	parts := paint.MediaControlsLayout(320, 180, false, false)
+	eval(t, p, `v.loop=true; v.play(); 0`)
+	waitFor(t, p, "v.paused", "false")
+	// Tapping where a hidden control will appear only reveals the bar.
+	for _, pos := range []layout.Rect{parts.Play, parts.Timeline, parts.Mute, parts.Fullscreen} {
+		x, y := center(pos, 0, 0)
+		if err := p.Do(func(c *Context) {
+			m := c.media(c.byID("v"))
+			m.hoverUntil = time.Time{}
+			c.Tap(x, y)
+			if !m.controlsShown() || m.paused || m.muted || m.seeking || c.fullscreenElement() != nil {
+				t.Errorf("tap on hidden control at %.1f,%.1f did not just reveal the controls", x, y)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tapPage(t, p, 160, 70)
+	expectEval(t, p, [][2]string{{"v.paused", "false"}})
+	x, y := center(parts.Play, 0, 0)
+	tapPage(t, p, x, y)
+	expectEval(t, p, [][2]string{{"v.paused", "true"}})
+	tapPage(t, p, 160, 70)
+	expectEval(t, p, [][2]string{{"v.paused", "false"}})
+}
+
 // With a host, a video's controls are painted above its video layer.
 func TestMediaControlsLayer(t *testing.T) {
 	ms := newMediaServer(t)
@@ -200,5 +230,59 @@ func TestMediaControlsLayer(t *testing.T) {
 	}
 	if r, _ := px(f.Layers[0].ID); r < 250 {
 		t.Errorf("the bar below the video (where it doesn't show): red %d", r)
+	}
+}
+
+func TestMediaFullscreenControl(t *testing.T) {
+	ms := newMediaServer(t)
+	p, _ := newHostPage(t)
+	p.SetViewport(800, 600)
+	controlsPage(t, p, ms.URL)
+	comp := p.NewCompositor(nil)
+	check := func(full bool, w, h float64) int {
+		t.Helper()
+		f, err := comp.Frame(CompositeOptions{Scale: 1, Full: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer comp.ReleaseFrame(f)
+		if f.Fullscreen != full || full && (f.UserScrollX || f.UserScrollY) {
+			t.Errorf("fullscreen %v, scrolling %v,%v", f.Fullscreen, f.UserScrollX, f.UserScrollY)
+		}
+		player := 0
+		above := false
+		for _, l := range f.Layers {
+			if l.Kind == VideoLayer {
+				if l.Video.Rect != (layout.Rect{W: w, H: h}) || l.Video.Fixed != full || !l.Video.Show {
+					t.Errorf("bad movie placement %+v", l.Video)
+				}
+				player = l.Video.Player
+			} else if player != 0 && l.Kind == FixedLayer {
+				above = true
+			}
+		}
+		if player == 0 || full && !above {
+			t.Errorf("player %d, controls above %v", player, above)
+		}
+		return player
+	}
+	before := check(false, 320, 180)
+	clickPart(t, p, paint.MediaControlsLayout(320, 180, false, false).Fullscreen, 0, 0)
+	if check(true, 800, 600) != before {
+		t.Error("fullscreen replaced the player")
+	}
+	p.SetViewport(600, 800)
+	check(true, 600, 800)
+	clickPart(t, p, paint.MediaControlsLayout(600, 800, false, false).Fullscreen, 0, 0)
+	if check(false, 320, 180) != before {
+		t.Error("exit replaced the player")
+	}
+	if got := eval(t, p, `v.paused`); got != "true" {
+		t.Errorf("fullscreen changed playback: paused = %s", got)
+	}
+	eval(t, p, `v.setAttribute("controlslist","nofullscreen");0`)
+	clickPart(t, p, paint.MediaControlsLayout(320, 180, false, false).Fullscreen, 0, 0)
+	if got := eval(t, p, `document.fullscreen`); got != "false" {
+		t.Error("ignored controlsList")
 	}
 }

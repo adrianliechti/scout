@@ -5,7 +5,7 @@ dist: dist/app
 # Reuse the desktop build for native icons, resources and bundle metadata.
 before:
   hooks:
-    - task --dir app/desktop build TARGET_OS=darwin TARGET_ARCH=arm64 APP_VERSION={{ .Version }}
+    - task --dir app/desktop build TARGET_OS=darwin TARGET_ARCH=arm64 APP_VERSION={{ .Version }} SIGNING_MODE={{ if .IsSnapshot }}snapshot{{ else }}release{{ end }}
     - task --dir app/desktop build TARGET_OS=windows TARGET_ARCH=amd64 APP_VERSION={{ .Version }}
 
 builds:

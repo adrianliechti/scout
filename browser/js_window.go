@@ -30,6 +30,9 @@ func (c *Context) installWindow() {
 		c.defineHandlerProps(win.proto, windowHandlerNames()) // js_events.go
 	} else {
 		c.defineHandlerProps(w, windowHandlerNames())
+		if c.page != nil && c.page.profile().MaxTouchPoints > 0 {
+			c.defineHandlerProps(w, touchEventHandlers)
+		}
 	}
 	for _, o := range []*js.Object{win.proto, win.ctor} {
 		_ = defineData(o, "TEMPORARY", js.Int(0), false, false, true)

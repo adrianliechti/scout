@@ -239,6 +239,11 @@ func (c *Context) focusedContext() *Context {
 // KeyDown dispatches keydown (and keypress when the key produces text).
 // It reports whether the window may run its default shortcut or scroll.
 func (c *Context) KeyDown(k KeyInit) bool {
+	// The page cannot intercept the window's way out of fullscreen.
+	if k.Key == "Escape" && c.fullscreenElement() != nil {
+		c.ExitFullscreen()
+		return false
+	}
 	// Escape cancels a drag, which has the input until it ends.
 	if k.Key == "Escape" && c.cancelDrag() || c.popupKey(k, true) {
 		return false

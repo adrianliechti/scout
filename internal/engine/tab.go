@@ -1,5 +1,4 @@
-// Package engine drives the tabs of the Scout apps (app/desktop, app/web):
-// each tab's page, its compositor and its web inspector.
+// Package engine drives the pages, compositors and web inspectors in Scout's apps.
 package engine
 
 import (
@@ -296,6 +295,10 @@ func (t *Tab) guard() {
 	}
 }
 
+// ExitFullscreen is a browser control. It also works when a page has
+// hidden its own controls or canceled key events.
+func (t *Tab) ExitFullscreen() { t.post(func() { t.do((*browser.Context).ExitFullscreen) }) }
+
 // Repaint starts a new compositor generation if the view lost its images.
 func (t *Tab) Repaint() {
 	t.full.Store(true)
@@ -575,6 +578,22 @@ func (t *Tab) MouseMove(x, y float64, buttons int) {
 	t.move = &mouseMove{x, y, buttons}
 	t.mu.Unlock()
 	t.signal(t.wake)
+}
+
+// Tap delivers one touch in viewport CSS pixels. Report the field that actually
+// received focus, including when a label or click handler moved it.
+func (t *Tab) Tap(x, y float64, keyboard func(string)) {
+	t.post(func() {
+		var kind string
+		if t.do(func(c *browser.Context) {
+			c.Tap(x, y)
+			if !c.Disposed() {
+				kind = c.TextInputType()
+			}
+		}) {
+			keyboard(kind)
+		}
+	})
 }
 
 // MouseDown and MouseUp press and release button (0 left, 1 middle, 2
@@ -1069,7 +1088,7 @@ func (t *Tab) window() (x, y float64, scrolled bool) {
 // sameMetrics reports whether two frames tell the window the same sizes
 // and colors, and whether there is more to come.
 func sameMetrics(a, b *browser.CompositorFrame) bool {
-	return a.More == b.More && a.Width == b.Width && a.Height == b.Height && a.ViewportWidth == b.ViewportWidth &&
+	return a.More == b.More && a.Fullscreen == b.Fullscreen && a.Width == b.Width && a.Height == b.Height && a.ViewportWidth == b.ViewportWidth &&
 		a.ViewportHeight == b.ViewportHeight && a.UserScrollX == b.UserScrollX &&
 		a.UserScrollY == b.UserScrollY && a.Background == b.Background && a.Scale == b.Scale
 }

@@ -47,6 +47,23 @@ button[aria-pressed=true] { color: var(--accent); background: var(--field); }
 svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 svg, img { pointer-events: none; flex: none; }
 
+body.fullscreen > header, body.fullscreen > nav, body.fullscreen iframe.inspector { display: none; }
+body.fullscreen > main { background: black; }
+body.fullscreen section:not([inert]) > .viewport:not(.native)::after {
+  content: 'Press Esc to exit fullscreen';
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 12px;
+  color: white;
+  background: #202124dd;
+  border-radius: 6px;
+  pointer-events: none;
+  animation: hide-notice .2s 2.8s forwards;
+}
+@keyframes hide-notice { to { opacity: 0; } }
+
 /* The controls change sides between platforms and move at runtime. */
 header {
   display: flex;

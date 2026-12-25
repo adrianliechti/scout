@@ -63,7 +63,7 @@ type Compositor struct {
 	dir               float64   // where the viewport scrolled last: 1 down, -1 up
 	vel               float64   // how fast it scrolls down (CSS px a second; up: < 0)
 	ty                float64   // where a frame found it last, on the loop or off it (track)
-	at, moved         time.Time // when the frame before rendered, when one found the viewport scrolled
+	at                time.Time // when the viewport last moved, or the first frame
 	nonce             uint64
 	signs             signBuf
 	nextID            int
@@ -283,6 +283,7 @@ type CompositorFrame struct {
 	// UserScrollX and UserScrollY: the user may scroll the viewport on
 	// that axis (not when the document's overflow is hidden there).
 	UserScrollX, UserScrollY bool
+	Fullscreen               bool // the document requests the whole window
 	// Background is the canvas's color, for where no tile is painted yet.
 	Background color.NRGBA
 
@@ -322,9 +323,10 @@ const (
 )
 
 // Layer limits: a page whose fixed and sticky boxes cut the document into
-// more document layers than maxDocLayers has the further ones painted in
-// the last (above fixed layers they should be below of); the same for
-// fixed layers.
+// more document layers than maxDocLayers paints later runs into the last
+// one. The same applies to fixed layers. A native video always starts a
+// new run above it, even at the limit (at most one extra of each kind
+// per video), so menus and controls stay above the movie.
 const (
 	maxDocLayers   = 4
 	maxFixedLayers = 8
@@ -383,7 +385,7 @@ type compTile struct {
 // layerKey identifies a layer from frame to frame.
 type layerKey struct {
 	kind   LayerKind
-	n      int        // document and fixed layers: the how-manyth of the kind
+	n      int        // successive layers of a kind, or parts of a sticky box
 	node   *html.Node // sticky layers: the sticky box's; video and canvas layers: the element
 	pseudo string
 }
@@ -577,6 +579,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	f := CompositorFrame{Scale: scale, TileSize: ts, Width: w, Height: h, ViewportWidth: vw, ViewportHeight: vh,
 		ScrollX: sx, ScrollY: sy, ScrollShift: c.page.scrollShift, Background: canvasBackground(tree)}
 	f.UserScrollX, f.UserScrollY = c.ViewportUserScrolls()
+	f.Fullscreen = c.fullscreenElement() != nil
 	now := time.Now()
 	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {
 		cp.gen++
@@ -733,6 +736,9 @@ func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options
 // where a frame finds the viewport, on the loop or, off it, where the
 // window scrolled it.
 func (cp *Compositor) track(y float64, now time.Time) {
+	// Frames for images or animations between two scroll samples don't
+	// shorten the interval over which the viewport moved. Counting from
+	// the last paint can make a slow scroll prefetch several screens.
 	if y != cp.ty {
 		cp.dir = math.Copysign(1, y-cp.ty)
 		if dt := now.Sub(cp.at).Seconds(); dt > 0 {
@@ -742,11 +748,10 @@ func (cp *Compositor) track(y float64, now time.Time) {
 			}
 			cp.vel = v
 		}
-		cp.ty, cp.moved = y, now
-	} else if now.Sub(cp.moved) > scrollStill {
+		cp.ty, cp.at = y, now
+	} else if now.Sub(cp.at) > scrollStill {
 		cp.vel = 0
 	}
-	cp.at = now
 }
 
 // devicePixels rounds a length in device pixels up, as paint.Size does.
@@ -818,7 +823,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	// cut the items into layers, in runs of the same kind
 	list := tree.DisplayList()
 	view := image.Pt(int(math.Round(sx*s)), int(math.Round(sy*s)))
-	var layers, docs, fixed []*compLayer
+	var layers []*compLayer
 	videos := 0
 	canvases := maxCanvasLayers // that may get a layer
 	if !busy || blendsBelow(list) {
@@ -826,13 +831,18 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	}
 	looks := cp.looks
 	cp.looks = nil
-	sticky := map[*layout.Box]*compLayer{}
+	type runs struct {
+		last          *compLayer
+		count, videos int
+	}
+	var docs, fixed runs
+	sticky := map[*layout.Box]*runs{}
 	old := make(map[layerKey]*compLayer, len(cp.layers))
 	for _, l := range cp.layers {
 		old[l.key] = l
 	}
-	add := func(key layerKey, kind LayerKind) *compLayer {
-		l := &compLayer{CompositorLayer: CompositorLayer{Kind: kind}, key: key}
+	add := func(key layerKey) *compLayer {
+		l := &compLayer{CompositorLayer: CompositorLayer{Kind: key.kind}, key: key}
 		if p := old[key]; p != nil {
 			// (most frames have about the items of the one before: they
 			// take the memory of the one before that)
@@ -846,15 +856,38 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			}
 		}
 		layers = append(layers, l)
-		switch kind {
-		case DocumentLayer:
-			docs = append(docs, l)
-		case FixedLayer:
-			fixed = append(fixed, l)
-		}
 		return l
 	}
-	cur := add(layerKey{kind: DocumentLayer}, DocumentLayer) // the canvas and what is below the first fixed or sticky box
+	var cur *compLayer
+	// Return the layer for the next item in paint order. A run can only
+	// be reused if there has been no video since it was created.
+	layerFor := func(b *layout.Box) *compLayer {
+		r, limit := &docs, maxDocLayers
+		key := layerKey{kind: DocumentLayer}
+		root := stuck[b]
+		switch {
+		case b != nil && b.Fixed():
+			r, limit = &fixed, maxFixedLayers
+			key.kind = FixedLayer
+		case root != nil:
+			if sticky[root] == nil {
+				sticky[root] = &runs{}
+			}
+			r, limit = sticky[root], 1
+			key = layerKey{kind: StickyLayer, node: root.Node, pseudo: root.Pseudo}
+		}
+		if r.last == nil || r.videos != videos || (r.last != cur && r.count < limit) {
+			key.n = r.count
+			r.last = add(key)
+			r.count++
+			r.videos = videos
+			if root != nil {
+				r.last.Sticky, _ = root.Sticky()
+			}
+		}
+		return r.last
+	}
+	cur = layerFor(nil) // the canvas and what is below the first fixed or sticky box
 	cur.Opaque = true
 	var open []int
 	k := 0
@@ -894,75 +927,47 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 				cp.pairCanvas(list, sigs[k-1:])
 			}
 		}
-		if faded && stuck[b] == nil && len(docs) < maxDocLayers && len(fixed) < maxFixedLayers {
+		if faded && stuck[b] == nil && docs.count < maxDocLayers && fixed.count < maxFixedLayers {
 			if r, ok := cp.canvasPlace(c, it, s); ok {
-				cur = add(layerKey{kind: CanvasLayer, node: b.Node}, CanvasLayer)
+				cur = add(layerKey{kind: CanvasLayer, node: b.Node})
 				cur.Fixed, cur.canvas, cur.alpha = b.Fixed(), r, alpha
 				cur.add(list, open, it, sig)
 				canvases--
 				continue
 			}
 		}
-		var l *compLayer
-		switch {
-		case b != nil && b.Fixed():
+		l := layerFor(b)
+		if l.Kind == FixedLayer {
 			sig.area = sig.area.Sub(view)
-			switch {
-			case cur.Kind == FixedLayer:
-				l = cur
-			case len(fixed) < maxFixedLayers:
-				l = add(layerKey{kind: FixedLayer, n: len(fixed)}, FixedLayer)
-			default:
-				l = fixed[len(fixed)-1]
-			}
-		case b != nil && stuck[b] != nil:
-			r := stuck[b]
-			if l = sticky[r]; l == nil {
-				l = add(layerKey{kind: StickyLayer, node: r.Node, pseudo: r.Pseudo}, StickyLayer)
-				l.Sticky, _ = r.Sticky()
-				sticky[r] = l
-			}
-		default:
-			switch {
-			case cur.Kind == DocumentLayer:
-				l = cur
-			case len(docs) < maxDocLayers:
-				l = add(layerKey{kind: DocumentLayer, n: len(docs)}, DocumentLayer)
-			default:
-				l = docs[len(docs)-1]
-			}
 		}
 		l.add(list, open, it, sig)
 		cur = l
-		// the layer above a video layer, for what is painted after it
-		upper := func(b *layout.Box) *compLayer {
-			switch {
-			case b.Fixed() && len(fixed) < maxFixedLayers:
-				return add(layerKey{kind: FixedLayer, n: len(fixed)}, FixedLayer)
-			case b.Fixed():
-				return fixed[len(fixed)-1]
-			case len(docs) < maxDocLayers:
-				return add(layerKey{kind: DocumentLayer, n: len(docs)}, DocumentLayer)
+		video := func(node *html.Node, v VideoPlacement) *compLayer {
+			vl := add(layerKey{kind: VideoLayer, node: node})
+			if root := stuck[b]; root != nil {
+				// The layout already moved this box. The window needs its
+				// original position so it can apply the offset as it scrolls.
+				d := offsets[root]
+				v.Rect = v.Rect.Translate(-d[0], -d[1])
+				if !v.Clip.Empty() {
+					v.Clip = v.Clip.Translate(-d[0], -d[1])
+				}
+				vl.Sticky, _ = root.Sticky()
+				v.Stuck = true
 			}
-			return docs[len(docs)-1]
+			vl.Video = v
+			videos++
+			return vl
 		}
 		// a video the host plays: its frames go in a layer of their own,
 		// above its poster, what is painted after it above that, its
 		// controls first
 		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && isHTMLTag(b.Node, "video") && videos < maxVideoLayers {
 			if v, ok := c.videoPlacement(b); ok {
-				vl := add(layerKey{kind: VideoLayer, node: b.Node}, VideoLayer)
-				r := stuck[b]
-				if r != nil {
-					vl.Sticky, _ = r.Sticky()
-					v.Stuck = true
-				}
-				vl.Video = v
-				videos++
-				cur = vl
-				if hasControls(b.Node) && r == nil {
+				cur = video(b.Node, v)
+				if c.hasControls(b.Node) {
 					l.setVideoPart(b.Node, videoPoster)
-					up := upper(b)
+					up := layerFor(b)
 					up.add(list, open, it, sig)
 					up.setVideoPart(b.Node, videoControls)
 					cur = up
@@ -970,8 +975,8 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			}
 		}
 		// a frame whose videos the host plays: it is painted in parts, the
-		// videos between them (not in sticky boxes)
-		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isFrameElement(b.Node) && stuck[b] == nil && videos < maxVideoLayers {
+		// videos between them
+		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && isFrameElement(b.Node) && videos < maxVideoLayers {
 			fvs := c.frameVideos(b)
 			if len(fvs) > maxVideoLayers-videos {
 				fvs = fvs[:maxVideoLayers-videos]
@@ -980,11 +985,9 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 				cc := c.frameOf(b.Node).ctx
 				l.setFramePart(b.Node, framePart{cc: cc, to: fvs[0].node})
 				for k, fv := range fvs {
-					vl := add(layerKey{kind: VideoLayer, node: fv.node}, VideoLayer)
-					vl.Video = fv.v
-					videos++
+					video(fv.node, fv.v)
 					// the rest of the frame, up to its next video, above
-					up := upper(b)
+					up := layerFor(b)
 					up.add(list, open, it, sig)
 					part := framePart{cc: cc, from: fv.node}
 					if k+1 < len(fvs) {

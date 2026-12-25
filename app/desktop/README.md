@@ -25,6 +25,11 @@ On Apple silicon Macs, the desktop build and the Homebrew `scout-app`
 cask use Metal for WebGL 1 and 2. The build sets the `metal` Go tag
 automatically. If Metal cannot open a device, Scout draws in software.
 
+On macOS, `task setup:signing` creates a **Scout** identity in Keychain
+once. Local builds and snapshots reuse it. You can also set
+`SCOUT_MACOS_IDENTITY` to a signing certificate's 40-character fingerprint.
+Without either, the app keeps its ad hoc signature.
+
 Quit Scout before updating it. `task install` builds for this computer and
 installs to `/Applications/Scout.app` on macOS or
 `%LOCALAPPDATA%\Programs\Scout\Scout.exe` on Windows. To choose another
@@ -393,6 +398,9 @@ which decodes the samples Scout gives it ahead of the element's clock
 plays them on that clock.
 `native.go` puts a video's frames where the compositor's video layer is,
 in paint order among the page's layers, fitted by its `object-fit`.
+Sites can put a player and its controls in fullscreen. Videos with built-in
+controls also have a fullscreen button. Press Escape to leave fullscreen
+or switch tabs to restore the browser controls.
 What plays is what go-shell decodes (`shell.Decodes`): H.264 and HEVC
 with AAC, MP3 or Opus in MP4, VP9 and AV1 where the platform decodes them
 (on Windows, HEVC, VP9 and AV1 with their Store extensions), and MP3

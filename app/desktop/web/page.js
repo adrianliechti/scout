@@ -162,8 +162,18 @@ export class Page {
     }
   }
 
+  // The shell decides how to expand its own window. Only the foreground
+  // tab can take over the window, even if a late frame arrives.
+  setFullscreen(on) {
+    if (this.fullscreen === on) return;
+    this.fullscreen = on;
+    if (on) this.unpinch();
+    this.onfullscreen?.(on);
+  }
+
   // reset forgets the pinch, for a new page in the tab.
   reset() {
+    this.setFullscreen(false);
     this.seq = this.shift = 0;
     this.pinch = this.rendered = 1;
     this.visual = { x: 0, y: 0 };
@@ -271,6 +281,7 @@ export class Page {
     const end = bytes.indexOf(10); // JSON line, followed by tightly packed patches
     const f = JSON.parse(new TextDecoder().decode(bytes.subarray(0, end)));
     this.view.classList.toggle('native', f.Native);
+    this.setFullscreen(!!f.Fullscreen && !this.view.closest('[inert]') && !document.hidden);
     let offset = end + 1;
     if (f.Reset) {
       this.layers.clear();

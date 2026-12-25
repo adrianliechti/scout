@@ -152,7 +152,7 @@ func (cp *Compositor) take(q *loopFrame) (CompositorFrame, error) {
 func (f *CompositorFrame) metrics() CompositorFrame {
 	return CompositorFrame{Generation: f.Generation, Scale: f.Scale, TileSize: f.TileSize, Width: f.Width, Height: f.Height,
 		ViewportWidth: f.ViewportWidth, ViewportHeight: f.ViewportHeight, ScrollX: f.ScrollX, ScrollY: f.ScrollY, ScrollShift: f.ScrollShift,
-		UserScrollX: f.UserScrollX, UserScrollY: f.UserScrollY, Background: f.Background}
+		Fullscreen: f.Fullscreen, UserScrollX: f.UserScrollX, UserScrollY: f.UserScrollY, Background: f.Background}
 }
 
 // compSnap is what painting the tiles of document layers reads, as a frame

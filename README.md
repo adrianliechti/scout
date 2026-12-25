@@ -75,10 +75,17 @@ same GitHub release, or use `task release:cli` and `task release:app`
 individually. Homebrew gets `scout-cli` and `scout-app`. Scoop gets
 `scout` and `scout-app`.
 
+The macOS app and CLI use the **Scout** certificate pinned in
+`scripts/macos-release-identity`. The release Mac needs that certificate and
+its private key in Keychain. Local builds and snapshots can use an identity
+created by `task setup:signing`. This command never changes the pin.
+To test release signing on a clean tag without uploading anything, run
+`task release -- --skip=publish,announce`.
+
 Scout releases are not notarized by Apple. On macOS, the Homebrew casks
-clear the quarantine flag on `Scout.app` and the `scout` executable after
-installation. This skips Gatekeeper's first-launch check for those files.
-Only install from a tap you trust. Direct downloads may still trigger a
+verify the identifier and pinned certificate before clearing quarantine
+on `Scout.app` or the `scout` executable. This skips Gatekeeper's first-launch
+check for those files. Only install from a tap you trust. Direct downloads may still trigger a
 [macOS verification warning](https://support.apple.com/en-us/102445).
 
 ## Command line
@@ -635,11 +642,13 @@ CPU and memory that loading and scrolling them take, compared to a run before
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what
   `canPlayType` and `MediaSource.isTypeSupported` say. `<audio>` and
-  `<video>` read MP4, WebM and MP3 files, and Media Source Extensions
-  take fragmented MP4 and WebM (hls.js, dash.js and the like), for their
-  duration and video size, and play on a clock, with their events; a
-  `browser.MediaHost` (the [Scout app](app/desktop)'s) decodes and
-  presents them. `controls` show Chrome's bar (play, time, timeline,
+  `<video>` read MP4, WebM and MP3 files. They can also play clear
+  HLS playlists with MPEG-TS or fragmented MP4 segments (H.264 and
+  AAC), selecting one rendition at startup. Media Source Extensions
+  take fragmented MP4 and WebM. Scout tracks duration, video size,
+  playback time and events. A `browser.MediaHost` such as the
+  [desktop](app/desktop) or [iOS](app/ios) app decodes and presents
+  the samples. `controls` show Chrome's bar (play, time, timeline,
   mute), in screenshots too. WebCodecs' `VideoDecoder` and
   `AudioDecoder` decode through a `browser.CodecHost` (H.264, HEVC, VP9,
   AV1, AAC, MP3, Opus, as the host does; H.264 Annex B and ADTS AAC are
