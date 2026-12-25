@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/adrianliechti/scout/js"
@@ -126,8 +127,13 @@ func (f *cssFunction) text(name string) string {
 // cssFnScope holds the custom properties of a call: its arguments and the
 // body's, which hide those of the element and of the functions calling it.
 type cssFnScope struct {
-	outer *cssFnScope
-	vars  map[string]*cssLocal
+	outer      *cssFnScope
+	vars       map[string]*cssLocal
+	evaluating []*cssLocal
+
+	caller *cssFnScope
+	rule   *cssRule
+	cyclic bool
 }
 
 // cssLocal is a custom property of a call.
@@ -152,16 +158,25 @@ func (c *Context) cssVar(es *cssElemStyle, name string) (string, bool) {
 		}
 		if !l.done {
 			if l.computing {
-				l.computing = false // (a cycle: invalid)
+				// Invalidate every local on the cycle, even when one
+				// of the references has a fallback.
+				for _, v := range s.evaluating[slices.Index(s.evaluating, l):] {
+					v.done = true
+				}
 				return "", false
 			}
 			l.computing = true
+			s.evaluating = append(s.evaluating, l)
 			c.fnScope = s
 			v, ok := c.cssSubstitute(es, l.text, true)
 			if ok && l.typ != nil {
 				v, ok = c.cssRegisteredValue(es, l.typ, v)
 			}
-			l.value, l.ok, l.done = v, ok && l.computing, true
+			s.evaluating = s.evaluating[:len(s.evaluating)-1]
+			l.computing = false
+			if !l.done {
+				l.value, l.ok, l.done = v, ok, true
+			}
 		}
 		return l.value, l.ok
 	}
@@ -203,9 +218,27 @@ func (c *Context) cssCall(es *cssElemStyle, v *cssValue, depth int) ([]cssValue,
 		}
 		call.vars[p.name] = l
 	}
-	saved := c.fnScope
-	c.fnScope = call
-	defer func() { c.fnScope = saved }()
+	// Only the body and parameter defaults are guarded: --f(--f(x))
+	// is valid. Follow active calls, not the lexical scopes: var() can
+	// hide the caller while computing a local or an element property.
+	for active := c.fnCall; active != nil; active = active.caller {
+		if active.rule == r {
+			for f := c.fnCall; f != active.caller; f = f.caller {
+				f.cyclic = true
+			}
+			return nil, false
+		}
+	}
+	call.rule, call.caller = r, c.fnCall
+	c.fnScope, c.fnCall = call, call
+	defer func() { c.fnScope, c.fnCall = call.outer, call.caller }()
+	// Defaults see the other arguments, before body declarations shadow
+	// them. Resolve even unused definitions, which can cycle with the call.
+	for _, p := range r.fn.params {
+		if !call.vars[p.name].done {
+			c.cssVar(es, p.name)
+		}
+	}
 	result, found := "", false
 	c.cssFunctionDecls(es, r.children, func(d *cssDecl) {
 		if d.name == "result" {
@@ -214,10 +247,18 @@ func (c *Context) cssCall(es *cssElemStyle, v *cssValue, depth int) ([]cssValue,
 			call.vars[d.name] = &cssLocal{text: d.value}
 		}
 	})
-	if !found {
+	if !found || call.cyclic {
 		return nil, false
 	}
+	for name, l := range call.vars {
+		if !l.done {
+			c.cssVar(es, name)
+		}
+	}
 	out, ok := c.cssSubstVals(es, cssParseComponents(result), depth)
+	if call.cyclic {
+		return nil, false
+	}
 	if !ok || r.fn.returns.types == nil {
 		return out, ok
 	}

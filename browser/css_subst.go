@@ -302,8 +302,15 @@ func (c *Context) cssSubstituteVars(es *cssElemStyle, text string) (string, bool
 // cssSubstitute is cssSubstituteVars. In the value of a custom property the
 // late functions stay.
 func (c *Context) cssSubstitute(es *cssElemStyle, text string, custom bool) (string, bool) {
-	vals := cssParseComponents(text)
 	st := c.cssState()
+	// A local, a custom property or a typed attribute can start a new
+	// substitution. Keep the depth limit across these boundaries too.
+	if st.substDepth >= 256 {
+		return "", false
+	}
+	st.substDepth++
+	defer func() { st.substDepth-- }()
+	vals := cssParseComponents(text)
 	savedCustom, savedCalls := st.substCustom, st.randomCalls
 	st.substCustom, st.randomCalls = custom, 0
 	defer func() { st.substCustom, st.randomCalls = savedCustom, savedCalls }()
@@ -312,6 +319,34 @@ func (c *Context) cssSubstitute(es *cssElemStyle, text string, custom bool) (str
 		return "", false
 	}
 	return strings.TrimSpace(cssRawText(out)), true
+}
+
+// CSS Values 5, "Long Substitutions": cap the expanded sequence, including
+// nested blocks. A short chain of variables can double in size at each
+// step, without ever reaching the recursion limit. Charge both token
+// storage and the text it refers to before appending or serializing it.
+const (
+	cssMaxSubstTokens = 1 << 14
+	cssMaxSubstBytes  = 1 << 20
+)
+
+type cssSubstSize struct {
+	tokens, bytes int
+}
+
+func (size *cssSubstSize) add(vals []cssValue) bool {
+	size.tokens += len(vals)
+	if size.tokens > cssMaxSubstTokens {
+		return false
+	}
+	for i := range vals {
+		v := &vals[i]
+		size.bytes += len(v.tok.value) + len(v.tok.repr)
+		if size.bytes > cssMaxSubstBytes || len(v.children) != 0 && !size.add(v.children) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]cssValue, bool) {
@@ -324,9 +359,10 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 	// Substitution is of tokens: words meeting at its edges stay apart
 	// ("4px" and "solid" in "var(--w)solid" with --w: 4px), and the text
 	// the result serializes to is re-tokenized, so spaces keep them apart.
+	var size cssSubstSize
 	var out []cssValue
 	if len(vals) > 1 {
-		out = make([]cssValue, 0, len(vals))
+		out = make([]cssValue, 0, min(len(vals), cssMaxSubstTokens))
 	}
 	subst := false // the last values appended were substituted
 	for i := range vals {
@@ -341,6 +377,9 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 				return nil, false
 			}
 			sub = cssTrimWS(sub)
+			if !size.add(sub) {
+				return nil, false
+			}
 			if len(vals) == 1 {
 				// A lone var() can use the same immutable components
 				// as its value or fallback, just like a literal.
@@ -363,6 +402,9 @@ func (c *Context) cssSubstVals(es *cssElemStyle, vals []cssValue, depth int) ([]
 			}
 			v.children = ch
 		}
+		if !size.add([]cssValue{v}) {
+			return nil, false
+		}
 		out = append(out, v)
 	}
 	return out, true
@@ -379,6 +421,9 @@ func (c *Context) cssSubstFn(es *cssElemStyle, v *cssValue, depth int) ([]cssVal
 		// An empty value is a valid one (the "space toggle" idiom relies
 		// on it): only the guaranteed-invalid value takes the fallback.
 		if val, ok := c.cssVar(es, args[0].tok.value); ok {
+			if len(val) > cssMaxSubstBytes {
+				return nil, false
+			}
 			return c.cssSubstVals(es, cssParseComponents(val), depth)
 		}
 		if rest := cssTrimWS(args[1:]); len(rest) > 0 && rest[0].isToken(tkComma) {

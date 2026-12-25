@@ -72,6 +72,7 @@ type cssState struct {
 	siblingReads bool
 	passesLate   bool // a style has a block that does (cssDeclBlock.passesLate)
 	substCustom  bool // replacing the functions of a custom property
+	substDepth   int  // substitutions that start a fresh token sequence
 	randomSeed   uint64
 	randomCalls  int  // the calls of random() in the value being computed
 	rematch      bool // they are matched again nevertheless: other query containers

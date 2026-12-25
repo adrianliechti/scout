@@ -131,7 +131,8 @@ type docState struct {
 	// created: it decides how <noscript> parses, renders and serializes
 	scripting      bool
 	cookiePrompt   *cookiePrompt // set only for opt-in handling (cookie_prompt.go)
-	fnScope        *cssFnScope   // the custom properties of the function called (css_function.go)
+	fnScope        *cssFnScope   // the custom properties visible to var() (css_function.go)
+	fnCall         *cssFnScope   // the active calls, even when resolving an outer variable
 	cqEval         *cssCQEval    // the container a container query reads (css_container.go)
 	loaderID       string
 	mimeType       string
