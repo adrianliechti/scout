@@ -407,10 +407,11 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 		}
 		return x, true
 	}
-	if v, ok := str("language", func(x string) bool {
-		tt, err := intl.ParseTag(x)
-		return err == nil && tt.BaseName() == strings.ToLower(x) && tt.Script == "" && tt.Region == ""
-	}); ok {
+	if opts != nil {
+		// Resolve aliases using the original language before overrides.
+		t = intl.Canonicalize(t)
+	}
+	if v, ok := str("language", intl.IsLanguageSubtag); ok {
 		t.Lang = strings.ToLower(v)
 	}
 	if v, ok := str("script", func(x string) bool { return len(x) == 4 && isASCIIAlpha(x) }); ok {

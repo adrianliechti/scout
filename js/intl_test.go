@@ -689,3 +689,19 @@ func TestLocaleTextDirection(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLocaleTagAliases(t *testing.T) {
+	got := runJS(t, `
+	 const rejected = f => { try { f() } catch(e) { return e instanceof RangeError } };
+	 const tags = ["sgn-GR","hy-arevela","en-aaland","ja-Latn-heploc-hepburn",
+		 "de-t-iw-m0-names-k0-qwertz","en-u-ka-yes","en-t-m0-true"];
+	 [Intl.getCanonicalLocales(tags).join(),new Intl.Locale("und-Armn-SU",{language:"ru"}),
+	  new Intl.Locale("cel-gaulish",{language:"fr"}),
+	  rejected(()=>new Intl.Locale("en",{language:"sa-vaidika"})),
+	  rejected(()=>new Intl.Locale("de-t-en-emodeng-emodeng")),
+	  rejected(()=>new Intl.Locale("en-KR"))].join("|")
+	`)
+	if got != "gss,hy,en-AX,ja-Latn-alalc97,de-t-he-k0-qwertz-m0-prprname,en-u-ka-yes,en-t-m0-true|ru-Armn-AM|fr|true|true|true" {
+		t.Fatal(got)
+	}
+}
