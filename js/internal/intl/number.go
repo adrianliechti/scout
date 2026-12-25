@@ -1308,7 +1308,10 @@ func IsSanctionedUnit(u string) bool {
 	return ok
 }
 
-// SupportedValues returns Intl.supportedValuesOf(key), as Chrome lists them.
+// SupportedValues returns the supported identifiers for Intl.supportedValuesOf(key).
 func SupportedValues(key string) []string {
+	if key == "timeZone" {
+		return supportedZones()
+	}
 	return strings.Fields(supp("chrome")["values/"+key])
 }

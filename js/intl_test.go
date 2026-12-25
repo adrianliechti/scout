@@ -610,3 +610,19 @@ func TestDurationClockMatchesParts(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestIntlZoneIdentifiers(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`["aSia/kOlkata","Asia/Calcutta","Etc/GMT","eTc/uTc","us/pacific","+0515","-00"].map(timeZone=>new Intl.DateTimeFormat("en",{timeZone}).resolvedOptions().timeZone).join()`, "Asia/Kolkata,Asia/Calcutta,Etc/GMT,Etc/UTC,US/Pacific,+05:15,+00:00"},
+		{`(() => {try {new Intl.DateTimeFormat("en",{timeZone:"Europe/İstanbul"})} catch(e){return e.name}})()`, "RangeError"},
+		{`["en","de","fr"].every(locale=>{
+     const show=timeZone=>new Intl.DateTimeFormat(locale,{timeZone,hour:"numeric",timeZoneName:"long"}).format(1738500000000);
+     return show("Asia/Kolkata")===show("Asia/Calcutta")&&show("US/Pacific")===show("America/Los_Angeles");
+   })`, "true"},
+		{`(() => {const z=Intl.supportedValuesOf("timeZone");return z.includes("UTC")&&z.includes("Etc/GMT+12")&&z.includes("Etc/GMT-14")&&!z.includes("Etc/GMT-0")&&z.every((x,i)=>!i||z[i-1]<x)})()`, "true"},
+	} {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}

@@ -14,7 +14,7 @@ import (
 type DateOptions struct {
 	Calendar        string // Unicode calendar type
 	NumberingSystem string
-	TimeZone        string // canonical zone ID or offset zone
+	TimeZone        string // IANA identifier or offset zone
 	HourCycle       string // h11 h12 h23 h24, "" for the locale's
 	Hour12          int    // 0 unset, 1 false, 2 true
 
@@ -178,6 +178,13 @@ func NewDateFormatter(loc *Locale, tag string, o DateOptions) *DateFormatter {
 	sk := "symbols-numberSystem-%s/"
 	f.sym = symbols{decimal: loc.numKey(f.ns, sk+"decimal")}
 	f.zone = LoadZone(o.TimeZone)
+	// Look up localized names under the CLDR spelling. Keep the original
+	// IANA link for the rules and for Intl's resolvedOptions.
+	if o.TimeZone != "UTC" && (o.TimeZoneName != "" || o.TimeStyle == "long" || o.TimeStyle == "full") {
+		if key, ok := CanonicalZone(o.TimeZone); ok {
+			f.O.TimeZone = key
+		}
+	}
 	f.tz = tzNames{loc, f.num}
 	f.cal, _ = calendar.Parse(o.Calendar)
 	f.calendarData = calendarOf(f.cal)

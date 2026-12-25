@@ -113,15 +113,12 @@ func (r *Runtime) dateTimeOptions(locales, options Value, required string, zone 
 		} else {
 			o.TimeZone = TimeZoneID(r.zone())
 		}
-		if c, ok := intl.CanonicalZone(o.TimeZone); ok {
-			o.TimeZone = c
-		}
 	} else {
 		if zone != nil {
 			panic(r.newTypeError("Cannot specify timeZone for a ZonedDateTime"))
 		}
 		name := r.toString(tz).String()
-		c, ok := intl.CanonicalZone(name)
+		c, ok := intl.DateTimeZone(name)
 		if !ok {
 			panic(r.newRangeError("Invalid time zone specified: %s", name))
 		}
