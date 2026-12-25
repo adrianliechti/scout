@@ -222,3 +222,55 @@ func TestLexicalDeclarationErrors(t *testing.T) {
 		t.Fatalf("catch initializer observed an uninitialized binding: %s", got)
 	}
 }
+
+func TestSuperReference(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"computed read", `
+			let o = {__proto__: { x: 1 }, m() { return super[(Object.setPrototypeOf(this, {x: 2}), key)]; }};
+			let key = { toString() { Object.setPrototypeOf(o, {x: 3}); return "x"; }};
+			return o.m();`, "2"},
+		{"computed update", `
+			let count = 0, proto = {get x() {return 1}, set x(v) {this.value = v}};
+			let o = {__proto__: proto, m() { return ++super[key]; }};
+			let key = { toString() { count++; Object.setPrototypeOf(o, {x: 3}); return "x"; }};
+			return [o.m(), count, o.value];`, "2,1,2"},
+		{"assignment", `
+			let log = [], o = {__proto__: {set x(v) {log.push(v)}},
+				m() { super[key] = (log.push("rhs"), Object.setPrototypeOf(this, {}), 5); }};
+			let key = { toString() { log.push("key"); return "x"; }};
+			o.m(); return log;`, "rhs,key,5"},
+		{"named assignment", `
+			let o = {__proto__: {set x(v) {this.set = v}},
+				m() { super.x = (Object.setPrototypeOf(this, {}), 7); }};
+			o.m(); return o.set;`, "7"},
+		{"null base", `
+			let log = [], o = {__proto__: null, m() { super[key] = log.push("rhs"); }};
+			let key = { toString() { log.push("key"); return "x"; }};
+			try { o.m(); } catch(e) { log.push(e.name); }
+			return log;`, "rhs,TypeError"},
+		{"non-strict", `
+			let o = Object.freeze({m() { super.x = 1; return super["y"] = 2; }});
+			return [o.m(), "x" in o, "y" in o];`, "2,false,false"},
+		{"strict", `
+			let o = Object.freeze({m() {"use strict"; super.x = 1;}});
+			try { o.m(); } catch(e) { return e.name; }`, "TypeError"},
+		{"delete", `
+			let log = [], o = {m() { delete super[(log.push("expr"), key)]; }};
+			let key = {toString() { log.push("key"); return "x"; }};
+			try { o.m(); } catch(e) { log.push(e.name); }
+			return log;`, "expr,ReferenceError"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runJS(t, "function test() {"+tc.src+"} var result; for(var i=0;i<100;i++) result=String(test()); result")
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpcodeNames(t *testing.T) {
+	if len(opNames) != int(OpLast) || OpSuperBase.String() != "super_base" || OpListNext.String() != "list_next" {
+		t.Fatal("bytecode names out of sync")
+	}
+}

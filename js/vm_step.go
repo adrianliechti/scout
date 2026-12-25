@@ -384,6 +384,8 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		stack[sp-1] = Bool(r.deleteRef(obj, r.toPropertyKey(stack[sp]), strict))
 	case OpSuperBase:
 		stack[sp-1] = objVal(r.superObject(stack[sp-2], stack[sp-1], Atom(in.a)))
+	case OpSuperRef:
+		stack[sp-2] = ObjectValue(r.superBase(stack[sp-3], stack[sp-2]))
 	case OpGetSuper:
 		sp -= 2
 		stack[sp-1] = r.getSuper(stack[sp-1], stack[sp], stack[sp+1])
@@ -392,7 +394,7 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		stack[sp-1] = r.getSuper(stack[sp-2], stack[sp-1], stack[sp])
 	case OpPutSuper:
 		sp -= 4
-		r.putSuper(stack[sp], stack[sp+1], stack[sp+2], stack[sp+3])
+		r.putSuper(stack[sp], stack[sp+1], stack[sp+2], stack[sp+3], strict)
 	case OpGetPrivate:
 		sp--
 		stack[sp-1] = r.getPrivate(stack[sp-1], stack[sp], &fr.inst.caches[in.b])

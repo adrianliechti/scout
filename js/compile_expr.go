@@ -489,9 +489,13 @@ func (fs *funcState) emitDelete(x parser.Expr, sc *scope) {
 		}
 	case *parser.MemberExpr:
 		if _, ok := t.Obj.(*parser.SuperExpr); ok {
-			// delete super.x: evaluate this, then throw ReferenceError
+			// Evaluate the reference, but never coerce its key.
 			fs.emitThis(sc)
 			fs.op(OpPop)
+			if t.Computed {
+				fs.emitExpr(t.Prop, sc)
+				fs.op(OpPop)
+			}
 			fs.emit(OpThrowError, errReference, fs.stringIdx("unsupported reference to 'super'"))
 			fs.op(OpTrue)
 			return
@@ -645,8 +649,8 @@ func (fs *funcState) emitMember(n *parser.MemberExpr, sc *scope, keep bool) {
 			return
 		}
 		fs.emitExpr(n.Prop, sc)
-		fs.op(OpToPropKey)
 		fs.setPos(n)
+		fs.op(OpSuperRef)
 		if keep {
 			fs.op(OpGetSuper2)
 		} else {
@@ -983,8 +987,7 @@ func (fs *funcState) emitAssign(n *parser.AssignExpr, sc *scope, needValue bool)
 	}
 }
 
-// member reference helpers: a reference occupies 2 (obj name), 3 (obj key)
-// or 3 (this home key) / (obj sym) stack slots.
+// A reference holds an object, an object and key, or this, super base and key.
 
 // emitMemberRef emits a member reference. A computed key is converted when
 // the reference is first used: by the store of an assignment (set), after
@@ -995,11 +998,14 @@ func (fs *funcState) emitMemberRef(t *parser.MemberExpr, sc *scope, set bool) {
 		fs.emitPseudo("<home>", sc)
 		if t.Computed {
 			fs.emitExpr(t.Prop, sc)
-			if !set {
-				fs.op(OpToPropKey)
-			}
 		} else {
 			fs.emitString(t.Name)
+		}
+		// GetSuperBase follows the key expression but precedes both
+		// key conversion and the RHS. Retain it through the store.
+		fs.op(OpSuperRef)
+		if t.Computed && !set {
+			fs.op(OpToPropKeyRef)
 		}
 		return
 	}

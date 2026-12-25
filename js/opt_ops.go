@@ -304,7 +304,7 @@ func (b *builder) instr(in *instr) {
 			b.push(b.objectValue(b.fr.fn))
 		}
 	case OpGetArg, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
-		OpCheckThisInit, OpGetSuper, OpGetSuper2, OpPutSuper, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
+		OpCheckThisInit, OpSuperRef, OpGetSuper, OpGetSuper2, OpPutSuper, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
 		OpDefineMethodE, OpSetProto, OpCopyDataProps, OpSetFuncName, OpSetHome, OpSetPrivateMethod, OpClass, OpSetFieldInit, OpApply, OpSuperCall,
 		OpImportMeta, OpImportCall:
 		b.step(in)

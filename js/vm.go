@@ -1207,42 +1207,39 @@ func (r *Runtime) deleteRef(obj Value, key Atom, strict bool) bool {
 	return ok
 }
 
-func (r *Runtime) superBase(home Value) *Object {
-	if !home.IsObject() {
-		panic(r.newSyntaxError("'super' keyword unexpected here"))
-	}
-	p := r.getPrototypeOf(home.obj())
-	return p
-}
-
-// superObject returns the object that has super.key, which is a property of
-// this.
-func (r *Runtime) superObject(this, home Value, key Atom) *Object {
+func (r *Runtime) superBase(this, home Value) *Object {
 	if this.isUninit() {
 		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
 	}
-	p := r.superBase(home)
+	if !home.IsObject() {
+		panic(r.newSyntaxError("'super' keyword unexpected here"))
+	}
+	return r.getPrototypeOf(home.obj())
+}
+
+// superObject handles immediate reads of a named super property.
+func (r *Runtime) superObject(this, home Value, key Atom) *Object {
+	p := r.superBase(this, home)
 	if p == nil {
 		panic(r.newTypeError("Cannot read properties of null (reading '%s')", r.atoms.goString(key)))
 	}
 	return p
 }
 
-func (r *Runtime) getSuper(this, home, key Value) Value {
-	k := r.toPropertyKey(key)
-	return r.get(r.superObject(this, home, k), k, this)
+func (r *Runtime) getSuper(this, base, key Value) Value {
+	if base.IsNull() {
+		panic(r.newTypeError("Cannot read properties of null (reading '%s')", r.keyForMessage(key)))
+	}
+	return r.get(base.obj(), r.toPropertyKey(key), this)
 }
 
-func (r *Runtime) putSuper(this, home, key, v Value) {
-	if this.isUninit() {
-		panic(r.newReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor"))
+func (r *Runtime) putSuper(this, base, key, v Value, strict bool) {
+	if base.IsNull() {
+		panic(r.newTypeError("Cannot set properties of null (setting '%s')", r.keyForMessage(key)))
 	}
+	p := base.obj()
 	k := r.toPropertyKey(key)
-	p := r.superBase(home)
-	if p == nil {
-		panic(r.newTypeError("Cannot set properties of null (setting '%s')", r.atoms.goString(k)))
-	}
-	if !r.set(p, k, v, this) {
+	if !r.set(p, k, v, this) && strict {
 		if t := this.Object(); t != nil {
 			panic(r.setFailure(t, k))
 		}

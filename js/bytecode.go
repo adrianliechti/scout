@@ -82,9 +82,10 @@ const (
 	OpDeleteField // A=atom: obj -> bool
 	OpDeleteElem  // obj key -> bool
 	OpSuperBase   // A=atom, for errors: this home -> this obj
-	OpGetSuper    // this home key -> v
-	OpGetSuper2   // this home key -> this v
-	OpPutSuper    // this home key v ->
+	OpSuperRef    // this home key -> this base key
+	OpGetSuper    // this base key -> v
+	OpGetSuper2   // this base key -> this v
+	OpPutSuper    // this base key v ->
 	OpGetPrivate  // B=cache: obj sym -> v
 	OpGetPrivate2 // obj sym -> obj v
 	OpPutPrivate  // obj sym v ->
@@ -258,13 +259,13 @@ var opNames = [...]string{
 	"get_global", "get_global_typeof", "put_global", "delete_var", "throw_const", "throw_if_init", "check_this_init", "global_decl",
 	"with_get", "with_get_ref", "with_resolve", "with_put", "with_delete",
 	"get_field", "get_field2", "put_field", "get_elem", "get_elem2", "put_elem", "delete_field", "delete_elem",
-	"get_super", "get_super2", "put_super", "get_private", "get_private2", "put_private", "def_private", "has_private", "private_sym", "to_prop_key", "to_prop_key_ref",
+	"super_base", "super_ref", "get_super", "get_super2", "put_super", "get_private", "get_private2", "put_private", "def_private", "has_private", "private_sym", "to_prop_key", "to_prop_key_ref",
 	"object", "array", "array_push", "array_hole", "array_spread", "define_field", "define_elem", "define_method", "define_method_e",
 	"set_proto", "copy_data_props", "set_func_name", "set_home", "set_private_method", "define_var_obj",
 	"closure", "class", "set_field_init", "init_fields", "call", "new", "apply", "super_call", "call_spread", "eval", "return", "return_undef", "derived_return",
 	"jmp", "jmp_false", "jmp_true", "jmp_false_keep", "jmp_true_keep", "jmp_not_nullish_keep", "jmp_nullish",
 	"try", "end_try", "throw", "gosub", "ret", "throw_error",
-	"for_in_start", "for_in_next", "get_iter", "iter_next", "unpack", "unpackable", "iter_next_raw", "iter_result", "iter_step", "iter_rest", "iter_close", "iter_close_quiet", "async_iter_close", "check_object",
+	"for_in_start", "for_in_next", "get_iter", "iter_next", "list_next", "unpack", "unpackable", "iter_next_raw", "iter_result", "iter_step", "iter_rest", "iter_close", "iter_close_quiet", "async_iter_close", "check_object",
 	"initial_yield", "yield", "resume", "await", "yield_star", "yield_raw", "yield_star_result",
 	"typeof", "not", "neg", "plus", "bit_not", "inc", "dec", "to_numeric",
 	"add", "sub", "mul", "div", "mod", "pow", "shl", "sar", "shr", "bit_and", "bit_or", "bit_xor",
@@ -351,7 +352,7 @@ var opStack = [OpLast][2]int8{
 	OpGetGlobal: {0, 1}, OpGetGlobalTypeof: {0, 1}, OpPutGlobal: {1, 0}, OpDeleteVar: {0, 1}, OpThrowConst: {0, 0},
 	OpThrowIfInit: {1, 0}, OpCheckThisInit: {1, 1}, OpGlobalDecl: {0, 0},
 	OpGetField: {1, 1}, OpGetField2: {1, 2}, OpPutField: {2, 0}, OpGetElem: {2, 1}, OpGetElem2: {2, 2}, OpPutElem: {3, 0},
-	OpDeleteField: {1, 1}, OpDeleteElem: {2, 1}, OpSuperBase: {2, 2}, OpGetSuper: {3, 1}, OpGetSuper2: {3, 2}, OpPutSuper: {4, 0},
+	OpDeleteField: {1, 1}, OpDeleteElem: {2, 1}, OpSuperBase: {2, 2}, OpSuperRef: {3, 3}, OpGetSuper: {3, 1}, OpGetSuper2: {3, 2}, OpPutSuper: {4, 0},
 	OpGetPrivate: {2, 1}, OpGetPrivate2: {2, 2}, OpPutPrivate: {3, 0}, OpHasPrivate: {2, 1},
 	OpWithGet: {1, 0}, OpWithGetRef: {1, 0}, OpWithResolve: {1, 0}, OpWithPut: {1, 0}, OpWithDelete: {1, 0},
 	OpSetHome: {2, 1}, OpSetPrivateMethod: {2, 0}, OpDefineVarObj: {1, 0}, OpAsyncIterClose: {0, 1},
