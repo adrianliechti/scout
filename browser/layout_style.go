@@ -2132,12 +2132,16 @@ func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Grad
 	}
 	inner := v[strings.IndexByte(v, '(')+1 : strings.LastIndexByte(v, ')')]
 	args := lySplitComma(inner)
+	// A computed gradient keeps currentcolor, including in color-mix().
+	// Its used color belongs to the element painting the gradient.
+	current := lyColor(s.c.cssGet(es, "color"))
 	for i, a := range args {
 		f := lyFields(a)
 		if len(f) == 0 {
 			continue
 		}
-		if i == 0 && !lyIsColor(f[0]) {
+		col, isColor := cssParseColorNRGBA(f[0], current)
+		if i == 0 && !isColor {
 			switch {
 			case g.Radial:
 				s.radialShape(es, g, f, fs)
@@ -2148,10 +2152,9 @@ func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Grad
 			}
 			continue
 		}
-		if !lyIsColor(f[0]) {
+		if !isColor {
 			continue
 		}
-		col := lyColor(f[0])
 		positions := f[1:]
 		if len(positions) > 2 {
 			positions = positions[:2]
@@ -2160,9 +2163,15 @@ func (s *lyStyler) gradient(es *cssElemStyle, v string, fs float64) *layout.Grad
 			g.Stops = append(g.Stops, layout.GradientStop{Color: col, Pos: -1})
 		}
 		for _, pos := range positions {
-			stop := layout.GradientStop{Color: col}
-			stop.Pos, stop.Px, stop.IsPx = lyStopPos(pos, g.Conic)
-			stop.Px *= s.zoom
+			stop := layout.GradientStop{Color: col, Pos: -1}
+			if g.Conic {
+				stop.Pos = lyConicStop(pos)
+			} else if l := s.length(es, pos, fs); l.Kind == layout.LengthFixed {
+				// Keep both terms of calc(100% - 1em) until the painter
+				// knows the length of the gradient line.
+				stop.Pos, stop.Px, stop.Calc = l.Pct/100, l.Px, l.Calc
+				stop.IsPx = true
+			}
 			g.Stops = append(g.Stops, stop)
 		}
 	}
@@ -2342,31 +2351,22 @@ func lyIsColor(v string) bool {
 	return ok
 }
 
-// lyStopPos parses a color stop position: a percentage (a fraction), a px
-// length or, for conic gradients, an angle (a fraction of a turn).
-func lyStopPos(v string, conic bool) (pos, px float64, isPx bool) {
-	if strings.HasSuffix(v, "%") {
-		if f, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64); err == nil {
-			return f / 100, 0, false
-		}
-	}
+// lyConicStop returns a percentage or an angle as a fraction of a turn.
+func lyConicStop(v string) float64 {
 	vals := cssTrimWS(cssParseComponents(v))
 	if len(vals) != 1 {
-		return -1, 0, false
+		return -1
 	}
-	if (vals[0].isToken(tkNumber) || vals[0].isToken(tkDimension)) && vals[0].tok.num == 0 {
-		return 0, 0, false
+	if vals[0].isToken(tkPercentage) {
+		return vals[0].tok.num / 100
 	}
-	if conic {
-		if deg, ok := cssAngleDeg(&vals[0]); ok {
-			return deg / 360, 0, false
-		}
-		return -1, 0, false
+	if vals[0].isToken(tkNumber) && vals[0].tok.num == 0 {
+		return 0
 	}
-	if vals[0].isToken(tkDimension) && strings.EqualFold(vals[0].tok.value, "px") {
-		return 0, vals[0].tok.num, true
+	if deg, ok := cssAngleDeg(&vals[0]); ok {
+		return deg / 360
 	}
-	return -1, 0, false
+	return -1
 }
 
 // lyGradientAngle parses a linear gradient's direction: an angle, a side

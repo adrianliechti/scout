@@ -75,8 +75,11 @@ func (in *Inspector) consoleEvent(e browser.ConsoleEvent) {
 
 func (in *Inspector) exceptionEvent(e browser.ExceptionEvent) {
 	m := &consoleMessage{Source: "exception", Type: "error", Level: "error", URL: e.URL, Time: ms(time.Now())}
-	msg := e.Message
-	m.Text = "Uncaught " + msg
+	// The browser already prefixes unhandled promise rejections.
+	m.Text = e.Message
+	if !strings.HasPrefix(m.Text, "Uncaught (in promise) ") {
+		m.Text = "Uncaught " + m.Text
+	}
 	if s := e.Stack; s != "" {
 		// the stack, without the message it may start with
 		ls := lines(s)

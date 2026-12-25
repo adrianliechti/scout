@@ -285,6 +285,8 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return cssExpandRadius(vals)
 	case "transition", "animation":
 		return cssExpandAnimation(name, vals)
+	case "animation-range":
+		return cssExpandAnimationRange(vals)
 	case "white-space":
 		if len(vals) == 1 && vals[0].isToken(tkIdent) {
 			switch strings.ToLower(vals[0].tok.value) {
@@ -1280,6 +1282,56 @@ func cssExpandRadius(vals []cssValue) ([][2]string, bool) {
 		out = append(out, [2]string{n, v})
 	}
 	return out, true
+}
+
+// An animation range is a start and an optional end. A named start
+// without an end spans the rest of that named range.
+func cssExpandAnimationRange(vals []cssValue) ([][2]string, bool) {
+	var starts, ends []string
+	for _, layer := range cssSplitCommas(vals) {
+		parts := cssSplitSpaces(cssTrimWS(layer))
+		take := func() (name, value string) {
+			if len(parts) == 0 || len(parts[0]) != 1 {
+				return "", ""
+			}
+			if v := parts[0][0]; v.isToken(tkIdent) {
+				parts = parts[1:]
+				name = strings.ToLower(v.tok.value)
+				switch name {
+				case "normal":
+					return "", name
+				case "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing":
+					if len(parts) == 0 || parts[0][0].isToken(tkIdent) {
+						return name, name
+					}
+				default:
+					return "", ""
+				}
+			}
+			if len(parts[0]) != 1 {
+				return "", ""
+			}
+			length, ok := cssLengthValue(&parts[0][0], true, false, false)
+			if !ok {
+				return "", ""
+			}
+			parts = parts[1:]
+			return name, cssJoin(name, length)
+		}
+		name, start := take()
+		end := "normal"
+		if len(parts) > 0 {
+			_, end = take()
+		} else if name != "" {
+			end = name
+		}
+		if start == "" || end == "" || len(parts) != 0 {
+			return nil, false
+		}
+		starts, ends = append(starts, start), append(ends, end)
+	}
+	return [][2]string{{"animation-range-start", strings.Join(starts, ", ")},
+		{"animation-range-end", strings.Join(ends, ", ")}}, len(starts) > 0
 }
 
 func cssExpandAnimation(name string, vals []cssValue) ([][2]string, bool) {

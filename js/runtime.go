@@ -1878,24 +1878,34 @@ func (r *Runtime) EndTask() {
 func (r *Runtime) wipeStacks() {
 	const blocks = 4 // (most tasks use one)
 	if len(r.nativeFrames) > blocks {
-		r.nativeFrames = r.nativeFrames[:blocks:blocks]
+		r.nativeFrames = slices.Delete(r.nativeFrames, blocks, len(r.nativeFrames))
 	}
 	for _, b := range r.nativeFrames {
 		clear(b)
 	}
 	if len(r.callPool) > 2*blocks {
-		r.callPool = r.callPool[: 2*blocks : 2*blocks]
+		r.callPool = slices.Delete(r.callPool, 2*blocks, len(r.callPool))
 	}
 	for _, b := range r.callPool {
 		clear(b)
 	}
-	if len(r.framePool) > 64*blocks {
+	// A single pointer move through a deep component tree can make
+	// hundreds of nested calls. Keep the empty frames for the next
+	// event, bounding both their count and their reusable buffers.
+	if len(r.framePool) > 2048 {
 		r.frames, r.framePool = nil, nil
 	}
 	clear(r.frames[:cap(r.frames)])
 	r.jit.frame = nil // (the last one entered)
 	r.optim.wipe()
+	slots := 128 << 10 // at most 2 MiB of Values and cell pointers
 	for _, fr := range r.framePool {
+		n := cap(fr.buf) + cap(fr.cellBuf)
+		if n > slots {
+			*fr = frame{pooled: true}
+			continue
+		}
+		slots -= n
 		if fr.fnObj != nil {
 			fr.fnObj, fr.clo, fr.code, fr.inst = nil, nil, nil, nil
 			fr.this, fr.args = Undefined, nil

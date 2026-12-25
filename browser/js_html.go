@@ -1102,6 +1102,11 @@ func supportedTokens(n *html.Node, attrName string) map[string]bool {
 		return set("render")
 	case "controlslist":
 		return set("nodownload", "nofullscreen", "noplaybackrate", "noremoteplayback")
+	case "focusgroup":
+		// HTML and SVG expose the same list. Probes for newer tokens
+		// such as feed and grid must return false so pages can fall back.
+		return set("toolbar", "tablist", "radiogroup", "listbox", "menu", "menubar", "none",
+			"inline", "block", "wrap", "nowrap", "nomemory")
 	case "sandbox":
 		return set("allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock",
 			"allow-pointer-lock", "allow-popups", "allow-popups-to-escape-sandbox", "allow-presentation",

@@ -204,6 +204,59 @@ func scrollPage(t *testing.T, p *Page, x, y float64) {
 	}
 }
 
+// A scroll-driven edge mask has to update in the window's tiles, and
+// wheel events and clicks still reach the rows painted through it.
+func TestCompositorScrollMask(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(300, 180)
+	p.SetDeviceScaleFactor(2)
+	loadHTML(t, p, `<!doctype html><style>
+@property --edge { syntax: "<length>"; inherits: false; initial-value: 0px }
+@keyframes fade { from { --edge: 16px } to { --edge: 0 } }
+body { margin: 0; background: white }
+nav { height: 96px; width: 140px; overflow: auto; animation: fade linear both;
+      animation-timeline: scroll(self y); animation-range: calc(100% - 16px) 100%;
+      mask-image: linear-gradient(black calc(100% - var(--edge)), transparent) }
+a { display: block; height: 32px; background: black }
+</style><nav><a></a><a></a><a></a><a></a><a id=last href="#last"></a></nav>
+<script>last.onclick = e => { e.preventDefault(); window.picked = e.currentTarget.id }</script>`)
+	cp, w := p.NewCompositor(nil), newTestWindow(t)
+	frame := func(top float64, fade bool) {
+		t.Helper()
+		f, err := cp.Frame(CompositeOptions{Scale: 2, TileSize: 128, Live: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		if !f.ScrollersChanged || len(f.Scrollers) != 1 || f.Scrollers[0].ScrollY != top || f.Scrollers[0].MaxY != 64 || f.ScrollY != 0 {
+			t.Errorf("scroll at %g: viewport %g, scrollers %+v", top, f.ScrollY, f.Scrollers)
+		}
+		img := w.compose(0, 0)
+		if mid, edge := img.RGBAAt(150, 120).R, img.RGBAAt(150, 184).R; mid != 0 || fade && edge < 160 || !fade && edge != 0 {
+			t.Errorf("scroll at %g: center %d, edge %d, want fade %v", top, mid, edge, fade)
+		}
+	}
+	wheel := func(dy float64) {
+		p.Do(func(c *Context) {
+			c.MouseEvent("mouseWheel", MouseInit{X: 75, Y: 80, DeltaY: dy})
+		})
+	}
+	frame(0, true)
+	wheel(100)
+	frame(64, false)
+	p.Do(func(c *Context) {
+		m := MouseInit{X: 75, Y: 80, Buttons: 1, ClickCount: 1}
+		c.MouseEvent("mousePressed", m)
+		m.Buttons = 0
+		c.MouseEvent("mouseReleased", m)
+	})
+	if got := eval(t, p, "window.picked"); got != "last" {
+		t.Errorf("click on scrolled row picked %q", got)
+	}
+	wheel(-64)
+	frame(0, true)
+}
+
 // TestCompositorScroll scrolls a page with fixed and sticky boxes: every
 // frame composites to what a screenshot shows, and scrolling paints only
 // tiles the window doesn't have.

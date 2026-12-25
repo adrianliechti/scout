@@ -167,14 +167,27 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 	vis := dr.Intersect(dst.Bounds())
 	fx := float64(sb.Dx()) / float64(dr.Dx())
 	fy := float64(sb.Dy()) / float64(dr.Dy())
-	if fx <= 2 && fy <= 2 {
+	bilinear := fx <= 2 && fy <= 2
+	if im := p.scaledImage(img, dr.Dx(), dr.Dy(), still, bilinear); im != nil {
+		if !bilinear {
+			p.drawImage(dst, im, r, still)
+			return
+		}
+		// Match scaleBilinear's rounded source-over, including opacity,
+		// when a cached image is used on just part of a page.
+		part := im.SubImage(vis.Sub(dr.Min)).(*image.RGBA)
+		part.Rect = vis
+		if p.alpha == 1 && part.Opaque() {
+			draw.Draw(dst, vis, part, vis.Min, draw.Src)
+		} else {
+			composite(dst, vis, part, p.alpha, nil, layout.BlendNormal)
+		}
+		return
+	}
+	if bilinear {
 		// the whole image mapped onto dr, of which only the visible
 		// pixels are computed: the same pixels whatever part is painted
 		scaleBilinear(dst, vis, dr, img, uint32(math.Round(p.alpha*255)), false)
-		return
-	}
-	if im := p.scaledImage(img, dr.Dx(), dr.Dy(), still); im != nil {
-		p.drawImage(dst, im, r, still)
 		return
 	}
 	// downscaling: scale only the visible part
@@ -224,14 +237,23 @@ func (p *painter) glow(dst, img *image.RGBA, r image.Rectangle) {
 	}
 }
 
-// scaledImage returns an image scaled down to w×h device pixels, or nil
-// for one that is not kept (see scaledLimit).
-func (p *painter) scaledImage(img image.Image, w, h int, still bool) *image.RGBA {
+// scaledImage returns an image scaled to w×h device pixels, or nil for
+// one that is not kept. Bilinear scaling can paint a slice directly, so
+// keep it only for still images in a cache shared between frames.
+func (p *painter) scaledImage(img image.Image, w, h int, still, bilinear bool) *image.RGBA {
+	if bilinear && (!still || p.opt.Cache == nil || w > repaintLimit/h) {
+		return nil
+	}
 	k, ok := imageKey(img, w, h)
-	if !ok || w*h > scaledLimit {
+	if !ok || w > scaledLimit/h {
 		return nil
 	}
 	return p.cache(still).get(k, nil, func() *image.RGBA {
+		if bilinear {
+			tile := image.NewRGBA(image.Rect(0, 0, w, h))
+			scaleBilinear(tile, tile.Rect, tile.Rect, img, 255, true)
+			return tile
+		}
 		return downscale(img, w, h)
 	})
 }

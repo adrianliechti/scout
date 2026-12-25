@@ -879,6 +879,66 @@ func TestMaskImage(t *testing.T) {
 	}
 }
 
+// Edge masks use positions measured back from the end of the gradient.
+// Distributing these stops evenly fades the whole scrollport.
+func TestGradientEdgeMask(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(160, 160)
+	loadHTML(t, p, `<!doctype html><style>
+body { margin: 0; background: white }
+div { width: 120px; height: 120px; background: black; --fade: 20px;
+      mask-image: linear-gradient(black calc(100% - var(--fade)),
+          #0008 calc(100% - var(--fade) * .5), transparent) }
+aside { width: 120px; height: 20px; font-size: 10px;
+        background: linear-gradient(to right, black 0 calc(100% - 2em), white calc(100% - 2em)) }
+footer { width: 120px; height: 20px;
+         background: linear-gradient(to right, black calc(0% - 20px), white min(50%, 20px)) }
+</style><div></div><aside></aside><footer></footer>`)
+	for _, scale := range []int{1, 2} {
+		p.SetDeviceScaleFactor(float64(scale))
+		img, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{Scale: float64(scale)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pt := range [][4]int{{50, 95, 0, 0}, {50, 110, 115, 145}, {50, 119, 235, 255},
+			{99, 130, 0, 0}, {101, 130, 255, 255}, {0, 150, 126, 134}, {20, 150, 255, 255}} {
+			if r := int(img.RGBAAt(pt[0]*scale, pt[1]*scale).R); r < pt[2] || r > pt[3] {
+				t.Errorf("scale %d at (%d,%d): red %d, want %d..%d", scale, pt[0], pt[1], r, pt[2], pt[3])
+			}
+		}
+	}
+}
+
+// currentColor, both alone and inside color-mix(), is the element's
+// color. A floating header needs an opaque start over scrolling content.
+func TestGradientCurrentColor(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(180, 100)
+	loadHTML(t, p, `<!doctype html><style>
+body { margin:0; background: white }
+header { width: 80px; height: 80px; float: left; color: black;
+  background-image: linear-gradient(currentColor 24%, color-mix(in oklab, currentColor 95%, transparent) 38%,
+      color-mix(in oklab, currentColor 75%, transparent) 52%, transparent) }
+aside { float: left; color: white; background: black }
+aside header { color: inherit }
+</style><header></header><aside><header></header></aside>`)
+	img, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pt := range [][2]int{{5, 0}, {30, 13}, {41, 64}, {79, 252}} {
+		for _, x := range []int{20, 100} {
+			want := pt[1]
+			if x == 100 {
+				want = 255 - want
+			}
+			if got := int(img.RGBAAt(x, pt[0]).R); got < want-3 || got > want+3 {
+				t.Errorf("gradient at %d,%d: red %d, want about %d", x, pt[0], got, want)
+			}
+		}
+	}
+}
+
 // filter's color functions apply to images (chloe.com whitens its black
 // logo with filter: invert(1) brightness(2)); values are Chrome's.
 func TestImageFilter(t *testing.T) {

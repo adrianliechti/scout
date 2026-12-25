@@ -2,6 +2,38 @@ package js
 
 import "testing"
 
+// Deep event handlers can run on every pointer move. Reuse their empty
+// frames without retaining functions, receivers or oversized buffers.
+func TestDeepTaskFrameReuse(t *testing.T) {
+	r := New()
+	if _, err := r.Eval("", "function walk(n) { return n ? 1 + walk(n-1) : 0 }"); err != nil {
+		t.Fatal(err)
+	}
+	var first *frame
+	for range 2 {
+		if got, err := r.Eval("", "walk(600)"); err != nil || got.String() != "600" {
+			t.Fatalf("deep call returned %v, %v", got, err)
+		}
+		if len(r.framePool) <= 256 {
+			t.Fatal("discarded the frame pool")
+		}
+		if first != nil && first != r.framePool[256] {
+			t.Fatal("reallocated pooled frame")
+		}
+		first = r.framePool[256]
+		for _, fr := range r.framePool {
+			if fr.fnObj != nil || fr.clo != nil || fr.inst != nil || fr.code != nil || fr.args != nil || fr.this != Undefined {
+				t.Fatal("frame retained a call across tasks")
+			}
+		}
+	}
+	first.buf = make([]Value, 256<<10)
+	r.wipeStacks()
+	if first.buf != nil || !first.pooled {
+		t.Fatal("expected an empty pooled frame after a large allocation")
+	}
+}
+
 // Strings longer than V8's String::kMaxLength throw RangeError (as in
 // Chrome) instead of running the process out of memory, and typed arrays
 // copy bytes, not a Value per element (a 2 GiB set() needed 48 GiB).

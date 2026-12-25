@@ -337,7 +337,7 @@ func (c *Context) cssAttrChanged(n *html.Node, name string) {
 	switch n.Data {
 	case "link":
 		switch name {
-		case "href", "rel", "media", "type", "disabled", "crossorigin":
+		case "href", "rel", "as", "media", "type", "disabled", "crossorigin":
 			if c.isConnected(n) {
 				c.cssLinkUpdate(n)
 			}

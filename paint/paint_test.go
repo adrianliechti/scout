@@ -119,6 +119,90 @@ func TestPaintSmoke(t *testing.T) {
 	}
 }
 
+// Painting a scrolling strip on several tiles should share its gradient
+// and the scaled still image. Mutable images must still be read afresh.
+func TestRepaintCache(t *testing.T) {
+	g := &layout.Gradient{Angle: 180, Stops: []layout.GradientStop{
+		{Pos: 1, Px: -16, IsPx: true, Color: color.NRGBA{A: 255}},
+		{Pos: 1},
+	}}
+	src := image.NewNRGBA(image.Rect(0, 0, 120, 90))
+	for y := range 90 {
+		for x := range 120 {
+			src.SetNRGBA(x, y, color.NRGBA{uint8(2 * x), 0, uint8(y), uint8(min(255, 4*x+y))})
+		}
+	}
+	r := image.Rect(0, 0, 96, 64)
+	paint := func(dst *image.RGBA, cache *Cache, scale float64, still bool) {
+		p := painter{opt: Options{Cache: cache}, s: scale, alpha: 1, sh: &shared{}}
+		b := &layout.Box{Style: layout.NewStyle()}
+		o := frect{0, 0, 96, 64}
+		fillRect(dst, dst.Bounds(), color.NRGBA{17, 119, 165, 222})
+		p.alpha = 1 / scale
+		p.drawImage(dst, src, o, still)
+		p.alpha = 1
+		p.imageLayers(dst, b, []layout.BackgroundLayer{{Gradient: g}}, p.bgArea(b, o, radii{}, [4]float64{}, -1), nil)
+	}
+	cache := NewCache(0)
+	for _, scale := range []float64{1, 2} {
+		want, got := image.NewRGBA(r), image.NewRGBA(r)
+		paint(want, nil, scale, true)
+		for x := 0; x < 96; x += 32 {
+			paint(got.SubImage(image.Rect(x, 0, x+32, 64)).(*image.RGBA), cache, scale, true)
+		}
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Errorf("cached tiles differ at scale %g", scale)
+		}
+	}
+	if n := cache.Len(); n != 3 {
+		t.Errorf("cache has %d entries, want one image and two gradient scales", n)
+	}
+	clear(src.Pix)
+	want, got := image.NewRGBA(r), image.NewRGBA(r)
+	paint(want, nil, 1, false)
+	paint(got, cache, 1, false)
+	if !bytes.Equal(got.Pix, want.Pix) {
+		t.Error("reused pixels of a mutable image")
+	}
+}
+
+// The single-column mask must exactly match painting the whole layer,
+// including clipped tiles and areas just outside the box.
+func TestVerticalMask(t *testing.T) {
+	_, tree, root := render(t, smokePage, Options{})
+	b := tree.Box(layouttest.Find(root, "red"))
+	g := &layout.Gradient{Stops: []layout.GradientStop{
+		{Pos: 1, Px: -20, IsPx: true, Color: color.NRGBA{A: 255}},
+		{Pos: -1, Color: color.NRGBA{A: 64}},
+		{Pos: 1},
+	}}
+	b.Style.MaskLayers = []layout.BackgroundLayer{{Gradient: g}}
+	it := &layout.DisplayItem{Box: b, Xform: layout.Identity}
+	for _, scale := range []float64{1, 1.5, 2} {
+		p := painter{s: scale, ox: 3.4, oy: 9.1, alpha: 1, sh: &shared{}}
+		bb := p.boxRect(b, b.BorderBox())
+		for _, angle := range []float64{0, 180} {
+			g.Angle = angle
+			for _, r := range []image.Rectangle{bb.Inset(-1), bb.Inset(9), bb.Add(image.Pt(17, 27))} {
+				got := p.verticalMask(it, r)
+				if got == nil {
+					t.Fatal("didn't use vertical mask")
+				}
+				want := p.maskOf(r, b.Style.MaskLayers, func(dst *image.RGBA, layers []layout.BackgroundLayer) {
+					p.maskImages(dst, b, layers, b.BorderBox(), -1)
+				})
+				for y := r.Min.Y; y < r.Max.Y; y++ {
+					for x := r.Min.X; x < r.Max.X; x++ {
+						if got.AlphaAt(x, y) != want.AlphaAt(x, y) {
+							t.Fatalf("mask at (%d,%d) differs at %gx, %gdeg", x, y, scale, angle)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestPaintScaleAndClip(t *testing.T) {
 	img, tree, root := render(t, smokePage, Options{Scale: 2})
 	if img.Bounds().Dx() != 1200 || img.Bounds().Dy() != 800 {

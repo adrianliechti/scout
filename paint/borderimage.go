@@ -44,7 +44,7 @@ func (p *painter) borderImage(dst *image.RGBA, b *layout.Box, o frect, bw [4]flo
 	} else if area.Dx()*area.Dy() > 4096*4096 {
 		return true
 	} else {
-		img = p.cache(true).get(gradientKey(g, area.Dx(), area.Dy()), nil, func() *image.RGBA {
+		img = p.cache(true).get(gradientKey(g, area.Dx(), area.Dy(), p.s), nil, func() *image.RGBA {
 			return gradientImage(g, area.Dx(), area.Dy(), p.s, image.Rect(0, 0, area.Dx(), area.Dy()))
 		})
 	}

@@ -39,6 +39,7 @@ localStorage.setItem("theme", "dark");
 fetch("/data.json").then(r => r.json()).then(d => console.log("data", d.ok));
 fetch("/missing");
 setTimeout(() => { null.boom }, 0);
+Promise.reject(new TypeError("rejected"));
 </script>
 </body></html>`
 
@@ -233,7 +234,7 @@ func TestConsole(t *testing.T) {
 				n++
 			}
 		}
-		return n == 3
+		return n == 4
 	})
 	if r.Title != "Test page" {
 		t.Errorf("title %q", r.Title)
@@ -251,6 +252,7 @@ func TestConsole(t *testing.T) {
 		"network/error/log: Failed to load resource: the server responded with a status of 404 (Not Found)",
 		"console/log/log: data true",
 		"exception/error/error: Uncaught TypeError: Cannot read properties of null (reading 'boom')",
+		"exception/error/error: Uncaught (in promise) TypeError: rejected",
 	} {
 		found := false
 		for _, g := range got {

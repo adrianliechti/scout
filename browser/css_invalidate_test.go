@@ -208,6 +208,44 @@ func TestCSSInvalidationHas(t *testing.T) {
 	})
 }
 
+// Moving into a nested row changes :hover on its whole ancestor chain.
+// Each :has() at the list sees the same final state for every change.
+func TestCSSInvalidationHasHover(t *testing.T) {
+	_, p := newTestPage(t)
+	row := func(id string) string {
+		return "<section class=" + id + ">" + strings.Repeat("<div>", 12) +
+			"<div id=" + id + ">row</div>" + strings.Repeat("</div>", 12) + "</section>"
+	}
+	const items = 300
+	loadHTML(t, p, `<!doctype html><style>
+:is(:where(.list):has(.one:hover) .marker) { width: 50px }
+:is(body .list):has(> .two:hover) .marker { width: 80px }
+:where(.unrelated):has(:hover) .other { opacity: .5 }
+:where(.unrelated):has(:hover) .label { opacity: .5 }
+:is(.absent):has(:hover) .title { opacity: .5 }
+:has(.missing:hover) .tip { opacity: .5 }
+:has(+ .sibling .missing:hover) .link { opacity: .5 }
+:where(.unrelated, .other):hover .tip { opacity: .5 }
+:is(.absent, body .list):hover .marker { height: 10px }
+</style><main class=list>`+row("one")+row("two")+`<div id=marker class=marker></div>`+
+		strings.Repeat("<div></div>", items)+"</main>")
+	p.Do(func(c *Context) {
+		for _, tc := range []struct {
+			id    string
+			width float64
+		}{{"one", 50}, {"two", 80}, {"one", 50}} {
+			hoverOver(c, tc.id)
+			_, _, w, h := c.Box(findByID(c.doc, "marker"))
+			if w != tc.width || h != 10 {
+				t.Errorf("hover %s: marker %g×%g, want %g×10", tc.id, w, h, tc.width)
+			}
+			if n := c.css.looked; n > 4*items {
+				t.Errorf("hover %s: %d invalidation checks for %d items", tc.id, n, items)
+			}
+		}
+	})
+}
+
 // :has() whose anchor has no tag, id or class of its own (*, in :not(),
 // :is() or :where(), an attribute) no longer drops every style: only
 // mutations touching what its arguments read do, and only where its

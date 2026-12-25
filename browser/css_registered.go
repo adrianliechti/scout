@@ -62,7 +62,10 @@ func (c *Context) cssRegisteredProperty(name string) *cssRegProp {
 	if c.doc == nil {
 		return nil
 	}
-	sc := c.cssScopeFor(c.doc)
+	return c.cssScopeFor(c.doc).registeredProperty(name)
+}
+
+func (sc *cssScope) registeredProperty(name string) *cssRegProp {
 	for i := len(sc.properties) - 1; i >= 0; i-- { // the last rule counts
 		if r := sc.properties[i]; r.name == name && r.reg != nil {
 			return r.reg

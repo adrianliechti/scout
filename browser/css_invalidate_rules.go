@@ -300,6 +300,22 @@ func cssMayMatch(comp *compoundSel, n *html.Node, changed []string) bool {
 			if !hasAttrFold(n, s.name) && !was('[', s.name) {
 				return false
 			}
+		case skPseudo:
+			// Utility rules often start with :where(.group):hover.
+			// Only the subject of an alternative must match n, and
+			// any one of the alternatives is sufficient.
+			if (s.pc == pcWhere || s.pc == pcIs) && s.list != nil {
+				possible := false
+				for _, sel := range s.list.sels {
+					if cssMayMatch(sel.comps[len(sel.comps)-1], n, changed) {
+						possible = true
+						break
+					}
+				}
+				if !possible {
+					return false
+				}
+			}
 		}
 	}
 	return true

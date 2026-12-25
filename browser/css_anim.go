@@ -41,11 +41,12 @@ const cssFrameMs = 1000.0 / 60
 
 // cssAnimState is a document's animations and transitions.
 type cssAnimState struct {
-	anims     map[cssStyleKey][]*cssAnimation // CSS animations, of elements and their ::before and ::after
-	scheduled bool                            // cssAnimUpdate is queued
-	flushing  bool                            // cssTransFlush is queued
-	watched   bool                            // in Page.effects
-	turn      uint64                          // the page turn turnTime is the frame time of (cssAnimFrame)
+	anims     map[cssStyleKey][]*cssAnimation     // CSS animations, of elements and their ::before and ::after
+	scroll    map[*cssAnimation]cssScrollTimeline // scroll-driven animations (css_anim_scroll.go)
+	scheduled bool                                // cssAnimUpdate is queued
+	flushing  bool                                // cssTransFlush is queued
+	watched   bool                                // in Page.effects
+	turn      uint64                              // the page turn turnTime is the frame time of (cssAnimFrame)
 	turnTime  float64
 	turnSet   bool
 	pend      []func(t float64) // effects started this turn, to start at the next (cssAnimPend)
@@ -307,7 +308,7 @@ func (e *cssEffect) state(now float64) (int, float64) {
 // cssFrameProps lists the animatable longhands a block sets.
 func cssFrameProps(b *cssDeclBlock, seen map[string]bool, out []string) []string {
 	for _, d := range b.longhands() {
-		if d.important || !cssAnimatable(d.name) || seen[d.name] {
+		if d.important || seen[d.name] || !cssAnimatable(d.name) && !strings.HasPrefix(d.name, "--") {
 			continue
 		}
 		seen[d.name] = true
@@ -375,7 +376,7 @@ func (c *Context) cssEffectValue(e *cssEffect, base *cssElemStyle, prop string, 
 	}
 	value := func(k kf) string {
 		if k.f == nil {
-			return c.cssGet(base, prop)
+			return c.cssKeyframeValue(base, prop)
 		}
 		return c.cssFrameValue(k.f, base, prop)
 	}
@@ -433,7 +434,19 @@ func (c *Context) cssFrameValue(f *cssFrame, base *cssElemStyle, prop string) st
 		f.es = &cssElemStyle{n: base.n, pseudo: base.pseudo, matched: append(m, cssMatched{block: f.block, anim: cssOriginAnimation}),
 			parent: base.parent}
 	}
-	return c.cssGet(f.es, prop)
+	return c.cssKeyframeValue(f.es, prop)
+}
+
+// Resolve variables and the registered syntax before interpolation, for
+// both explicit keyframes and the underlying value at a missing endpoint.
+func (c *Context) cssKeyframeValue(es *cssElemStyle, prop string) string {
+	if strings.HasPrefix(prop, "--") {
+		if v, ok := c.cssCustom(es, prop); ok {
+			return v
+		}
+		return "initial"
+	}
+	return c.cssGet(es, prop)
 }
 
 // ---------------------------------------------------------------------------
@@ -679,6 +692,16 @@ func (c *Context) cssAnimSig(k cssStyleKey, now float64) uint64 {
 func (c *Context) cssAnimDrop(st *cssState, k cssStyleKey) {
 	n := k.n
 	deep := false
+	var custom []string
+	affectsChildren := func(prop string) bool {
+		if !strings.HasPrefix(prop, "--") {
+			return !cssChildBlind(prop)
+		}
+		if !slices.Contains(custom, prop) {
+			custom = append(custom, prop)
+		}
+		return false
+	}
 	for _, es := range [...]*cssElemStyle{st.styles[n], st.staleStyles[n]} {
 		deep = deep || es != nil && es.vals != nil && es.vals.given
 	}
@@ -687,7 +710,7 @@ func (c *Context) cssAnimDrop(st *cssState, k cssStyleKey) {
 		for _, b := range [2]*cssDeclBlock{ae.animBlock, ae.transBlock} {
 			if b != nil {
 				for _, d := range b.decls {
-					if !cssChildBlind(d.name) {
+					if affectsChildren(d.name) {
 						deep = true
 					}
 				}
@@ -697,17 +720,20 @@ func (c *Context) cssAnimDrop(st *cssState, k cssStyleKey) {
 	if !deep && k.pseudo == "" {
 		for _, an := range a.anims[k] {
 			for _, p := range an.eff.props {
-				deep = deep || !cssChildBlind(p)
+				deep = deep || affectsChildren(p)
 			}
 		}
 		for _, w := range c.cssWebAnimsOf(n, "") {
 			for _, p := range w.eff.props {
-				deep = deep || !cssChildBlind(p)
+				deep = deep || affectsChildren(p)
 			}
 		}
 		for p := range a.trans[k] {
-			deep = deep || !cssChildBlind(p)
+			deep = deep || affectsChildren(p)
 		}
+	}
+	if !deep && len(custom) > 0 {
+		deep = !c.cssLocalAnimVars(st, st.styles[n], custom)
 	}
 	if !deep {
 		st.dropKept(n)
@@ -727,6 +753,33 @@ func (c *Context) cssAnimDrop(st *cssState, k cssStyleKey) {
 		walk(n)
 	}
 	c.stylesChanged() // (restyled: laid out again if a layout property changes)
+}
+
+// A non-inheriting @property used only by e.g. a scrollport's mask
+// need not restyle the whole list as its edge fades. A variable read
+// by an inherited property (or another variable) still can. Explicit
+// inheritance was checked through vals.given in cssAnimDrop.
+func (c *Context) cssLocalAnimVars(st *cssState, es *cssElemStyle, names []string) bool {
+	sc := st.scopes[c.doc]
+	if es == nil || sc == nil || sc.stale || st.styleQueried(names) {
+		return false
+	}
+	for _, name := range names {
+		reg := st.registered[name]
+		if reg == nil {
+			reg = sc.registeredProperty(name)
+		}
+		if reg == nil || reg.inherits {
+			return false
+		}
+	}
+	props, own := cssVarProps(es.matched, names)
+	for _, p := range props {
+		if !cssChildBlind(p) {
+			return false
+		}
+	}
+	return len(own) == 0
 }
 
 // cssAnimChanged drops an element's styles after its (or its
@@ -1057,6 +1110,12 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 	fills := cssAnimList(prop("animation-fill-mode"))
 	states := cssAnimList(prop("animation-play-state"))
 	easings := cssSplitTopCommas(prop("animation-timing-function"))
+	var timelines, starts, ends []string
+	if s := prop("animation-timeline"); strings.Contains(s, "scroll(") {
+		timelines = cssAnimList(s)
+		starts = cssSplitTopCommas(prop("animation-range-start"))
+		ends = cssSplitTopCommas(prop("animation-range-end"))
+	}
 	pick := func(list []string, i int) string {
 		if len(list) == 0 {
 			return ""
@@ -1077,9 +1136,12 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 		}
 		nth := seen[name]
 		seen[name]++
+		source, axis := cssScrollArgs(pick(timelines, i))
+		onScroll := axis != ""
 		var cur *cssAnimation
 		for _, o := range old {
-			if o.name == name && o.nth == nth {
+			_, wasOnScroll := a.scroll[o]
+			if o.name == name && o.nth == nth && wasOnScroll == onScroll {
 				cur = o
 				break
 			}
@@ -1104,10 +1166,21 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 		ease := cssEaseText(pick(easings, i))
 		defEase, _ := cssParseEasing(ease)
 		paused := pick(states, i) == "paused"
+		if onScroll && tm.duration == 0 {
+			// An auto duration fills the scroll range. Use a unit interval
+			// for the effect clock, held at the sampled progress.
+			tm.delay, tm.duration = 0, 1
+		}
+		if onScroll && math.IsInf(tm.iterations, 1) {
+			// Infinitely many iterations in a finite range have no duration.
+			tm.duration = 0
+		}
 		if cur == nil {
 			cur = &cssAnimation{name: name, nth: nth, ease: ease, paused: paused}
 			cur.eff.rate = 1
-			if paused {
+			if onScroll {
+				cur.eff.held, cur.eff.idle = true, true
+			} else if paused {
 				cur.eff.held, cur.eff.hold = true, 0
 				if c.page != nil {
 					cur.turn = c.page.turn
@@ -1135,7 +1208,7 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 				}
 			}
 			switch {
-			case cur.scripted || cur.eff.idle || paused == cur.paused:
+			case cur.scripted || cur.eff.idle || paused == cur.paused || onScroll:
 			case paused && !cur.eff.held:
 				l, _ := cur.eff.local(c.cssAnimFrameStart())
 				cur.eff.held, cur.eff.hold = true, l
@@ -1154,6 +1227,14 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 			if timingChanged {
 				c.cssAnimReschedule(k, cur)
 			}
+		}
+		if onScroll {
+			if a.scroll == nil {
+				a.scroll = map[*cssAnimation]cssScrollTimeline{}
+			}
+			s := lyStyler{c: c, zoom: c.cssZoom(es)}
+			fs := c.cssFontSize(es)
+			a.scroll[cur] = cssScrollTimeline{k, source, axis, s.length(es, pick(starts, i), fs), s.length(es, pick(ends, i), fs)}
 		}
 		next = append(next, cur)
 	}
@@ -1276,6 +1357,7 @@ func (c *Context) cssAnimSet(k cssStyleKey, next, old []*cssAnimation, events bo
 			continue
 		}
 		dropped = true
+		delete(a.scroll, o)
 		if o.timer != 0 {
 			c.clearTimer(o.timer)
 			o.timer = 0

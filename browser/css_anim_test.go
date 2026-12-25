@@ -71,6 +71,136 @@ window.mk = mk;
 	}
 }
 
+// A root scroll timeline samples the scroll offset, including when it
+// moves backwards. With no overflow along its axis it has no effect.
+func TestCSSRootScrollAnimation(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(620, 480)
+	loadHTML(t, p, `<!doctype html><style>
+body { margin: 0 }
+#track { width: calc(100vw + 200px); height: 10px }
+@keyframes grow { from { width: 120px } to { width: 320px } }
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+#bar { position: fixed; width: 70px; animation: grow linear both;
+       animation-timeline: scroll(root inline); animation-range-start: 20px; animation-range-end: 180px }
+#label { opacity: .6; animation: fade linear both; animation-timeline: scroll(root) }
+</style><div id=track></div><div id=bar><span id=label>Notice</span></div>`)
+	for _, tc := range [][2]string{
+		{"scrollTo(0, 0)", "120,0.6"},
+		{"scrollTo(100, 0)", "220,0.6"},
+		{"scrollTo(200, 0)", "320,0.6"},
+		{"scrollTo(0, 0)", "120,0.6"},
+		{"track.style.height = 'calc(100vh + 100px)'; scrollTo(100, 25)", "220,0.25"},
+		{"scrollTo(0, 75)", "120,0.75"},
+		{"track.remove()", "70,0.6"},
+	} {
+		if got := eval(t, p, tc[0]+`; [bar.offsetWidth, getComputedStyle(label).opacity].join()`); got != tc[1] {
+			t.Errorf("%s: got %q, want %q", tc[0], got, tc[1])
+		}
+	}
+}
+
+// The scrollport's own mask animates over just the last 20px. A child
+// uses the same scrollport by default, but over the full range.
+func TestCSSElementScrollAnimation(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(300, 300)
+	loadHTML(t, p, `<!doctype html><style>
+@property --edge {syntax:"<length>";initial-value:0px;inherits:false}
+body{margin:0;background:white}
+@keyframes fade { from { --edge:var(--space) } to { --edge:0 } }
+@keyframes track { from {opacity:0} to {opacity:1} }
+#pane{--space:20px;overflow:auto;height:100px;width:160px;background:black;
+ mask-image:linear-gradient(black calc(100% - var(--edge)),transparent);
+ animation:fade linear both;animation-timeline:scroll(self y);
+ animation-range:calc(100% - var(--space)) 100%}
+#content{height:200px;opacity:.4;animation:track linear both;animation-timeline:scroll()}
+</style><div id=pane><div id=content></div></div>`)
+	for _, tc := range [][2]string{
+		{"pane.scrollTop = 0", "20px,0"},
+		{"pane.scrollTop = 50", "20px,0.5"},
+		{"pane.scrollTop = 90", "10px,0.9"},
+		{"pane.scrollTop = 100", "0px,1"},
+		{"pane.scrollTop = 88", "12px,0.88"},
+		{"content.style.height = '50px'", "0px,0.4"},
+	} {
+		if got := eval(t, p, tc[0]+`; [getComputedStyle(pane).getPropertyValue('--edge'), getComputedStyle(content).opacity].join()`); got != tc[1] {
+			t.Errorf("%s: got %q, want %q", tc[0], got, tc[1])
+		}
+	}
+	if got := eval(t, p, `[getComputedStyle(pane).animationRangeStart, getComputedStyle(pane).animationRangeEnd].join()`); got != "calc(100% - 20px),100%" {
+		t.Errorf("animation-range: %q", got)
+	}
+	if got := eval(t, p, `pane.style.animationRange = "25% 100%, entry 10%, normal 75%";
+		[getComputedStyle(pane).animationRange, getComputedStyle(pane).animationRangeStart,
+		 getComputedStyle(pane).animationRangeEnd].join("|")`); got != "25%, entry 10%, normal 75%|25%, entry 10%, normal|100%, entry, 75%" {
+		t.Errorf("animation-range list: %q", got)
+	}
+}
+
+// The pseudo-element's immediate parent doesn't scroll. Its nearest
+// scroller is the same one whose custom properties are animated, with
+// implicit starting values and a shorter range.
+func TestCSSHorizontalScrollAnimation(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+@property --steps {syntax:"<integer>";inherits:false;initial-value:1}
+@keyframes progress {to {--steps:7;--raw:80px}}
+@keyframes fade {from {opacity:0} to {opacity:1}}
+#pane {width:120px;height:56px;overflow:auto;--raw:20px; animation:progress linear both;animation-timeline:scroll(x self);animation-range:25% 75%}
+#inner {width:320px}
+#inner::before {display:block;content:"";height:20px;animation:fade linear both;animation-timeline:scroll(inline)}
+</style><div id=pane><div id=inner></div></div>`)
+	for _, tc := range [][2]string{
+		{"0", "1,20px,0"},
+		{"70", "2,20px,0.35"},
+		{"100", "4,80px,0.5"},
+		{"130", "6,80px,0.65"},
+		{"200", "7,80px,1"},
+		{"0", "1,20px,0"},
+	} {
+		if got := eval(t, p, "pane.scrollLeft="+tc[0]+`; [getComputedStyle(pane).getPropertyValue('--steps'),
+		getComputedStyle(pane).getPropertyValue('--raw'),getComputedStyle(inner,'::before').opacity].join()`); got != tc[1] {
+			t.Errorf("scrollLeft %s: got %q, want %q", tc[0], got, tc[1])
+		}
+	}
+}
+
+// A local mask must leave row styles cached. An explicit inherit or a
+// variable used to set inherited text size does affect the rows.
+func TestCSSScrollAnimationInvalidation(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+@property --size { syntax: "<length>"; inherits: false; initial-value: 0px }
+@keyframes change { from { --size: 10px } to { --size: 30px } }
+#list { height: 100px; overflow: auto; animation: change linear both; animation-timeline: scroll(self);
+        mask-image: linear-gradient(black calc(100% - var(--size)), transparent) }
+#row { height: 200px }
+</style><div id=list><div id=row></div></div>`)
+	p.Do(func(c *Context) {
+		c.layoutTree()
+		row := findByID(c.doc, "row")
+		before := c.cssStyleOf(row, "")
+		c.setElementScroll(findByID(c.doc, "list"), 0, 50)
+		c.layoutTree()
+		if c.cssStyleOf(row, "") != before {
+			t.Error("a mask-only change restyled the row")
+		}
+	})
+	for _, tc := range [][2]string{
+		{"", "20px,0px,16px"},
+		{"row.style.setProperty('--size', 'inherit')", "20px,20px,16px"},
+		{"list.scrollTop=100", "30px,30px,16px"},
+		{"row.style.removeProperty('--size'); list.style.fontSize = 'var(--size)'", "30px,0px,30px"},
+		{"list.scrollTop=0", "10px,0px,10px"},
+	} {
+		if got := eval(t, p, tc[0]+`; [getComputedStyle(list).getPropertyValue('--size'),
+		getComputedStyle(row).getPropertyValue('--size'),getComputedStyle(row).fontSize].join()`); got != tc[1] {
+			t.Errorf("%s: got %q, want %q", tc[0], got, tc[1])
+		}
+	}
+}
+
 // Transitions run without anything reading styles, fire their events once,
 // and an infinite animation does not keep the page busy.
 func TestCSSTransitionEvents(t *testing.T) {

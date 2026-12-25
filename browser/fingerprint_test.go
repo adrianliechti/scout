@@ -256,6 +256,9 @@ func TestChromeMembers(t *testing.T) {
 		{`[navigator.gpu.getPreferredCanvasFormat(), navigator.cpuPerformance, navigator.devicePosture.type, typeof navigator.scheduling.isInputPending()].join()`, "bgra8unorm,2,continuous,boolean"},
 		{`new MediaMetadata({ title: 't' }).title + navigator.mediaSession.playbackState`, "tnone"},
 		// document and element extras
+		{`['radiogroup', 'TOOLBAR', 'feed', 'grid', 'itemcontrols', 'noitemcontrols', 'bogus'].map(t => document.documentElement.focusGroup.supports(t)).join()`, "true,true,false,false,false,false,false"},
+		{`document.createElementNS('http://www.w3.org/2000/svg', 'svg').focusGroup.supports('wrap')`, "true"},
+		{`(() => { try { document.body.classList.supports('feed') } catch (e) { return e.name } })()`, "TypeError"},
 		{`[document.xmlVersion, document.webkitVisibilityState, document.pictureInPictureEnabled, document.fragmentDirective instanceof FragmentDirective].join()`, ",visible,true,true"},
 		{`(() => { document.body.innerHTML = '<p id=a></p><p id=b></p><div aria-labelledby="a b"></div>'; return document.querySelector('div').ariaLabelledByElements.map(e => e.id).join(); })()`, "a,b"},
 		{`getSelection().baseNode === getSelection().anchorNode && screen instanceof EventTarget && screen.isExtended`, "false"},
