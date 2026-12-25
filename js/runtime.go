@@ -287,6 +287,7 @@ type realm struct {
 	// legacyRE holds the legacy RegExp static properties (RegExp.$1, …)
 	legacyRE       legacyRegExp
 	regexpLiterals [64]regexpLiteral
+	regexpCalls    [regexpCallCount]regexpCall
 	promiseIntact  promiseIntact
 	// moduleAliases maps (referrer, specifier) to loaded modules;
 	// moduleFetches holds in-flight fetches (api_module.go).

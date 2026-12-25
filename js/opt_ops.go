@@ -224,7 +224,11 @@ func (b *builder) instr(in *instr) {
 		if b.unseen() || !b.literal(in) {
 			b.step(in)
 		}
-	case OpObject, OpArray, OpArrayPush, OpClosure, OpInstanceof, OpRegExp, OpToString,
+	case OpRegExp:
+		if b.unseen() || !b.regexp() {
+			b.step(in)
+		}
+	case OpObject, OpArray, OpArrayPush, OpClosure, OpInstanceof, OpToString,
 		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal,
 		OpPow, OpRequireObjectCoercible, OpArrayHole, OpBuiltin:
 		b.step(in)
@@ -2138,7 +2142,7 @@ func (b *builder) callOp(in *instr) {
 	argc := int(in.a)
 	base := n - argc - 2
 	this, fn, args := b.stack[base], b.best(b.stack[base+1]), b.stack[base+2:]
-	if s.via != nil && b.callThrough(s, base) {
+	if s.via != nil && b.callThrough(s, base) || b.lend(s, base, argc) {
 		return
 	}
 	if !s.other {

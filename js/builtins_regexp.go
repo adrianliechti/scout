@@ -254,6 +254,24 @@ func (r *Runtime) regexpCreate(p, f Value) *Object {
 	return r.regexpInitialize(r.regexpAlloc(r.regexpCtor), p, f)
 }
 
+// The builtins that optimized code calls with a regular expression that no
+// program gets hold of (regexp_calls.go).
+const (
+	regexpExec = iota
+	regexpTest
+	regexpMatch
+	regexpReplace
+	regexpSearch
+	regexpSplit
+	regexpCallCount
+)
+
+// A regexpCall is one of these builtins of a realm.
+type regexpCall struct {
+	fn       *Object
+	borrowed *Object // what is called in place of it, once needed
+}
+
 // regexpLiteral is what newRegExpFromLiteral has made of a pattern of the
 // code before.
 type regexpLiteral struct {
@@ -270,12 +288,17 @@ func (r *Runtime) newRegExpFromLiteral(pattern, flags *String) *Object {
 		d.realm, d.legacy = r.realm, true
 		*l = regexpLiteral{pattern, flags, d}
 	}
+	return r.newRegExpOf(l.d)
+}
+
+// newRegExpOf returns a new object that has d, as a literal makes it.
+func (r *Runtime) newRegExpOf(d *regexpData) *Object {
 	o := &struct {
 		extObject
 		slots [1]Value
 	}{}
 	o.slots[0] = Number(0)
-	o.x.internal = l.d
+	o.x.internal = d
 	o.shape, o.proto, o.class, o.flags = r.regexpInstShape, r.regexpProto, classRegExp, objExtensible
 	o.Object.slots, o.ext = o.slots[:], &o.x
 	return &o.Object
@@ -318,7 +341,8 @@ func (r *Runtime) initRegExp() {
 		}
 		return r.regexpBuiltinExec(o, s)
 	})
-	r.defineFunc(proto, "test", 1, func(r *Runtime, this Value, args []Value) Value {
+	r.realm.regexpCalls[regexpExec].fn = r.regexpExecFn
+	r.realm.regexpCalls[regexpTest].fn = r.defineFunc(proto, "test", 1, func(r *Runtime, this Value, args []Value) Value {
 		if !this.IsObject() {
 			panic(r.newTypeError("Method RegExp.prototype.test called on incompatible receiver %s", r.noSideEffectsToString(this)))
 		}

@@ -205,6 +205,9 @@ page, an HTML event loop, ES modules). It is documented in [doc.go](doc.go)
   made at all (`opt_objects.go`): their fields are values like variables, and
   only where the code gives up does Go make the object. One that lives across
   a loop, a call or paths that leave it with different fields is made.
+  A regular expression that a function has only for `test`, `exec`, `match`,
+  `replace`, `search` or `split` is left out too: the builtin gets one that is
+  always the same (`regexp_calls.go`).
   Generators and async functions are left to the first compiler.
   `SCOUT_JS_OPT=jobs` prints what is compiled, how long that took and where
   code gives up, `graphs` the graphs too, with `:name` those of a function.
