@@ -2,7 +2,7 @@
 # Generated: UPDATE_PLATFORMFILES=1 go test ./browser -run 'TestPlatformFiles$'
 # A property's attributes follow it (a: an accessor); "!" is one of secure contexts only.
 # The late globals are those that N.global gives files that run before the one that defines them.
-late Worker XMLSerializer getComputedStyle matchMedia
+late ReadableStream Worker XMLSerializer getComputedStyle matchMedia
 file polyfill.js
 reads Array ArrayBuffer BigInt Boolean CSSStyleDeclaration DOMTokenList DataView Date Document Element Error EvalError Event EventTarget Function HTMLCollection Map Math MessageEvent NamedNodeMap Navigator NodeList Number Object ProgressEvent Promise RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array WeakMap WeakRef WeakSet btoa setTimeout
 lazy webcrypto.js
@@ -130,7 +130,7 @@ reads Array ArrayBuffer DOMException EventTarget Map Number Object Promise Refle
 window PushManager:wc! PushSubscription:wc! PushSubscriptionOptions:wc! SyncManager:wc! PeriodicSyncManager:wc! BackgroundFetchRecord:wc! BackgroundFetchRegistration:wc! BackgroundFetchManager:wc!
 ServiceWorkerRegistration.prototype pushManager:aec! sync:aec! periodicSync:aec! backgroundFetch:aec!
 lazy opfs.js
-reads Array ArrayBuffer Blob DOMException File Math Number Object Promise String Symbol TextEncoder TypeError Uint8Array WeakMap WritableStream
+reads Array ArrayBuffer Blob DOMException Math Number Object Promise String Symbol TextEncoder TypeError Uint8Array WeakMap WritableStream
 window FileSystemHandle:wc FileSystemDirectoryHandle:wc FileSystemFileHandle:wc FileSystemWritableFileStream:wc
 N opfsRoot:wec
 N.realmDecoders FileSystemHandle:wec

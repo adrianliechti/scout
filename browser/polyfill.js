@@ -664,7 +664,7 @@
       const d = blobOf(this, 'stream');
       if (!onDisk(d)) return N.streamFromBytes(d.bytes);
       let pos = 0;
-      return new ReadableStream({
+      return new (N.global('ReadableStream'))({
         type: 'bytes',
         pull(controller) {
           const count = Math.min(65536, d.size - pos);
