@@ -28,6 +28,7 @@ type NavigationFailedEvent struct {
 	URL      string
 	LoaderID string
 	Err      error
+	Sandbox  Sandbox // that Page.OpenHere gave it, for the error page
 }
 
 // NavigatedEvent: a new document was committed, or the URL changed within the
@@ -124,9 +125,10 @@ type BindingCalledEvent struct {
 type PageClosedEvent struct{}
 
 // WindowOpenEvent: page script called window.open or followed target=_blank,
-// in a document of Origin (for Page.StartNavigationFrom). Sandbox is what
-// the window's documents may not do: a page that shows it gets it first
-// (Page.SetSandbox).
+// in a document of Origin. Sandbox is what the window's documents may not
+// do. The embedder shows it in a new page, which gets the sandbox first
+// (Page.SetSandbox, Page.StartNavigationFrom), or in the same one
+// (Page.OpenHere).
 type WindowOpenEvent struct {
 	URL, Origin string
 	Sandbox     Sandbox

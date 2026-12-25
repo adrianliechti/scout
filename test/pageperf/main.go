@@ -333,7 +333,7 @@ func (v *view) ShowFrame(f browser.CompositorFrame, s engine.ScrollState) {
 }
 func (v *view) ShowLocation(engine.Location)       {}
 func (v *view) ShowHover(string, string)           {}
-func (v *view) OpenTab(string, string)             {}
+func (v *view) OpenTab(browser.WindowOpenEvent)    {}
 func (v *view) ShowContextMenu(engine.ContextMenu) {}
 func (v *view) SetClipboard(browser.ClipboardItem) {}
 func (v *view) DevToolsMessages([]byte)            {}

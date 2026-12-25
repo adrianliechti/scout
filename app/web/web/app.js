@@ -55,7 +55,6 @@ async function start() {
         page.view.style.cursor = Data.Cursor;
         output.textContent = Data.Link;
         break;
-      case 'open': send('navigate', { Text: Data.URL }); break; // (one tab)
       case 'clipboard': navigator.clipboard?.writeText(Data.Text).catch(() => {}); break;
       case 'exit': fail(Data ? 'Scout failed: ' + Data : 'Scout stopped. Reload the page to start it again.'); break;
     }

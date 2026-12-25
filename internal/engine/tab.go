@@ -38,9 +38,9 @@ type View interface {
 	// "default", "pointer" or "text") and shows the link under the mouse
 	// ("" none).
 	ShowHover(cursor, link string)
-	// OpenTab opens a URL in a new tab (NewTabFrom), for a page of an
-	// origin.
-	OpenTab(url, origin string)
+	// OpenTab opens the window that the page asks for in a new tab
+	// (NewTabFrom), or in this one if there are no others (Tab.OpenHere).
+	OpenTab(w browser.WindowOpenEvent)
 	// ShowContextMenu shows the context menu for what the user
 	// right-clicked, where the page let the contextmenu event through. The
 	// menu waits for the user; the view does not.
@@ -222,14 +222,15 @@ type scrollTo struct {
 // when input is "". The page learns of window (the zero Window: of a common
 // one, see browser.Page.SetWindow).
 func NewTab(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, input string) *Tab {
-	return NewTabFrom(b, view, window, width, height, scale, dark, input, "")
+	return NewTabFrom(b, view, window, width, height, scale, dark, input, "", browser.Sandbox{})
 }
 
 // NewTabFrom is NewTab for a URL that a page of an origin opens, or that
 // the user opens from its link ("": the user's own). A site that another
 // one opens like that learns so, and doesn't get the cookies it keeps for
-// requests of its own pages (SameSite).
-func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, input, origin string) *Tab {
+// requests of its own pages (SameSite). sandbox is what the page that opens
+// it says its documents may not do (browser.WindowOpenEvent).
+func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, input, origin string, sandbox browser.Sandbox) *Tab {
 	t := &Tab{
 		page:          b.NewPage(),
 		view:          view,
@@ -251,6 +252,7 @@ func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, hei
 	t.page.SetWindow(window)
 	t.page.SetPrefersDark(dark)
 	t.page.ShowPopups(true)
+	t.page.SetSandbox(sandbox)
 	if h, ok := view.(browser.MediaHost); ok {
 		t.page.SetMediaHost(h) // (the window plays the media)
 	}
@@ -413,6 +415,12 @@ func (t *Tab) Navigate(input string) {
 		return
 	}
 	t.post(func() { t.page.StartNavigation(u, "", func(string, error) {}) })
+}
+
+// OpenHere opens the window that the page asked for in this tab, for a view
+// without others (View.OpenTab).
+func (t *Tab) OpenHere(w browser.WindowOpenEvent) {
+	t.post(func() { t.page.OpenHere(w, func(string, error) {}) })
 }
 
 // Home shows the start page.
@@ -870,8 +878,8 @@ func (t *Tab) onEvent(ev browser.Event) {
 	case browser.ContextMenuEvent:
 		t.menuEvent = &ev // (during the mouse input, in mouse)
 	case browser.WindowOpenEvent:
-		if u := ev.URL; u != "" && u != "about:blank" {
-			t.view.OpenTab(u, ev.Origin)
+		if ev.URL != "" && ev.URL != "about:blank" {
+			t.view.OpenTab(ev)
 		}
 	case browser.NavigationStartedEvent:
 		t.locMu.Lock()
@@ -881,24 +889,24 @@ func (t *Tab) onEvent(ev browser.Event) {
 		t.showLocation(loc)
 	case browser.NavigationFailedEvent:
 		if !strings.HasPrefix(ev.URL, "data:") {
-			failed, err := ev.URL, ev.Err
-			t.post(func() { t.showError(failed, err) })
+			t.post(func() { t.showError(ev) })
 		}
 	}
 	t.signal(t.repaint)
 }
 
 // showError shows an error page for a navigation that failed. The address
-// bar shows the URL that failed, and reloading tries it again.
-func (t *Tab) showError(failed string, err error) {
-	u := dataURL(strings.NewReplacer("{{url}}", html.EscapeString(failed), "{{error}}", html.EscapeString(err.Error())).Replace(errorPage))
+// bar shows the URL that failed, and reloading tries it again: in the
+// sandbox that it had, which the error page keeps for it.
+func (t *Tab) showError(failed browser.NavigationFailedEvent) {
+	u := dataURL(strings.NewReplacer("{{url}}", html.EscapeString(failed.URL), "{{error}}", html.EscapeString(failed.Err.Error())).Replace(errorPage))
 	t.mu.Lock()
-	t.shown[u] = failed
+	t.shown[u] = failed.URL
 	t.mu.Unlock()
 	if t.url() == u {
 		return // retrying failed the same way
 	}
-	t.page.StartNavigation(u, "", func(string, error) {})
+	t.page.OpenHere(browser.WindowOpenEvent{URL: u, Sandbox: failed.Sandbox}, func(string, error) {})
 }
 
 // dataURL returns a data: URL for an HTML page.

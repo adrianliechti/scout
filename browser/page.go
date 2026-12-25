@@ -182,6 +182,7 @@ type navRequest struct {
 	initiator     *Context         // the document that started the navigation
 	initiatorURL  *url.URL         // its URL when the fetch starts (Sec-Fetch-Site)
 	askedBy       string           // the origin that asked for it, "" for the user (samesite.go)
+	sandbox       sandboxFlags     // of a window that opens in the page (Page.OpenHere)
 	cookies       cookieSite       // which cookies it has
 	nested        bool             // a child frame's navigation (Sec-Fetch-Dest: iframe)
 	frameDest     string           // a frame, object or embed element's navigation (Sec-Fetch-Dest)
@@ -672,19 +673,22 @@ func (p *Page) StartNavigation(rawURL string, referrer string, onCommit func(loa
 // not of the user ("" is the user): another site's cookies that are only
 // for its own pages' requests (SameSite) stay out of it.
 func (p *Page) StartNavigationFrom(origin, rawURL, referrer string, onCommit func(loaderID string, err error)) {
+	p.startNavigation(rawURL, referrer, &navRequest{askedBy: origin, onCommit: onCommit})
+}
+
+// startNavigation starts req, a navigation to rawURL by the user agent.
+func (p *Page) startNavigation(rawURL, referrer string, req *navRequest) {
 	u, err := p.resolveURL(rawURL)
 	if err != nil {
-		onCommit("", err)
+		req.onCommit("", err)
 		return
 	}
-	var ref navigationReferrer
+	req.url, req.method, req.histIndex, req.browserUI = u, http.MethodGet, -1, true
 	if referrer != "" {
 		source, _ := url.Parse(referrer)
-		ref.source = referrerURL(source)
+		req.referrer.source = referrerURL(source)
 	}
-	p.post(func() {
-		p.navigate(&navRequest{url: u, method: http.MethodGet, referrer: ref, histIndex: -1, onCommit: onCommit, browserUI: true, askedBy: origin})
-	})
+	p.post(func() { p.navigate(req) })
 }
 
 // Reload reloads the current document.
@@ -842,6 +846,7 @@ func (p *Page) navigate(req *navRequest) {
 	}
 	// Same-document fragment navigation.
 	if req.content == nil && req.histEntry == nil && req.histIndex < 0 && !req.reload && p.ctx != nil && !p.ctx.disposed &&
+		(req.sandbox == 0 || req.sandbox == p.ctx.openedWith) && // (else it is another document)
 		req.downloadName == nil && req.method != http.MethodPost && (u.Fragment != "" || req.emptyFragment) && sameDocumentURL(p.ctx.url, u) {
 		p.ctx.navigateFragment(req)
 		commit(p.loaderID, nil)
@@ -869,7 +874,9 @@ func (p *Page) navigate(req *navRequest) {
 		}
 		req.nav = &navLimits{submitter: req.submitter, initiator: maker}
 		req.asked(req.initiator, nil, p.ctx)
-		req.download = req.downloadPolicy(p.b, req.initiator)
+		if p.sandboxFor(req)&sandboxDownloads == 0 { // (a popup has no initiator here)
+			req.download = req.downloadPolicy(p.b, req.initiator)
+		}
 		res, err = p.fetchDocument(req, loaderID)
 	}
 	if errors.Is(err, ErrDownload) {
@@ -885,7 +892,7 @@ func (p *Page) navigate(req *navRequest) {
 	}
 	if err != nil {
 		p.log.Warn("navigation failed", "url", u.String(), "err", err)
-		p.emit(NavigationFailedEvent{URL: u.String(), LoaderID: loaderID, Err: err})
+		p.emit(NavigationFailedEvent{URL: u.String(), LoaderID: loaderID, Err: err, Sandbox: Sandbox{p.openedWith(req)}})
 		if !top.IsZero() {
 			p.emit(FrameEvent{Kind: FrameFailed, Frame: top, URL: u.String(), LoaderID: loaderID, Err: err})
 		}
@@ -921,7 +928,8 @@ func (p *Page) navigate(req *navRequest) {
 	c.reloadScroll = reloadScroll
 	c.charset = res.encoding // encoding.go
 	c.referrer = res.referrer
-	c.sandbox = sandboxFlags(p.sandbox.Load())
+	c.openedWith = p.openedWith(req)
+	c.sandbox = p.sandboxFor(req)
 	c.setPolicy(res.policy, res.from, nil) // security_policy.go
 	if c.sandboxed(sandboxOrigin) {
 		c.fx().origin, c.fx().originKey = "null", ""

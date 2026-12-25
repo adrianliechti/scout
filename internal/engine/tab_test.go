@@ -38,6 +38,7 @@ func TestResolveInput(t *testing.T) {
 // testView records what a Tab shows.
 type testView struct {
 	mu         sync.Mutex
+	opened     []browser.WindowOpenEvent
 	frames     []shown
 	loc        Location
 	ch         chan struct{}
@@ -75,8 +76,14 @@ func (v *testView) poke() {
 	}
 }
 
+func (v *testView) OpenTab(w browser.WindowOpenEvent) {
+	v.mu.Lock()
+	v.opened = append(v.opened, w)
+	v.mu.Unlock()
+	v.poke()
+}
+
 func (v *testView) ShowHover(cursor, link string)           {}
-func (v *testView) OpenTab(url, origin string)              {}
 func (v *testView) ShowContextMenu(m ContextMenu)           {}
 func (v *testView) SetClipboard(item browser.ClipboardItem) {}
 

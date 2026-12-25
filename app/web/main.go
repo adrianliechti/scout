@@ -96,6 +96,10 @@ func (v *view) receive(data js.Value) {
 		signal(v.painted)
 		return
 	}
+	v.enqueue(in)
+}
+
+func (v *view) enqueue(in input) {
 	v.mu.Lock()
 	v.queue = append(v.queue, in)
 	v.mu.Unlock()
@@ -120,9 +124,12 @@ func (v *view) run() {
 				t.SetHidden(in.Hidden)
 				continue
 			}
-			if in.Type == "suggest" {
+			switch {
+			case in.popup != nil:
+				t.OpenHere(*in.popup)
+			case in.Type == "suggest":
 				v.post("suggestions", v.suggest(in))
-			} else {
+			default:
 				in.apply(t)
 			}
 		}
@@ -224,8 +231,8 @@ func (v *view) ShowHover(cursor, link string) {
 	v.post("hover", struct{ Cursor, Link string }{cursor, link})
 }
 
-// OpenTab asks for a new tab: the page has one, which opens the URL.
-func (v *view) OpenTab(url, _ string) { v.post("open", struct{ URL string }{url}) }
+// OpenTab opens the window in the tab: there are no others.
+func (v *view) OpenTab(w browser.WindowOpenEvent) { v.enqueue(input{popup: &w}) }
 
 // SetClipboard has the page write the text: the worker has no clipboard.
 func (v *view) SetClipboard(item browser.ClipboardItem) {

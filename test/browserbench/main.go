@@ -261,7 +261,7 @@ type view struct{}
 func (view) ShowFrame(browser.CompositorFrame, engine.ScrollState) {}
 func (view) ShowLocation(engine.Location)                          {}
 func (view) ShowHover(string, string)                              {}
-func (view) OpenTab(string, string)                                {}
+func (view) OpenTab(browser.WindowOpenEvent)                       {}
 func (view) ShowContextMenu(engine.ContextMenu)                    {}
 func (view) SetClipboard(browser.ClipboardItem)                    {}
 func (view) DevToolsMessages([]byte)                               {}
