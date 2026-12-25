@@ -426,3 +426,66 @@ func BenchmarkJITPointerStores(b *testing.B) {
 		}
 	}
 }
+
+// Abandoning an inline attempt discards both the assembler's branches
+// and the corresponding deferred stores. Try boundaries on either side
+// of a batch and a mixture of callbacks, slot and pointer barriers.
+func TestJITDiscardSlotBarriers(t *testing.T) {
+	if !initJITStubs() {
+		t.SkipNow()
+	}
+	fc := &funcCode{codeBody: codeBody{code: make([]instr, 3)}}
+	emit := func(keep int, rollback bool) []byte {
+		c := &jitCompiler{a: new(masm.Asm), jitFunc: jitFunc{fc: fc}}
+		store := func(n int) {
+			st := []entry{{how: isConst, val: Int(int64(n))}, {how: inStack}, {how: inLocal, idx: 0}}
+			c.flushSlots(n%9, st, false)
+			clear(st)
+		}
+		for i := range keep {
+			if i%5 == 0 {
+				c.storePointer(jBase, 0, false, barrierCheck)
+			} else {
+				store(i)
+			}
+		}
+		if rollback {
+			mark := c.a.Mark()
+			c.outOfLine(func() { t.Fatal("discarded callback ran") })
+			for i := range 2 * blocksPerBatch {
+				store(i + 1000)
+			}
+			c.a.BackTo(mark)
+			c.trimLater(keep)
+			for i, b := range c.later {
+				n := 0
+				for j := range min(blocksPerBatch, keep-i*blocksPerBatch) {
+					if (i*blocksPerBatch+j)%5 != 0 {
+						n++
+					}
+				}
+				if len(b.slots) != n {
+					t.Fatalf("kept %d blocks, batch %d has %d stores, want %d", keep, i, len(b.slots), n)
+				}
+				for _, st := range b.slots[n:cap(b.slots)] {
+					if st.stack != nil {
+						t.Fatal("retained discarded operands")
+					}
+				}
+			}
+		}
+		store(81)
+		c.outOfLine(func() { store(73) })
+		c.emitLater()
+		code, err := c.a.Finish()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	for _, keep := range []int{0, 1, 2, blocksPerBatch - 1, blocksPerBatch, blocksPerBatch + 2, 2*blocksPerBatch + 1} {
+		if !slices.Equal(emit(keep, false), emit(keep, true)) {
+			t.Fatalf("rollback changed generated code after %d blocks", keep)
+		}
+	}
+}

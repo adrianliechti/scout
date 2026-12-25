@@ -627,8 +627,8 @@ type lateBlock struct {
 	pc     int
 	locals []local
 	emit   func()
-	// A pointer barrier only needs its operands and labels. When emit
-	// is nil, keep them inline instead of allocating closures for it.
+	// When emit is nil, the block is a write barrier for a pointer
+	// or for a range of operand slots. Neither reads local registers.
 	barrier lateBarrier
 }
 
@@ -637,18 +637,30 @@ type lateBarrier struct {
 	off          int32
 	base         masm.R
 	value        bool
+	flush        bool
+	before       uint8 // number of slot ranges preceding this block in the batch
+}
+
+type slotStore struct {
+	first int
+	stack []entry
 }
 
 // Some functions have thousands of slow paths. Grow the queue a batch
 // at a time so that adding a block never copies the preceding ones.
-const blocksPerBatch = 128
+const blocksPerBatch = 127
 
-type lateBatch [blocksPerBatch]lateBlock
+// Only slot barriers need an operand range. Keep their ranges separately
+// so the much more common pointer stores need no space for a slice.
+type lateBatch struct {
+	blocks [blocksPerBatch]lateBlock
+	slots  []slotStore
+}
 
 var lateBatches = sync.Pool{New: func() any { return new(lateBatch) }}
 
 func (c *jitCompiler) lateBlock(i int) *lateBlock {
-	return &c.later[i/blocksPerBatch][i%blocksPerBatch]
+	return &c.later[i/blocksPerBatch].blocks[i%blocksPerBatch]
 }
 
 // trimLater discards blocks after a failed inline attempt or after
@@ -659,7 +671,13 @@ func (c *jitCompiler) trimLater(n int) {
 		p := c.later[last]
 		start := last * blocksPerBatch
 		keep := max(n-start, 0)
-		clear(p[keep : c.nlater-start])
+		discard := p.blocks[keep : c.nlater-start]
+		// The first discarded block records exactly how many operand
+		// ranges belong to the retained prefix, even if it isn't a flush.
+		ranges := discard[0].barrier.before
+		clear(p.slots[ranges:])
+		p.slots = p.slots[:ranges]
+		clear(discard)
 		c.nlater = start + keep
 		if keep == 0 {
 			c.later[last] = nil
@@ -716,7 +734,12 @@ func (c *jitCompiler) emitLater() {
 		if b.emit == nil {
 			p := b.barrier
 			c.a.Bind(p.slow)
-			c.shadePointer(p.base, p.off, p.value)
+			if !p.flush {
+				c.shadePointer(p.base, p.off, p.value)
+			} else {
+				st := c.later[i/blocksPerBatch].slots[p.before]
+				c.storeSlots(st.first, st.stack, barrierOn)
+			}
 			c.a.Jmp(p.resume)
 			continue
 		}
@@ -737,10 +760,10 @@ func (c *jitCompiler) emitLater() {
 // outOfLine has f emit code later, behind the function's, with what the
 // compiler knows of the function and its locals now.
 func (c *jitCompiler) outOfLine(f func()) {
-	c.queueLate(lateBlock{emit: f})
+	c.queueLate(lateBlock{emit: f}, nil)
 }
 
-func (c *jitCompiler) queueLate(b lateBlock) {
+func (c *jitCompiler) queueLate(b lateBlock, st *slotStore) {
 	// All blocks of a function share its code, labels and flow data.
 	// Only the position and local registers vary by instruction. Stack
 	// entries are saved as needed by the instruction itself.
@@ -759,9 +782,18 @@ func (c *jitCompiler) queueLate(b lateBlock) {
 		b.locals = c.late.locals
 	}
 	if c.nlater%blocksPerBatch == 0 {
+		if c.later == nil {
+			c.later = make([]*lateBatch, 0, 4)
+		}
 		c.later = append(c.later, lateBatches.Get().(*lateBatch))
 	}
-	*c.lateBlock(c.nlater) = b
+	batch := c.later[c.nlater/blocksPerBatch]
+	b.barrier.before = uint8(len(batch.slots))
+	if st != nil {
+		b.barrier.flush = true
+		batch.slots = append(batch.slots, *st)
+	}
+	batch.blocks[c.nlater%blocksPerBatch] = b
 	c.nlater++
 }
 
@@ -1067,26 +1099,23 @@ func (c *jitCompiler) flushSlots(start int, st []entry, saved bool) {
 	if c.inl == nil && !saved {
 		st = c.saveOperands(st)
 	}
-	each := func(b barrierMode) {
-		for i, e := range st {
-			if e.how != inStack {
-				c.storeMode(c.home(), c.slotOff(start+i), e, false, b)
-			}
-		}
-	}
 	if c.inl != nil {
-		each(barrierOff) // (see storePointer)
+		c.storeSlots(start, st, barrierOff) // (see storePointer)
 		return
 	}
 	slow, done := a.NewLabel(), a.NewLabel()
 	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
-	each(barrierOff)
+	c.storeSlots(start, st, barrierOff)
 	a.Bind(done)
-	c.outOfLine(func() {
-		a.Bind(slow)
-		each(barrierOn)
-		a.Jmp(done)
-	})
+	c.queueLate(lateBlock{barrier: lateBarrier{slow: slow, resume: done}}, &slotStore{start, st})
+}
+
+func (c *jitCompiler) storeSlots(start int, st []entry, b barrierMode) {
+	for i, e := range st {
+		if e.how != inStack {
+			c.storeMode(c.home(), c.slotOff(start+i), e, false, b)
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1227,7 +1256,7 @@ func (c *jitCompiler) storePointer(base masm.R, off int32, value bool, b barrier
 		slow, do := a.NewLabel(), a.NewLabel()
 		a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
 		a.Bind(do)
-		c.queueLate(lateBlock{barrier: lateBarrier{slow: slow, resume: do, base: base, off: off, value: value}})
+		c.queueLate(lateBlock{barrier: lateBarrier{slow: slow, resume: do, base: base, off: off, value: value}}, nil)
 	case barrierOn:
 		c.shadePointer(base, off, value)
 	}
