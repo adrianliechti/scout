@@ -26,6 +26,7 @@ type madeObject struct {
 	proto *Object
 	root  *Shape // that they begin with, for a literal with all properties
 	n     int    // of a literal: how many properties it has
+	room  int    // capacity needed by later oAddSlot instructions
 	// inst is of a constructor, and shape and init are what its function has:
 	// the shape, and the function that sets the fields, or nil.
 	inst  *codeInst
@@ -156,11 +157,15 @@ func (b *builder) leaks(v *value) {
 	}
 }
 
-// literal compiles OpObjectLit.
+// literal compiles ordinary OpObject and OpObjectLit.
 func (b *builder) literal(in *instr) bool {
 	m, n := b.site().object, int(in.a)
 	if m == nil || n > madeSlots {
 		return false
+	}
+	if n == 0 {
+		b.push(b.objectValue(b.newObject(m)))
+		return true
 	}
 	first := len(b.stack) - n
 	vals := make([]*value, n)
@@ -462,7 +467,7 @@ func (e *optEmitter) newObject(m *mop, out masm.R) {
 		a.MovImm(jT0, uint64(addressOf(x.proto)))
 		a.Br64Mem(masm.NE, jT0, out, offFreshProto, slow)
 	} else {
-		at := offRealmMade + int32(x.n)*madeObjectsSize
+		at := offRealmMade + int32(max(x.n, x.room))*madeObjectsSize
 		list, n = at+offObjectsList, at+offObjectsN
 		a.Ld64(out, jState, offRealm)
 	}
@@ -478,6 +483,9 @@ func (e *optEmitter) newObject(m *mop, out masm.R) {
 	if x.inst == nil {
 		a.MovImm(jT0, uint64(addressOf(x.root)))
 		a.St64(out, offObjShape, jT0)
+		if x.room > x.n {
+			a.St64Imm(out, offObjSlots+ptrSize, int32(x.n))
+		}
 	}
 	a.Bind(back)
 	e.madeByGo(m, x, out, slow, back)
@@ -498,8 +506,10 @@ func (r *Runtime) make(m *madeObject) *Object {
 		return r.newRegExpOf(m.regexp.d)
 	}
 	var vals [madeSlots]Value
-	o := r.newLiteralObject(m.root, vals[:m.n])
-	r.objectsAhead(m.n, false)
+	n := max(m.n, m.room)
+	o := r.newLiteralObject(m.root, vals[:n])
+	o.slots = o.slots[:m.n]
+	r.objectsAhead(n, false)
 	return o
 }
 

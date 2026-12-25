@@ -222,7 +222,7 @@ func (b *builder) instr(in *instr) {
 		b.callOp(in)
 	case OpNew:
 		b.newOp(in)
-	case OpObjectLit:
+	case OpObject, OpObjectLit:
 		if b.unseen() || !b.literal(in) {
 			b.step(in)
 		}
@@ -230,7 +230,7 @@ func (b *builder) instr(in *instr) {
 		if b.unseen() || !b.regexp() {
 			b.step(in)
 		}
-	case OpObject, OpArray, OpArrayPush, OpClosure, OpInstanceof,
+	case OpArray, OpArrayPush, OpClosure, OpInstanceof,
 		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal,
 		OpPow, OpRequireObjectCoercible, OpArrayHole, OpBuiltin:
 		b.step(in)
@@ -706,9 +706,18 @@ func (b *builder) putField(in *instr) {
 			b.stack = b.then
 		}
 	}
+	// An ordinary literal can be made with room for properties that
+	// follow it. Its original capacity need not force a slow store.
+	literal := false
+	if s.full {
+		if p := b.best(b.stack[at]).made(); p != nil && b.facts.fresh[p] != nil {
+			literal = p.object.inst == nil && p.object.regexp == nil
+		}
+	}
 	if len(s.accesses) == 0 || s.odd ||
 		slices.ContainsFunc(s.accesses, func(x access) bool {
-			return x.holder != nil || x.next != nil && (s.full || s.notes&noteIndex != 0) || x.next == nil && in.op == OpDefineField
+			full := s.full && (!literal || x.idx >= madeSlots)
+			return x.holder != nil || x.next != nil && (full || s.notes&noteIndex != 0) || x.next == nil && in.op == OpDefineField
 		}) {
 		b.step(in)
 		return
@@ -747,6 +756,9 @@ func (b *builder) addSlot(o *value, x *access, v *value) {
 	b.add(&value{op: oAddSlot, args: append([]*value{o}, b.parts(v)...), imm: addressOf(x.next), aux: int64(x.idx)})
 	b.kill(kills{shapes: map[int64]bool{0: true, addressOf(x.shape): true}}, nil)
 	if p := o.plain(); b.facts.fresh[p] != nil {
+		if m := p.object; m.inst == nil && m.regexp == nil && x.idx < madeSlots {
+			m.room = max(m.room, int(x.idx)+1)
+		}
 		// (which kill does not touch)
 		delete(b.facts.mem, memKey2{place2{memShape, addressOf(x.shape)}, p, nil, 0})
 		delete(b.facts.mem, memKey2{place2{what: memShape}, p, nil, int64(offObjShape)})

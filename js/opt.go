@@ -440,6 +440,10 @@ func (j *optJob) collect(r *Runtime, ci *codeInst, fc *funcCode, depth int) {
 		switch in := &fc.code[i]; in.op {
 		case OpNew:
 			s.object = r.madeBy(s)
+		case OpObject:
+			if in.a == 0 { // direct eval has a different kind of variable object
+				s.object = &madeObject{proto: r.objectProto, root: r.rootShape}
+			}
 		case OpObjectLit:
 			if shape := ci.caches[in.c].next; shape != nil {
 				s.object = &madeObject{proto: r.objectProto, root: shape, n: int(in.a)}

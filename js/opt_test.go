@@ -210,6 +210,19 @@ func TestUnmadeObjects(t *testing.T) {
 	defer func(lose int32) { optLose = lose }(optLose)
 	before := unmadeCount.Load()
 	for name, body := range map[string]string{
+		"empty literals with late escape": `
+function f(x, y) { const a = {}; a.x = x; a.link = a; a.y = y; return x === -1 ? a : a.link.x + a.y; }
+for (let i = 0; i < 400; i++) warm([i, 3]); const a = F(-1, 'v');
+log(F(4, 3), F('x', 8), a.link === a, a.x, a.y, Object.keys(a), Object.getPrototypeOf(a) === Object.prototype);`,
+		"literals with added properties": `
+function f(x, y) { const a = {}, b = { start: y }; a.x = x; a.y = y; b.other = a; b.z = x + 2; return b; }
+for (let i = 0; i < 400; i++) warm([i, 3]); const a = F(1, 2), b = F('s', 5);
+log(a !== b, a.other !== b.other, Object.keys(a), Object.keys(a.other), a.z, b.z, b.other.x, a.other.y);
+Object.defineProperty(Object.prototype, 'y', { set(v) { this.redirect = v + 1; }, configurable: true });
+const c = F(7, 9); log(c.other.y, c.other.redirect, Object.keys(c.other)); delete Object.prototype.y;`,
+		"empty literal crossing the inline slot limit": `
+function f(x, y) { const a = {}; a.a = x; a.b = y; a.c = 3; a.d = 4; a.e = 5; a.f = 6; a.g = 7; a.h = 8; a.i = 9; a.j = 10; a.k = 11; a.l = 12; a.m = 13; return a; }
+for (let i = 0; i < 400; i++) warm([i, 3]); log(JSON.stringify(F(8, 'str')));`,
 		"objects not made": `
 function P(a, b) { this.a = a; this.b = b; } P.prototype.sum = function () { return this.a + this.b; };
 function f(x, y) { const p = new P(x, y), q = new P(p.sum(), p); return q.a + q.b.b * 2; }
