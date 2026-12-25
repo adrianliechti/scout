@@ -134,8 +134,8 @@ func (r *Runtime) initLegacyRegExp(ctor *Object) {
 	}
 }
 
-func newRegexpData(re *regexp.Regexp, source *String, flags string) *regexpData {
-	return &regexpData{re: re, source: source, flags: flags, named: re.HasNamedGroups(),
+func newRegexpData(re *regexp.Regexp, source *String, flags string) regexpData {
+	return regexpData{re: re, source: source, flags: flags, named: re.HasNamedGroups(),
 		global:      strings.IndexByte(flags, 'g') >= 0,
 		sticky:      strings.IndexByte(flags, 'y') >= 0,
 		fullUnicode: strings.ContainsAny(flags, "uv"),
@@ -239,7 +239,7 @@ func (r *Runtime) regexpInitialize(o *Object, pattern, flags Value) *Object {
 	if od, ok := o.internal().(*regexpData); ok {
 		nd.realm, nd.legacy = od.realm, od.legacy
 	}
-	o.extend().internal = nd
+	o.extend().internal = &nd
 	if !r.set(o, atomLastIndex, Number(0), objVal(o)) {
 		r.throwReadOnly(o, atomLastIndex)
 	}
@@ -274,7 +274,7 @@ type regexpCall struct {
 // code before.
 type regexpLiteral struct {
 	pattern, flags *String
-	d              *regexpData
+	ext            *objExt
 }
 
 func (r *Runtime) newRegExpFromLiteral(pattern, flags *String) *Object {
@@ -282,24 +282,25 @@ func (r *Runtime) newRegExpFromLiteral(pattern, flags *String) *Object {
 	l := &r.realm.regexpLiterals[uintptr(unsafe.Pointer(pattern))>>5%uintptr(len(realm{}.regexpLiterals))]
 	if l.pattern != pattern || l.flags != flags {
 		re := r.compileRegExp(pattern, flags.String())
-		d := newRegexpData(re, pattern, flags.String())
-		d.realm, d.legacy = r.realm, true
-		*l = regexpLiteral{pattern, flags, d}
+		shared := &struct {
+			x    objExt
+			data regexpData
+		}{data: newRegexpData(re, pattern, flags.String())}
+		shared.data.realm, shared.data.legacy = r.realm, true
+		shared.x.internal = &shared.data
+		*l = regexpLiteral{pattern, flags, &shared.x}
 	}
-	return r.newRegExpOf(l.d)
+	return r.newRegExpOf(l.ext)
 }
 
-// newRegExpOf returns a new object that has d, as a literal makes it.
-func (r *Runtime) newRegExpOf(d *regexpData) *Object {
-	o := &struct {
-		extObject
-		slots [1]Value
-	}{}
-	o.slots[0] = Number(0)
-	o.x.internal = d
-	o.shape, o.proto, o.class, o.flags = r.regexpInstShape, r.regexpProto, classRegExp, objExtensible
-	o.Object.slots, o.ext = o.slots[:], &o.x
-	return &o.Object
+// Each evaluation has its own identity and lastIndex. The compiled
+// expression can live longer than its entry in regexpLiterals.
+func (r *Runtime) newRegExpOf(ext *objExt) *Object {
+	p := &withValues[Object, [1]Value]{}
+	p.buf[0] = Number(0)
+	p.head = Object{shape: r.regexpInstShape, proto: r.regexpProto, class: classRegExp, flags: objExtensible,
+		slots: p.buf[:], ext: ext, sharedExt: true}
+	return &p.head
 }
 
 func (r *Runtime) thisRegExp(v Value, method string) (*Object, *regexpData) {

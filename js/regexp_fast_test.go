@@ -54,3 +54,45 @@ func TestRegExpFastPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestRegExpLiteralIsolation(t *testing.T) {
+	re := New().Realm()
+	got := mustRun(t, re, `
+		function lit() {return /a+/g}
+		const seen = new WeakSet(), values = new WeakMap();
+		for (let i = 0; i < 300; i++) {
+			const a = lit(), b = lit();
+			if (a === b || seen.has(a) || seen.has(b)) throw Error("identity");
+			seen.add(a);
+			values.set(b, i);
+			if (seen.has(b) || values.has(a) || values.get(b) !== i) throw Error("weak key");
+			if (!a.test("aa") || b.lastIndex !== 0 || a.lastIndex !== 2) throw Error("lastIndex");
+			a.compile("b", "i");
+			if (!a.test("B") || !b.test("aa") || !seen.has(a)) throw Error("compile");
+			const c = lit();
+			c.compile("c", "g");
+			if (!c.test("c") || lit().source !== "a+" || lit().lastIndex !== 0) throw Error("literal");
+		}
+		"ok"
+	`)
+	if got.String() != "ok" {
+		t.Fatal(got)
+	}
+}
+
+func TestRegExpLiteralSnapshot(t *testing.T) {
+	r := New()
+	pattern, flags := NewString("abc"), NewString("g")
+	a := r.newRegExpFromLiteral(pattern, flags)
+	b := r.newRegExpFromLiteral(pattern, flags)
+	snapshot := a.Snapshot()
+	if a == b || a.ext != b.ext || snapshot.ext == a.ext || snapshot.sharedExt {
+		t.Fatal("invalid extension sharing")
+	}
+	// Exercise the first write without touching the per-object property slots.
+	before := b.internal()
+	a.extend().internal = nil
+	if b.internal() != before || snapshot.internal() != before || b.internal() == nil {
+		t.Fatal("mutating one literal changed another")
+	}
+}

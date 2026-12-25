@@ -85,9 +85,10 @@ type Object struct {
 	// objects that their size decides how long that takes.
 	ext *objExt
 	// alen is the length of an array in slow (dictionary element) mode.
-	alen  uint32
-	class classID
-	flags objFlags
+	alen      uint32
+	class     classID
+	sharedExt bool // literal RegExps share immutable data until extend
+	flags     objFlags
 }
 
 // objExt extends an Object.
@@ -126,6 +127,10 @@ func (p *extObject) init(o Object, x objExt) *Object {
 func (o *Object) extend() *objExt {
 	if o.ext == nil {
 		o.ext = new(objExt)
+	} else if o.sharedExt {
+		// A WeakMap key or RegExp.prototype.compile needs its own extension.
+		x := *o.ext
+		o.ext, o.sharedExt = &x, false
 	}
 	return o.ext
 }

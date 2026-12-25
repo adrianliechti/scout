@@ -620,7 +620,7 @@ func (r *Runtime) make(m *madeObject) *Object {
 		return r.takeFreshOf(&m.inst.fresh, m.proto)
 	}
 	if m.regexp != nil {
-		return r.newRegExpOf(m.regexp.d)
+		return r.newRegExpOf(m.regexp.lent.ext)
 	}
 	var vals [madeSlots]Value
 	n := max(m.n, m.room)
@@ -663,7 +663,7 @@ func (u *unmade) get(i uint32) Value {
 	case m.inst != nil:
 		o = newObjectRoom(m.proto, m.root, max(m.inst.fresh.slots, int(x.n)))
 	case m.regexp != nil:
-		o = u.r.newRegExpOf(m.regexp.d)
+		o = u.r.newRegExpOf(m.regexp.lent.ext)
 		o.slots = o.slots[:0]
 	default:
 		o = newObjectRoom(m.proto, m.root, int(x.n))
