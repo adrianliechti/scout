@@ -729,37 +729,38 @@ func (fs *funcState) bindDepth(l *label, depth int) {
 	fs.depth = depth
 }
 
-func (fs *funcState) constIdx(v Value) int32 {
-	switch v.Kind() {
-	case KindString:
-		key := v.str().WTF8()
-		if i, ok := fs.constStr[key]; ok {
-			return int32(i)
-		}
-		if fs.constStr == nil {
-			fs.constStr = map[string]int{}
-		}
-		fs.consts = append(fs.consts, v)
-		fs.constStr[key] = len(fs.consts) - 1
-		return int32(len(fs.consts) - 1)
-	case KindNumber:
-		bits := math.Float64bits(v.num())
-		if i, ok := fs.constNum[bits]; ok {
-			return int32(i)
-		}
-		if fs.constNum == nil {
-			fs.constNum = map[uint64]int{}
-		}
-		fs.consts = append(fs.consts, v)
-		fs.constNum[bits] = len(fs.consts) - 1
-		return int32(len(fs.consts) - 1)
+// stringIdx looks up the parser's WTF-8 bytes before making a JS
+// string. This also avoids encoding a wide literal back to WTF-8.
+func (fs *funcState) stringIdx(s string) int32 {
+	if i, ok := fs.constStr[s]; ok {
+		return int32(i)
 	}
+	if fs.constStr == nil {
+		fs.constStr = map[string]int{}
+	}
+	fs.constStr[s] = len(fs.consts)
+	return fs.addConst(StringValue(s))
+}
+
+func (fs *funcState) numberIdx(v Value) int32 {
+	bits := math.Float64bits(v.num())
+	if i, ok := fs.constNum[bits]; ok {
+		return int32(i)
+	}
+	if fs.constNum == nil {
+		fs.constNum = map[uint64]int{}
+	}
+	fs.constNum[bits] = len(fs.consts)
+	return fs.addConst(v)
+}
+
+func (fs *funcState) addConst(v Value) int32 {
 	fs.consts = append(fs.consts, v)
 	return int32(len(fs.consts) - 1)
 }
 
 func (fs *funcState) emitString(s string) {
-	fs.emit(OpConst, fs.constIdx(StringValue(s)), 0)
+	fs.emit(OpConst, fs.stringIdx(s), 0)
 }
 
 func (fs *funcState) emitNumber(f float64) {
@@ -767,7 +768,7 @@ func (fs *funcState) emitNumber(f float64) {
 		fs.emit(OpInt, i, 0)
 		return
 	}
-	fs.emit(OpConst, fs.constIdx(Number(f)), 0)
+	fs.emit(OpConst, fs.numberIdx(Number(f)), 0)
 }
 
 func (fs *funcState) atom(name string) int32 {
