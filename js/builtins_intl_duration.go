@@ -173,31 +173,56 @@ func (df *intlDurationFormat) unit(i int) *intl.DurationUnit {
 	return &df.numbers[i]
 }
 
-// Textual styles can write the units into the result buffer in list
-// order. The digital style has a separate group of clock components.
+// Write textual fields and the digital group in the locale's list
+// order, without first building a list of parts for every number.
 func (df *intlDurationFormat) formatString(d temporalDurationFields) Value {
-	if df.firstNumeric < len(durationUnits) {
+	if df.firstNumeric > 6 && df.firstNumeric < len(durationUnits) {
+		// A fractional textual unit still needs plural and affix processing.
 		return StringValue(joinIntlParts(df.format(d)))
 	}
 	var fields [10]int
 	n := 0
-	for i, x := range d {
-		if x != 0 || df.displays[i] != "auto" {
+	for i := 0; i < df.firstNumeric; i++ {
+		if d[i] != 0 || df.displays[i] != "auto" {
 			fields[n] = i
 			n++
 		}
 	}
 	var buf [192]byte
 	b := buf[:0]
-	j := 0
 	neg := d.sign() < 0
-	for _, part := range df.pattern(n) {
+	var clock [3]bool
+	if df.firstNumeric <= 6 {
+		clock = df.clockFields(d)
+		if clock != [3]bool{} {
+			fields[n] = df.firstNumeric
+			n++
+		}
+	}
+	if n == 0 {
+		return strVal(emptyString)
+	}
+	// The one-element pattern has no locale-dependent literals.
+	parts := []intl.Part{{Type: "element"}}
+	if n > 1 {
+		parts = df.pattern(n)
+	}
+	j := 0
+	for _, part := range parts {
 		if part.Type != "element" {
 			b = append(b, part.Value...)
 			continue
 		}
 		i := fields[j]
-		b = df.unit(i).Append(b, math.Abs(d[i]), neg && j == 0)
+		if i == df.firstNumeric {
+			var ok bool
+			b, ok = df.appendClock(b, d, clock, neg && j == 0)
+			if !ok {
+				return StringValue(joinIntlParts(df.format(d)))
+			}
+		} else {
+			b = df.unit(i).Append(b, math.Abs(d[i]), neg && j == 0)
+		}
 		j++
 	}
 	return localizedString(b)
@@ -206,13 +231,9 @@ func (df *intlDurationFormat) formatString(d temporalDurationFields) Value {
 // A numeric subsecond field is part of the preceding unit. Construct
 // its decimal from the exact elapsed time. Adding a floating-point
 // fraction to a large second count would discard the low digits.
-func (df *intlDurationFormat) fieldValue(d temporalDurationFields, i int, o *intl.NumberOptions) intl.Decimal {
+func (df *intlDurationFormat) fieldValue(d temporalDurationFields, i int) intl.Decimal {
 	if i < 6 || i >= 9 || df.styles[i+1] != "numeric" {
 		return intl.FromFloat(math.Abs(d[i]))
-	}
-	o.MaxFrac = 9
-	if df.fracDigits >= 0 {
-		o.MinFrac, o.MaxFrac = df.fracDigits, df.fracDigits
 	}
 	t := d.elapsed(temporalUnit(i))
 	if t.days < 0 {
@@ -224,6 +245,58 @@ func (df *intlDurationFormat) fieldValue(d temporalDurationFields, i int, o *int
 		digits = append(digits, '0'+byte(t.ns/place%10))
 	}
 	return intl.FromInt(string(digits)).Shift(3 * (i - 9))
+}
+
+func (df *intlDurationFormat) fractionOptions(o *intl.NumberOptions) {
+	o.MaxFrac = 9
+	if df.fracDigits >= 0 {
+		o.MinFrac, o.MaxFrac = df.fracDigits, df.fracDigits
+	}
+}
+
+// Each numeric field always uses the same decimal options.
+func (df *intlDurationFormat) clockNumber(i int) *intl.NumberFormatter {
+	if f := df.numbers[i].NumberFormatter; f != nil {
+		return f
+	}
+	o := intl.NumberOptions{Style: "decimal", UseGrouping: "false"}
+	if df.styles[i] == "2-digit" {
+		o.MinInt = 2
+	}
+	if i == 6 {
+		df.fractionOptions(&o)
+	}
+	return df.numberFormatter(i, o)
+}
+
+// appendClock uses integer seconds and nanoseconds even for very long
+// durations. A floating point intermediate would lose the low digits.
+func (df *intlDurationFormat) appendClock(b []byte, d temporalDurationFields, fields [3]bool, neg bool) ([]byte, bool) {
+	start := len(b)
+	for k, show := range fields {
+		if !show {
+			continue
+		}
+		i := k + 4
+		whole, ns := int64(math.Abs(d[i])), int64(0)
+		if i == 6 {
+			t := d.elapsed(unitSecond)
+			if t.days < 0 {
+				t = t.neg()
+			}
+			whole, ns = t.seconds(), t.ns%nsSecond
+		}
+		if len(b) > start {
+			b = append(b, df.separator()...)
+		}
+		var ok bool
+		b, ok = df.clockNumber(i).AppendClock(b, whole, ns, neg)
+		if !ok {
+			return nil, false
+		}
+		neg = false
+	}
+	return b, true
 }
 
 // clockFields decides which fields to show before rounding. When hours
@@ -261,16 +334,12 @@ func (df *intlDurationFormat) format(d temporalDurationFields) []intl.Part {
 					continue
 				}
 				j := 4 + k
-				o := intl.NumberOptions{Style: "decimal", UseGrouping: "false"}
-				if df.styles[j] == "2-digit" {
-					o.MinInt = 2
-				}
-				frac := df.fieldValue(d, j, &o)
+				frac := df.fieldValue(d, j)
 				frac.Neg = neg && len(groups) == 0 && len(part) == 0
 				if len(part) > 0 {
 					part = append(part, intl.Part{Type: "literal", Value: df.separator()})
 				}
-				for _, p := range df.numberFormatter(j, o).Format(frac) {
+				for _, p := range df.clockNumber(j).Format(frac) {
 					p.Source = durationUnits[j].unit
 					part = append(part, p)
 				}
@@ -285,7 +354,10 @@ func (df *intlDurationFormat) format(d temporalDurationFields) []intl.Part {
 			continue
 		}
 		o := intl.NumberOptions{Style: "unit", Unit: durationUnits[i].unit, UnitDisplay: st}
-		val := df.fieldValue(d, i, &o)
+		if fraction {
+			df.fractionOptions(&o)
+		}
+		val := df.fieldValue(d, i)
 		if fraction && val.IsZero() && df.displays[i] == "auto" {
 			break
 		}

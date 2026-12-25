@@ -591,3 +591,22 @@ func TestDurationFormatFields(t *testing.T) {
 		}
 	}
 }
+
+func TestDurationClockMatchesParts(t *testing.T) {
+	got := runJS(t, `
+ const values = [
+     {hours: 2}, {minutes: -3}, {seconds: 1, nanoseconds: 999},
+     {days: -5, hours: -1, milliseconds: -11},
+     {seconds: 9007199254740991, milliseconds: 234, microseconds: 567, nanoseconds: 891},
+ ];
+ ["en", "de", "bn", "fa", "ar-EG", "fi", "zh-u-nu-hanidec"].every(locale =>
+     [{style: "digital"}, {style: "digital", hoursDisplay: "auto", fractionalDigits: 7},
+      {minutes: "numeric", secondsDisplay: "auto", fractionalDigits: 0}].every(opts => {
+         const fmt = new Intl.DurationFormat(locale, opts);
+         return values.every(d => fmt.format(d) === fmt.formatToParts(d).map(p => p.value).join(""));
+     }))
+ `)
+	if got != "true" {
+		t.Fatal(got)
+	}
+}

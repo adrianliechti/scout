@@ -532,13 +532,7 @@ func (u *DurationUnit) Append(dst []byte, n float64, neg bool) []byte {
 			if !ok {
 				return dst
 			}
-			if f.ns == "latn" {
-				dst = append(dst, digits...)
-			} else {
-				for _, digit := range digits {
-					dst = append(dst, f.digits[digit-'0']...)
-				}
-			}
+			dst = f.appendDigits(dst, digits)
 			return append(dst, after...)
 		}
 	}
@@ -546,6 +540,46 @@ func (u *DurationUnit) Append(dst []byte, n float64, neg bool) []byte {
 	d.Neg = neg
 	for _, p := range f.Format(d) {
 		dst = append(dst, p.Value...)
+	}
+	return dst
+}
+
+// AppendClock writes a duration's ungrouped clock field. The integer and
+// fractional values come from exact elapsed time and the rounding mode is
+// trunc. Leave uncommon affix patterns to the normal formatting path.
+func (f *NumberFormatter) AppendClock(dst []byte, integer, nanos int64, neg bool) ([]byte, bool) {
+	if len(f.pat.pre) != 0 || len(f.pat.suf) != 0 || neg && f.pat.hasNeg || f.O.MaxFrac > 9 {
+		return dst, false
+	}
+	if neg {
+		dst = append(dst, f.sym.minus...)
+	}
+	var buf [24]byte
+	digits := strconv.AppendInt(buf[:0], integer, 10)
+	if len(digits) < f.O.MinInt {
+		dst = append(dst, f.digits[0]...)
+	}
+	dst = f.appendDigits(dst, digits)
+	if f.O.MaxFrac != 0 && (nanos != 0 || f.O.MinFrac != 0) {
+		// The leading 1 pads the fractional part to nine places.
+		frac := strconv.AppendInt(buf[:0], 1000000000+nanos, 10)[1 : 1+f.O.MaxFrac]
+		for len(frac) > f.O.MinFrac && frac[len(frac)-1] == '0' {
+			frac = frac[:len(frac)-1]
+		}
+		if len(frac) != 0 {
+			dst = append(dst, f.sym.decimal...)
+			dst = f.appendDigits(dst, frac)
+		}
+	}
+	return dst, true
+}
+
+func (f *NumberFormatter) appendDigits(dst, digits []byte) []byte {
+	if f.ns == "latn" {
+		return append(dst, digits...)
+	}
+	for _, digit := range digits {
+		dst = append(dst, f.digits[digit-'0']...)
 	}
 	return dst
 }
