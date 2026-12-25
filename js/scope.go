@@ -374,7 +374,10 @@ func (rs *resolver) resolveArgReads() {
 // declaration of F, including the top level of stmts).
 func collectVarNames(stmts []parser.Stmt, fn func(id *parser.Identifier), annexB func(fd *parser.FuncDecl)) {
 	w := varWalker{fn: fn, annexB: annexB}
-	w.push(varFrame{top: stmts})
+	if annexB != nil {
+		w.varFrames = &varFrames{top: stmts}
+		w.push(varFrame{})
+	}
 	for _, s := range stmts {
 		w.walk(s, true)
 	}
@@ -383,32 +386,59 @@ func collectVarNames(stmts []parser.Stmt, fn func(id *parser.Identifier), annexB
 type varWalker struct {
 	fn     func(id *parser.Identifier)
 	annexB func(fd *parser.FuncDecl)
-	frames []varFrame // the blocks around the statement, if annexB is set
+	*varFrames
+}
+
+// Keep the stack separate from the callbacks so extending it doesn't
+// make the callbacks and their captures escape.
+type varFrames struct {
+	top   []parser.Stmt
+	depth int
+	local [4]varFrame
+	extra []varFrame
 }
 
 // A varFrame has the lexical names of a block, or of what else has some: a
 // loop's head, a catch parameter. They are collected when they are needed, for
 // a function declared in a block, which is rare.
 type varFrame struct {
-	top        []parser.Stmt // the statements all of it is about, or
 	node       parser.Node
 	lex, funcs map[string]bool // funcs are those of a block
 	collected  bool
 }
 
-func (w *varWalker) push(f varFrame) {
-	if w.annexB != nil {
-		w.frames = append(w.frames, f)
+// Most functions have only a few enclosing blocks. Keep those on
+// the stack and grow a separate slice for unusually deep nesting.
+func (w *varFrames) push(f varFrame) {
+	if w == nil {
+		return
+	}
+	if w.depth < len(w.local) {
+		w.local[w.depth] = f
+	} else {
+		w.extra = append(w.extra, f)
+	}
+	w.depth++
+}
+
+func (w *varFrames) pop() {
+	if w == nil {
+		return
+	}
+	w.depth--
+	if w.depth >= len(w.local) {
+		w.extra = w.extra[:len(w.extra)-1]
 	}
 }
 
-func (w *varWalker) pop() {
-	if w.annexB != nil {
-		w.frames = w.frames[:len(w.frames)-1]
+func (w *varFrames) frame(i int) *varFrame {
+	if i < len(w.local) {
+		return &w.local[i]
 	}
+	return &w.extra[i-len(w.local)]
 }
 
-func (f *varFrame) collect() {
+func (f *varFrame) collect(top []parser.Stmt) {
 	f.collected = true
 	f.lex, f.funcs = map[string]bool{}, map[string]bool{}
 	switch n := f.node.(type) {
@@ -427,7 +457,7 @@ func (f *varFrame) collect() {
 	case *parser.TryStmt:
 		f.addPattern(n.Param)
 	default:
-		for _, s := range f.top {
+		for _, s := range top {
 			f.addLex(s)
 		}
 		clear(f.funcs) // (functions are var-scoped there)
@@ -470,13 +500,13 @@ func (f *varFrame) addLex(s parser.Stmt) {
 
 // conflicts reports whether name is declared around the block that declares a
 // function of that name, or lexically in it.
-func (w *varWalker) conflicts(name string) bool {
-	for i := range w.frames {
-		f := &w.frames[i]
+func (w *varFrames) conflicts(name string) bool {
+	for i := range w.depth {
+		f := w.frame(i)
 		if !f.collected {
-			f.collect()
+			f.collect(w.top)
 		}
-		if f.lex[name] || i < len(w.frames)-1 && f.funcs[name] {
+		if f.lex[name] || i < w.depth-1 && f.funcs[name] {
 			return true
 		}
 	}
@@ -1064,17 +1094,20 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 			rs.addRef(name, sc)
 		}
 	}
-	collectVarNames(f.Body, func(id *parser.Identifier) {
-		declareVar(id.Name)
-	}, func(fd *parser.FuncDecl) {
-		if !fs.strict && !fd.F.IsAsync && !fd.F.IsGenerator {
+	var annexB func(*parser.FuncDecl)
+	if !fs.strict {
+		annexB = func(fd *parser.FuncDecl) {
+			if fd.F.IsAsync || fd.F.IsGenerator {
+				return
+			}
 			if v := sc.get(fd.F.Name.Name); v != nil && v.kind == vkParam {
 				return // B.3.2.1: F is not a parameter name
 			}
 			declareVar(fd.F.Name.Name)
 			rs.c.annexB[fd] = true
 		}
-	})
+	}
+	collectVarNames(f.Body, func(id *parser.Identifier) { declareVar(id.Name) }, annexB)
 	// top-level function declarations
 	for _, st := range f.Body {
 		st2 := st
