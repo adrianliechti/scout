@@ -145,3 +145,45 @@ func TestPromiseCombinatorIteratorClose(t *testing.T) {
 		t.Fatalf("got %v (%v), want %s", got, err, want)
 	}
 }
+
+func TestKeyedPromiseCombinators(t *testing.T) {
+	rt := New()
+	if _, err := rt.RunScript("inputs", `
+ let log=[], sym=Symbol("s"), finish;
+ let wait=new Promise(resolve=>{finish=resolve});
+ const src={get first(){delete this.deleted;this.late=1;return wait},deleted:0,["__proto__"]:7,[sym]:3};
+ Object.defineProperty(src,"hidden",{get(){throw Error("hidden")}})
+ Promise.allKeyed(src).then(o=>{
+   log.push([Object.getPrototypeOf(o)===null,Reflect.ownKeys(o).map(String).join(":"),o.first,o.__proto__,o[sym]].join("/"));
+ });
+ Promise.allSettledKeyed({err:Promise.reject(9),ok:8}).then(o=>log.push(o.err.reason+"-"+o.ok.value));
+ finish(6);
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, rt.Realm(), "log.join()").String(); got != "9-8,true/first:__proto__:Symbol(s)/6/7/3" {
+		t.Fatal(got)
+	}
+}
+
+func TestPromiseCombinatorInputLengthChanges(t *testing.T) {
+	rt := New()
+	if _, err := rt.RunScript("inputs", `
+ let log=[];
+ class P extends Promise {
+  static resolve(x){
+   if(x===1) grow.push(2);
+   if(x===3) shrink.length=1;
+   return super.resolve(x)
+  }
+ }
+ const grow=[1],shrink=[3,4,5];
+ P.all(grow).then(a=>log.push(a.join(".")));
+ P.all(shrink).then(a=>log.push(a.join(".")));
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRun(t, rt.Realm(), "log.join()").String(); got != "1.2,3" {
+		t.Fatal(got)
+	}
+}

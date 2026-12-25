@@ -194,16 +194,15 @@ func (r *Runtime) newNativeCapability() *promiseCapability {
 	return &c.cap
 }
 
-func (c *promiseCapability) doResolve(r *Runtime, v Value) {
-	if c.native != nil {
-		if c.done {
-			return
-		}
+func (c *promiseCapability) doResolve(r *Runtime, v Value) Value {
+	if c.native == nil {
+		return r.call(c.resolve, Undefined, v)
+	}
+	if !c.done {
 		c.done = true
 		r.resolvePromise(c.native, v)
-		return
 	}
-	r.call(c.resolve, Undefined, v)
+	return Undefined
 }
 
 func (c *promiseCapability) doReject(r *Runtime, v Value) {
@@ -705,6 +704,12 @@ func (r *Runtime) initPromise() {
 	r.defineFunc(ctor, "allSettled", 1, func(r *Runtime, this Value, args []Value) Value {
 		return r.promiseCombinator(this, arg(args, 0), combAllSettled)
 	})
+	r.defineFunc(ctor, "allKeyed", 1, func(r *Runtime, this Value, args []Value) Value {
+		return r.promiseKeyed(this, arg(args, 0), combAllKeyed)
+	})
+	r.defineFunc(ctor, "allSettledKeyed", 1, func(r *Runtime, this Value, args []Value) Value {
+		return r.promiseKeyed(this, arg(args, 0), combAllSettledKeyed)
+	})
 	r.defineFunc(ctor, "any", 1, func(r *Runtime, this Value, args []Value) Value {
 		return r.promiseCombinator(this, arg(args, 0), combAny)
 	})
@@ -793,10 +798,17 @@ const (
 	combAllSettled
 	combAny
 	combRace
+	combAllKeyed
+	combAllSettledKeyed
 )
 
+func (k combKind) all() bool { return k == combAll || k == combAllKeyed }
+
 // combNames are the combinators that stack traces show.
-var combNames = [...]string{combAll: "Promise.all", combAllSettled: "Promise.allSettled", combRace: ""}
+var combNames = [...]string{
+	combAll: "Promise.all", combAllSettled: "Promise.allSettled",
+	combAllKeyed: "Promise.allKeyed", combAllSettledKeyed: "Promise.allSettledKeyed",
+}
 
 // combinator is what Promise.all, allSettled, any or race waits with.
 type combinator struct {
@@ -804,15 +816,22 @@ type combinator struct {
 	cap  *promiseCapability
 	// values has the outcomes so far, and remaining counts those to come
 	values    []Value
+	keys      []Atom // for the keyed variants, in enumeration order
 	remaining int
 }
 
 // done counts an outcome that is there.
-func (c *combinator) done(r *Runtime) {
+func (c *combinator) done(r *Runtime) Value {
 	if c.remaining--; c.remaining > 0 {
-		return
+		return Undefined
 	}
 	switch c.kind {
+	case combAllKeyed, combAllSettledKeyed:
+		o := r.newObjectProto(nil, classObject)
+		for i, k := range c.keys {
+			r.createDataProperty(o, k, c.values[i])
+		}
+		return c.cap.doResolve(r, objVal(o))
 	case combAll, combAllSettled:
 		c.cap.doResolve(r, objVal(r.newArrayFrom(c.values)))
 	case combAny:
@@ -820,12 +839,13 @@ func (c *combinator) done(r *Runtime) {
 		r.setOwn(e, atomErrors, objVal(r.newArrayFrom(c.values)), propHidden)
 		c.cap.doReject(r, objVal(e))
 	}
+	return Undefined
 }
 
 // settled takes v, the outcome of promise i.
-func (c *combinator) settled(r *Runtime, i int, v Value, fulfilled bool) {
+func (c *combinator) settled(r *Runtime, i int, v Value, fulfilled bool) Value {
 	switch {
-	case c.kind == combAllSettled:
+	case c.kind == combAllSettled || c.kind == combAllSettledKeyed:
 		o := r.NewObject()
 		if fulfilled {
 			r.createDataProperty(o, atomStatus, StringValue("fulfilled"))
@@ -835,17 +855,17 @@ func (c *combinator) settled(r *Runtime, i int, v Value, fulfilled bool) {
 			r.createDataProperty(o, atomReason, v)
 		}
 		v = objVal(o)
-	case c.kind == combRace || fulfilled != (c.kind == combAll):
+	case c.kind == combRace || fulfilled != c.kind.all():
 		// it decides
 		if fulfilled {
 			c.cap.doResolve(r, v)
 		} else {
 			c.cap.doReject(r, v)
 		}
-		return
+		return Undefined
 	}
 	c.values[i] = v
-	c.done(r)
+	return c.done(r)
 }
 
 // element makes the functions that then gets for promise i: undefined for an
@@ -856,7 +876,7 @@ func (c *combinator) element(r *Runtime, i int) (onFulfilled, onRejected Value) 
 		f := r.newNativeFunc("", 1, func(r *Runtime, _ Value, a []Value) Value {
 			if !called {
 				called = true
-				c.settled(r, i, arg(a, 0), fulfilled)
+				return c.settled(r, i, arg(a, 0), fulfilled)
 			}
 			return Undefined
 		})
@@ -868,10 +888,50 @@ func (c *combinator) element(r *Runtime, i int) (onFulfilled, onRejected Value) 
 	if c.kind != combAny {
 		onFulfilled = settle(true)
 	}
-	if c.kind != combAll {
+	if !c.kind.all() {
 		onRejected = settle(false)
 	}
 	return onFulfilled, onRejected
+}
+
+func (r *Runtime) getPromiseResolve(ctor Value) Value {
+	resolve := r.get(ctor.obj(), atomResolve, ctor)
+	if !resolve.isCallable() {
+		panic(r.newTypeError("resolve is not a function"))
+	}
+	return resolve
+}
+
+// promiseKeyed visits enumerable own keys, including symbols. Get each
+// value and attach its reactions before observing the next descriptor.
+func (r *Runtime) promiseKeyed(ctor, input Value, kind combKind) Value {
+	cap := r.newPromiseCapability(ctor)
+	exc := r.tryCall(func() {
+		resolve := r.getPromiseResolve(ctor)
+		if !input.IsObject() {
+			panic(r.newTypeError("%s requires an object", combNames[kind]))
+		}
+		keys := r.ownPropertyKeys(input.obj())
+		c := &combinator{kind: kind, cap: cap, remaining: 1,
+			keys: make([]Atom, 0, len(keys)), values: make([]Value, 0, len(keys))}
+		slot := 0
+		for _, k := range keys {
+			if enumerable, _ := r.ownEnumerable(input.obj(), k, &slot); !enumerable {
+				continue
+			}
+			v := r.get(input.obj(), k, input)
+			i := len(c.keys)
+			c.keys = append(c.keys, k)
+			c.values = append(c.values, Undefined)
+			c.remaining++
+			r.combineValue(c, i, ctor, resolve, v)
+		}
+		c.done(r)
+	})
+	if exc != nil {
+		cap.doReject(r, exc.val)
+	}
+	return cap.promise
 }
 
 // promiseCombinator implements Promise.all/allSettled/any/race (§27.2.4).
@@ -880,10 +940,7 @@ func (r *Runtime) promiseCombinator(ctor Value, iterable Value, kind combKind) V
 	var promiseResolve Value
 	var it *iterRecord
 	exc := r.tryCall(func() {
-		promiseResolve = r.get(ctor.obj(), atomResolve, ctor)
-		if !promiseResolve.isCallable() {
-			panic(r.newTypeError("resolve is not a function"))
-		}
+		promiseResolve = r.getPromiseResolve(ctor)
 		it = r.getIterator(iterable, false)
 	})
 	if exc != nil {
@@ -891,6 +948,13 @@ func (r *Runtime) promiseCombinator(ctor Value, iterable Value, kind combKind) V
 		return cap.promise
 	}
 	c := &combinator{kind: kind, cap: cap, remaining: 1}
+	// A dense input gives us a size hint without reading any JS properties.
+	// Resolution can still change the array while the iterator runs.
+	if kind != combRace && it.arr != nil {
+		if a := it.arr.dense(); a != nil {
+			c.values = make([]Value, 0, min(len(a.arr), 1024))
+		}
+	}
 	// IteratorStepValue errors do not close the iterator. Failures while
 	// resolving a yielded value or invoking then do.
 	processing := false
@@ -905,13 +969,7 @@ func (r *Runtime) promiseCombinator(ctor Value, iterable Value, kind combKind) V
 				c.remaining++
 			}
 			processing = true
-			var next Value
-			if promiseResolve.IsObject() && promiseResolve.obj() == r.promiseResolveFn {
-				next = r.promiseResolve(ctor.obj(), v)
-			} else {
-				next = r.call(promiseResolve, ctor, v)
-			}
-			r.combineThen(c, i, next)
+			r.combineValue(c, i, ctor, promiseResolve, v)
 			processing = false
 		}
 		if kind != combRace {
@@ -927,8 +985,14 @@ func (r *Runtime) promiseCombinator(ctor Value, iterable Value, kind combKind) V
 	return cap.promise
 }
 
-// combineThen calls the then method of p, the i-th input promise.
-func (r *Runtime) combineThen(c *combinator, i int, p Value) {
+// combineValue resolves the i-th input and attaches its reactions.
+func (r *Runtime) combineValue(c *combinator, i int, ctor, resolve, v Value) {
+	var p Value
+	if resolve.obj() == r.promiseResolveFn {
+		p = r.promiseResolve(ctor.obj(), v)
+	} else {
+		p = r.call(resolve, ctor, v)
+	}
 	if c.cap.native != nil && p.IsObject() && r.plainPromise(p.obj()) {
 		// nobody gets the functions that then is called with, or the promise
 		// that it returns
