@@ -120,3 +120,47 @@ func TestParseInvalid(t *testing.T) {
 		}
 	}
 }
+
+// These forms start as valid expressions. Only the enclosing assignment
+// or arrow tells the parser which rules to apply.
+func TestCoverGrammar(t *testing.T) {
+	for _, src := range []string{
+		`0, [...xs,] = []`,
+		`0, {...x,} = {}`,
+		`([{...x,}]) => 1`,
+		`async (...args,) => 1`,
+		`async (x = await) => 1`,
+		`async (x = {await}) => 1`,
+		`async (x = (...await) => 1) => 1`,
+		`async (x = await => 1) => 1`,
+		`async () => { (x = await/r/g) => 1 }`,
+		`function* g() { (x = yield) => 1 }`,
+		`function* g() { (x = yield y, z = function*(){yield 0}) => 1 }`,
+		`class C { #x; f(){ return #x in () => 1 } }`,
+		`a && async () => 1`,
+		`a ** () => 1`,
+		`new () => 1`,
+		`!() => 1`,
+		`async function f(){return await x ** 2}`,
+	} {
+		if _, err := Parse(src, Options{}); err == nil {
+			t.Errorf("accepted %q", src)
+		}
+	}
+	for _, src := range []string{
+		`0, [...xs,], {...o,}, async(...args,)`,
+		`[...xs] = []; ({...x} = {})`,
+		`async (x, y,) => 1`,
+		`async (x = {await:1}, y = o.await) => x`,
+		`async (x = () => await, y = function(await){}) => x`,
+		`async (x = async () => await f()) => x`,
+		`function* g() {yield; (x = function*(){yield 0}) => x}`,
+		`async function f(){await 0; (x = () => 0) => x; return (await x) ** 2}`,
+		`class C { #x; f(){ return #x in (() => 1) } }`,
+		`a && (async () => 1)`,
+	} {
+		if _, err := Parse(src, Options{}); err != nil {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+}

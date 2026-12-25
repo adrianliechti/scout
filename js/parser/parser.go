@@ -40,18 +40,22 @@ type fnCtx struct {
 	isAsync        bool
 	isGenerator    bool
 	isArrow        bool
-	kind           FuncKind
 	allowSuperCall bool
 	allowSuperProp bool
 	allowNewTarget bool
 	allowReturn    bool
 	inClassField   bool
-	labels         []labelInfo
-	breakDepth     int // enclosing breakable statements
-	iterDepth      int // enclosing loops
-	// inParams is set while parsing formal parameters
-	inParams bool
-	dropCtx  // (see drop.go)
+	// inParams is set while parsing formal parameters.
+	inParams   bool
+	kind       FuncKind
+	labels     []labelInfo
+	breakDepth int // enclosing breakable statements
+	iterDepth  int // enclosing loops
+	// Arrow parameters are parsed as expressions until we see =>.
+	// Track source offsets in the enclosing function so nested bodies
+	// cannot hide a yield/await or cause a false positive.
+	lastSuspend, lastAwaitName uint32
+	dropCtx                    // (see drop.go)
 }
 
 // Parser is a recursive-descent JavaScript parser.
@@ -103,6 +107,9 @@ type Parser struct {
 	// root is the position of the one being parsed again (else -1), lastEval
 	// that of the last direct eval, and lastDrop of the last function dropped.
 	root, lastEval, lastDrop int
+	// Spread followed by a trailing comma is legal until a literal is
+	// reinterpreted as a pattern. Keep only those rare offsets.
+	trailingSpread map[int]bool
 
 	nodes nodes
 }
@@ -445,8 +452,11 @@ func (p *Parser) checkBindingName(name string, off int, lexical bool) {
 	if lexical && name == "let" {
 		p.errorAt(off, "let is disallowed as a lexically bound name")
 	}
-	if name == "await" && (p.ctx.isAsync || p.module) {
-		p.errorAt(off, "Unexpected reserved word")
+	if name == "await" {
+		if p.ctx.isAsync || p.module {
+			p.errorAt(off, "Unexpected reserved word")
+		}
+		p.ctx.lastAwaitName = uint32(off)
 	}
 	if name == "yield" && (p.ctx.isGenerator || p.ctx.strict) {
 		p.errorAt(off, "Unexpected identifier 'yield'")
@@ -1521,6 +1531,12 @@ func (p *Parser) parseFormalParams() ([]Expr, bool) {
 // parseArrowBody parses the body of an arrow function whose params have been
 // parsed (and converted) already.
 func (p *Parser) parseArrowBody(start int, params []Expr, isAsync bool) Expr {
+	if at := int(p.ctx.lastSuspend); at > start {
+		p.errorAt(at, "Yield or await expression not allowed in arrow parameters")
+	}
+	if at := int(p.ctx.lastAwaitName); isAsync && at > start {
+		p.errorAt(at, "'await' is not a valid identifier name in an async function")
+	}
 	if p.tok.NewlineBefore {
 		p.errorAt(p.tok.Pos, "Unexpected token '=>'")
 	}
@@ -1936,6 +1952,7 @@ func (p *Parser) parseAssignExpr(noIn bool) Expr {
 		if p.ctx.inParams {
 			p.errorAt(start, "Yield expression not allowed in formal parameter")
 		}
+		p.ctx.lastSuspend = uint32(start)
 		return p.parseYield(noIn)
 	}
 	// arrow function shortcuts: ident => / async ident =>
@@ -2107,6 +2124,9 @@ func (p *Parser) parseBinary(minPrec int, noIn bool) Expr {
 		left = &PrivateIdent{pos{t.Pos}, t.Value}
 	} else {
 		left = p.parseUnary()
+		if minPrec != 0 {
+			p.rejectBareArrow(left)
+		}
 	}
 	for {
 		op := p.tok.Type
@@ -2120,7 +2140,7 @@ func (p *Parser) parseBinary(minPrec int, noIn bool) Expr {
 				p.errorAt(u.Pos(), "Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence")
 			}
 			if aw, ok := left.(*AwaitExpr); ok && left.paren() < 0 {
-				_ = aw
+				p.errorAt(aw.Pos(), "Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence")
 			}
 			p.next()
 			p.binParent = op
@@ -2167,6 +2187,20 @@ func (p *Parser) parseUnary() Expr {
 	return x
 }
 
+// A bare arrow is an AssignmentExpression, never an operand in a
+// UnaryExpression, binary expression or new expression.
+func (p *Parser) rejectBareArrow(x Expr) {
+	if p.isBareArrow(x) {
+		p.errorAt(x.Pos(), "Unexpected token '=>'")
+	}
+}
+
+func (p *Parser) parseUnaryOperand() Expr {
+	x := p.parseUnary()
+	p.rejectBareArrow(x)
+	return x
+}
+
 // parsePrefix parses a prefix operator and its operand, or returns nil: await
 // may be a name.
 func (p *Parser) parsePrefix() Expr {
@@ -2177,7 +2211,7 @@ func (p *Parser) parsePrefix() Expr {
 		if t.Type == Not && p.tok.Type == Function {
 			p.likelyCalled = p.tok.Pos // !function () {}()
 		}
-		x := p.parseUnary()
+		x := p.parseUnaryOperand()
 		if t.Type == Delete {
 			if _, ok := x.(*Identifier); ok && p.ctx.strict {
 				p.errorAt(p.prev.Pos, "Delete of an unqualified identifier in strict mode.") // V8: the operand's last token
@@ -2209,7 +2243,8 @@ func (p *Parser) parsePrefix() Expr {
 				p.tla = true
 			}
 			p.next()
-			x := p.parseUnary()
+			p.ctx.lastSuspend = uint32(t.Pos)
+			x := p.parseUnaryOperand()
 			return &AwaitExpr{pos{t.Pos}, x}
 		}
 		if p.module || (p.ctx.inClassField && p.ctx.kind == FuncStaticBlock) {
@@ -2346,6 +2381,7 @@ func (p *Parser) parseNew() Expr {
 	default:
 		callee = p.parsePrimary()
 	}
+	p.rejectBareArrow(callee)
 	callee = p.parseCallTail(cstart, callee, false)
 	if _, ok := callee.(*OptionalChain); ok {
 		p.errorAt(t.Pos, "Invalid optional chain from new expression")
@@ -2568,6 +2604,9 @@ func (p *Parser) parsePrimary() Expr {
 		}
 	}
 	if p.isIdentTok(&t) {
+		if t.Type == Await {
+			p.ctx.lastAwaitName = uint32(t.Pos)
+		}
 		name := p.tokIdentName(t)
 		if t.Escaped && t.Type == Ident {
 			if keyword(name) != Ident {
@@ -2652,16 +2691,14 @@ func (p *Parser) parseParenOrArrow() Expr {
 	}
 	items := p.nodes.exprs.take(from)
 	if p.tok.Type == Arrow {
-		params := make([]Expr, len(items))
 		for i, it := range items {
-			if r, ok := it.(*RestElement); ok {
-				params[i] = r
+			if _, ok := it.(*RestElement); ok {
 				continue
 			}
-			params[i] = p.toAssignElement(it, true)
+			items[i] = p.toAssignElement(it, true)
 		}
 		p.fniPIFE = eager
-		return p.parseArrowBody(start, params, false)
+		return p.parseArrowBody(start, items, false)
 	}
 	if restPos >= 0 {
 		p.errorAt(restPos, "Unexpected token '...'")
@@ -2690,13 +2727,11 @@ func (p *Parser) parseAsyncCallOrArrow() Expr {
 	p.next() // async
 	p.expect(LParen)
 	from := len(p.nodes.exprs.stack)
-	hasRest := false
 	for p.tok.Type != RParen {
 		if p.tok.Type == Ellipsis {
 			sp := p.tok.Pos
 			p.next()
 			p.nodes.exprs.push(&SpreadElement{pos{sp}, p.parseAssign(false)})
-			hasRest = true
 		} else {
 			p.nodes.exprs.push(p.parseAssign(false))
 		}
@@ -2704,32 +2739,31 @@ func (p *Parser) parseAsyncCallOrArrow() Expr {
 			p.expect(Comma)
 		}
 	}
+	trailing := p.prev.Type == Comma
 	p.next()
 	items := p.nodes.exprs.take(from)
 	if p.tok.Type == Arrow && !p.tok.NewlineBefore {
-		params := make([]Expr, len(items))
 		for i, it := range items {
 			if s, ok := it.(*SpreadElement); ok {
-				if i != len(items)-1 {
+				if i != len(items)-1 || trailing {
 					p.errorAt(s.Pos(), "Rest parameter must be last formal parameter")
 				}
-				params[i] = &RestElement{pos{s.Pos()}, p.toAssignTarget(s.X, true)}
+				items[i] = &RestElement{pos{s.Pos()}, p.toAssignTarget(s.X, true)}
 				continue
 			}
-			params[i] = p.toAssignElement(it, true)
-		}
-		for _, prm := range params {
-			WalkPatternNames(prm, func(id *Identifier) {
-				if id.Name == "await" {
-					p.errorAt(id.Pos(), "'await' is not a valid identifier name in an async function")
-				}
-			})
+			items[i] = p.toAssignElement(it, true)
 		}
 		p.fniPIFE = eager
-		return p.parseArrowBody(start, params, true)
+		return p.parseArrowBody(start, items, true)
 	}
-	_ = hasRest
 	return p.nodes.calls.add(CallExpr{pos: pos{start}, Callee: p.nodes.idents.add(Identifier{pos{asyncTok.Pos}, "async"}), Args: items, At: asyncTok.Pos})
+}
+
+func (p *Parser) markTrailingSpread(at int) {
+	if p.trailingSpread == nil {
+		p.trailingSpread = make(map[int]bool)
+	}
+	p.trailingSpread[at] = true
 }
 
 func (p *Parser) parseArrayLiteral() Expr {
@@ -2752,6 +2786,11 @@ func (p *Parser) parseArrayLiteral() Expr {
 		p.nodes.exprs.push(el)
 		if p.tok.Type != RBracket {
 			p.expect(Comma)
+			if p.tok.Type == RBracket {
+				if s, ok := el.(*SpreadElement); ok {
+					p.markTrailingSpread(s.Pos())
+				}
+			}
 		}
 	}
 	p.next()
@@ -2776,6 +2815,9 @@ func (p *Parser) parseObjectLiteral() Expr {
 		p.nodes.propLists.push(prop)
 		if p.tok.Type != RBrace {
 			p.expect(Comma)
+			if prop.Kind == PropSpread && p.tok.Type == RBrace {
+				p.markTrailingSpread(prop.Pos())
+			}
 		}
 	}
 	p.next()
@@ -2868,6 +2910,9 @@ func (p *Parser) parseObjectProperty(o *ObjectLit) *Property {
 	if prop.Key == "arguments" && p.inClassFieldNoFunc() {
 		p.errorAt(keyTok.Pos, "'arguments' is not allowed in class field initializer or static initialization block")
 	}
+	if keyTok.Type == Await {
+		p.ctx.lastAwaitName = uint32(keyTok.Pos)
+	}
 	prop.Kind = PropShorthand
 	prop.Value = p.nodes.idents.add(Identifier{pos{keyTok.Pos}, prop.Key})
 	if p.tok.Type == Assign {
@@ -2915,7 +2960,7 @@ func (p *Parser) toAssignTarget(e Expr, binding bool) Expr {
 				continue
 			}
 			if s, ok := el.(*SpreadElement); ok {
-				if i != len(n.Elems)-1 {
+				if i != len(n.Elems)-1 || p.trailingSpread[s.Pos()] {
 					p.errorAt(s.Pos(), "Rest element must be last element")
 				}
 				if a, isAssign := s.X.(*AssignExpr); isAssign {
@@ -2937,7 +2982,7 @@ func (p *Parser) toAssignTarget(e Expr, binding bool) Expr {
 		for i, prop := range n.Props {
 			switch prop.Kind {
 			case PropSpread:
-				if i != len(n.Props)-1 {
+				if i != len(n.Props)-1 || p.trailingSpread[prop.Pos()] {
 					p.errorAt(prop.Pos(), "Rest element must be last element")
 				}
 				t := p.nestedTarget(p.toAssignTarget(prop.Value, binding))
