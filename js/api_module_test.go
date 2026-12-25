@@ -1023,3 +1023,38 @@ func TestClassicImportBase(t *testing.T) {
 		t.Errorf("import bases %q", bases)
 	}
 }
+
+func TestModuleQuotedExportNames(t *testing.T) {
+	r := New()
+	src := map[string]string{
+		"source":    `let n=1; export {n as "*", n as "", n as "😀", n as "\ue000"}; export function change(){n++}; export default 4;`,
+		"named":     `import {"*" as x} from "source"; export {x as first}; export {"*" as second, "" as third} from "source";`,
+		"namespace": `import * as ns from "source"; export {ns}; export * as "" from "source"; export * as "*" from "source";`,
+		"stars":     `export * from "source"; export * from "again";`,
+		"again":     `export * from "source";`,
+	}
+	r.SetModuleLoader(func(spec, ref string) (string, string, error) { return spec, src[spec], nil })
+	ns, err := r.Realm().RunModule("entry", `
+	 import * as source from "source";
+	 import * as via from "named";
+	 import * as stars from "stars";
+	 import * as names from "namespace";
+	 import {"*" as first, "" as second} from "source";
+	 export const before=first+second;
+	 source.change();
+	 export const after=[first,second,via.first,via.second,via.third,stars["*"],stars[""]].join();
+	 export const ordered=Object.keys(stars).join("/");
+	 export const namespaces=names.ns===source && names[""]===source && names["*"]===source && Object.keys(names).length===3;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"before": "2", "after": "2,2,2,2,2,2,2", "namespaces": "true", "ordered": "/*/change/😀/\ue000"} {
+		if v, _ := ns.Get(key); v.String() != want {
+			t.Errorf("%s = %q, want %q", key, v.String(), want)
+		}
+	}
+	if _, err := r.Realm().RunModule("missing", `export {"*" as x} from "empty";`); err == nil {
+		t.Fatal("named star re-export must resolve")
+	}
+}

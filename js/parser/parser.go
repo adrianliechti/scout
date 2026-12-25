@@ -3223,12 +3223,8 @@ func (p *Parser) parseExportDecl() Stmt {
 		e := &ExportAll{pos: pos{t.Pos}}
 		if p.isIdentName("as") {
 			p.next()
+			e.HasName = true
 			e.Exported = p.parseModuleExportName()
-			if e.Exported == "" {
-				e.Exported = ""
-			}
-		} else {
-			e.Exported = ""
 		}
 		if !p.isIdentName("from") {
 			p.unexpected()

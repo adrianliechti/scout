@@ -257,23 +257,24 @@ func (fs *funcState) emitEvalVarDefs() {
 // modules
 
 type moduleImport struct {
-	source string
-	name   string // imported name; "*" for namespace
-	slot   int
+	source    string
+	name      string
+	namespace bool // import * as ns, distinct from import {"*" as ns}
 }
 
 type moduleExport struct {
-	name string // exported name
-	slot int    // local slot (-1 for re-exports)
-	// re-export
+	name       string
+	slot       int32 // local cell index, -1 for indirect exports
+	namespace  bool
 	source     string
-	importName string // "*" for export * as ns
+	importName string
 }
 
 type moduleInfo struct {
 	requests    []string
 	imports     []moduleImport
 	exports     []moduleExport
+	exportIndex map[string]int // only for larger modules
 	starExports []string
 	nslots      int
 	slotTDZ     []bool
@@ -335,7 +336,8 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 			addReq(n.Source)
 		}
 	}
-	// imports first (they are hoisted)
+	// Imports occupy the first slots in order, so a binding slot is also
+	// the index of its entry in mi.imports.
 	for _, st := range c.prog.Body {
 		if d, ok := st.(*parser.ImportDecl); ok {
 			addReq(d.Source)
@@ -343,18 +345,18 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 				checkRedecl(d.Default, d.Pos())
 				v := newSlot(d.Default, vkImport)
 				v.tdz = true
-				mi.imports = append(mi.imports, moduleImport{d.Source, "default", v.cloIdx})
+				mi.imports = append(mi.imports, moduleImport{source: d.Source, name: "default"})
 			}
 			if d.Namespace != "" {
 				checkRedecl(d.Namespace, d.Pos())
-				v := newSlot(d.Namespace, vkImport)
-				mi.imports = append(mi.imports, moduleImport{d.Source, "*", v.cloIdx})
+				newSlot(d.Namespace, vkImport)
+				mi.imports = append(mi.imports, moduleImport{source: d.Source, namespace: true})
 			}
 			for _, sp := range d.Specs {
 				checkRedecl(sp.Local, d.Pos())
 				v := newSlot(sp.Local, vkImport)
 				v.tdz = true
-				mi.imports = append(mi.imports, moduleImport{d.Source, sp.Imported, v.cloIdx})
+				mi.imports = append(mi.imports, moduleImport{source: d.Source, name: sp.Imported})
 			}
 		}
 	}
@@ -420,13 +422,13 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 		case *parser.ExportDecl:
 			switch d := n.Decl.(type) {
 			case *parser.FuncDecl:
-				mi.exports = append(mi.exports, moduleExport{name: d.F.Name.Name, slot: top.get(d.F.Name.Name).cloIdx})
+				mi.exports = append(mi.exports, moduleExport{name: d.F.Name.Name, slot: int32(top.get(d.F.Name.Name).cloIdx)})
 			case *parser.ClassDecl:
-				mi.exports = append(mi.exports, moduleExport{name: d.C.Name.Name, slot: top.get(d.C.Name.Name).cloIdx})
+				mi.exports = append(mi.exports, moduleExport{name: d.C.Name.Name, slot: int32(top.get(d.C.Name.Name).cloIdx)})
 			case *parser.VarDecl:
 				for _, dc := range d.List {
 					parser.WalkPatternNames(dc.Target, func(id *parser.Identifier) {
-						mi.exports = append(mi.exports, moduleExport{name: id.Name, slot: top.get(id.Name).cloIdx})
+						mi.exports = append(mi.exports, moduleExport{name: id.Name, slot: int32(top.get(id.Name).cloIdx)})
 					})
 				}
 			}
@@ -444,7 +446,7 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 					}
 				}
 			}
-			mi.exports = append(mi.exports, moduleExport{name: "default", slot: top.get(name).cloIdx})
+			mi.exports = append(mi.exports, moduleExport{name: "default", slot: int32(top.get(name).cloIdx)})
 		case *parser.ExportNamed:
 			if n.HasSrc {
 				addReq(n.Source)
@@ -458,33 +460,40 @@ func (c *compiler) declareModuleScope(fs *funcState, rs *resolver) {
 						c.syntaxErrorAt(n.Pos(), "export '"+sp.Local+"' is not defined")
 					}
 					if v.kind == vkImport {
-						// re-export of an import binding
-						for _, im := range mi.imports {
-							if im.slot == v.cloIdx {
-								mi.exports = append(mi.exports, moduleExport{name: sp.Exported, slot: -1, source: im.source, importName: im.name})
-							}
-						}
+						im := mi.imports[v.cloIdx]
+						mi.exports = append(mi.exports, moduleExport{name: sp.Exported, slot: -1, source: im.source, importName: im.name, namespace: im.namespace})
 						continue
 					}
-					mi.exports = append(mi.exports, moduleExport{name: sp.Exported, slot: v.cloIdx})
+					mi.exports = append(mi.exports, moduleExport{name: sp.Exported, slot: int32(v.cloIdx)})
 				}
 			}
 		case *parser.ExportAll:
 			addReq(n.Source)
-			if n.Exported != "" {
-				mi.exports = append(mi.exports, moduleExport{name: n.Exported, slot: -1, source: n.Source, importName: "*"})
+			if n.HasName {
+				mi.exports = append(mi.exports, moduleExport{name: n.Exported, slot: -1, source: n.Source, namespace: true})
 			} else {
 				mi.starExports = append(mi.starExports, n.Source)
 			}
 		}
 	}
-	// early error: duplicate exported names (§16.2.1.1)
-	seen := map[string]bool{}
-	for _, e := range mi.exports {
-		if seen[e.name] {
-			c.syntaxErrorAt(0, "duplicate export of '"+e.name+"'")
+	// Check for duplicate exports (§16.2.1.1). Keep the name index for
+	// linking large modules. A handful of names need no map at all.
+	if len(mi.exports) > 8 {
+		mi.exportIndex = make(map[string]int, len(mi.exports))
+	}
+	for i, e := range mi.exports {
+		if mi.exportIndex != nil {
+			if _, ok := mi.exportIndex[e.name]; ok {
+				c.syntaxErrorAt(0, "duplicate export of '"+e.name+"'")
+			}
+			mi.exportIndex[e.name] = i
+		} else {
+			for _, prev := range mi.exports[:i] {
+				if prev.name == e.name {
+					c.syntaxErrorAt(0, "duplicate export of '"+e.name+"'")
+				}
+			}
 		}
-		seen[e.name] = true
 	}
 	// module code is strict and has no var object
 	fs.strict = true

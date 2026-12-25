@@ -507,7 +507,8 @@ type (
 	// ExportAll: export * from "src"; export * as ns from "src"
 	ExportAll struct {
 		pos
-		Exported string // "" for plain export *
+		HasName  bool // export * as name, including the empty string
+		Exported string
 		Source   string
 		Attrs    map[string]string
 	}

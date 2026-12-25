@@ -1,6 +1,7 @@
 package js
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -218,21 +219,21 @@ func (r *Runtime) link(m *moduleRecord) {
 		r.link(m.requested[req])
 	}
 	// resolve imports
-	for _, im := range m.info.imports {
+	for slot, im := range m.info.imports {
 		dep := m.requested[im.source]
-		if im.name == "*" {
-			m.cells[im.slot] = &Cell{v: objVal(r.moduleNamespace(dep))}
+		if im.namespace {
+			m.cells[slot] = r.namespaceCell(dep)
 			continue
 		}
 		cell := r.resolveExport(dep, im.name, nil)
 		if cell == nil {
 			panic(r.newSyntaxError("module '%s' does not provide an export named '%s'", dep.name, im.name))
 		}
-		m.cells[im.slot] = cell
+		m.cells[slot] = cell
 	}
 	// indirect exports must resolve too (InitializeEnvironment step 1)
 	for _, e := range m.info.exports {
-		if e.slot < 0 && e.importName != "*" && r.resolveExport(m, e.name, nil) == nil {
+		if e.slot < 0 && !e.namespace && r.resolveExport(m, e.name, nil) == nil {
 			panic(r.newSyntaxError("module '%s' does not provide an export named '%s'", e.source, e.importName))
 		}
 	}
@@ -267,11 +268,30 @@ type resolveKey struct {
 	name string
 }
 
+func (mi *moduleInfo) namedExport(name string) *moduleExport {
+	if mi.exportIndex != nil {
+		if i, ok := mi.exportIndex[name]; ok {
+			return &mi.exports[i]
+		}
+		return nil
+	}
+	for i := range mi.exports {
+		if mi.exports[i].name == name {
+			return &mi.exports[i]
+		}
+	}
+	return nil
+}
+
 // resolveExport implements §16.2.1.6.3 ResolveExport, returning the cell
 // holding the binding (nil if not found / ambiguous).
 func (r *Runtime) resolveExport(m *moduleRecord, name string, set map[resolveKey]bool) *Cell {
 	if m.synthetic != nil {
 		return m.synthetic[name]
+	}
+	e := m.info.namedExport(name)
+	if e != nil && e.slot >= 0 {
+		return m.cells[e.slot]
 	}
 	if set == nil {
 		set = map[resolveKey]bool{}
@@ -281,20 +301,14 @@ func (r *Runtime) resolveExport(m *moduleRecord, name string, set map[resolveKey
 		return nil
 	}
 	set[k] = true
-	for _, e := range m.info.exports {
-		if e.name != name {
-			continue
-		}
-		if e.slot >= 0 {
-			return m.cells[e.slot]
-		}
+	if e != nil {
 		dep := m.requested[e.source]
 		if dep == nil {
 			dep = r.loadModule(e.source, m.name)
 			m.requested[e.source] = dep
 			r.linkModule(dep)
 		}
-		if e.importName == "*" {
+		if e.namespace {
 			return r.namespaceCell(dep)
 		}
 		return r.resolveExport(dep, e.importName, set)
@@ -316,39 +330,32 @@ func (r *Runtime) resolveExport(m *moduleRecord, name string, set map[resolveKey
 	return found
 }
 
-// exportedNames implements GetExportedNames.
-func (r *Runtime) exportedNames(m *moduleRecord, seen map[*moduleRecord]bool) []string {
+// exportedNames gathers namespace candidates across star exports. Resolve
+// duplicates once, after sorting, rather than scanning the accumulated list
+// for every name from every dependency.
+func exportedNames(m *moduleRecord, seen map[*moduleRecord]bool, names []string) []string {
+	if seen[m] {
+		return names
+	}
+	root := len(seen) == 0
+	seen[m] = true
 	if m.synthetic != nil {
-		var names []string
+		names = slices.Grow(names, len(m.synthetic))
 		for k := range m.synthetic {
-			names = append(names, k)
+			if root || k != "default" {
+				names = append(names, k)
+			}
 		}
 		return names
 	}
-	if seen[m] {
-		return nil
-	}
-	seen[m] = true
-	var names []string
+	names = slices.Grow(names, len(m.info.exports))
 	for _, e := range m.info.exports {
-		names = append(names, e.name)
+		if root || e.name != "default" {
+			names = append(names, e.name)
+		}
 	}
 	for _, src := range m.info.starExports {
-		for _, n := range r.exportedNames(m.requested[src], seen) {
-			if n == "default" {
-				continue
-			}
-			dup := false
-			for _, x := range names {
-				if x == n {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				names = append(names, n)
-			}
-		}
+		names = exportedNames(m.requested[src], seen, names)
 	}
 	return names
 }
@@ -651,9 +658,10 @@ func (r *Runtime) moduleNamespace(m *moduleRecord) *Object {
 	if m.namespace != nil {
 		return m.namespace
 	}
-	names := r.exportedNames(m, map[*moduleRecord]bool{})
-	sort.Slice(names, func(i, j int) bool { return utf16Less(names[i], names[j]) })
-	nd := &nsData{m: m, cells: map[Atom]*Cell{}}
+	names := exportedNames(m, map[*moduleRecord]bool{}, nil)
+	slices.SortFunc(names, compareExportNames)
+	names = slices.Compact(names)
+	nd := &nsData{m: m, names: names[:0], atoms: make([]Atom, 0, len(names)), cells: make(map[Atom]*Cell, len(names))}
 	o := newExtObject(Object{shape: r.exoticRoot, class: classModuleNS}, objExt{internal: nd, exotic: nsExotic{}})
 	r.addProp(o, symToStringTag, StringValue("Module"), 0)
 	m.namespace = o // before resolving: export * as ns from itself
@@ -680,8 +688,18 @@ func (r *Runtime) namespaceCell(m *moduleRecord) *Cell {
 	return m.nsCell
 }
 
-func utf16Less(a, b string) bool {
-	return NewString(a).Compare(NewString(b)) < 0
+// compareExportNames uses UTF-16 order. Comparing the initial ASCII bytes
+// directly avoids allocating a pair of JS strings for ordinary identifiers.
+func compareExportNames(a, b string) int {
+	for i := 0; i < min(len(a), len(b)); i++ {
+		if a[i] >= 128 || b[i] >= 128 {
+			return NewString(a[i:]).Compare(NewString(b[i:]))
+		}
+		if a[i] != b[i] {
+			return int(a[i]) - int(b[i])
+		}
+	}
+	return len(a) - len(b)
 }
 
 func (nsExotic) getOwnProperty(r *Runtime, o *Object, key Atom) (PropertyDescriptor, bool) {
