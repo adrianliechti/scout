@@ -845,19 +845,21 @@ func (c *combinator) done(r *Runtime) Value {
 	return Undefined
 }
 
+var (
+	statusFulfilled = sharedString("fulfilled")
+	statusRejected  = sharedString("rejected")
+)
+
 // settled takes v, the outcome of promise i.
 func (c *combinator) settled(r *Runtime, i int, v Value, fulfilled bool) Value {
 	switch {
 	case c.kind == combAllSettled || c.kind == combAllSettledKeyed:
-		o := r.NewObject()
-		if fulfilled {
-			r.createDataProperty(o, atomStatus, StringValue("fulfilled"))
-			r.createDataProperty(o, atomValue, v)
-		} else {
-			r.createDataProperty(o, atomStatus, StringValue("rejected"))
-			r.createDataProperty(o, atomReason, v)
+		status, key := statusFulfilled, atomValue
+		if !fulfilled {
+			status, key = statusRejected, atomReason
 		}
-		v = objVal(o)
+		shape := r.rootShape.withProp(atomStatus, propDefault).withProp(key, propDefault)
+		v = objVal(r.newLiteralObject(shape, []Value{strVal(status), v}))
 	case c.kind == combRace || fulfilled != c.kind.all():
 		// it decides
 		if fulfilled {
