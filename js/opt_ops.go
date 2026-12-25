@@ -828,7 +828,7 @@ func (b *builder) getPrivate(in *instr) {
 // fastArray returns the object o, which is expected to be an array whose
 // elements are in arr.
 func (b *builder) fastArray(o *value) *value {
-	k := memKey2{place2{what: memArray}, o.plain(), nil, int64(offObjFlags)}
+	k := memKey2{place2{what: memArrayFlags}, o.plain(), nil, int64(offObjFlags)}
 	if x := b.facts.mem[k]; x != nil {
 		return x
 	}
@@ -1017,7 +1017,7 @@ func (b *builder) typedLoad(data, i *value, shift uint8, kind taKind) *value {
 // extensible returns the object o, which is expected to be an array that can
 // have more elements, all of them in arr.
 func (b *builder) extensible(o *value) *value {
-	k := memKey2{place2{what: memArray, key: 1}, o.plain(), nil, int64(offObjFlags)}
+	k := memKey2{place2{what: memArrayFlags, key: 1}, o.plain(), nil, int64(offObjFlags)}
 	if b.facts.mem[k] != nil {
 		return o
 	}
@@ -1025,7 +1025,7 @@ func (b *builder) extensible(o *value) *value {
 	o = b.memIs(o, offObjClass, 8, int64(classArray), place2{}, noteShape)
 	v := b.guard(&value{op: oGuardMask, args: []*value{o}, imm: int64(offObjFlags), aux: int64(has|not)<<32 | int64(has), at: k.place2}, noteShape)
 	b.remember(k, v)
-	b.remember(memKey2{place2{what: memArray}, o.plain(), nil, int64(offObjFlags)}, v)
+	b.remember(memKey2{place2{what: memArrayFlags}, o.plain(), nil, int64(offObjFlags)}, v)
 	return v
 }
 
@@ -2444,12 +2444,12 @@ func (b *builder) intrinsic(id intrinsic, s *feedback, fn, this *value, args []*
 		if len(args) != 1 || o == nil || s.notes&noteShape != 0 || b.isFunction(fn, s) == nil {
 			return nil
 		}
+		b.bare(b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjProto), place2{what: memProto}))
 		o = b.extensible(o)
 		size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
-		v := args[0]
-		n := b.addElem(o, size, v)
-		b.kill(killKinds(memBare), nil) // (it may be Array.prototype)
-		return n
+		// The guard requires o.proto == Array.prototype, so o itself
+		// cannot be Array.prototype. The append preserves memBare.
+		return b.addElem(o, size, args[0])
 	case intrPop:
 		o := b.object(this)
 		if len(args) != 0 || o == nil || s.notes&(noteShape|noteIndex) != 0 || b.isFunction(fn, s) == nil {

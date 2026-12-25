@@ -1109,12 +1109,11 @@ func (r *Runtime) setArrayLengthProp(o *Object, v, receiver Value) bool {
 
 // arraySetLength implements §10.4.2.4 ArraySetLength.
 func (r *Runtime) arraySetLength(o *Object, d *PropertyDescriptor) bool {
-	curWritable := o.flags&objLengthReadonly == 0
 	if !d.HasValue {
 		if d.HasConfigurable && d.Configurable || d.HasEnumerable && d.Enumerable || d.isAccessor() {
 			return false
 		}
-		if d.HasWritable && d.Writable && !curWritable {
+		if d.HasWritable && d.Writable && o.flags&objLengthReadonly != 0 {
 			return false
 		}
 		if d.HasWritable && !d.Writable {
@@ -1133,8 +1132,9 @@ func (r *Runtime) arraySetLength(o *Object, d *PropertyDescriptor) bool {
 	if d.HasConfigurable && d.Configurable || d.HasEnumerable && d.Enumerable || d.isAccessor() {
 		return false
 	}
+	// Either numeric coercion can change the old length descriptor.
 	oldLen := arrayLen(o)
-	if !curWritable {
+	if o.flags&objLengthReadonly != 0 {
 		if d.HasWritable && d.Writable {
 			return false
 		}

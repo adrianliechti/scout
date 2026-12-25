@@ -299,20 +299,21 @@ const (
 	memShape                // of an object; key: which
 	memProto
 	memEpoch
-	memSlots // the address of an object's properties
-	memSlot  // a property; key: its place
-	memArray // address, length and flags of an array
-	memItem  // an element of an array
-	memBare  // whether arrays inherit any
-	memPlain // whether arrays are iterated as by default
-	memTyped // one of a typed array
-	memData  // where a typed array has them
-	memCell  // a variable of a closure
-	memLex   // a global one
-	memOwn   // the cells of the frame
-	memIter  // of an iteration; key: which
-	memMap   // of the entries of a map or set; key: which
-	memFrame // its variables and operands, which other code leaves results in
+	memSlots      // the address of an object's properties
+	memSlot       // a property; key: its place
+	memArray      // address and length of the elements
+	memArrayFlags // density, extensibility and writable length survive push/pop
+	memItem       // an element of an array
+	memBare       // whether arrays inherit any
+	memPlain      // whether arrays are iterated as by default
+	memTyped      // one of a typed array
+	memData       // where a typed array has them
+	memCell       // a variable of a closure
+	memLex        // a global one
+	memOwn        // the cells of the frame
+	memIter       // of an iteration; key: which
+	memMap        // of the entries of a map or set; key: which
+	memFrame      // its variables and operands, which other code leaves results in
 )
 
 // A block is a sequence of instructions, the last of which says where the

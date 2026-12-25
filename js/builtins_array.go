@@ -292,7 +292,8 @@ func (r *Runtime) initArray() {
 				}
 				src, dst := eo.dense(), a.dense()
 				if src != nil && dst != nil && !eo.isExotic() && !a.isExotic() && a.class == classArray &&
-					int64(len(dst.arr)) == n && int64(len(src.arr)) == l && len(r.arrayProto.elements()) == 0 {
+					int64(len(dst.arr)) == n && int64(len(src.arr)) == l && !hasIndexedPrototype(eo) &&
+					a.flags&(objExtensible|objLengthReadonly) == objExtensible {
 					dst.arr = append(dst.arr, src.arr...)
 					n += l
 					continue
@@ -460,7 +461,7 @@ func (r *Runtime) initArray() {
 	}), intrPop)
 	intrinsicFunc(r.defineFunc(proto, "push", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if a := o.dense(); a != nil && o.class == classArray && !o.isExotic() && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
+		if a := movable(o); a != nil {
 			a.makeRoom(len(args))
 			a.arr = append(a.arr, args...)
 			return Number(float64(len(a.arr)))
@@ -485,11 +486,12 @@ func (r *Runtime) initArray() {
 		n := r.lengthOf(o)
 		for lower := int64(0); lower < n/2; lower++ {
 			upper := n - 1 - lower
-			le, ue := r.hasIdx(o, lower), r.hasIdx(o, upper)
+			le := r.hasIdx(o, lower)
 			var lv, uv Value
 			if le {
 				lv = r.getIdx(o, lower)
 			}
+			ue := r.hasIdx(o, upper)
 			if ue {
 				uv = r.getIdx(o, upper)
 			}
@@ -567,7 +569,7 @@ func (r *Runtime) initArray() {
 		k := relIndex(r, arg(args, 0), n, 0)
 		final := relIndex(r, arg(args, 1), n, n)
 		count := max(final-k, 0)
-		if a := o.dense(); a != nil && o.class == classArray && !o.isExotic() && o.proto == r.arrayProto && len(r.arrayProto.elements()) == 0 && r.isPlainArrayCtor(o) && final <= int64(len(a.arr)) {
+		if a := o.dense(); a != nil && o.class == classArray && !o.isExotic() && o.proto == r.arrayProto && !hasIndexedPrototype(o) && r.isPlainArrayCtor(o) && final <= int64(len(a.arr)) {
 			return objVal(r.newArrayOf(a.arr[k : k+count]))
 		}
 		a := r.arraySpeciesCreate(o, count)
@@ -588,16 +590,16 @@ func (r *Runtime) initArray() {
 		}
 		o := r.toObject(this)
 		n := r.lengthOf(o)
-		vals, holes := r.sortIndexedProperties(o, n, cmp, true)
+		if n < 2 {
+			return objVal(o)
+		}
+		vals := r.sortIndexedProperties(o, n, cmp, true)
 		i := int64(0)
 		for ; i < int64(len(vals)); i++ {
 			r.setIdx(o, i, vals[i])
 		}
-		_ = holes
 		for ; i < n; i++ {
-			if r.hasIdx(o, i) {
-				r.deleteIdx(o, i)
-			}
+			r.deleteIdx(o, i)
 		}
 		return objVal(o)
 	})
@@ -674,12 +676,10 @@ func (r *Runtime) initArray() {
 		}
 		o := r.toObject(this)
 		n := r.lengthOf(o)
-		a := r.arrayCreate(n, nil)
-		vals, _ := r.sortIndexedProperties(o, n, cmp, false)
-		for k, v := range vals {
-			r.createDataPropertyOrThrow(a, r.keyOf(int64(k)), v)
+		if n > maxArrayIndex {
+			panic(r.newRangeError("Invalid array length"))
 		}
-		return objVal(a)
+		return objVal(r.newArrayFrom(r.sortIndexedProperties(o, n, cmp, false)))
 	})
 	r.defineFunc(proto, "toSpliced", 2, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
@@ -758,12 +758,19 @@ func movable(o *Object) *arrayObject {
 	if a == nil || o.class != classArray || o.isExotic() || o.flags&objLengthReadonly != 0 || o.flags&objExtensible == 0 {
 		return nil
 	}
-	for p := o.proto; p != nil; p = p.proto {
-		if p.isExotic() || len(p.elements()) > 0 || p.shape.hasIndex {
-			return nil
-		}
+	if hasIndexedPrototype(o) {
+		return nil
 	}
 	return a
+}
+
+func hasIndexedPrototype(o *Object) bool {
+	for p := o.proto; p != nil; p = p.proto {
+		if p.isExotic() || len(p.elements()) > 0 || p.shape.hasIndex {
+			return true
+		}
+	}
+	return false
 }
 
 // spliceValues replaces del values at start by items and returns them. Of
@@ -842,35 +849,46 @@ func (r *Runtime) flatten(target, src *Object, srcLen, start int64, depth float6
 
 // sortIndexedProperties implements §23.1.3.30.1 SortIndexedProperties
 // with SortCompare; skipHoles controls whether holes are skipped.
-func (r *Runtime) sortIndexedProperties(o *Object, n int64, cmp Value, skipHoles bool) ([]Value, int64) {
+func (r *Runtime) sortIndexedProperties(o *Object, n int64, cmp Value, skipHoles bool) []Value {
+	// Collect defined values once and append undefined values after the
+	// comparison calls. No user code may see the sort's work buffer.
 	var vals []Value
-	holes := int64(0)
-	for k := int64(0); k < n; k++ {
-		if skipHoles {
-			if r.hasIdx(o, k) {
-				vals = append(vals, r.getIdx(o, k))
-			} else {
-				holes++
+	var undef int
+	if a := o.dense(); a != nil && o.class == classArray && !o.isExotic() &&
+		int64(len(a.arr)) == n && !hasIndexedPrototype(o) {
+		if !skipHoles || !hasHoles(a.arr) {
+			vals = make([]Value, 0, len(a.arr))
+		}
+		for _, v := range a.arr {
+			if v.isEmpty() && skipHoles {
+				continue
 			}
-		} else {
-			vals = append(vals, r.getIdx(o, k))
+			if v.isEmpty() || v.IsUndefined() {
+				undef++
+			} else {
+				vals = append(vals, v)
+			}
+		}
+	} else {
+		for k := int64(0); k < n; k++ {
+			if skipHoles && !r.hasIdx(o, k) {
+				continue
+			}
+			if v := r.getIdx(o, k); v.IsUndefined() {
+				undef++
+			} else {
+				vals = append(vals, v)
+			}
 		}
 	}
-	// undefined values go last
-	var defined []Value
-	undef := 0
-	for _, v := range vals {
-		if v.IsUndefined() {
-			undef++
-		} else {
-			defined = append(defined, v)
+	vals = r.sortValues(vals, cmp)
+	if undef > 0 {
+		vals = slices.Grow(vals, undef)
+		for range undef {
+			vals = append(vals, Undefined)
 		}
 	}
-	defined = r.sortValues(defined, cmp)
-	for i := 0; i < undef; i++ {
-		defined = append(defined, Undefined)
-	}
-	return defined, holes
+	return vals
 }
 
 // sortValues sorts with SortCompare. It may change vals.
@@ -987,7 +1005,7 @@ func (r *Runtime) arrayIndexOf(o *Object, n int64, x, from Value) Value {
 // concatPlain is this.concat(...args) if that is an array, and the arrays among
 // args are as their literals make them. It is nil otherwise.
 func (r *Runtime) concatPlain(this Value, args []Value) *Object {
-	if !this.IsObject() || this.obj().proto != r.arrayProto || !r.isPlainArrayCtor(this.obj()) || len(r.arrayProto.elements()) != 0 ||
+	if !this.IsObject() || this.obj().proto != r.arrayProto || !r.isPlainArrayCtor(this.obj()) || hasIndexedPrototype(this.obj()) ||
 		r.arrayProto.shape.find(symIsConcatSpreadable) >= 0 || r.objectProto.shape.find(symIsConcatSpreadable) >= 0 || r.arrayProto.proto != r.objectProto {
 		return nil
 	}

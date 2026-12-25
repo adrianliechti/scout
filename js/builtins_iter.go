@@ -58,6 +58,8 @@ func (r *Runtime) initIterators() {
 		if st.done {
 			return Undefined, stepDone
 		}
+		// The length getter can reenter next on this iterator.
+		i := st.index
 		o := st.obj.obj()
 		var n int
 		if o.class == classTypedArray {
@@ -69,19 +71,18 @@ func (r *Runtime) initIterators() {
 		} else {
 			n = int(r.toLength(r.get(o, atomLength, st.obj)))
 		}
-		if st.index >= n {
+		if i >= n {
 			st.done = true
 			return Undefined, stepDone
 		}
-		i := st.index
-		st.index++
+		st.index = i + 1
 		switch st.kind {
 		case iterKindKeys:
 			return Number(float64(i)), stepValue
 		case iterKindValues:
-			return r.get(o, r.indexKey(uint32(i)), st.obj), stepValue
+			return r.get(o, r.keyOf(int64(i)), st.obj), stepValue
 		}
-		v := r.get(o, r.indexKey(uint32(i)), st.obj)
+		v := r.get(o, r.keyOf(int64(i)), st.obj)
 		return objVal(r.newArrayFrom([]Value{Number(float64(i)), v})), stepValue
 	})
 	r.setOwn(aip, symToStringTag, StringValue("Array Iterator"), propConfigurable)

@@ -1695,7 +1695,14 @@ func (b *builder) load(v *value, base, index *value, scale uint8, off int64, at 
 		k.index = index.plain()
 	}
 	if x := b.facts.mem[k]; x != nil {
-		return b.best(x)
+		// A memory guard returns its base. The value it established
+		// (e.g. the prototype after a method lookup) is in aux.
+		if x.op != oGuardMem {
+			return b.best(x)
+		}
+		if x.cc == 64 && v.op == oLoadPtr {
+			return b.address(x.aux, nil)
+		}
 	}
 	b.loadTo(v, base, index, scale, off, at)
 	b.add(v)
@@ -1849,7 +1856,7 @@ func (b *builder) shaped(o *value, s *Shape) *value {
 // memIs has the code go on only if the bits at base+off are is.
 func (b *builder) memIs(base *value, off int32, size uint8, is int64, at place2, note uint8) *value {
 	k := memKey2{at, base.plain(), nil, int64(off)}
-	if x := b.facts.mem[k]; x != nil && x.aux == is {
+	if x := b.facts.mem[k]; x != nil && x.op == oGuardMem && x.cc == size && x.aux == is {
 		return x
 	}
 	v := &value{op: oGuardMem, args: []*value{base}, imm: int64(off), aux: is, cc: size, rep: repPtr, at: at, state: b.stateNow(), note: note}

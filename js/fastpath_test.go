@@ -258,3 +258,72 @@ func TestVariableLengthTypedArrays(t *testing.T) {
 		}
 	}
 }
+
+// Warm the specialized push paths before adding a setter to the prototype.
+func TestArrayInheritedIndex(t *testing.T) {
+	got := runJS(t, `
+		function push(a, v) { return a.push(v); }
+		const a = [], b = [];
+		for (let i=0; i<1000; i++) {
+			push(a,i); a.pop();
+			push(b,i); b.pop();
+		}
+		let calls = 0, receiver;
+		Object.defineProperty(Array.prototype, "0", {
+			set(v) { calls += v; receiver = this; }, configurable:true
+		});
+		try {
+			for (let i=0; i<1000; i++) { push(a,1); a.length = 0; }
+			push(a, 2);
+		} finally { delete Array.prototype[0]; }
+		[calls, receiver === a, a.length, 0 in a].join()`)
+	if got != "1002,true,1,false" {
+		t.Fatal(got)
+	}
+}
+
+func TestArrayObservableOrder(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"sort holes", `
+			const log=[];
+			const a=new Proxy({1:3,length:3},{
+				has(t,k){ log.push("has"+k); return k in t; },
+				deleteProperty(t,k){ log.push("del"+k); return delete t[k]; }
+			});
+			Array.prototype.sort.call(a);
+			log.join()`, "has0,has1,has2,del1,del2"},
+		{"single item", `
+			const a = {length:1, get 0(){throw Error("read index")}};
+			Array.prototype.sort.call(a) === a`, "true"},
+		{"sort snapshot", `
+			const a=[3,,undefined,2,1];
+			const b=a.toSorted((x,y)=>{ a.length=0; return x-y });
+			[b.join(":"), 3 in b, 4 in b, a.length].join()`, "1:2:3::,true,true,0"},
+		{"inherited", `
+			let a = [1,,3], b, c;
+			Object.prototype[1] = 2;
+			try { b = a.concat(); c = a.slice(); }
+			finally { delete Object.prototype[1]; }
+			b.join("") + ":" + c.join("")`, "123:123"},
+		{"reverse", `
+			let a = {get 0(){delete this[1]; return 3}, 1:4, length:2};
+			Array.prototype.reverse.call(a);
+			[0 in a, a[1]].join()`, "false,3"},
+		{"reentrant length", `
+			const a = [1,2];
+			const n = {valueOf() { Object.defineProperty(a,"length",{writable:false}); return 1; }};
+			[Reflect.defineProperty(a,"length",{value:n}), a.length].join()`, "false,2"},
+		{"reentrant next", `
+			let seen, iter = Array.prototype.keys.call({get length() {
+				if (seen === undefined) { seen = -1; seen = iter.next().value; }
+				return 2;
+			}});
+			[iter.next().value, seen, iter.next().value].join()`, "0,0,1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runJS(t, tc.src); got != tc.want {
+				t.Errorf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
