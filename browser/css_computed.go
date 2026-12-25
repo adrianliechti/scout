@@ -164,6 +164,11 @@ func (c *Context) cssResolvedValue(n *html.Node, pseudo, name string) string {
 		}
 	}
 	switch name {
+	case "animation-duration":
+		// CSSOM resolves auto to zero only on the single default timeline.
+		if strings.Contains(v, "auto") && c.cssGet(es, "animation-timeline") == "auto" {
+			return strings.ReplaceAll(v, "auto", "0s")
+		}
 	case "text-align":
 		if v == "-internal-center" {
 			return "center"
@@ -1499,7 +1504,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	case pkImage:
 		return c.cssComputeImages(es, spec, base)
 	case pkTime:
-		return cssComputeTimes(spec)
+		return c.cssComputeTimes(es, spec, strings.HasSuffix(prop, "-duration"))
 	}
 	return c.cssComputeAny(es, prop, spec, base)
 }
@@ -1534,31 +1539,52 @@ func cssComputeMathValue(v *cssValue) (string, bool) {
 	default:
 		return "", false
 	}
-	x, ok := cl.eval(func(float64, string) (float64, bool) { return 0, false })
+	x, ok := cl.eval(nil)
 	if !ok || math.IsNaN(x) || math.IsInf(x, 0) {
 		return "", false
 	}
 	return cssNum(x) + unit, true
 }
 
-// cssComputeTimes computes the math functions of a <time> list to seconds.
-func cssComputeTimes(spec string) string {
-	if !strings.Contains(spec, "(") {
+// cssComputeTimes converts time lists to seconds. Delays may be negative,
+// while a duration calculated below zero clamps at computed-value time.
+func (c *Context) cssComputeTimes(es *cssElemStyle, spec string, duration bool) string {
+	if !strings.ContainsAny(spec, "mMS(") {
 		return spec
 	}
 	vals := cssParseOwned(spec)
+	unit := c.cssUnitsOf(es)
 	changed := false
 	for i := range vals {
 		v := &vals[i]
-		if !v.fn || !cssMathFunctions[strings.ToLower(v.tok.value)] {
+		var seconds float64
+		switch {
+		case v.isToken(tkDimension):
+			seconds = v.tok.num
+			if strings.EqualFold(v.tok.value, "ms") {
+				seconds /= 1000
+			}
+		case v.fn && cssMathFunctions[strings.ToLower(v.tok.value)]:
+			cl, ok := cssParseCalc(v)
+			if !ok || cl.kind() != "time" {
+				continue
+			}
+			// A time can depend on a length, e.g. sign(1em - 10px) * 1s.
+			seconds, ok = cl.eval(unit)
+			if !ok {
+				continue
+			}
+			seconds = min(seconds, cssMaxSeconds)
+			if duration {
+				seconds = max(0, seconds)
+			} else {
+				seconds = max(-cssMaxSeconds, seconds)
+			}
+		default:
 			continue
 		}
-		if cl, ok := cssParseCalc(v); ok && cl.kind() == "time" {
-			if s, ok := cl.eval(nil); ok {
-				*v = cssValue{tok: cssTk{typ: tkDelim, value: cssNum(math.Max(0, s)) + "s"}}
-				changed = true
-			}
-		}
+		*v = cssValue{tok: cssTk{typ: tkDelim, value: cssNum(seconds) + "s"}}
+		changed = true
 	}
 	if !changed {
 		return spec

@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 )
@@ -230,5 +231,53 @@ func TestCalcSimplify(t *testing.T) {
 		if c := parse(src); c != nil && c.kind() != "invalid" {
 			t.Errorf("%s: valid (%s), want invalid", src, c.kind())
 		}
+	}
+}
+
+func TestCSSComputedTimes(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!doctype html>
+ <style>
+ #outer {width:100px;container-type:inline-size}
+ #target {font-size:16px; transition-property:opacity;
+   animation-delay:calc(sign(2cqw - 10px) * 3s), -500ms;
+   animation-duration:calc(sign(2cqw - 10px) * 3s), auto;
+   transition-delay:calc(sign(1em - 20px) * 2s);
+   transition-duration:calc(sign(1em - 20px) * 2s)}
+ </style>
+ <div id="outer"><div id="target"></div></div>`); err != nil {
+		t.Fatal(err)
+	}
+	got := eval(t, p, `(() => {
+   const s=getComputedStyle(target);
+   const read=()=>[s.animationDelay,s.animationDuration,s.transitionDelay,s.transitionDuration].join("/");
+   const before=read();
+   outer.style.width="750px";
+   target.style.fontSize="24px";
+   const after=read();
+   target.style.animationTimeline="scroll()";
+   const timeline=s.animationDuration;
+   return [before,after,timeline,CSS.supports("animation-duration","-1ms"),CSS.supports("transition-duration","auto")].join("|")
+ })()`)
+	if got != "-3s, -0.5s/0s, 0s/-2s/0s|3s, -0.5s/3s, 0s/2s/2s|3s, auto|false|false" {
+		t.Fatal(got)
+	}
+}
+
+func TestCSSTimeLimits(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!doctype html><div id="target" style="animation-delay:calc(-infinity * 1s),calc(infinity * 1s),calc(NaN * 1s)"></div>`); err != nil {
+		t.Fatal(err)
+	}
+	want := cssNum(cssMaxSeconds) + "s"
+	if got := eval(t, p, "getComputedStyle(target).animationDelay"); got != "-"+want+", "+want+", 0s" {
+		t.Fatal(got)
+	}
+	if cssTimerDelay(math.Inf(1)) != math.MaxInt64 || cssTimerDelay(cssMaxSeconds*2000) != math.MaxInt64 || cssTimerDelay(1.5) != 1500*time.Microsecond || cssTimerDelay(math.NaN()) != 0 {
+		t.Fatal("invalid delay for CSS animation timer")
 	}
 }

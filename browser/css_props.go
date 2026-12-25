@@ -87,7 +87,7 @@ anchor-scope - a none
 animation-composition - a replace
 animation-delay - t 0s
 animation-direction - a normal
-animation-duration - a auto
+animation-duration - t auto
 animation-fill-mode - a none
 animation-iteration-count - a 1
 animation-name - a none

@@ -1471,13 +1471,29 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 	})
 }
 
+// CSS calculations may produce infinities. Bound computed times to the
+// largest whole second that fits in a timer, and saturate waits separately:
+// delays and repeated durations can add up to more than that.
+const cssMaxSeconds = float64(math.MaxInt64 / int64(time.Second))
+
+func cssTimerDelay(ms float64) time.Duration {
+	if !(ms > 0) {
+		return 0
+	}
+	ns := ms * float64(time.Millisecond)
+	if ns >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return time.Duration(ns)
+}
+
 func (c *Context) cssAnimTimer(an *cssAnimation, ms float64, fn func()) {
 	f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 		an.timer = 0
 		fn()
 		return js.Undefined, nil
 	})
-	an.timer = c.addTimer(f, time.Duration(ms*float64(time.Millisecond)), false, nil)
+	an.timer = c.addTimer(f, cssTimerDelay(ms), false, nil)
 }
 
 // cssAnimEvent fires an animation event at the element (also for its
@@ -2260,7 +2276,7 @@ func (c *Context) cssTransSchedule(k cssStyleKey, t *cssTransition) {
 		}
 		return js.Undefined, nil
 	})
-	t.timer = c.addTimer(f, time.Duration(wait*float64(time.Millisecond)), false, nil)
+	t.timer = c.addTimer(f, cssTimerDelay(wait), false, nil)
 }
 
 // cssTransCancel removes a running transition (transitioncancel).

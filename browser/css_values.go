@@ -142,8 +142,11 @@ func cssSerializeCalcFn(v *cssValue) string {
 }
 
 // eval evaluates the calculation; unit resolves the relative units and
-// percentages (in px for lengths).
+// percentages (in px for lengths). A nil resolver accepts only absolute units.
 func (c *cssCalc) eval(unit func(v float64, u string) (float64, bool)) (float64, bool) {
+	if unit == nil {
+		unit = func(float64, string) (float64, bool) { return 0, false }
+	}
 	if c.node != nil {
 		return c.node.eval(unit)
 	}
@@ -579,20 +582,27 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		var out []string
 		for _, part := range cssSplitCommas(vals) {
 			part = cssTrimWS(part)
-			if len(part) != 1 || !(part[0].isToken(tkDimension) && cssTimeUnits[strings.ToLower(part[0].tok.value)] || part[0].fn) {
+			if len(part) != 1 {
 				return "", false
 			}
-			if part[0].fn && cssMathFunctions[strings.ToLower(part[0].tok.value)] {
-				c, ok := cssParseCalc(&part[0])
+			v := &part[0]
+			switch {
+			case name == "animation-duration" && v.isIdent("auto"):
+				out = append(out, "auto")
+			case v.isToken(tkDimension) && cssTimeUnits[strings.ToLower(v.tok.value)]:
+				if v.tok.num < 0 && strings.HasSuffix(name, "-duration") {
+					return "", false
+				}
+				out = append(out, cssSerializeValues(part))
+			case v.fn && cssMathFunctions[strings.ToLower(v.tok.value)]:
+				c, ok := cssParseCalc(v)
 				if !ok || c.kind() != "time" && c.kind() != "any" {
 					return "", false
 				}
-				if c.kind() == "time" {
-					out = append(out, c.String())
-					continue
-				}
+				out = append(out, c.String())
+			default:
+				return "", false
 			}
-			out = append(out, cssSerializeValues(part))
 		}
 		return strings.Join(out, ", "), true
 	}
