@@ -16,9 +16,11 @@ import (
 	"errors"
 	"math"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/codec/hls"
 	"github.com/adrianliechti/scout/internal/codec/mp3"
 	"github.com/adrianliechti/scout/internal/codec/mp4"
 	"github.com/adrianliechti/scout/internal/codec/webm"
@@ -71,7 +73,8 @@ type mediaState struct {
 	delaying    bool                // the element delays the document's load event
 	waiting     bool                // resource selection waits for another <source>
 	tried       map[*html.Node]bool // the <source> elements tried
-	suspended   func()              // preload=none: the fetch, which play() starts
+	requested   bool                // load() or play() overrides preload=none for this resource
+	suspended   func()              // preload=none: the deferred fetch
 	promises    []playPromise       // pending play promises
 	cancel      context.CancelFunc  // the fetch
 	res         *mediaResource
@@ -93,6 +96,7 @@ type mediaState struct {
 	lastTick time.Time
 	ms       *msObj      // the media source attached (media_source.go)
 	fs       *fileSource // a segmented file read into ms (media_file.go)
+	hls      *hlsSource  // playlists feeding the same track buffers
 	hadData  bool        // loadeddata fired
 	limit    float64     // the clock stops here: where a media source's data ends
 
@@ -229,6 +233,7 @@ func (c *Context) mediaAbort(m *mediaState) {
 		c.fsClose(m.fs)
 		m.fs = nil
 	}
+	m.hls = nil
 	if m.ms != nil {
 		c.msDetach(m.ms)
 	}
@@ -239,8 +244,9 @@ func (c *Context) mediaAbort(m *mediaState) {
 	c.mediaUndelay(m)
 }
 
-// mediaLoad runs the media element load algorithm.
-func (c *Context) mediaLoad(n *html.Node) {
+// mediaLoad runs the media element load algorithm. An explicit load()
+// asks for the resource even if the element normally defers preloading.
+func (c *Context) mediaLoad(n *html.Node, explicit bool) {
 	m := c.media(n)
 	busy := m.networkState == networkLoading || m.networkState == networkIdle
 	c.mediaAbort(m)
@@ -268,6 +274,7 @@ func (c *Context) mediaLoad(n *html.Node) {
 	m.rate = m.defRate
 	m.errCode, m.errMsg, m.errMade = 0, "", false
 	m.autoplaying = true
+	m.requested = explicit
 	m.movie, m.currentSrc, m.hadData = nil, "", false
 	m.tried = nil
 	c.mediaSelect(m)
@@ -370,6 +377,7 @@ func (c *Context) mediaFetch(m *mediaState, cands []mediaCandidate, children boo
 			reqs[i] = c.mediaRequest(m.n, cd.url)
 		}
 		timeout := p.resourceTimeout()
+		ref := c.navigationReferrer(m.n)
 		p.requestStarted()
 		go func() {
 			defer c.post(p.requestFinished)
@@ -387,19 +395,26 @@ func (c *Context) mediaFetch(m *mediaState, cands []mediaCandidate, children boo
 				}
 			}()
 			for i, req := range reqs {
-				timer := time.AfterFunc(timeout, cancel)
-				found, out := fetchMedia(ctx, p, req, c.playsCodec)
-				timer.Stop()
+				// A timeout fails this candidate. Only replacing the load
+				// or closing the page should abandon source selection.
+				attempt, stop := context.WithCancel(ctx)
+				timer := time.AfterFunc(timeout, stop)
+				found, out := fetchMedia(attempt, p, req, ref, c.playsCodec)
+				if !timer.Stop() {
+					out = mediaFailedFetch
+				}
 				if ctx.Err() != nil {
-					if found.res != nil {
-						found.res.close()
-					}
+					stop()
 					return
 				}
 				if out == mediaOK {
 					loaded = true
 					src := cands[i].url.String()
 					c.mediaPost(m, gen, func() {
+						if found.hls != nil {
+							c.hlsStart(m, found.hls, src)
+							return
+						}
 						if found.typ != "" {
 							c.fsStart(m, found.res, found.typ, found.cues, src)
 							return
@@ -408,6 +423,7 @@ func (c *Context) mediaFetch(m *mediaState, cands []mediaCandidate, children boo
 					})
 					return
 				}
+				stop()
 				if children {
 					s := cands[i].src
 					c.mediaPost(m, gen, func() { c.fire(s, "error", false, false) })
@@ -428,7 +444,8 @@ func (c *Context) mediaFetch(m *mediaState, cands []mediaCandidate, children boo
 		c.mediaFailed(m, children) // (the browser plays no media)
 		return
 	}
-	if attr(m.n, "preload") == "none" && !hasAttr(m.n, "autoplay") {
+	m.currentSrc = cands[0].url.String()
+	if !m.requested && !hasAttr(m.n, "autoplay") && strings.EqualFold(attr(m.n, "preload"), "none") {
 		m.networkState = networkIdle
 		c.mediaFire(m, "suspend")
 		c.mediaUndelay(m)
@@ -438,10 +455,18 @@ func (c *Context) mediaFetch(m *mediaState, cands []mediaCandidate, children boo
 	start()
 }
 
+func (m *mediaState) resumeFetch() {
+	if start := m.suspended; start != nil {
+		m.suspended = nil
+		start()
+	}
+}
+
 // mediaFound is a media resource fetched: a progressive MP4 file and its
 // movie, or a segmented file (typ: its byte stream's type) and its index.
 type mediaFound struct {
 	res   *mediaResource
+	hls   *hlsSource
 	movie *mp4.Movie
 	typ   string
 	cues  []mp4.Cue
@@ -449,7 +474,7 @@ type mediaFound struct {
 
 // fetchMedia opens a media resource and reads its header: the tracks of
 // the codecs the browser plays (plays).
-func fetchMedia(ctx context.Context, p *Page, req resourceRequest, plays func(container, codec string) bool) (mediaFound, mediaOutcome) {
+func fetchMedia(ctx context.Context, p *Page, req resourceRequest, ref navigationReferrer, plays func(container, codec string) bool) (mediaFound, mediaOutcome) {
 	res, err := openMediaResource(ctx, p, req)
 	if err != nil {
 		return mediaFound{}, mediaFailedFetch
@@ -475,6 +500,12 @@ func fetchMedia(ctx context.Context, p *Page, req resourceRequest, plays func(co
 	}
 	head := res.head(64 << 10)
 	switch {
+	case hls.Sniff(head):
+		source, err := openHLS(res, ref, plays)
+		if err != nil {
+			return fail(mediaUnsupported)
+		}
+		return mediaFound{res: res, hls: source}, mediaOK
 	case mp4.Sniff(head):
 		movie, err := mp4.Open(res, res.size)
 		if errors.Is(err, mp4.ErrFragmented) && movie != nil {
@@ -709,13 +740,13 @@ func (c *Context) mediaPlay(n *html.Node) js.Value {
 }
 
 func (c *Context) mediaInternalPlay(m *mediaState) {
+	// Source selection can still be queued when a script calls play()
+	// in the same task that assigned the URL.
+	m.requested = true
 	if m.networkState == networkEmpty {
 		c.mediaSelect(m)
 	}
-	if f := m.suspended; f != nil {
-		m.suspended = nil
-		f()
-	}
+	m.resumeFetch()
 	if m.endedPlayback() {
 		c.mediaSeek(m, 0)
 	}
@@ -770,6 +801,9 @@ func (c *Context) mediaSeek(m *mediaState, t float64) {
 		t = math.Min(t, m.duration)
 	}
 	t = math.Max(t, 0)
+	if m.hls != nil && m.ms.live[1] > m.ms.live[0] {
+		t = min(max(t, m.ms.live[0]), m.ms.live[1])
+	}
 	m.seeking = true
 	m.seekGen++
 	m.running = false
@@ -780,6 +814,9 @@ func (c *Context) mediaSeek(m *mediaState, t float64) {
 	done := func() { c.mediaSeeked(m, sg) }
 	if m.ms != nil {
 		// (it completes once the source buffers have the position)
+		if m.hls != nil {
+			c.hlsSeek(m, t)
+		}
 		if m.feed != nil {
 			m.feed.seek(t, nil)
 		}
@@ -957,8 +994,19 @@ func (c *Context) mediaMutation(rec *mutationRecord) {
 	t := rec.target
 	switch rec.typ {
 	case "attributes":
-		if rec.attrName == "src" && isMediaElement(t) && hasAttr(t, "src") {
-			c.mediaLoad(t)
+		if !isMediaElement(t) {
+			return
+		}
+		switch rec.attrName {
+		case "src":
+			if hasAttr(t, "src") {
+				c.mediaLoad(t, false)
+			}
+		case "preload", "autoplay":
+			if m := c.hstate().media.get(t); m != nil && m.suspended != nil &&
+				(hasAttr(t, "autoplay") || !strings.EqualFold(attr(t, "preload"), "none")) {
+				m.resumeFetch()
+			}
 		}
 	case "childList":
 		for _, n := range rec.added {

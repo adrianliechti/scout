@@ -25,9 +25,15 @@ type AudioPlayer struct {
 	Types []MediaType
 }
 
-// scout reads MP4 (video/mp4, audio/mp4, video/quicktime, audio/x-m4a)
-// and WebM: media of other types a player lists fail to load, as media a
-// browser can't decode do.
+// HLS uses the same AVC and AAC decoder capabilities as MP4. A playlist
+// is a media element source, never a MediaSource byte stream.
+func hlsType(mime string) bool {
+	switch mime {
+	case "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl", "application/mpegurl":
+		return true
+	}
+	return false
+}
 
 // ChromeVideo and ChromeAudio are the types Chrome plays: with them,
 // canPlayType, MediaSource.isTypeSupported and navigator.mediaCapabilities
@@ -109,6 +115,20 @@ func parseMediaType(t string) (mime string, codecs []string, has bool) {
 // players.
 func (c *Context) canPlayType(t string) string {
 	mime, codecs, _ := parseMediaType(t)
+	if hlsType(mime) {
+		if !c.playsCodec("mp4", "avc1.42e01e") && !c.playsCodec("mp4", "mp4a.40.2") {
+			return ""
+		}
+		for _, cd := range codecs {
+			if !c.playsCodec("mp4", cd) {
+				return ""
+			}
+		}
+		if len(codecs) == 0 {
+			return "maybe"
+		}
+		return "probably"
+	}
 	mt := c.mediaType(mime)
 	if mt == nil {
 		return ""

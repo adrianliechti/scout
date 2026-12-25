@@ -319,11 +319,75 @@ func TestMediaPreloadNone(t *testing.T) {
 	if got := eval(t, p, `[v.networkState, v.readyState].join()`); got != "1,0" {
 		t.Errorf("suspended: %s", got)
 	}
+	if got := eval(t, p, "v.currentSrc"); got != ms.URL+"/faststart.mp4" {
+		t.Errorf("selected source: %s", got)
+	}
 	eval(t, p, `v.play(); 0`)
 	waitFor(t, p, `log.includes('v:playing')`, "true")
 	if got := eval(t, p, `v.duration`); got != "1" {
 		t.Errorf("duration after play: %s", got)
 	}
+}
+
+func TestMediaExplicitLoad(t *testing.T) {
+	ms := newMediaServer(t)
+	p := newMediaPage(t)
+	// A custom player replaces a placeholder and waits for canplay to
+	// call play(). It never clears the original preload hint.
+	loadHTML(t, p, mediaLog+`<video id=v preload=none><source id=s></video>`)
+	eval(t, p, `v.oncanplay = () => v.play(); s.src = '`+ms.URL+`/av.mp4'; v.load(); 0`)
+	waitFor(t, p, `log.includes('v:playing')`, "true")
+
+	// A new URL restores the hint. Changing the hint resumes the fetch.
+	before := ms.hits.Load()
+	eval(t, p, `log = []; v.oncanplay = null; v.src = '`+ms.URL+`/faststart.mp4'; 0`)
+	waitFor(t, p, `log.includes('v:suspend')`, "true")
+	if ms.hits.Load() != before {
+		t.Error("load() overrode preload on a later resource")
+	}
+	eval(t, p, `v.preload = 'metadata'`)
+	waitFor(t, p, `v.readyState`, "4")
+	if got := eval(t, p, `v.paused`); got != "true" {
+		t.Error("preloading started playback")
+	}
+
+	// Source selection has not yet run when play() is called here.
+	eval(t, p, `log=[]; v.preload = 'none'; v.src = '`+ms.URL+`/av.mp4'; v.play(); 0`)
+	waitFor(t, p, `log.includes('v:playing')`, "true")
+}
+
+func TestMediaFailedCandidate(t *testing.T) {
+	stuck := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(stuck.Close)
+	ms := newMediaServer(t)
+	b := New(Options{Video: ChromeVideo, Audio: ChromeAudio, NavigationTimeout: 350 * time.Millisecond})
+	t.Cleanup(b.Close)
+	p := b.NewPage()
+	p.SetRequestFilter(func(r RequestInfo) error {
+		if r.URL.Path == "/blocked.mp4" {
+			return ErrBlocked
+		}
+		return nil
+	})
+	loadHTML(t, p, mediaLog+`<video id=v preload=none>
+<source id=blocked src="`+ms.URL+`/blocked.mp4">
+<source id=slow src="`+stuck.URL+`/stalled.mp4">
+<source id=good src="`+ms.URL+`/av.mp4">
+</video>`)
+	eval(t, p, "v.play(); 0")
+	waitFor(t, p, `log.includes('v:playing')`, "true")
+	if got := eval(t, p, `log.filter(e => e.endsWith(':error')).join()`); got != "blocked:error,slow:error" {
+		t.Errorf("source errors: %s", got)
+	}
+	if got := eval(t, p, "v.currentSrc"); got != ms.URL+"/av.mp4" {
+		t.Errorf("selected source: %s", got)
+	}
+	// An explicit src has no alternatives. Report failure to the page
+	// so its own player can move on.
+	eval(t, p, `log=[]; v.src='`+stuck.URL+`/stalled.mp4'; v.play().catch(e => window.failed=e.name); 0`)
+	waitFor(t, p, `log.includes('v:error') && window.failed`, "NotSupportedError")
 }
 
 func TestMediaLoadAndRemove(t *testing.T) {

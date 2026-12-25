@@ -121,7 +121,7 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 		return js.Undefined, nil
 	})
 	media.method("load", func(call *js.Call) (js.Value, error) {
-		c.mediaLoad(c.thisElement(call.This()))
+		c.mediaLoad(c.thisElement(call.This()), true)
 		return js.Undefined, nil
 	})
 	media.method("canPlayType", func(call *js.Call) (js.Value, error) { return js.Str(c.canPlayType(call.String(0))), nil })
@@ -197,7 +197,7 @@ func (c *Context) installHTMLMedia(media, audio, video *class) {
 		setAttrRaw(n, "preload", "auto")
 		if src := call.Arg(0); !src.IsUndefined() {
 			setAttrRaw(n, "src", toStr(src))
-			c.mediaLoad(n)
+			c.mediaLoad(n, false)
 		}
 		return n
 	})

@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -292,9 +291,14 @@ func (r *mediaResource) buffered() int64 {
 
 // head returns the resource's first bytes (for sniffing).
 func (r *mediaResource) head(n int) []byte {
+	// A range response can already contain the entire resource (in
+	// particular a short playlist). Do not request it a second time.
+	if r.size >= 0 && int64(n) > r.size {
+		n = int(r.size)
+	}
 	b := make([]byte, n)
 	k, _ := r.ReadAt(b, 0)
-	return bytes.Clone(b[:k])
+	return b[:k]
 }
 
 // close stops the resource's requests.
