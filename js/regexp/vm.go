@@ -990,13 +990,33 @@ func (m *Machine) backref(in *inst, pos int) int {
 		return -1
 	}
 	icase := in.fl&fICase != 0
-	for i := 0; i < l; i++ {
-		a, b := m.at(st+i), m.at(from+i)
-		if a == b {
-			continue
+	if m.wide && m.unicode {
+		// A backreference may not consume half of a surrogate pair,
+		// including when matching backwards in a lookbehind.
+		end := from + l
+		if back {
+			end = from
 		}
-		if !icase || canonicalize(rune(a), m.unicode) != canonicalize(rune(b), m.unicode) {
+		if end > 0 && end < m.n && isHigh(m.u[end-1]) && isLow(m.u[end]) {
 			return -1
+		}
+		for i := 0; i < l; {
+			a, na := m.fwd(st + i)
+			b, nb := m.fwd(from + i)
+			if na != nb || a != b && (!icase || canonicalize(a, true) != canonicalize(b, true)) {
+				return -1
+			}
+			i += na
+		}
+	} else {
+		for i := 0; i < l; i++ {
+			a, b := m.at(st+i), m.at(from+i)
+			if a == b {
+				continue
+			}
+			if !icase || canonicalize(rune(a), m.unicode) != canonicalize(rune(b), m.unicode) {
+				return -1
+			}
 		}
 	}
 	if back {

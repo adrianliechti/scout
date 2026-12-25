@@ -1281,15 +1281,20 @@ func (p *parser) parseClassSetOperand() *charSet {
 					p.errorf("Unterminated character class")
 				}
 				c := p.peek()
-				if c == '}' {
+				if c == '}' || c == '|' {
 					p.pos++
+					// Set operations compare multi-code-point alternatives
+					// before the matcher applies its case folding.
+					if p.icase && len(cur) > 1 {
+						for j := range cur {
+							cur[j] = canonicalize(cur[j], true)
+						}
+					}
 					s.addString(cur)
-					break
-				}
-				if c == '|' {
-					p.pos++
-					s.addString(cur)
-					cur = nil
+					if c == '}' {
+						break
+					}
+					cur = cur[:0]
 					continue
 				}
 				if c == '\\' {

@@ -4,6 +4,16 @@ import "testing"
 
 func TestRegExpFastPaths(t *testing.T) {
 	cases := []struct{ src, want string }{
+		{`var re = /./duy; re.lastIndex=1; var m=re.exec("😀"); [m.index, m[0].length, m.indices[0], re.lastIndex].join()`, "0,2,0,2,2"},
+		{`var re = /./y; re.lastIndex=1; [re.exec("😀").index, re.lastIndex].join()`, "1,2"},
+		{`var re = /$/g; re.lastIndex = 1.75; [re.test("x"), re.lastIndex].join()`, "true,1"},
+		{`var re = /a/; re.lastIndex = {valueOf(){re.compile("b","g");return 0}}; [re.test("b"), re.lastIndex].join()`, "true,1"},
+		{`/^[\q{sk}--\q{ſK}]$/iv.test("sk")`, "false"},
+		{`/^[\q{sk|xx}&&\q{ſK|yy}]$/iv.test("Sk")`, "true"},
+		{`/^(.)x\1/u.test("\uD800x\uD800\uDC00")`, "false"},
+		{`/^(.)x\1/iu.test("\u{10400}x\u{10428}")`, "true"},
+		{`/(?<=\1x(.))$/u.test("\uD800\uDC00x\uDC00")`, "false"},
+		{`new RegExp("a\\\nb[/]/c").source`, "a\\nb[/]\\/c"},
 		{`"aXbXc".replace(/X/g, "-")`, "a-b-c"},
 		{`"abc".replace(/x*/g, "-")`, "-a-b-c-"},
 		{`"\u{1F600}\u{1F600}".replace(/(?:)/gu, "-")`, "-\U0001F600-\U0001F600-"},
