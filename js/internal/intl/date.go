@@ -2,6 +2,7 @@ package intl
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -496,7 +497,7 @@ func (f *DateFormatter) name(kind, ctx, width, key string) string {
 
 // FormatToParts formats a time value.
 func (f *DateFormatter) Format(ms float64) []Part {
-	return f.formatPattern(f.Pattern, f.fieldsAt(ms))
+	return f.formatPattern(f.Pattern, f.fieldsAt(ms), "")
 }
 
 // FormatString formats a time value to a string.
@@ -514,13 +515,18 @@ func (f *DateFormatter) AppendFormat(dst []byte, ms float64) []byte {
 	return dst
 }
 
-func (f *DateFormatter) formatPattern(pattern string, fl fields) []Part {
-	var out []Part
+func (f *DateFormatter) formatPattern(pattern string, fl fields, source string) []Part {
+	var buf [16]Part
+	return slices.Clone(f.appendPattern(buf[:0], pattern, fl, source))
+}
+
+func (f *DateFormatter) appendPattern(out []Part, pattern string, fl fields, source string) []Part {
+	start := len(out)
 	f.walkPattern(pattern, fl, func(typ, val string) {
-		if n := len(out); typ == "literal" && n > 0 && out[n-1].Type == "literal" {
+		if n := len(out); typ == "literal" && n > start && out[n-1].Type == "literal" {
 			out[n-1].Value += val
 		} else {
-			out = append(out, Part{Type: typ, Value: val})
+			out = append(out, Part{Type: typ, Value: val, Source: source})
 		}
 	})
 	return out

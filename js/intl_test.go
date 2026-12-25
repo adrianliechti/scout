@@ -719,3 +719,21 @@ func TestIntlTimePatternPreferences(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDateRangePartsAndPrecision(t *testing.T) {
+	got := runJS(t, `
+	 const date = new Intl.DateTimeFormat("en-US",
+	   {month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
+	 const time = new Intl.DateTimeFormat("en-US",
+	   {minute:"numeric",second:"numeric",fractionalSecondDigits:2,timeZone:"UTC"});
+	 const a = Date.UTC(2019,0,3), b = Date.UTC(2019,0,5);
+	 [date.formatRangeToParts(a,b).filter(p=>p.source!=="shared")
+	       .map(p=>p.value+"="+p.source).join(),
+	  time.formatRange(221,228)===time.format(221),
+	  time.formatRangeToParts(221,233).filter(p=>p.type==="fractionalSecond")
+	       .map(p=>p.value+"="+p.source).join()].join("|")
+	`)
+	if got != "3=startRange,5=endRange|true|22=startRange,23=endRange" {
+		t.Fatal(got)
+	}
+}

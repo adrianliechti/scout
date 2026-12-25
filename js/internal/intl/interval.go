@@ -1,6 +1,7 @@
 package intl
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -483,8 +484,20 @@ func (f *DateFormatter) FormatRange(a, b float64) []Part {
 		field = ivMinute
 	case fa.second != fb.second:
 		field = ivSecond
+	case fa.ms != fb.ms && f.O.FracDigits > 0:
+		// ECMA-402 compares only the displayed digits of a second.
+		scale := 1
+		switch f.O.FracDigits {
+		case 1:
+			scale = 100
+		case 2:
+			scale = 10
+		}
+		if fa.ms/scale != fb.ms/scale {
+			field = ivSecond
+		}
 	}
-	single := func() []Part { return withSource(f.formatPattern(f.Pattern, fa), "shared") }
+	single := func() []Part { return f.formatPattern(f.Pattern, fa, "shared") }
 	if field < 0 {
 		return single()
 	}
@@ -511,7 +524,7 @@ func (f *DateFormatter) fallback(d *intervalData, fa, fb fields, sameDay bool, p
 		i0, i1 := strings.Index(glue, "{0}"), strings.Index(glue, "{1}")
 		if i0 >= 0 && i1 >= 0 {
 			rng := f.fallbackRange(fa, fb, d.timePat)
-			date := withSource(f.formatPattern(d.datePattern, fa), "shared")
+			date := f.formatPattern(d.datePattern, fa, "shared")
 			lit := func(s string) []Part {
 				if s == "" {
 					return nil
@@ -552,7 +565,7 @@ func unquote(s string) string {
 }
 
 func mergeLiterals(ps []Part) []Part {
-	var m []Part
+	m := ps[:0]
 	for _, q := range ps {
 		if n := len(m); n > 0 && m[n-1].Type == "literal" && q.Type == "literal" && m[n-1].Source == q.Source {
 			m[n-1].Value += q.Value
@@ -565,40 +578,57 @@ func mergeLiterals(ps []Part) []Part {
 
 // formatInterval formats the two parts of an interval pattern.
 func (f *DateFormatter) formatInterval(ip ivPattern, fa, fb fields) []Part {
-	first := withSource(f.formatPattern(ip.first, fa), "startRange")
-	second := withSource(f.formatPattern(ip.second, fb), "endRange")
-	// literals between the two dates' fields are shared
-	if n := len(first); n > 0 && first[n-1].Type == "literal" {
-		first[n-1].Source = "shared"
+	var buf [24]Part
+	out := f.appendPattern(buf[:0], ip.first, fa, "shared")
+	split := len(out)
+	out = f.appendPattern(out, ip.second, fb, "shared")
+	first, second := out[:split], out[split:]
+	// Each endpoint spans the first through last field present in both
+	// halves. In "Jan 3 – 5, 2019" only the two days are endpoint fields.
+	lo1, hi1, lo2, hi2 := len(first), -1, len(second), -1
+	for i, a := range first {
+		if a.Type == "literal" {
+			continue
+		}
+		for j, b := range second {
+			if a.Type == b.Type {
+				lo1, hi1 = min(lo1, i), max(hi1, i)
+				lo2, hi2 = min(lo2, j), max(hi2, j)
+			}
+		}
 	}
-	if len(second) > 0 && second[0].Type == "literal" {
-		second[0].Source = "shared"
+	for i := lo1; i <= hi1; i++ {
+		first[i].Source = "startRange"
 	}
-	if n := len(second); n > 1 && second[n-1].Type == "literal" {
-		second[n-1].Source = "shared"
+	for i := lo2; i <= hi2; i++ {
+		second[i].Source = "endRange"
 	}
-	return mergeLiterals(append(first, second...))
+	return slices.Clone(mergeLiterals(out))
 }
 
 // fallbackRange formats "{0} – {1}" with a pattern.
 func (f *DateFormatter) fallbackRange(fa, fb fields, pattern string) []Part {
 	fp := f.calKey("dateTimeFormats/intervalFormats/intervalFormatFallback")
-	if fp == "" {
-		fp = "{0} – {1}"
-	}
 	i0, i1 := strings.Index(fp, "{0}"), strings.Index(fp, "{1}")
-	a := withSource(f.formatPattern(pattern, fa), "startRange")
-	b := withSource(f.formatPattern(pattern, fb), "endRange")
-	var out []Part
+	if i0 < 0 || i1 < 0 {
+		fp = "{0} – {1}"
+		i0, i1 = 0, strings.Index(fp, "{1}")
+	}
+	a, b := "startRange", "endRange"
+	if i0 > i1 {
+		i0, i1, fa, fb, a, b = i1, i0, fb, fa, b, a
+	}
+	var buf [32]Part
+	out := buf[:0]
 	lit := func(s string) {
 		if s != "" {
 			out = append(out, Part{Type: "literal", Value: spaces.Replace(s), Source: "shared"})
 		}
 	}
 	lit(fp[:i0])
-	out = append(out, a...)
+	out = f.appendPattern(out, pattern, fa, a)
 	lit(fp[i0+3 : i1])
-	out = append(out, b...)
+	out = f.appendPattern(out, pattern, fb, b)
 	lit(fp[i1+3:])
-	return mergeLiterals(out)
+	return slices.Clone(mergeLiterals(out))
 }
