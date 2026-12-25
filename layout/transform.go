@@ -222,10 +222,11 @@ func (b *Box) ownClip() (Rect, bool) {
 // Shape is a clip-path basic shape resolved against its reference box, in
 // the box's layout coordinates (CSS px).
 type Shape struct {
-	Kind ShapeKind
+	Kind    ShapeKind
+	EvenOdd bool
 	// Ref is the reference box.
 	Ref Rect
-	// circle() and ellipse(): the center and radii.
+	// circle() and ellipse(): the center and radii. A rounded polygon uses RX.
 	CX, CY, RX, RY float64
 	// inset(): the rectangle and its corner radii (top-left, top-right,
 	// bottom-right, bottom-left; horizontal and vertical), scaled down
@@ -236,7 +237,7 @@ type Shape struct {
 	// Ref's top left corner.
 	Points  [][2]float64
 	Path    string
-	EvenOdd bool
+	Outline *ShapeOutline
 }
 
 // Bounds returns the box the shape fits in (Ref for a path).
@@ -280,6 +281,9 @@ func (b *Box) curve(area uint8) Shape {
 func (b *Box) shape(cs *ClipShape) Shape {
 	ref := b.BorderBox()
 	switch cs.Box {
+	case AreaHalfBorder:
+		p := b.PaddingBox()
+		ref = Rect{(ref.X + p.X) / 2, (ref.Y + p.Y) / 2, (ref.W + p.W) / 2, (ref.H + p.H) / 2}
 	case AreaPadding:
 		ref = b.PaddingBox()
 	case AreaContent:
@@ -299,6 +303,8 @@ func (b *Box) shape(cs *ClipShape) Shape {
 		var d [4]float64 // top, right, bottom, left
 		for i := range d {
 			switch cs.Box {
+			case AreaHalfBorder:
+				d[i] = b.Border[i] / 2
 			case AreaPadding:
 				d[i] = b.Border[i]
 			case AreaContent:
@@ -323,6 +329,64 @@ func (b *Box) shape(cs *ClipShape) Shape {
 	return g
 }
 
+// PolygonCorner returns the tangent points and arc at vertex i (CSS
+// Shapes §3.1). Clamp each corner to half of either adjoining edge.
+// A radius of zero keeps the original vertex, including duplicate and
+// collinear points. Painting and hit testing use the same construction.
+func (g *Shape) PolygonCorner(i int) (from, to [2]float64, radius float64, clockwise bool) {
+	n := len(g.Points)
+	a, o, b := g.Points[(i+n-1)%n], g.Points[i], g.Points[(i+1)%n]
+	ax, ay, bx, by := a[0]-o[0], a[1]-o[1], b[0]-o[0], b[1]-o[1]
+	la, lb := math.Hypot(ax, ay), math.Hypot(bx, by)
+	if !(la > 0 && lb > 0 && g.RX > 0) {
+		return o, o, 0, false
+	}
+	ax, ay, bx, by = ax/la, ay/la, bx/lb, by/lb
+	cross := ax*by - ay*bx
+	if math.Abs(cross) < 1e-12 {
+		return o, o, 0, false
+	}
+	// tan(angle/2) from the unit directions of the two edges.
+	tan := math.Abs(cross) / (1 + ax*bx + ay*by)
+	d := math.Min(g.RX/tan, math.Min(la, lb)/2)
+	r := d * tan
+	if !(d > 0 && r > 0) {
+		return o, o, 0, false
+	}
+	return [2]float64{o[0] + d*ax, o[1] + d*ay}, [2]float64{o[0] + d*bx, o[1] + d*by}, r, cross < 0
+}
+
+// Rounding replaces the tip of the corner by an arc. Only points
+// inside the tangent triangle but outside its circle change winding.
+func (g *Shape) cornerWinding(i int, x, y float64) int {
+	a, b, r, cw := g.PolygonCorner(i)
+	if r == 0 {
+		return 0
+	}
+	o := g.Points[i]
+	ax, ay, bx, by := a[0]-o[0], a[1]-o[1], b[0]-o[0], b[1]-o[1]
+	x, y = x-o[0], y-o[1]
+	det := ax*by - ay*bx
+	if det == 0 {
+		return 0
+	}
+	u, v := (x*by-y*bx)/det, (ax*y-ay*x)/det
+	if u < 0 || v < 0 || u+v > 1 {
+		return 0
+	}
+	s := r / math.Hypot(ax, ay)
+	if !cw {
+		s = -s
+	}
+	if math.Hypot(x-ax-ay*s, y-ay+ax*s) <= r {
+		return 0
+	}
+	if cw {
+		return -1
+	}
+	return 1
+}
+
 // contains reports whether a point is in the shape (true for a path, whose
 // commands only painting reads).
 func (g *Shape) contains(x, y float64) bool {
@@ -336,14 +400,16 @@ func (g *Shape) contains(x, y float64) bool {
 	case ShapeInset:
 		return g.touches(Rect{x, y, 0, 0})
 	case ShapePolygon:
-		wind, cross := 0, 0
+		wind := 0
 		for i, a := range g.Points {
+			if g.RX > 0 {
+				wind += g.cornerWinding(i, x, y)
+			}
 			b := g.Points[(i+1)%len(g.Points)]
 			if a[1] <= y == (b[1] <= y) {
 				continue
 			}
 			if x < a[0]+(y-a[1])/(b[1]-a[1])*(b[0]-a[0]) {
-				cross++
 				if b[1] > a[1] {
 					wind++
 				} else {
@@ -352,7 +418,7 @@ func (g *Shape) contains(x, y float64) bool {
 			}
 		}
 		if g.EvenOdd {
-			return cross%2 == 1
+			return wind%2 != 0
 		}
 		return wind != 0
 	}
@@ -396,7 +462,7 @@ func (cs *ClipShape) In(ref Rect) Shape { return cs.in(ref, ref.W, ref.H) }
 // in resolves a basic shape in its reference box; percentages of its radii
 // are of a box of rw by rh.
 func (cs *ClipShape) in(ref Rect, rw, rh float64) Shape {
-	g := Shape{Kind: cs.Kind, Ref: ref, Path: cs.Path, EvenOdd: cs.EvenOdd}
+	g := Shape{Kind: cs.Kind, Ref: ref, Path: cs.Path, Outline: cs.Outline, EvenOdd: cs.EvenOdd}
 	w, h := ref.W, ref.H
 	res := func(l Length, base float64) float64 { return l.Or(base, 0) }
 	switch cs.Kind {
@@ -464,6 +530,7 @@ func (cs *ClipShape) in(ref Rect, rw, rh float64) Shape {
 			g.Radii[i][1] *= f
 		}
 	case ShapePolygon:
+		g.RX = res(cs.RX, 0)
 		g.Points = make([][2]float64, len(cs.Points))
 		for i, p := range cs.Points {
 			g.Points[i] = [2]float64{ref.X + res(p[0], w), ref.Y + res(p[1], h)}

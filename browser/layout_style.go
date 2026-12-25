@@ -2614,6 +2614,8 @@ func (s *lyStyler) clipShape(es *cssElemStyle, v string, fs float64, radius [4]l
 			switch strings.ToLower(t.tok.value) {
 			case "border-box", "stroke-box", "view-box":
 				box = layout.AreaBorder
+			case "half-border-box":
+				box = layout.AreaHalfBorder
 			case "padding-box":
 				box = layout.AreaPadding
 			case "content-box", "fill-box":
@@ -2642,11 +2644,13 @@ func (s *lyStyler) clipShape(es *cssElemStyle, v string, fs float64, radius [4]l
 // basicShape maps a basic shape function (CSS Shapes 1 §3.1); xywh() and
 // rect() become the inset() they compute to.
 func (s *lyStyler) basicShape(es *cssElemStyle, f *cssValue, fs float64) *layout.ClipShape {
+	name := strings.ToLower(f.tok.value)
+	if name == "shape" {
+		return s.shapeOutline(es, f, fs)
+	}
 	var args []cssValue
-	for _, a := range f.children {
-		if !a.isWS() {
-			args = append(args, a)
-		}
+	if name != "polygon" && name != "path" {
+		args = cssFilterArgs(f)
 	}
 	length := func(v *cssValue) (layout.Length, bool) {
 		l, ok := s.lengthVal(es, v, fs)
@@ -2665,7 +2669,7 @@ func (s *lyStyler) basicShape(es *cssElemStyle, f *cssValue, fs float64) *layout
 	position := func(vals []cssValue) ([2]layout.Length, bool) {
 		return s.shapePosition(es, vals, fs)
 	}
-	switch strings.ToLower(f.tok.value) {
+	switch name {
 	case "circle", "ellipse":
 		g := &layout.ClipShape{Kind: layout.ShapeCircle, RXKind: layout.ClosestSide, RYKind: layout.ClosestSide, Center: center}
 		if strings.EqualFold(f.tok.value, "ellipse") {
@@ -2779,46 +2783,163 @@ func (s *lyStyler) basicShape(es *cssElemStyle, f *cssValue, fs float64) *layout
 		}
 		return g
 	case "polygon", "path":
-		g := &layout.ClipShape{Kind: layout.ShapePolygon}
-		parts := cssSplitCommas(f.children)
-		if len(parts) == 0 {
+		values, radius, evenOdd, ok := cssPathArgs(f.children)
+		if !ok {
 			return nil
 		}
-		if p := cssTrimWS(parts[0]); len(p) == 1 && (p[0].isIdent("evenodd") || p[0].isIdent("nonzero")) {
-			g.EvenOdd = p[0].isIdent("evenodd")
-			parts = parts[1:]
-		}
-		if strings.EqualFold(f.tok.value, "path") {
-			if len(parts) != 1 {
+		if name == "path" {
+			if radius != nil || len(values) != 1 || !values[0].isToken(tkString) {
 				return nil
 			}
-			p := cssTrimWS(parts[0])
-			if len(p) != 1 || !p[0].isToken(tkString) {
+			return &layout.ClipShape{Kind: layout.ShapePath, EvenOdd: evenOdd, Path: values[0].tok.value}
+		}
+		g := &layout.ClipShape{Kind: layout.ShapePolygon, EvenOdd: evenOdd}
+		if radius != nil {
+			if g.RX, ok = length(radius); !ok {
 				return nil
 			}
-			g.Kind, g.Path = layout.ShapePath, p[0].tok.value
-			return g
 		}
-		for _, part := range parts {
-			var xy []cssValue
-			for _, v := range part {
-				if !v.isWS() {
-					xy = append(xy, v)
+		// Count first so even large polygons need just the slice of
+		// coordinates, without temporary lists of tokens per point.
+		n := 1
+		for i := range values {
+			if values[i].isToken(tkComma) {
+				n++
+			}
+		}
+		g.Points = make([][2]layout.Length, n)
+		point, axis := 0, 0
+		for i := range values {
+			v := &values[i]
+			switch {
+			case v.isWS():
+			case v.isToken(tkComma):
+				if axis != 2 {
+					return nil
 				}
+				point++
+				axis = 0
+			default:
+				if axis == 2 {
+					return nil
+				}
+				if g.Points[point][axis], ok = length(v); !ok {
+					return nil
+				}
+				axis++
 			}
-			if len(xy) != 2 {
-				return nil
-			}
-			x, ok1 := length(&xy[0])
-			y, ok2 := length(&xy[1])
-			if !ok1 || !ok2 {
-				return nil
-			}
-			g.Points = append(g.Points, [2]layout.Length{x, y})
+		}
+		if axis != 2 {
+			return nil
 		}
 		return g
 	}
 	return nil
+}
+
+// Leave the percentages in shape() unresolved until the clip is painted.
+// The outline has no links back to the style tree or its document.
+func (s *lyStyler) shapeOutline(es *cssElemStyle, f *cssValue, fs float64) *layout.ClipShape {
+	parts, even := cssShapeCommands(f)
+	if parts == nil {
+		return nil
+	}
+	start, ok := s.shapePosition(es, parts[0], fs)
+	if !ok {
+		return nil
+	}
+	out := &layout.ShapeOutline{Start: start, Commands: make([]layout.ShapeCommand, len(parts)-1)}
+	for i, part := range parts[1:] {
+		cmd, ok := cssReadShapeCommand(part)
+		if !ok {
+			return nil
+		}
+		op := &out.Commands[i]
+		op.Relative = cmd.by
+		if cmd.kind == "close" {
+			op.Verb = 'Z'
+			continue
+		}
+		switch cmd.kind {
+		case "hline", "vline":
+			if len(cmd.end) != 1 {
+				return nil
+			}
+			axis := 0
+			op.Verb = 'H'
+			if cmd.kind == "vline" {
+				axis = 1
+				op.Verb = 'V'
+			}
+			v := &cmd.end[0]
+			if v.isToken(tkIdent) {
+				switch strings.ToLower(v.tok.value) {
+				case "left", "top", "x-start", "y-start":
+					op.End[axis] = layout.Pct(0)
+				case "center":
+					op.End[axis] = layout.Pct(50)
+				case "right", "bottom", "x-end", "y-end":
+					op.End[axis] = layout.Pct(100)
+				default:
+					return nil
+				}
+			} else if op.End[axis], ok = s.lengthVal(es, v, fs); !ok {
+				return nil
+			}
+			continue
+		case "move":
+			op.Verb = 'M'
+		case "line":
+			op.Verb = 'L'
+		case "curve":
+			op.Verb = 'Q'
+			if len(cmd.controls[1]) != 0 {
+				op.Verb = 'C'
+			}
+		case "smooth":
+			op.Verb = 'T'
+			if len(cmd.controls[0]) != 0 {
+				op.Verb = 'S'
+			}
+		case "arc":
+			op.Verb = 'A'
+			op.Large, op.Sweep = cmd.size == "large", cmd.sweep == "cw"
+			op.Circular = len(cmd.radii) == 1
+			for j := range cmd.radii {
+				if op.Control[0][j], ok = s.lengthVal(es, &cmd.radii[j], fs); !ok {
+					return nil
+				}
+			}
+			if cmd.angle != nil {
+				if op.Angle, ok = cssAngleOnly(cmd.angle); !ok {
+					return nil
+				}
+			}
+		default:
+			return nil
+		}
+		if op.End, ok = s.shapePosition(es, cmd.end, fs); !ok {
+			return nil
+		}
+		for j, cp := range cmd.controls {
+			if len(cp) == 0 {
+				break
+			}
+			pt, origin, ok := cssControlOrigin(cp)
+			if !ok {
+				return nil
+			}
+			if op.Control[j], ok = s.shapePosition(es, pt, fs); !ok {
+				return nil
+			}
+			if origin == "end" {
+				op.Anchor[j] = layout.ShapeEnd
+			} else if origin == "start" || origin == "" && cmd.by {
+				op.Anchor[j] = layout.ShapeStart
+			}
+		}
+	}
+	return &layout.ClipShape{Kind: layout.ShapePath, Outline: out, EvenOdd: even}
 }
 
 // shapePosition maps a basic shape's <position> (1 to 4 values).

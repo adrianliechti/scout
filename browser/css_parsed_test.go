@@ -324,8 +324,36 @@ func TestCSSPathCommands(t *testing.T) {
 		"L0 0":                                 "",
 		"M1e44 2":                              "",
 	} {
-		if got, ok := cssPathData(path); ok != (want != "") || ok && got != want {
+		if got, ok := cssPathData(path, false); ok != (want != "") || ok && got != want {
 			t.Errorf("cssPathData(%q) = %q,%t, want %q", path, got, ok, want)
+		}
+	}
+}
+
+func TestCSSBasicShapeValues(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<div id=shape style="font-size:20px"></div>`)
+	expect(t, p, `const box=document.getElementById("shape"),s=box.style;
+		s.shapeOutside="margin-box circle(at 50px)";
+		s.clipPath="border-box ellipse(2em 50% at top right)";
+		[s.shapeOutside,s.clipPath,getComputedStyle(box).shapeOutside,getComputedStyle(box).clipPath].join("|")`,
+		"circle(at 50px center)|ellipse(2em 50% at right top)|circle(at 50px 50%)|ellipse(40px 50% at 100% 0%)")
+	expect(t, p, `s.shapeOutside="polygon(evenodd round 1em, 1px 2px, 3em 4em, 6pt 6%)";
+		getComputedStyle(box).shapeOutside`, "polygon(evenodd round 20px, 1px 2px, 60px 80px, 8px 6%)")
+	expect(t, p, `s.clipPath="shape(from top left, arc by 1em 2em of 50% large cw rotate 0deg, close)";
+		getComputedStyle(box).clipPath`, "shape(from 0% 0%, arc by 20px 40px of 50% cw large, close)")
+	for _, in := range []string{
+		"circle(at 50% left)", "ellipse(at top 3px)", "circle(at right 5% top)",
+		"polygon(round -1px, 1px 1px)", "polygon(round 2%, 1px 1px)",
+		"shape(from 0 0)", "shape(from 0 0,)", "shape(from 0 0, curve by 2px 3px)",
+		"shape(from 0 0, curve by 2px 3px with 1px 2px /)",
+		"shape(from 0 0, arc to top left of 20% large small)",
+		"shape(from 0 0, arc by 20px 20px of 10% cw ccw)",
+	} {
+		for _, prop := range []string{"clip-path", "shape-outside"} {
+			if cssBlockSet(&cssDeclBlock{}, prop, cssParseComponents(in), false, true) {
+				t.Errorf("%s accepted %q", prop, in)
+			}
 		}
 	}
 }

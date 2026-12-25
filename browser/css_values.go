@@ -480,6 +480,9 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		if !single {
 			return "", false
 		}
+		if name == "shape-image-threshold" && v.isToken(tkPercentage) {
+			return cssNumberString(v.tok.num / 100), true
+		}
 		if name == "opacity" || strings.HasSuffix(name, "-opacity") {
 			if v.isToken(tkPercentage) {
 				return cssNumberString(v.tok.num) + "%", true
@@ -835,10 +838,10 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		return cssSerializeValues(vals), true
 	case "text-combine-upright":
 		return "", false
-	case "clip-path":
-		return cssNormalizeClipPath(vals, false)
-	case "shape-outside", "offset-path":
-		return cssNormalizeShape(vals)
+	case "clip-path", "shape-outside":
+		return cssShapeParser{}.parse(vals, name == "shape-outside")
+	case "offset-path":
+		return cssNormalizeOffsetPath(vals)
 	case "background-position-x", "background-position-y", "object-position", "perspective-origin", "transform-origin",
 		"background-attachment", "background-origin", "background-clip", "mask-origin", "mask-clip", "mask-mode",
 		"background-repeat", "background-size":
@@ -1122,7 +1125,7 @@ func cssLineText(name string, vals []cssValue) (string, bool) {
 	return strings.Join(out, " "), true
 }
 
-func cssNormalizeShape(vals []cssValue) (string, bool) {
+func cssNormalizeOffsetPath(vals []cssValue) (string, bool) {
 	if len(vals) == 1 && vals[0].isIdent("none") {
 		return "none", true
 	}

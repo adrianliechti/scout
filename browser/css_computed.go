@@ -1395,7 +1395,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			parts = append(parts, c.cssComputeLengths(es, item, true))
 		}
 		return strings.Join(parts, ", ")
-	case "opacity", "fill-opacity", "stroke-opacity", "flood-opacity", "stop-opacity":
+	case "opacity", "fill-opacity", "stroke-opacity", "flood-opacity", "stop-opacity", "shape-image-threshold":
 		vals := cssTrimWS(cssParseComponents(spec))
 		if len(vals) == 1 {
 			if vals[0].isToken(tkPercentage) {
@@ -1438,8 +1438,15 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 			out[i] = strings.TrimSpace(modes[i%len(modes)])
 		}
 		return strings.Join(out, ", ")
-	case "clip-path":
-		if s, ok := cssNormalizeClipPath(cssTrimWS(cssParseComponents(spec)), true); ok {
+	case "clip-path", "shape-outside":
+		if !strings.Contains(spec, "(") {
+			return spec
+		}
+		if strings.HasPrefix(spec, "url(") || prop == "shape-outside" && (strings.Contains(spec, "gradient(") || strings.Contains(spec, "image-set(")) {
+			return c.cssComputeImages(es, spec, base)
+		}
+		sh := cssShapeParser{c: c, es: es}
+		if s, ok := sh.parse(cssTrimWS(cssParseComponents(spec)), prop == "shape-outside"); ok {
 			return s
 		}
 		return spec

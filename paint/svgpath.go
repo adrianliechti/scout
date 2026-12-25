@@ -420,13 +420,16 @@ func turnCubic(p0, p1, p2, p3 float64) []float64 {
 
 // parsePathData parses SVG path data, up to its first error.
 func parsePathData(d string) path {
-	var p pen
+	return parsePathAt(d, 0, 0)
+}
+
+func parsePathAt(d string, x, y float64) path {
+	var p pathPen
+	p.x, p.y = x, y
 	scan := svgpath.New(d)
-	var cx, cy float64 // the last control point
-	var lastCmd byte
 	for scan.Next() {
 		cmd, v := scan.Cmd, &scan.Args
-		if lastCmd == 0 {
+		if p.last == 0 {
 			if cmd|0x20 != 'm' {
 				break
 			}
@@ -434,49 +437,58 @@ func parsePathData(d string) path {
 			// keeps long or malformed data from inflating a short path.
 			p.ops = make([]pathOp, 0, min(len(d)/18, 256))
 		}
-		var ox, oy float64
-		if cmd >= 'a' {
-			ox, oy = p.x, p.y
-		}
-		switch cmd | 0x20 {
-		case 'm':
-			p.move(ox+v[0], oy+v[1])
-		case 'z':
-			p.end()
-		case 'l':
-			p.line(ox+v[0], oy+v[1])
-		case 'h':
-			p.line(ox+v[0], p.y)
-		case 'v':
-			p.line(p.x, oy+v[0])
-		case 'c':
-			cx, cy = ox+v[2], oy+v[3]
-			p.cubic(ox+v[0], oy+v[1], cx, cy, ox+v[4], oy+v[5])
-		case 's':
-			x1, y1 := p.x, p.y
-			if lastCmd|0x20 == 'c' || lastCmd|0x20 == 's' {
-				x1, y1 = 2*p.x-cx, 2*p.y-cy
-			}
-			cx, cy = ox+v[0], oy+v[1]
-			p.cubic(x1, y1, cx, cy, ox+v[2], oy+v[3])
-		case 'q':
-			cx, cy = ox+v[0], oy+v[1]
-			p.quad(cx, cy, ox+v[2], oy+v[3])
-		case 't':
-			if lastCmd|0x20 == 'q' || lastCmd|0x20 == 't' {
-				cx, cy = 2*p.x-cx, 2*p.y-cy
-			} else {
-				cx, cy = p.x, p.y
-			}
-			p.quad(cx, cy, ox+v[0], oy+v[1])
-		case 'a':
-			p.arc(v[0], v[1], v[2], v[3] != 0, v[4] != 0, ox+v[5], oy+v[6])
-		default:
-			return p.path
-		}
-		lastCmd = cmd
+		p.command(cmd, v, x, y)
 	}
 	return p.path
+}
+
+// pathPen shares control-point reflection and arc handling between
+// SVG paths and CSS shape() commands.
+type pathPen struct {
+	pen
+	cx, cy float64 // last control point
+	last   byte
+}
+
+func (p *pathPen) command(cmd byte, v *[7]float64, ox, oy float64) {
+	if cmd >= 'a' {
+		ox, oy = p.x, p.y
+	}
+	switch cmd | 0x20 {
+	case 'm':
+		p.move(ox+v[0], oy+v[1])
+	case 'z':
+		p.end()
+	case 'l':
+		p.line(ox+v[0], oy+v[1])
+	case 'h':
+		p.line(ox+v[0], p.y)
+	case 'v':
+		p.line(p.x, oy+v[0])
+	case 'c':
+		p.cx, p.cy = ox+v[2], oy+v[3]
+		p.cubic(ox+v[0], oy+v[1], p.cx, p.cy, ox+v[4], oy+v[5])
+	case 's':
+		x1, y1 := p.x, p.y
+		if p.last|0x20 == 'c' || p.last|0x20 == 's' {
+			x1, y1 = 2*p.x-p.cx, 2*p.y-p.cy
+		}
+		p.cx, p.cy = ox+v[0], oy+v[1]
+		p.cubic(x1, y1, p.cx, p.cy, ox+v[2], oy+v[3])
+	case 'q':
+		p.cx, p.cy = ox+v[0], oy+v[1]
+		p.quad(p.cx, p.cy, ox+v[2], oy+v[3])
+	case 't':
+		if p.last|0x20 == 'q' || p.last|0x20 == 't' {
+			p.cx, p.cy = 2*p.x-p.cx, 2*p.y-p.cy
+		} else {
+			p.cx, p.cy = p.x, p.y
+		}
+		p.quad(p.cx, p.cy, ox+v[0], oy+v[1])
+	case 'a':
+		p.arc(v[0], v[1], v[2], v[3] != 0, v[4] != 0, ox+v[5], oy+v[6])
+	}
+	p.last = cmd
 }
 
 // numberEnd is shared with the path command scanner.

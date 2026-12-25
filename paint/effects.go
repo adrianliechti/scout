@@ -583,6 +583,22 @@ func shapePath(g *layout.Shape) (pa path) {
 		r := g.Rect
 		pa.roundRect(frect{r.X, r.Y, r.Right(), r.Bottom()}, radii(g.Radii), false)
 	case layout.ShapePolygon:
+		if g.RX > 0 {
+			var p pen
+			for i := range g.Points {
+				a, b, r, cw := g.PolygonCorner(i)
+				if i == 0 {
+					p.move(a[0], a[1])
+				} else {
+					p.line(a[0], a[1])
+				}
+				if r > 0 {
+					p.arc(r, r, 0, false, cw, b[0], b[1])
+				}
+			}
+			p.end()
+			return p.path
+		}
 		for i, pt := range g.Points {
 			if i == 0 {
 				pa.moveTo(pt[0], pt[1])
@@ -592,10 +608,75 @@ func shapePath(g *layout.Shape) (pa path) {
 		}
 		pa.close()
 	case layout.ShapePath:
-		sp := parsePathData(g.Path)
-		return sp.mapped(func(x, y float64) (float64, float64) { return g.Ref.X + x, g.Ref.Y + y })
+		if g.Outline != nil {
+			return outlinePath(g.Outline, g.Ref)
+		}
+		return parsePathAt(g.Path, g.Ref.X, g.Ref.Y)
 	}
 	return pa
+}
+
+// outlinePath resolves commands directly against the clip reference box.
+// Control points can be relative to the start or end of the segment,
+// independently of the origin used for the segment's endpoint.
+func outlinePath(outline *layout.ShapeOutline, ref layout.Rect) path {
+	var p pathPen
+	p.ops = make([]pathOp, 0, len(outline.Commands)+1)
+	point := func(a [2]layout.Length, x, y float64) (float64, float64) {
+		return x + a[0].Or(ref.W, 0), y + a[1].Or(ref.H, 0)
+	}
+	p.move(point(outline.Start, ref.X, ref.Y))
+	for i := range outline.Commands {
+		c := &outline.Commands[i]
+		ox, oy := ref.X, ref.Y
+		if c.Relative {
+			ox, oy = p.x, p.y
+		}
+		x, y := point(c.End, ox, oy)
+		ctrl := func(j int) (float64, float64) {
+			switch c.Anchor[j] {
+			case layout.ShapeStart:
+				return point(c.Control[j], p.x, p.y)
+			case layout.ShapeEnd:
+				return point(c.Control[j], x, y)
+			}
+			return point(c.Control[j], ref.X, ref.Y)
+		}
+		var v [7]float64
+		switch c.Verb {
+		case 'H':
+			v[0] = x
+		case 'V':
+			v[0] = y
+		case 'C':
+			v[0], v[1] = ctrl(0)
+			v[2], v[3] = ctrl(1)
+			v[4], v[5] = x, y
+		case 'S', 'Q':
+			v[0], v[1] = ctrl(0)
+			v[2], v[3] = x, y
+		case 'A':
+			r := c.Control[0]
+			if c.Circular {
+				v[0] = r[0].Or(math.Hypot(ref.W, ref.H)/math.Sqrt2, 0)
+				v[1] = v[0]
+			} else {
+				v[0], v[1] = point(r, 0, 0)
+			}
+			v[2] = c.Angle
+			if c.Large {
+				v[3] = 1
+			}
+			if c.Sweep {
+				v[4] = 1
+			}
+			v[5], v[6] = x, y
+		default:
+			v[0], v[1] = x, y
+		}
+		p.command(c.Verb, &v, 0, 0)
+	}
+	return p.path
 }
 
 // evenOddMask rasterizes a path of lines into a mask with the even-odd
