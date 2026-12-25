@@ -325,6 +325,7 @@ type realm struct {
 	asyncGeneratorFunctionProto                                      *Object
 	asyncIteratorProto, asyncFromSyncIteratorProto                   *Object
 	promiseProto, promiseCtor                                        *Object
+	temporalProto                                                    [numTemporalKinds]*Object
 	regexpProto, regexpCtor, dateProto                               *Object
 	regexpInstShape, regexpProtoShape, regexpCtorShape               *Shape
 	regexpResultShape                                                *Shape // of what exec returns

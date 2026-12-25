@@ -22,78 +22,83 @@ type intlDurationFormat struct {
 	data              *intl.Locale
 }
 
+func (r *Runtime) newDurationFormat(locales, options Value) *intlDurationFormat {
+	req := r.canonicalizeLocaleList(locales)
+	opts := r.getOptionsObject(options)
+	const svc = "Intl.DurationFormat"
+	r.getStringOption(opts, "localeMatcher", svc, localeMatcherValues, "best fit")
+	nsOpt := r.numberingSystemOption(opts, svc)
+	res := r.intlResolve(intl.SvcNumber, req, []string{"nu"}, supportsNu, map[string]string{"nu": nsOpt})
+	df := &intlDurationFormat{locale: res.Tag.String(), ns: res.Keywords["nu"], data: res.Data}
+	if df.ns == "" {
+		df.ns = intl.DefaultNumberingSystem(res.Data)
+	}
+	df.style = r.getStringOption(opts, "style", svc, []string{"long", "short", "narrow", "digital"}, "short")
+	prev := ""
+	for i, u := range durationUnits {
+		var values []string
+		def := df.style
+		switch {
+		case i < 4:
+			values = []string{"long", "short", "narrow"}
+			if def == "digital" {
+				def = "short"
+			}
+		case i < 7:
+			values = []string{"long", "short", "narrow", "numeric", "2-digit"}
+			if def == "digital" {
+				def = "numeric"
+			}
+		default:
+			values = []string{"long", "short", "narrow", "numeric"}
+			if def == "digital" {
+				def = "numeric"
+			}
+		}
+		st := r.getStringOption(opts, u.name, svc, values, "")
+		display := "auto"
+		if st == "" {
+			if prev == "numeric" || prev == "2-digit" {
+				st = "numeric"
+				if i == 5 || i == 6 {
+					st = "2-digit"
+				}
+			} else {
+				st = def
+			}
+			if df.style != "digital" || i < 4 {
+				display = "auto"
+			} else if i > 6 {
+				display = "auto"
+			} else {
+				display = "always"
+				if i == 4 {
+					display = "auto"
+				}
+			}
+			if (prev == "numeric" || prev == "2-digit") && (i == 5 || i == 6) {
+				display = "always"
+			}
+		} else {
+			display = "always"
+		}
+		if (prev == "numeric" || prev == "2-digit") && i >= 5 && i <= 6 && st == "numeric" {
+			st = "2-digit"
+		}
+		display = r.getStringOption(opts, u.name+"Display", svc, []string{"auto", "always"}, display)
+		df.styles[i], df.displays[i] = st, display
+		if i >= 4 {
+			prev = st
+		}
+	}
+	df.fracDigits = r.defaultNumberOption(r.optGet(opts, "fractionalDigits"), 0, 9, -1, "fractionalDigits")
+	return df
+}
+
 func (r *Runtime) initDurationFormat(ns *Object) {
 	ir := r.realm.intl
 	c, p := r.intlClass(ns, "DurationFormat", 0, func(r *Runtime, args []Value, nt *Object) Value {
-		req := r.canonicalizeLocaleList(arg(args, 0))
-		opts := r.getOptionsObject(arg(args, 1))
-		const svc = "Intl.DurationFormat"
-		r.getStringOption(opts, "localeMatcher", svc, localeMatcherValues, "best fit")
-		nsOpt := r.numberingSystemOption(opts, svc)
-		res := r.intlResolve(intl.SvcNumber, req, []string{"nu"}, supportsNu, map[string]string{"nu": nsOpt})
-		df := &intlDurationFormat{locale: res.Tag.String(), ns: res.Keywords["nu"], data: res.Data}
-		if df.ns == "" {
-			df.ns = intl.DefaultNumberingSystem(res.Data)
-		}
-		df.style = r.getStringOption(opts, "style", svc, []string{"long", "short", "narrow", "digital"}, "short")
-		prev := ""
-		for i, u := range durationUnits {
-			var values []string
-			def := df.style
-			switch {
-			case i < 4:
-				values = []string{"long", "short", "narrow"}
-				if def == "digital" {
-					def = "short"
-				}
-			case i < 7:
-				values = []string{"long", "short", "narrow", "numeric", "2-digit"}
-				if def == "digital" {
-					def = "numeric"
-				}
-			default:
-				values = []string{"long", "short", "narrow", "numeric"}
-				if def == "digital" {
-					def = "numeric"
-				}
-			}
-			st := r.getStringOption(opts, u.name, svc, values, "")
-			display := "auto"
-			if st == "" {
-				if prev == "numeric" || prev == "2-digit" {
-					st = "numeric"
-					if i == 5 || i == 6 {
-						st = "2-digit"
-					}
-				} else {
-					st = def
-				}
-				if df.style != "digital" || i < 4 {
-					display = "auto"
-				} else if i > 6 {
-					display = "auto"
-				} else {
-					display = "always"
-					if i == 4 {
-						display = "auto"
-					}
-				}
-				if (prev == "numeric" || prev == "2-digit") && (i == 5 || i == 6) {
-					display = "always"
-				}
-			} else {
-				display = "always"
-			}
-			if (prev == "numeric" || prev == "2-digit") && i >= 5 && i <= 6 && st == "numeric" {
-				st = "2-digit"
-			}
-			display = r.getStringOption(opts, u.name+"Display", svc, []string{"auto", "always"}, display)
-			df.styles[i], df.displays[i] = st, display
-			if i >= 4 {
-				prev = st
-			}
-		}
-		df.fracDigits = r.defaultNumberOption(r.optGet(opts, "fractionalDigits"), 0, 9, -1, "fractionalDigits")
+		df := r.newDurationFormat(arg(args, 0), arg(args, 1))
 		o := r.ordinaryCreateFromConstructor(nt, r.intlR().durationFormatProto, classObject)
 		o.extend().internal = df
 		return objVal(o)
@@ -129,47 +134,10 @@ func (r *Runtime) initDurationFormat(ns *Object) {
 	})
 }
 
-// durationRecord implements ToDurationRecord.
+// Use Temporal duration slots directly, including when prototype getters
+// have been replaced, and the same ISO duration parser for string input.
 func (r *Runtime) durationRecord(v Value) [10]float64 {
-	var d [10]float64
-	if !v.IsObject() {
-		if v.IsString() {
-			panic(r.newRangeError("Invalid duration"))
-		}
-		panic(r.newTypeError("Invalid duration"))
-	}
-	o := v.obj()
-	any := false
-	sign := 0
-	// the properties in alphabetical order: days hours microseconds
-	// milliseconds minutes months nanoseconds seconds weeks years
-	order := []int{3, 4, 8, 7, 5, 1, 9, 6, 2, 0}
-	for _, i := range order {
-		x := r.get(o, r.atoms.internGo(durationUnits[i].name), v)
-		if x.IsUndefined() {
-			continue
-		}
-		any = true
-		f := r.toNumber(x)
-		if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
-			panic(r.newRangeError("Invalid duration"))
-		}
-		d[i] = f
-		if f != 0 {
-			s := 1
-			if f < 0 {
-				s = -1
-			}
-			if sign != 0 && s != sign {
-				panic(r.newRangeError("Invalid duration"))
-			}
-			sign = s
-		}
-	}
-	if !any {
-		panic(r.newTypeError("Invalid duration"))
-	}
-	return d
+	return r.toDuration(v)
 }
 
 func (df *intlDurationFormat) numberFormatter(o intl.NumberOptions) *intl.NumberFormatter {

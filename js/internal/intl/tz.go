@@ -1,11 +1,38 @@
 package intl
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+//go:generate go run zonegen.go
+
+// ZoneIdentifier recovers the IANA spelling of a name without replacing
+// it with the target of a link. Matching is ASCII case-insensitive.
+func ZoneIdentifier(name string) (string, bool) {
+	i, ok := slices.BinarySearchFunc(zoneIDs[:], name, func(a, b string) int {
+		for i := range min(len(a), len(b)) {
+			x, y := a[i], b[i]
+			if 'A' <= x && x <= 'Z' {
+				x += 'a' - 'A'
+			}
+			if 'A' <= y && y <= 'Z' {
+				y += 'a' - 'A'
+			}
+			if x != y {
+				return int(x) - int(y)
+			}
+		}
+		return len(a) - len(b)
+	})
+	if !ok {
+		return "", false
+	}
+	return zoneIDs[i], true
+}
 
 // Time zones: identifiers as ICU (and V8) report them, and their
 // localized names (UTS #35, Time Zone Names).
@@ -260,7 +287,7 @@ func (z tzNames) name(zone string, t time.Time, ch byte, n int) string {
 	long := n >= 4
 	switch ch {
 	case 'O':
-		return z.gmt(offSec, long, false)
+		return z.gmt(offSec, long, zone == "+00:00")
 	case 'z':
 		kind := "standard"
 		if dst {
@@ -278,7 +305,7 @@ func (z tzNames) name(zone string, t time.Time, ch byte, n int) string {
 				return v
 			}
 		}
-		return z.gmt(offSec, long, false)
+		return z.gmt(offSec, long, zone == "+00:00")
 	case 'v':
 		width := "short"
 		if long {
@@ -307,9 +334,9 @@ func (z tzNames) name(zone string, t time.Time, ch byte, n int) string {
 		if loc := z.location(zone); loc != "" {
 			return loc
 		}
-		return z.gmt(offSec, long, false)
+		return z.gmt(offSec, long, zone == "+00:00")
 	}
-	return z.gmt(offSec, long, false)
+	return z.gmt(offSec, long, zone == "+00:00")
 }
 
 // observesDST reports whether t's zone has daylight saving time at t

@@ -174,7 +174,7 @@ func isNumericWidth(c byte, n int) bool {
 
 // intervalSkeletons are the skeletons of the locale's intervalFormats.
 func (f *DateFormatter) intervalSkeletons() []string {
-	keys := f.loc.keysWithPrefix(catDate, f.calPrefix+"dateTimeFormats/intervalFormats/")
+	keys := f.loc.keysWithPrefix(f.calCat, f.calPrefix+"dateTimeFormats/intervalFormats/")
 	seen := map[string]bool{}
 	var out []string
 	for _, k := range keys {
@@ -471,7 +471,7 @@ func (f *DateFormatter) FormatRange(a, b float64) []Part {
 		field = ivEra
 	case fa.year != fb.year:
 		field = ivYear
-	case fa.month != fb.month:
+	case fa.month != fb.month || fa.leapMonth != fb.leapMonth:
 		field = ivMonth
 	case fa.day != fb.day:
 		field = ivDay

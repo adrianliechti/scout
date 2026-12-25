@@ -19,6 +19,7 @@ const (
 	lazyTyped
 	lazyDisposable
 	lazyIntl
+	lazyTemporal
 	numLazyGroups
 )
 
@@ -60,6 +61,7 @@ var lazyGroupKeys = [numLazyGroups][]string{
 		append(taNames[:], "DataView", "Atomics")...),
 	lazyDisposable: {"DisposableStack", "AsyncDisposableStack"},
 	lazyIntl:       {"Intl"},
+	lazyTemporal:   {"Temporal"},
 }
 
 func (r *Runtime) initLazyGroup(g lazyGroup) {
@@ -82,6 +84,8 @@ func (r *Runtime) initLazyGroup(g lazyGroup) {
 		r.initDisposableStacks()
 	case lazyIntl:
 		r.initIntl()
+	case lazyTemporal:
+		r.initTemporal()
 	}
 }
 
