@@ -252,7 +252,7 @@ func (c *jitCompiler) inlineCall(pc int, in *instr, t *inlineTarget) bool {
 	if c.size+t.size > inlineTotal {
 		return false
 	}
-	mark, later, sites, size := c.a.Mark(), len(c.later), len(c.sites), c.size
+	mark, later, sites, size := c.a.Mark(), c.nlater, len(c.sites), c.size
 	was, pinF, pinP, resumes := c.jitFunc, c.pinF, c.pinP, c.resumes
 	// These snapshots live only until the attempt succeeds or is undone.
 	// Nested calls append beyond them. Blocks emitted later keep their own
@@ -270,8 +270,8 @@ func (c *jitCompiler) inlineCall(pc int, in *instr, t *inlineTarget) bool {
 			*c.inl.mem = mem
 		}
 		c.a.BackTo(mark)
-		clear(c.later[later:])
-		c.later, c.sites, c.size = c.later[:later], c.sites[:sites], size
+		c.trimLater(later)
+		c.sites, c.size = c.sites[:sites], size
 		c.jitFunc, c.pinF, c.pinP, c.resumes = was, pinF, pinP, resumes
 		copy(c.stack, c.backStack[sp:])
 		copy(c.locals, c.backLocals[lp:])

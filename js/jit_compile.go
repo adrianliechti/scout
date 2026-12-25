@@ -118,9 +118,10 @@ type jitCompiler struct {
 
 	// resumes says that stepOp may perform the instruction before this one.
 	resumes bool
-	as      *instr      // what is performed in place of the instruction (value.as)
-	done    bool        // all instructions are compiled, except for what is in later
-	later   []lateBlock // code out of the way
+	as      *instr       // what is performed in place of the instruction (value.as)
+	done    bool         // all instructions are compiled, except for what is in later
+	later   []*lateBatch // code out of the way
+	nlater  int
 	interp  masm.Label
 	out     masm.Label // leaves with the jitExit in T0
 	ret     masm.Label
@@ -619,9 +620,47 @@ type lateBlock struct {
 	pc     int
 	locals []local
 	emit   func()
+	// A pointer barrier only needs its operands and labels. When emit
+	// is nil, keep them inline instead of allocating closures for it.
+	barrier lateBarrier
 }
 
-var lateBlocks sync.Pool
+type lateBarrier struct {
+	slow, resume masm.Label
+	off          int32
+	base         masm.R
+	value        bool
+}
+
+// Some functions have thousands of slow paths. Grow the queue a batch
+// at a time so that adding a block never copies the preceding ones.
+const blocksPerBatch = 128
+
+type lateBatch [blocksPerBatch]lateBlock
+
+var lateBatches = sync.Pool{New: func() any { return new(lateBatch) }}
+
+func (c *jitCompiler) lateBlock(i int) *lateBlock {
+	return &c.later[i/blocksPerBatch][i%blocksPerBatch]
+}
+
+// trimLater discards blocks after a failed inline attempt or after
+// emission. Keep the prefix including any incomplete final batch.
+func (c *jitCompiler) trimLater(n int) {
+	for c.nlater > n {
+		last := len(c.later) - 1
+		p := c.later[last]
+		start := last * blocksPerBatch
+		keep := max(n-start, 0)
+		clear(p[keep : c.nlater-start])
+		c.nlater = start + keep
+		if keep == 0 {
+			c.later[last] = nil
+			c.later = c.later[:last]
+			lateBatches.Put(p)
+		}
+	}
+}
 
 // A snapshot lives through emitLater, including blocks added while
 // emitting another one. Pack short snapshots together and recycle
@@ -662,21 +701,24 @@ func (c *jitCompiler) saveOperands(st []entry) []entry {
 // at the end of the queue.
 func (c *jitCompiler) emitLater() {
 	now := c.jitFunc
-	for i := 0; i < len(c.later); i++ {
-		b := c.later[i]
+	for i := 0; i < c.nlater; i++ {
+		b := *c.lateBlock(i)
 		c.jitFunc = *b.fn
-		c.emitLocals = append(c.emitLocals[:0], b.locals...)
-		c.pc, c.locals = b.pc, c.emitLocals
+		c.pc = b.pc
 		c.mark(max(b.pc-1, 0), true)
+		if b.emit == nil {
+			p := b.barrier
+			c.a.Bind(p.slow)
+			c.shadePointer(p.base, p.off, p.value)
+			c.a.Jmp(p.resume)
+			continue
+		}
+		c.emitLocals = append(c.emitLocals[:0], b.locals...)
+		c.locals = c.emitLocals
 		b.emit()
 	}
 	c.jitFunc = now
-	if c.later != nil && cap(c.later) <= 8192 {
-		clear(c.later)
-		spare := c.later[:0]
-		lateBlocks.Put(&spare)
-	}
-	c.later = nil
+	c.trimLater(0)
 	for p := c.saved; p != nil; p = c.saved {
 		c.saved, p.next = p.next, nil
 		clear(p.slots[:p.used]) // entries may refer to constants
@@ -688,6 +730,10 @@ func (c *jitCompiler) emitLater() {
 // outOfLine has f emit code later, behind the function's, with what the
 // compiler knows of the function and its locals now.
 func (c *jitCompiler) outOfLine(f func()) {
+	c.queueLate(lateBlock{emit: f})
+}
+
+func (c *jitCompiler) queueLate(b lateBlock) {
 	// All blocks of a function share its code, labels and flow data.
 	// Only the position and local registers vary by instruction. Stack
 	// entries are saved as needed by the instruction itself.
@@ -698,15 +744,18 @@ func (c *jitCompiler) outOfLine(f func()) {
 	}
 	// Adjacent instructions usually have the same locals. Save one
 	// immutable copy and restore into scratch when each block runs.
-	if !slices.Equal(c.late.locals, c.locals) {
-		c.late.locals = slices.Clone(c.locals)
-	}
-	if c.later == nil {
-		if spare, ok := lateBlocks.Get().(*[]lateBlock); ok {
-			c.later = *spare
+	b.fn, b.pc = c.late, c.pc
+	if b.emit != nil {
+		if !slices.Equal(c.late.locals, c.locals) {
+			c.late.locals = slices.Clone(c.locals)
 		}
+		b.locals = c.late.locals
 	}
-	c.later = append(c.later, lateBlock{c.late, c.pc, c.late.locals, f})
+	if c.nlater%blocksPerBatch == 0 {
+		c.later = append(c.later, lateBatches.Get().(*lateBatch))
+	}
+	*c.lateBlock(c.nlater) = b
+	c.nlater++
 }
 
 // resume makes an entry at pc for after stepOp has performed the
@@ -1149,18 +1198,20 @@ func (c *jitCompiler) pushObject() {
 	c.push(entry{})
 }
 
+func (c *jitCompiler) shadePointer(base masm.R, off int32, value bool) {
+	a := c.a
+	a.AddImm(jT3, base, off)
+	if value {
+		a.Mov(jT2, jT0)
+	} else {
+		a.MovImm(jT2, 0)
+	}
+	a.CallAbs(jitStubs.shadeF)
+}
+
 // storePointer stores the pointer in T0, or nil, at base+off.
 func (c *jitCompiler) storePointer(base masm.R, off int32, value bool, b barrierMode) {
 	a := c.a
-	shade := func() {
-		a.AddImm(jT3, base, off)
-		if value {
-			a.Mov(jT2, jT0)
-		} else {
-			a.MovImm(jT2, 0)
-		}
-		a.CallAbs(jitStubs.shadeF)
-	}
 	if c.inl != nil && base == jState {
 		b = barrierOff // jitState.inline is nothing the collector knows
 	}
@@ -1169,15 +1220,9 @@ func (c *jitCompiler) storePointer(base masm.R, off int32, value bool, b barrier
 		slow, do := a.NewLabel(), a.NewLabel()
 		a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, slow)
 		a.Bind(do)
-		defer func() {
-			c.outOfLine(func() {
-				a.Bind(slow)
-				shade()
-				a.Jmp(do)
-			})
-		}()
+		c.queueLate(lateBlock{barrier: lateBarrier{slow: slow, resume: do, base: base, off: off, value: value}})
 	case barrierOn:
-		shade()
+		c.shadePointer(base, off, value)
 	}
 	if value {
 		a.St64(base, off, jT0)

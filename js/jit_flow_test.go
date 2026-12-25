@@ -344,3 +344,85 @@ func TestJITSavedOperands(t *testing.T) {
 		}
 	}
 }
+
+// Write barriers can be scheduled both before and during emission of
+// other slow paths. Neither needs a snapshot of the local registers.
+func TestJITDeferredBarriers(t *testing.T) {
+	if !initJITStubs() {
+		t.SkipNow()
+	}
+	c := &jitCompiler{a: new(masm.Asm)}
+	c.fc = &funcCode{codeBody: codeBody{code: make([]instr, 3)}}
+	c.locals = []local{{freg: 1, num: true}}
+	store := func(reg masm.R, off int32, value bool) {
+		n := c.nlater
+		c.storePointer(reg, off, value, barrierCheck)
+		if c.nlater != n+1 || c.lateBlock(n).emit != nil || c.lateBlock(n).locals != nil {
+			t.Fatal("store needs one deferred barrier without a closure or locals")
+		}
+	}
+	store(jState, 0, true)
+	c.outOfLine(func() {
+		if c.locals[0].freg != 1 {
+			t.Fatal("lost locals across a barrier")
+		}
+		store(jT1, 8, false)
+	})
+	c.inl = &inlined{}
+	n := c.nlater
+	c.storePointer(jState, 16, true, barrierCheck)
+	if c.nlater != n {
+		t.Fatal("store to an inline frame has a barrier")
+	}
+	c.emitLater()
+	if _, err := c.a.Finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJITDiscardLater(t *testing.T) {
+	for _, keep := range []int{0, 1, blocksPerBatch - 1, blocksPerBatch, blocksPerBatch + 1, 3 * blocksPerBatch} {
+		c := &jitCompiler{a: new(masm.Asm)}
+		c.fc = &funcCode{codeBody: codeBody{code: make([]instr, 1)}}
+		var count int
+		for i := range 3 * blocksPerBatch {
+			c.outOfLine(func() {
+				if i != count || i >= keep {
+					t.Fatalf("kept %d, unexpected block %d at %d", keep, i, count)
+				}
+				count++
+			})
+		}
+		c.trimLater(keep)
+		c.outOfLine(func() {
+			if count != keep {
+				t.Fatalf("ran %d blocks, want %d", count, keep)
+			}
+			count++
+		})
+		c.emitLater()
+		if count != keep+1 || len(c.later) != 0 || c.nlater != 0 {
+			t.Fatal("incomplete queue after emission")
+		}
+	}
+}
+
+func BenchmarkJITPointerStores(b *testing.B) {
+	if !initJITStubs() {
+		b.SkipNow()
+	}
+	a := new(masm.Asm)
+	fc := &funcCode{codeBody: codeBody{code: make([]instr, 3)}}
+	b.ReportAllocs()
+	for b.Loop() {
+		a.Reset()
+		c := &jitCompiler{a: a, jitFunc: jitFunc{fc: fc}}
+		for j := range 256 {
+			c.storePointer(jState, int32(8*(j%20)), j%3 != 0, barrierCheck)
+		}
+		c.emitLater()
+		if _, err := a.Finish(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
