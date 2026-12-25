@@ -162,6 +162,7 @@ func ScoutTap(handle C.uintptr_t, x, y C.double) {
 //export ScoutViewport
 func ScoutViewport(handle C.uintptr_t, x, y, shift C.double, seq C.uint64_t) {
 	v := cgo.Handle(handle).Value().(*view)
+	v.videos.scroll(float64(x), float64(y), float64(shift), uint64(seq))
 	v.tab.ScrollTo(float64(x), float64(y), float64(shift), uint64(seq))
 }
 

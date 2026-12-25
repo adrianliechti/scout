@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,7 +11,48 @@ import (
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/engine"
+	"github.com/adrianliechti/scout/layout"
 )
+
+func TestVideoViewport(t *testing.T) {
+	v := new(view)
+	var changes []bool
+	v.WatchVideo(7, func(visible bool) { changes = append(changes, visible) })
+	r := layout.Rect{X: 12, Y: 1050, W: 320, H: 180}
+	f := browser.CompositorFrame{ViewportWidth: 390, ViewportHeight: 600, LayersChanged: true,
+		Layers: []browser.CompositorLayer{{Kind: browser.VideoLayer, Video: browser.VideoPlacement{Player: 7, Show: true, Rect: r}}}}
+	v.videos.update(&f, 0)
+	layers := f.Layers
+	f.Layers, f.LayersChanged = nil, false
+	v.videos.scroll(0, 340, 0, 1) // close enough to start the decoder
+	v.videos.update(&f, 0)        // a stale frame must not reverse it
+	v.videos.setHidden(true)
+	v.videos.setHidden(false)
+	v.videos.scroll(0, 1700, 0, 2)
+	f.ScrollY = 1700
+	v.videos.update(&f, 2)
+	if !slices.Equal(changes, []bool{false, true, false, true, false}) {
+		t.Fatalf("scroll and background changes: %v", changes)
+	}
+	changes = nil
+	f.Layers, f.LayersChanged = layers, true
+	l := &layers[0]
+	l.Video.Stuck = true
+	nan := math.NaN()
+	l.Sticky = layout.StickyConstraint{Rect: r, Container: layout.Rect{W: 390, H: 2400},
+		Inset: [4]float64{10, nan, nan, nan}, Width: 390, Height: 600, Viewport: true}
+	v.videos.update(&f, 2)
+	l.Video.Clip = layout.Rect{X: 380, Y: 1050, W: 10, H: 20}
+	v.videos.update(&f, 2)
+	l.Video = browser.VideoPlacement{Player: 7, Show: true, Fixed: true, Rect: layout.Rect{W: 320, H: 180}}
+	v.videos.update(&f, 2)
+	v.videos.update(&browser.CompositorFrame{Reset: true}, 2)
+	v.WatchVideo(7, nil)
+	v.videos.update(&f, 2)
+	if !slices.Equal(changes, []bool{true, false, true, false}) {
+		t.Fatalf("sticky, clipping, fixed and reset changes: %v", changes)
+	}
+}
 
 func TestPlayerCapabilities(t *testing.T) {
 	for _, test := range []struct{ vp9, av1 bool }{{}, {true, false}, {false, true}, {true, true}} {

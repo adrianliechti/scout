@@ -41,6 +41,13 @@ type MediaHost interface {
 	ClosePlayer(id int)
 }
 
+// VideoVisibilityHost is an optional MediaHost extension. The window
+// calls visible when a video comes into view or leaves it. A nil callback
+// unregisters the player. Audio keeps playing out of view.
+type VideoVisibilityHost interface {
+	WatchVideo(id int, visible func(bool))
+}
+
 // MediaTrack is a track of a player's resource.
 type MediaTrack struct {
 	Kind string // "video" or "audio"
@@ -119,6 +126,7 @@ type mediaFeed struct {
 	id     int
 	tracks []feedTrack
 	video  bool
+	audio  bool
 	done   <-chan struct{} // the page closed
 
 	mu      sync.Mutex
@@ -129,6 +137,7 @@ type mediaFeed struct {
 	clock   MediaPlayback
 	since   time.Time
 	ahead   float64 // the samples given reach this far
+	hidden  bool    // offscreen video, if the host reports visibility
 	closed  bool
 }
 
@@ -293,8 +302,13 @@ func (c *Context) openFeed(m *mediaState, host MediaHost, tracks []feedTrack, in
 	f := &mediaFeed{host: host, id: int(mediaPlayerSeq.Add(1)), tracks: tracks, wake: make(chan struct{}, 1), done: c.page.closed}
 	for _, t := range tracks {
 		f.video = f.video || t.kind() == mp4.Video && isHTMLTag(m.n, "video")
+		f.audio = f.audio || t.kind() == mp4.Audio
 	}
 	host.OpenPlayer(f.id, infos)
+	if v, ok := host.(VideoVisibilityHost); ok && f.video {
+		f.clock.Volume, f.clock.Muted = m.volume, m.muted
+		v.WatchVideo(f.id, f.setVisible)
+	}
 	go f.run()
 	return f
 }
@@ -326,6 +340,13 @@ func (f *mediaFeed) setPlayback(p MediaPlayback) {
 	if !closed {
 		f.host.SetPlayback(f.id, p)
 	}
+	f.signal()
+}
+
+func (f *mediaFeed) setVisible(visible bool) {
+	f.mu.Lock()
+	f.hidden = !visible
+	f.mu.Unlock()
 	f.signal()
 }
 
@@ -365,7 +386,11 @@ func (f *mediaFeed) state() (gen int, now float64, closed bool) {
 // and starts again at each seek.
 func (f *mediaFeed) run() {
 	defer f.host.ClosePlayer(f.id)
+	if v, ok := f.host.(VideoVisibilityHost); ok && f.video {
+		defer v.WatchVideo(f.id, nil)
+	}
 	gen := 0
+	var asleep bool
 	var target float64
 	var primed []func() // (those of seeks replaced too)
 	for {
@@ -374,7 +399,12 @@ func (f *mediaFeed) run() {
 			f.mu.Unlock()
 			return
 		}
-		if f.gen == 0 { // (not started yet)
+		// Prime explicit loads and seeks even out of view. Once primed,
+		// a silent, invisible movie can advance on the element's clock
+		// without sending more samples to a hardware decoder.
+		quiet := f.hidden && (!f.audio || f.clock.Muted || f.clock.Volume == 0)
+		if f.gen == 0 || quiet && len(f.waiting) == 0 && len(primed) == 0 {
+			asleep = f.gen != 0
 			f.mu.Unlock()
 			select {
 			case <-f.wake:
@@ -382,6 +412,15 @@ func (f *mediaFeed) run() {
 				return
 			}
 			continue
+		}
+		if asleep {
+			// Resume at the current position if the clock outran the
+			// queued samples. seek() includes decoder preroll.
+			now := f.clock.Time + f.clock.Rate*time.Since(f.since).Seconds()
+			if now > f.target && (gen != f.gen || now > f.ahead) {
+				f.target, gen = now, 0
+			}
+			asleep = false
 		}
 		if f.gen != gen {
 			gen, target = f.gen, f.target

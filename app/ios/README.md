@@ -12,6 +12,8 @@ for playback, including in iframes. The engine handles MP4, Media Source
 Extensions and clear HLS with H.264 video and AAC audio. It supports
 MPEG-TS and fragmented MP4 segments, selects a compatible rendition at
 startup and stays on it. Encrypted HLS and DRM are unsupported.
+Scout suspends delivery of samples for silent videos far outside the
+viewport. Their clocks keep running and audible videos continue to play.
 
 WebCodecs can decode video frames and audio buffers for custom players.
 VP9 and AV1 require device hardware support. Audio from media elements

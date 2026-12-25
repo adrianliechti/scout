@@ -28,6 +28,7 @@ type view struct {
 	browser *browser.Browser
 	tab     *engine.Tab
 	surface surface
+	videos  videoViewport
 }
 
 type device struct {
@@ -105,6 +106,7 @@ func (v *view) input(action, text string) {
 	case "stop":
 		t.Stop()
 	case "hide", "show":
+		v.videos.setHidden(action == "hide")
 		t.SetHidden(action == "hide")
 	case "insert":
 		t.InsertText(text)
@@ -119,6 +121,7 @@ func (v *view) input(action, text string) {
 }
 
 func (v *view) ShowFrame(f browser.CompositorFrame, scroll engine.ScrollState) {
+	v.videos.update(&f, scroll.UserSeq)
 	v.surface.update(&f)
 	v.draw(f, scroll)
 }

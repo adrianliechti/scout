@@ -494,9 +494,61 @@ func (h *fakeHost) player() (int, []MediaTrack, [][]MediaSample, []MediaPlayback
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, tr := range h.opened {
-		return id, tr, h.samples[id], append([]MediaPlayback(nil), h.playback[id]...), h.flushes[id], h.closed[id]
+		return id, tr, append([][]MediaSample(nil), h.samples[id]...), append([]MediaPlayback(nil), h.playback[id]...), h.flushes[id], h.closed[id]
 	}
 	return 0, nil, nil, nil, 0, false
+}
+
+type visibilityHost struct {
+	*fakeHost
+	watch chan func(bool)
+}
+
+func (h *visibilityHost) WatchVideo(_ int, visible func(bool)) {
+	if visible != nil {
+		visible(false)
+	}
+	h.watch <- visible
+}
+
+func TestMediaOffscreen(t *testing.T) {
+	ms := newMediaServer(t)
+	for _, action := range []string{"show", "unmute"} {
+		t.Run(action, func(t *testing.T) {
+			h := &visibilityHost{newFakeHost(), make(chan func(bool), 2)}
+			p := newMediaPage(t)
+			p.SetMediaHost(h)
+			loadHTML(t, p, mediaLog+`<video id=v muted autoplay src="`+ms.URL+`/av.mp4"></video>`)
+			waitFor(t, p, `log.includes('v:playing')`, "true")
+			visible := <-h.watch
+			// The feed primes the first half second. The element's clock
+			// and its events continue without rendering the rest.
+			waitFor(t, p, "v.currentTime > 0.55", "true")
+			_, _, samples, _, _, _ := h.player()
+			if len(samples) != 2 || len(samples[0]) == 0 || len(samples[0]) >= 25 {
+				t.Fatal("offscreen feed did not stop after priming")
+			}
+			if action == "show" {
+				visible(true)
+			} else {
+				eval(t, p, "v.muted = false")
+			}
+			waitFor(t, p, "log.includes('v:ended')", "true")
+			_, _, samples, _, flushes, _ := h.player()
+			if flushes != 2 || len(samples[0]) == 0 || !samples[0][0].Preroll || len(samples[1]) == 0 {
+				t.Fatalf("resumed without seeking both tracks, flushes=%d", flushes)
+			}
+			eval(t, p, "v.removeAttribute('src'); v.load(); 0")
+			select {
+			case update := <-h.watch:
+				if update != nil {
+					t.Fatal("expected player to unregister")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("video still watched after close")
+			}
+		})
+	}
 }
 
 func TestMediaHost(t *testing.T) {
