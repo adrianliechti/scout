@@ -1817,6 +1817,14 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	fs.emitVarObj(sc)
 	// other variables of the function scope
 	fs.enterScopeVars(sc, true)
+	// Base constructors initialize instance elements before parameter
+	// defaults or destructuring can observe this. Derived constructors
+	// initialize them in emitSuperBind, after super() returns.
+	if fs.kind == parser.FuncClassConstructor && fs.classHasFields() {
+		fs.emitGetVar(sc.get("this"))
+		fs.emitGetVar(sc.get("<func>"))
+		fs.emitFieldInitCall()
+	}
 	// non-simple parameters: defaults and destructuring
 	if !f.SimpleParams {
 		// parameter bindings start uninitialized (TDZ) until their
@@ -1872,12 +1880,6 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			fs.emit(OpRestArgs, int32(len(f.Params)-1), 0)
 			fs.emitBindingInit(rest.Target, sc, true)
 		}
-	}
-	// class constructors: initialize fields
-	if fs.kind == parser.FuncClassConstructor && fs.classHasFields() {
-		fs.emitGetVar(sc.get("this"))
-		fs.emitGetVar(sc.get("<func>"))
-		fs.emitFieldInitCall()
 	}
 	if fs.body != nil {
 		sc = fs.body

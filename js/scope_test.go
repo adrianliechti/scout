@@ -274,3 +274,27 @@ func TestOpcodeNames(t *testing.T) {
 		t.Fatal("bytecode names out of sync")
 	}
 }
+
+func TestClassFieldsBeforeParameterEvaluation(t *testing.T) {
+	got := runJS(t, `
+	 let log=[];
+	 class A {
+	   #x=(log.push("base"),1);
+	   constructor(v=this.#x, {w}={get w(){log.push("destructure");return 2}}){log.push(v+w)}
+	 }
+	 class B extends A {
+	   #y=(log.push("derived"),2);
+	   constructor(i=log.push("arg")){super();log.push(this.#y)}
+	 }
+	 class C {
+	   x=(()=>{throw 10})();
+	   constructor(v=(()=>{throw 20})()){}
+	 }
+	 new B();
+	 try {new C()} catch(e){log.push(e)}
+	 log.join()
+	`)
+	if got != "arg,base,destructure,3,derived,2,10" {
+		t.Fatal(got)
+	}
+}
