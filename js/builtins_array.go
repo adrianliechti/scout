@@ -25,8 +25,8 @@ func (r *Runtime) lengthOf(o *Object) int64 {
 }
 
 func (r *Runtime) getIdx(o *Object, i int64) Value {
-	if o.flags&objFastArray != 0 && !o.isExotic() && i < int64(len(o.arr)) {
-		if v := o.arr[i]; !v.isEmpty() {
+	if a := o.dense(); a != nil && !o.isExotic() && i < int64(len(a.arr)) {
+		if v := a.arr[i]; !v.isEmpty() {
 			return v
 		}
 	}
@@ -40,22 +40,24 @@ func (r *Runtime) hasIdx(o *Object, i int64) bool {
 // hasElem reports whether o is an array with the element k in arr.
 func hasElem(o *Object, k float64) bool {
 	i := int(k)
-	return o.flags&objFastArray != 0 && !o.isExotic() && float64(i) == k && i >= 0 && i < len(o.arr) && !o.arr[i].isEmpty()
+	a := o.dense()
+	return a != nil && !o.isExotic() && float64(i) == k && i >= 0 && i < len(a.arr) && !a.arr[i].isEmpty()
 }
 
 // skipOthers returns the first index from k on, below n, where o may have x
 // or lacks an element.
 func skipOthers(o *Object, x Value, k, n int64) int64 {
-	if o.flags&objFastArray == 0 || o.isExotic() || k < 0 {
+	a := o.dense()
+	if a == nil || o.isExotic() || k < 0 {
 		return k
 	}
-	if m := int64(len(o.arr)); m < n {
+	if m := int64(len(a.arr)); m < n {
 		n = m
 	}
 	if k >= n {
 		return k
 	}
-	return k + int64(indexValue(o.arr[k:n], x))
+	return k + int64(indexValue(a.arr[k:n], x))
 }
 
 func (r *Runtime) setIdx(o *Object, i int64, v Value) {
@@ -168,22 +170,15 @@ func (r *Runtime) initArray() {
 	r.arrayProto = proto
 	construct := func(r *Runtime, args []Value, nt *Object) Value {
 		p := r.getPrototypeFromConstructor(nt, r.arrayProto)
-		if len(args) == 1 {
+		if len(args) == 1 && args[0].IsNumber() {
 			l := args[0]
-			if !l.IsNumber() {
-				a := r.arrayCreate(0, p)
-				a.arr = append(a.arr, l)
-				return objVal(a)
-			}
 			n := toUint32f(l.num())
 			if float64(n) != l.num() {
 				panic(r.newRangeError("Invalid array length"))
 			}
 			return objVal(r.arrayCreate(int64(n), p))
 		}
-		vals := make([]Value, len(args))
-		copy(vals, args)
-		a := r.newArrayFrom(vals)
+		a := r.newArrayOf(args)
 		a.proto = p
 		return objVal(a)
 	}
@@ -295,8 +290,10 @@ func (r *Runtime) initArray() {
 				if n+l > 1<<53-1 {
 					panic(r.newTypeError("array too long"))
 				}
-				if len(r.arrayProto.arr) == 0 && eo.flags&objFastArray != 0 && !eo.isExotic() && a.flags&objFastArray != 0 && !a.isExotic() && int64(len(a.arr)) == n && l == int64(len(eo.arr)) && a.class == classArray {
-					a.arr = append(a.arr, eo.arr...)
+				src, dst := eo.dense(), a.dense()
+				if src != nil && dst != nil && !eo.isExotic() && !a.isExotic() && a.class == classArray &&
+					int64(len(dst.arr)) == n && int64(len(src.arr)) == l && len(r.arrayProto.elements()) == 0 {
+					dst.arr = append(dst.arr, src.arr...)
 					n += l
 					continue
 				}
@@ -442,12 +439,12 @@ func (r *Runtime) initArray() {
 	})
 	intrinsicFunc(r.defineFunc(proto, "pop", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&objLengthReadonly == 0 && len(o.arr) > 0 {
-			n := len(o.arr) - 1
-			v := o.arr[n]
+		if a := o.dense(); a != nil && o.class == classArray && !o.isExotic() && o.flags&objLengthReadonly == 0 && len(a.arr) > 0 {
+			n := len(a.arr) - 1
+			v := a.arr[n]
 			if !v.isEmpty() {
-				o.arr[n] = Undefined
-				o.arr = o.arr[:n]
+				a.arr[n] = Undefined
+				a.arr = a.arr[:n]
 				return v
 			}
 		}
@@ -463,10 +460,10 @@ func (r *Runtime) initArray() {
 	}), intrPop)
 	intrinsicFunc(r.defineFunc(proto, "push", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
-			o.makeRoom(len(args))
-			o.arr = append(o.arr, args...)
-			return Number(float64(len(o.arr)))
+		if a := o.dense(); a != nil && o.class == classArray && !o.isExotic() && o.flags&(objLengthReadonly) == 0 && o.flags&objExtensible != 0 {
+			a.makeRoom(len(args))
+			a.arr = append(a.arr, args...)
+			return Number(float64(len(a.arr)))
 		}
 		n := r.lengthOf(o)
 		if n+int64(len(args)) > 1<<53-1 {
@@ -481,11 +478,8 @@ func (r *Runtime) initArray() {
 	}), intrPush)
 	r.defineFunc(proto, "reverse", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && !r.arrayHasHoles(o) {
-			a := o.arr
-			for i, j := 0, len(a)-1; i < j; i, j = i+1, j-1 {
-				a[i], a[j] = a[j], a[i]
-			}
+		if a := o.dense(); a != nil && o.class == classArray && !o.isExotic() && !hasHoles(a.arr) {
+			slices.Reverse(a.arr)
 			return objVal(o)
 		}
 		n := r.lengthOf(o)
@@ -515,13 +509,13 @@ func (r *Runtime) initArray() {
 	})
 	r.defineFunc(proto, "shift", 0, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
-		if len(o.arr) > 0 && movable(o) {
-			v := o.arr[0]
+		if a := movable(o); a != nil && len(a.arr) > 0 {
+			v := a.arr[0]
 			if v.isEmpty() {
 				v = Undefined
 			}
-			o.arr[0] = Undefined
-			o.arr = o.arr[1:] // (the space before it goes when a push finds none after)
+			a.arr[0] = Undefined
+			a.arr = a.arr[1:] // (the space before it goes when a push finds none after)
 			return v
 		}
 		n := r.lengthOf(o)
@@ -544,9 +538,9 @@ func (r *Runtime) initArray() {
 	r.defineFunc(proto, "unshift", 1, func(r *Runtime, this Value, args []Value) Value {
 		o := r.toObject(this)
 		argc := int64(len(args))
-		if movable(o) && int64(len(o.arr))+argc < math.MaxInt32 {
-			o.arr = slices.Insert(o.arr, 0, args...)
-			return Number(float64(len(o.arr)))
+		if a := movable(o); a != nil && int64(len(a.arr))+argc < math.MaxInt32 {
+			a.arr = slices.Insert(a.arr, 0, args...)
+			return Number(float64(len(a.arr)))
 		}
 		n := r.lengthOf(o)
 		if argc > 0 {
@@ -573,8 +567,8 @@ func (r *Runtime) initArray() {
 		k := relIndex(r, arg(args, 0), n, 0)
 		final := relIndex(r, arg(args, 1), n, n)
 		count := max(final-k, 0)
-		if o.flags&objFastArray != 0 && o.class == classArray && !o.isExotic() && o.proto == r.arrayProto && len(r.arrayProto.arr) == 0 && r.isPlainArrayCtor(o) && final <= int64(len(o.arr)) {
-			return objVal(r.newArrayOf(o.arr[k : k+count]))
+		if a := o.dense(); a != nil && o.class == classArray && !o.isExotic() && o.proto == r.arrayProto && len(r.arrayProto.elements()) == 0 && r.isPlainArrayCtor(o) && final <= int64(len(a.arr)) {
+			return objVal(r.newArrayOf(a.arr[k : k+count]))
 		}
 		a := r.arraySpeciesCreate(o, count)
 		i := int64(0)
@@ -626,8 +620,8 @@ func (r *Runtime) initArray() {
 		if n+itemCount-delCount > 1<<53-1 {
 			panic(r.newTypeError("array too long"))
 		}
-		if movable(o) && int64(len(o.arr)) == n && n+itemCount < math.MaxInt32 && o.proto == r.arrayProto && r.isPlainArrayCtor(o) {
-			return objVal(r.newArrayFrom(spliceValues(&o.arr, int(start), int(delCount), items)))
+		if a := movable(o); a != nil && int64(len(a.arr)) == n && n+itemCount < math.MaxInt32 && o.proto == r.arrayProto && r.isPlainArrayCtor(o) {
+			return objVal(r.newArrayFrom(spliceValues(&a.arr, int(start), int(delCount), items)))
 		}
 		a := r.arraySpeciesCreate(o, delCount)
 		for k := int64(0); k < delCount; k++ {
@@ -749,27 +743,27 @@ func (r *Runtime) initArray() {
 	r.setOwn(proto, symUnscopables, objVal(uns), propConfigurable)
 }
 
-// movable reports whether the elements of o may be moved as a block: it is
-// a fast array that nothing keeps from changing, and its holes show no
-// element of a prototype.
-// makeRoom has the array o have room for n more elements.
-func (o *Object) makeRoom(n int) {
-	if cap(o.arr) == 0 && n < 4 {
+// makeRoom has the array a have room for n more elements.
+func (a *arrayObject) makeRoom(n int) {
+	if cap(a.arr) == 0 && n < 4 {
 		n = 4 // rather than 1, 2 and 4
 	}
-	o.arr = slices.Grow(o.arr, n)
+	a.arr = slices.Grow(a.arr, n)
 }
 
-func movable(o *Object) bool {
-	if o.flags&objFastArray == 0 || o.class != classArray || o.isExotic() || o.flags&objLengthReadonly != 0 || o.flags&objExtensible == 0 {
-		return false
+// movable returns the dense array if its elements may move as a block.
+// Its holes must not expose elements of a prototype.
+func movable(o *Object) *arrayObject {
+	a := o.dense()
+	if a == nil || o.class != classArray || o.isExotic() || o.flags&objLengthReadonly != 0 || o.flags&objExtensible == 0 {
+		return nil
 	}
 	for p := o.proto; p != nil; p = p.proto {
-		if p.isExotic() || len(p.arr) > 0 || p.shape.hasIndex {
-			return false
+		if p.isExotic() || len(p.elements()) > 0 || p.shape.hasIndex {
+			return nil
 		}
 	}
-	return true
+	return a
 }
 
 // spliceValues replaces del values at start by items and returns them. Of
@@ -815,8 +809,6 @@ func (r *Runtime) isPlainArrayCtor(o *Object) bool {
 	j := r.arrayCtor.shape.find(symSpecies)
 	return j >= 0 && r.arrayCtor.slots[j].isAccessor() && r.arrayCtor.slots[j].accessor().get == r.arraySpecies
 }
-
-func (r *Runtime) arrayHasHoles(o *Object) bool { return hasHoles(o.arr) }
 
 func hasHoles(vals []Value) bool {
 	for i := range vals {
@@ -887,7 +879,7 @@ func (r *Runtime) sortValues(vals []Value, cmp Value) []Value {
 		return vals
 	}
 	if !cmp.IsUndefined() {
-		return r.callJS("$mergeSort", objVal(r.newArrayFrom(vals)), cmp).obj().arr
+		return r.callJS("$mergeSort", objVal(r.newArrayFrom(vals)), cmp).obj().elements()
 	}
 	type pair struct {
 		s *String
@@ -995,7 +987,7 @@ func (r *Runtime) arrayIndexOf(o *Object, n int64, x, from Value) Value {
 // concatPlain is this.concat(...args) if that is an array, and the arrays among
 // args are as their literals make them. It is nil otherwise.
 func (r *Runtime) concatPlain(this Value, args []Value) *Object {
-	if !this.IsObject() || this.obj().proto != r.arrayProto || !r.isPlainArrayCtor(this.obj()) || len(r.arrayProto.arr) != 0 ||
+	if !this.IsObject() || this.obj().proto != r.arrayProto || !r.isPlainArrayCtor(this.obj()) || len(r.arrayProto.elements()) != 0 ||
 		r.arrayProto.shape.find(symIsConcatSpreadable) >= 0 || r.objectProto.shape.find(symIsConcatSpreadable) >= 0 || r.arrayProto.proto != r.objectProto {
 		return nil
 	}
@@ -1013,18 +1005,17 @@ func (r *Runtime) concatPlain(this Value, args []Value) *Object {
 		if o.class != classArray || o.flags&objFastArray == 0 || o.isExotic() || o.proto != r.arrayProto || o.shape != r.rootShape {
 			return nil
 		}
-		n += len(o.arr)
+		n += len(o.elements())
 	}
-	a, to := objectWith(n)
-	i := copy(to, this.obj().arr)
+	a, to := objectWith[arrayObject](n)
+	i := copy(to, this.obj().elements())
 	for _, v := range args {
 		if v.IsObject() {
-			i += copy(to[i:], v.obj().arr)
+			i += copy(to[i:], v.obj().elements())
 		} else {
 			to[i] = v
 			i++
 		}
 	}
-	a.shape, a.proto, a.class, a.flags, a.arr = r.rootShape, r.arrayProto, classArray, objExtensible|objFastArray, to
-	return a
+	return a.init(r.rootShape, r.arrayProto, to)
 }

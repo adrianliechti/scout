@@ -379,15 +379,15 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 	case OpIn:
 		s.watchElem(st[sp-1], st[sp-2], false)
 	case OpUnpack:
-		if v := st[sp-1]; !v.IsObject() || !r.isPlainArrayIteration(v.obj()) || v.obj().flags&objFastArray == 0 || len(v.obj().arr) < int(in.a) || hasHoles(v.obj().arr[:in.a]) {
+		if a := r.denseIteration(st[sp-1]); a == nil || len(a.arr) < int(in.a) || hasHoles(a.arr[:in.a]) {
 			s.elems |= elemOdd
 		} else {
 			s.elems |= elemArray
-			for _, x := range v.obj().arr[:in.a] {
+			for _, x := range a.arr[:in.a] {
 				s.out |= kindOf(x)
 			}
 			for i := range min(2, in.a) {
-				s.parts[i] |= kindOf(v.obj().arr[i])
+				s.parts[i] |= kindOf(a.arr[i])
 			}
 		}
 	case OpListNext:
@@ -434,13 +434,18 @@ func (r *Runtime) watch(fr *frame, in *instr) {
 // watchList notes the array v that a call has its last arguments from, if it
 // is plain.
 func (s *feedback) watchList(v Value, plain bool) {
-	if !plain || !v.IsObject() || v.obj().class != classArray || v.obj().isExotic() || v.obj().flags&objFastArray == 0 || hasHoles(v.obj().arr) {
+	if !plain || !v.IsObject() || v.obj().class != classArray || v.obj().isExotic() {
+		s.elems |= elemOdd
+		return
+	}
+	a := v.obj().dense()
+	if a == nil || hasHoles(a.arr) {
 		s.elems |= elemOdd
 		return
 	}
 	if s.elems |= elemArray; s.n == 1 {
-		s.count = int32(min(len(v.obj().arr), spreadRoom+1))
-	} else if int(s.count) != len(v.obj().arr) {
+		s.count = int32(min(len(a.arr), spreadRoom+1))
+	} else if int(s.count) != len(a.arr) {
 		s.elems |= elemOdd
 	}
 }
@@ -556,15 +561,16 @@ func (s *feedback) watchElem(of, key Value, put bool) {
 			}
 		case o.flags&objFastArray != 0 && !o.isExotic():
 			s.elems |= elemArray
-			switch in := i < len(o.arr) && !o.arr[i].isEmpty(); {
+			elems := o.elements()
+			switch in := i < len(elems) && !elems[i].isEmpty(); {
 			case !put && !in:
 				s.elems |= elemBeyond
 			case !put:
 			case in:
 				s.elems |= elemHeld
-			case i < len(o.arr):
+			case i < len(elems):
 				s.elems |= elemHole
-			case i == len(o.arr):
+			case i == len(elems):
 				s.elems |= elemNew
 			default:
 				s.elems |= elemOdd

@@ -78,6 +78,27 @@ func TestFewerObjects(t *testing.T) {
 				1 instanceof A, 1 instanceof N, T(() => ({}) instanceof N), T(() => ({}) instanceof (() => {})), T(() => 1 instanceof {}), 's' instanceof S,
 				[] instanceof Array, Object.create(null) instanceof Object, (() => {}) instanceof Function, Object instanceof Object].join();
 		})()`, "true,false,true,true,true,false,false,false,false,TypeError,TypeError,TypeError,true,true,false,true,true"},
+		{"object slots and array elements", `(() => {
+			function make(x, ...args) {
+				const pair = { x, y: args[0] }, a = [x, pair, ...args];
+				const b = new Array(args.length), c = new Array(pair, x);
+				b[1] = a[3];
+				return [pair.x, pair.y, a.length, b.length, 0 in b, b[1], c[0] === a[1], c[1]].join();
+			}
+			return make(3, 4, 5);
+		})()`, "3,4,4,2,false,5,true,3"},
+		{"dense elements to indexed properties", `(() => {
+			const a = [1, 2, 3], it = a.values();
+			const first = it.next().value;
+			Object.defineProperty(a, '1', { get() { return 7; } });
+			a[100000] = 8;
+			return [first, it.next().value, it.next().value, a.length, a[100000]].join();
+		})()`, "1,7,3,100001,8"},
+		{"Array subclass", `(() => {
+			class A extends Array {}
+			const a = new A('x'), b = new A(2), c = new A(1, 2, 3);
+			return [a instanceof A, a[0], 0 in b, b.length, c instanceof A, c.pop(), c.length].join();
+		})()`, "true,x,false,2,true,3,2"},
 		{"arrays that grow", `(() => {
 			const a = [], b = [], c = [];
 			for (let i = 0; i < 9; i++) { a.push(i); if (i < 2) b.push(i, i); }

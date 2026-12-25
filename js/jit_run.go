@@ -219,7 +219,7 @@ func (r *Runtime) runJIT(base int) (ret Value, susp bool, exc *Exception) {
 			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
 		case exitRoom:
 			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
-			(*Object)(r.optim.ptrs[rec.id]).makeRoom(1)
+			(*Object)(r.optim.ptrs[rec.id]).dense().makeRoom(1)
 			enter = uintptr(unsafe.Pointer(&rec.next)) + uintptr(rec.next)
 		case exitCollection:
 			rec := *(**optRecord)(unsafe.Pointer(&j.exit))
@@ -338,7 +338,7 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 			if !list.IsObject() || list.obj().flags&objFastArray == 0 || list.obj().class != classArray || list.obj().isExotic() {
 				return false
 			}
-			this, args = arg(args, 0), slices.Clone(list.obj().arr)
+			this, args = arg(args, 0), slices.Clone(list.obj().elements())
 			for _, v := range args {
 				if v.isEmpty() {
 					return false
@@ -549,22 +549,22 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		}
 	case OpCallSpread:
 		base--
-		list := fr.stack[fr.sp-1]
-		if !list.IsObject() || !r.isPlainArrayIteration(list.obj()) || list.obj().flags&objFastArray == 0 || hasHoles(list.obj().arr) {
+		list := r.denseIteration(fr.stack[fr.sp-1])
+		if list == nil || hasHoles(list.arr) {
 			return false
 		}
 		super, construct = in.c == spreadSuper, in.c == spreadNew
-		if in.c == spreadCall && r.spreadNative(fr, base, list.obj().arr) {
+		if in.c == spreadCall && r.spreadNative(fr, base, list.arr) {
 			return true
 		}
-		args = slices.Concat(fr.stack[base+2:fr.sp-1], list.obj().arr)
+		args = slices.Concat(fr.stack[base+2:fr.sp-1], list.arr)
 	case OpApply:
 		base = fr.sp - 3
 		list := fr.stack[base+2].obj()
 		if in.a != 0 && in.a != 2 || list.isExotic() || list.flags&objFastArray == 0 {
 			return false
 		}
-		super, args = in.a == 2, list.arr
+		super, args = in.a == 2, list.elements()
 		for i := range args {
 			if args[i].isEmpty() {
 				return false

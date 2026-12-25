@@ -588,9 +588,10 @@ func (c *jitCompiler) literal(pc int, in *instr) {
 	c.reserve(1, 0)
 	leave := c.slow(pc).label()
 	a.BrMem32Imm(masm.NE, jState, offJitBarrier, 0, leave)
-	o, list := c.allocP(), in.a
+	o, list, size := c.allocP(), in.a, objectSize
 	if in.op == OpArray {
 		list += madeSlots + 1
+		size = arraySize
 	} else if in.op == OpObjectLit {
 		a.Ld64(jT2, jCaches, cacheOff(in.c)+offCacheNext)
 		a.Br64Imm(masm.EQ, jT2, 0, leave)
@@ -602,7 +603,7 @@ func (c *jitCompiler) literal(pc int, in *instr) {
 		a.St64(o, offObjShape, jT2)
 	}
 	for i := n - 1; i >= 0; i-- {
-		c.storeMode(o, objectSize+int32(i)*int32(valSize), c.pop(), false, barrierOff)
+		c.storeMode(o, size+int32(i)*int32(valSize), c.pop(), false, barrierOff)
 	}
 	a.Mov(jT0, o)
 	c.pushObject()
@@ -628,7 +629,7 @@ func (c *jitCompiler) restArgs(pc int, in *instr) {
 	c.take(to, offRealmMade+(madeSlots+1)*madeObjectsSize, offObjectsList, offObjectsN, leave)
 	a.Ld64(from, jFrame, offFrameArgs)
 	a.AddImm(from, from, in.a*valSize)
-	a.AddImm(to, jT0, objectSize)
+	a.AddImm(to, jT0, arraySize)
 	loop, done := a.NewLabel(), a.NewLabel()
 	a.Bind(loop)
 	a.Br64Imm(masm.EQ, n, 0, done)
@@ -665,7 +666,7 @@ func (c *jitCompiler) newArray(pc int) {
 	a.Br64Imm(masm.EQ, i, 0, done)
 	a.AddImm(i, i, -1)
 	a.AddMul16(o, jT0, i)
-	a.St64Imm(o, objectSize+offN, int32(kindEmpty))
+	a.St64Imm(o, arraySize+offN, int32(kindEmpty))
 	a.Jmp(fill)
 	a.Bind(done)
 	c.pushObject()

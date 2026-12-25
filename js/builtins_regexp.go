@@ -628,7 +628,7 @@ func (r *Runtime) newMatch(n int) (*Object, []Value) {
 }
 
 type matchObject[B any] struct {
-	Object
+	arrayObject
 	slotBuf [3]Value
 	vals    B
 }

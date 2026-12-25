@@ -36,8 +36,8 @@ func (o *Object) GetAtom(key Atom) (v Value, err error) {
 
 // GetIndex returns o[i].
 func (o *Object) GetIndex(i int) (Value, error) {
-	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) {
-		if v := o.arr[i]; !v.isEmpty() {
+	if a := o.dense(); a != nil && i >= 0 && i < len(a.arr) {
+		if v := a.arr[i]; !v.isEmpty() {
 			return v, nil
 		}
 	}
@@ -78,8 +78,8 @@ func (o *Object) TrySet(name string, v Value) (ok bool, err error) {
 
 // SetIndex performs o[i] = v (strict).
 func (o *Object) SetIndex(i int, v Value) error {
-	if o.flags&objFastArray != 0 && i >= 0 && i < len(o.arr) && !o.arr[i].isEmpty() {
-		o.arr[i] = v
+	if a := o.dense(); a != nil && i >= 0 && i < len(a.arr) && !a.arr[i].isEmpty() {
+		a.arr[i] = v
 		return nil
 	}
 	return o.SetAtom(o.shape.rt.intKey(i), v)
@@ -562,9 +562,9 @@ func (o *Object) Bytes() (b []byte, ok bool) {
 
 // Export converts an array to []Value (a copy); other objects return nil.
 func (o *Object) Elements() ([]Value, error) {
-	if o.flags&objFastArray != 0 {
-		out := make([]Value, len(o.arr))
-		for i, v := range o.arr {
+	if a := o.dense(); a != nil {
+		out := make([]Value, len(a.arr))
+		for i, v := range a.arr {
 			if v.isEmpty() {
 				v = Undefined
 			}
@@ -588,12 +588,13 @@ func (o *Object) Elements() ([]Value, error) {
 // AppendNumbers appends the elements of an array of nothing but numbers to
 // dst; ok is false for anything else.
 func (o *Object) AppendNumbers(dst []float64) (_ []float64, ok bool) {
-	if o.class != classArray || o.flags&objFastArray == 0 {
+	a := o.dense()
+	if a == nil || o.class != classArray {
 		return dst, false
 	}
 	n := len(dst)
-	dst = slices.Grow(dst, len(o.arr))
-	for _, v := range o.arr {
+	dst = slices.Grow(dst, len(a.arr))
+	for _, v := range a.arr {
 		if !v.IsNumber() {
 			return dst[:n], false
 		}

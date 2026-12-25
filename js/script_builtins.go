@@ -113,7 +113,7 @@ func (r *Runtime) builtinHelper(i int32, args []Value) Value {
 		}
 		return Number(float64(r.flatten(a, v.obj(), r.lengthOf(v.obj()), to, 0)))
 	case "copy":
-		return objVal(r.newArrayFrom(slices.Clone(args[0].obj().arr)))
+		return objVal(r.newArrayFrom(slices.Clone(args[0].obj().elements())))
 	case "map", "set": // an iteration of the Map or Set args[0] for the callback args[1]
 		class := classMap
 		if builtinHelpers[i] == "set" {

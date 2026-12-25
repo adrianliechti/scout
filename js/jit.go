@@ -593,7 +593,7 @@ const (
 	offObjShape = int32(unsafe.Offsetof(Object{}.shape))
 	offObjSlots = int32(unsafe.Offsetof(Object{}.slots))
 	offObjProto = int32(unsafe.Offsetof(Object{}.proto))
-	offObjArr   = int32(unsafe.Offsetof(Object{}.arr))
+	offObjArr   = int32(unsafe.Offsetof(arrayObject{}.arr))
 	// where the objects of these kinds have their data
 	offObjClosure = int32(unsafe.Offsetof(closureObject{}.closure))
 	offObjNative  = int32(unsafe.Offsetof(nativeObject{}.fn))
