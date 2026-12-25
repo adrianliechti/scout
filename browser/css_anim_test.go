@@ -424,3 +424,48 @@ func TestTransitionsLikeChrome(t *testing.T) {
 		})
 	}
 }
+
+// animationend observes the document timeline of the frame that finished
+// the animation, even for an effect shorter than one frame.
+func TestCSSAnimationEndFrame(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!doctype html><style>
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+</style><div id=q></div>`); err != nil {
+		t.Fatal(err)
+	}
+	got := await(t, p, `new Promise(resolve => {
+		const q = document.getElementById('q');
+		q.addEventListener('animationend', () => {
+			resolve([q.getAnimations().length, getComputedStyle(q).opacity].join(' '));
+		});
+		q.style.animation = 'fade 1ms linear';
+	})`)
+	if got != "0 1" {
+		t.Fatalf("at animationend, got %q, want no running animation and opacity 1", got)
+	}
+}
+
+// The clock is coarser than the frame timestamps. Rounding must neither
+// skip a frame at an exact boundary nor dispatch on the preceding frame.
+func TestCSSAnimationEventWait(t *testing.T) {
+	for _, tc := range []struct {
+		frame, ms, now float64
+		wait           time.Duration
+	}{
+		{0, 1, 0, 16700 * time.Microsecond},
+		{0, 10, 15, 1700 * time.Microsecond},
+		{0, 16.667, 10, 6700 * time.Microsecond},
+		{0, 16.668, 5, 28400 * time.Microsecond},
+		{16.667, 10, 23, 10400 * time.Microsecond},
+		{33.333, 1, 40, 10 * time.Millisecond},
+		{0, 50, 80, 0},
+		{0, 0, 0, 0},
+	} {
+		if got := cssAnimWait(tc.frame, tc.ms, tc.now); got != tc.wait {
+			t.Errorf("cssAnimWait(%g, %g, %g) = %v, want %v", tc.frame, tc.ms, tc.now, got, tc.wait)
+		}
+	}
+}

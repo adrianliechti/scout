@@ -37,7 +37,16 @@ import (
 	"github.com/adrianliechti/scout/layout"
 )
 
-const cssFrameMs = 1000.0 / 60
+const cssFrameRate = 60
+const cssFrameMs = 1000.0 / cssFrameRate
+
+func cssFrameNumber(ms float64) float64 {
+	return math.Floor(ms * cssFrameRate / 1000)
+}
+
+func cssFrameTime(n float64) float64 {
+	return math.Round(n*cssFrameMs*1000) / 1000
+}
 
 // cssAnimState is a document's animations and transitions.
 type cssAnimState struct {
@@ -97,7 +106,7 @@ func (c *Context) cssAnims() *cssAnimState {
 // task: a script reading styles in a loop sees one time, and a layout that
 // takes longer than a frame does not invalidate itself.
 func (c *Context) cssAnimFrame() float64 {
-	t := math.Round(math.Floor(c.now()/cssFrameMs)*cssFrameMs*1000) / 1000
+	t := cssFrameTime(cssFrameNumber(c.now()))
 	p := c.page
 	if p == nil {
 		return t
@@ -1417,7 +1426,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 		// a paused animation fires the events of the phase it is held in
 		ph := tm.phase(l, false)
 		if !an.started && ph != cssPhaseBefore {
-			c.cssAnimTimer(an, 0, func() {
+			c.cssAnimTimer(an, now, 0, func() {
 				an.started = true
 				c.cssAnimEvent(k, "animationstart", an.name, math.Max(-tm.delay, 0)/1000)
 				if ph == cssPhaseAfter {
@@ -1426,7 +1435,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 				}
 			})
 		} else if an.started && ph == cssPhaseAfter {
-			c.cssAnimTimer(an, 0, func() {
+			c.cssAnimTimer(an, now, 0, func() {
 				an.ended = true
 				c.cssAnimEvent(k, "animationend", an.name, tm.elapsedEnd())
 			})
@@ -1439,7 +1448,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 	}
 	if !an.started {
 		elapsedStart := math.Max(-tm.delay, 0)
-		c.cssAnimTimer(an, math.Max(tm.delay-l, 0)/rate, func() {
+		c.cssAnimTimer(an, now, math.Max(tm.delay-l, 0)/rate, func() {
 			an.started = true
 			c.cssAnimEvent(k, "animationstart", an.name, elapsedStart/1000)
 			c.cssAnimReschedule(k, an)
@@ -1450,7 +1459,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 	if tm.duration > 0 && c.cssAnimWantsIteration() {
 		n := math.Max(an.iter, math.Floor((l-tm.delay)/tm.duration)) + 1
 		if next := n * tm.duration; next < active {
-			c.cssAnimTimer(an, math.Max(tm.delay+next-l, 0)/rate, func() {
+			c.cssAnimTimer(an, now, math.Max(tm.delay+next-l, 0)/rate, func() {
 				// (iterations shorter than the timer's delay go by unsaid)
 				l, _ := an.eff.local(c.cssAnimFrame())
 				an.iter = math.Max(n, math.Min(math.Floor((l-tm.delay)/tm.duration), math.Ceil(tm.iterations)-1))
@@ -1465,7 +1474,7 @@ func (c *Context) cssAnimReschedule(k cssStyleKey, an *cssAnimation) {
 	if math.IsInf(tm.iterations, 1) {
 		return
 	}
-	c.cssAnimTimer(an, math.Max(tm.delay+active-l, 0)/rate, func() {
+	c.cssAnimTimer(an, now, math.Max(tm.delay+active-l, 0)/rate, func() {
 		an.ended = true
 		c.cssAnimEvent(k, "animationend", an.name, tm.elapsedEnd())
 	})
@@ -1487,13 +1496,29 @@ func cssTimerDelay(ms float64) time.Duration {
 	return time.Duration(ns)
 }
 
-func (c *Context) cssAnimTimer(an *cssAnimation, ms float64, fn func()) {
+// Events must observe the frame that reaches the requested local time.
+// A wall-clock timer alone can fire between frames, leaving a short
+// animation running in its own animationend handler.
+func cssAnimWait(frame, ms, now float64) time.Duration {
+	if !(ms > 0) {
+		return 0
+	}
+	n := cssFrameNumber(frame + ms)
+	if cssFrameTime(n)-frame < ms {
+		n++
+	}
+	// now() advances in tenths of a millisecond. Wake at the first
+	// clock reading that exposes this frame.
+	return cssTimerDelay((math.Ceil(n*10000/cssFrameRate) - now*10) / 10)
+}
+
+func (c *Context) cssAnimTimer(an *cssAnimation, frame, ms float64, fn func()) {
 	f := newFn(c.realm(), "", func(*js.Call) (js.Value, error) {
 		an.timer = 0
 		fn()
 		return js.Undefined, nil
 	})
-	an.timer = c.addTimer(f, cssTimerDelay(ms), false, nil)
+	an.timer = c.addTimer(f, cssAnimWait(frame, ms, c.now()), false, nil)
 }
 
 // cssAnimEvent fires an animation event at the element (also for its
