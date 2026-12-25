@@ -375,6 +375,17 @@ func lyDisplay(v string) layout.Display {
 	return layout.DisplayBlock
 }
 
+// Reuse the physical longhand names in shorthand order. These
+// properties are read for every box, including ones with no borders.
+var (
+	lyMargins          = [4]string(cssBlockExpansion("margin"))
+	lyPaddings         = [4]string(cssBlockExpansion("padding"))
+	lyBorderStyleNames = [4]string(cssBlockExpansion("border-style"))
+	lyBorderWidths     = [4]string(cssBlockExpansion("border-width"))
+	lyBorderColors     = [4]string(cssBlockExpansion("border-color"))
+	lyCornerRadii      = [4]string(cssShorthandLonghands("border-radius"))
+)
+
 var lyBorderStyles = map[string]layout.BorderStyle{"none": layout.BorderNone, "hidden": layout.BorderHidden,
 	"solid": layout.BorderSolid, "dotted": layout.BorderDotted, "dashed": layout.BorderDashed, "double": layout.BorderDouble,
 	"groove": layout.BorderGroove, "ridge": layout.BorderRidge, "inset": layout.BorderInset, "outset": layout.BorderOutset}
@@ -507,10 +518,10 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	st.MaxHeight = length("max-height")
 	// a table part of a table that collapses its borders
 	collapsing := st.Display >= layout.DisplayTable && st.Display <= layout.DisplayTableColumn && get("border-collapse") == "collapse"
-	for i, side := range [4]string{"top", "right", "bottom", "left"} {
-		st.Margin[i] = length("margin-" + side)
-		st.Padding[i] = length("padding-" + side)
-		bs := lyBorderStyles[get("border-"+side+"-style")]
+	for i := range lyMargins {
+		st.Margin[i] = length(lyMargins[i])
+		st.Padding[i] = length(lyPaddings[i])
+		bs := lyBorderStyles[get(lyBorderStyleNames[i])]
 		if collapsing {
 			// a collapsed border draws inset as ridge and outset as
 			// groove (CSS 2.1 §17.6.3)
@@ -523,18 +534,18 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		}
 		st.BorderSt[i] = bs
 		if bs > layout.BorderHidden {
-			st.Border[i] = s.line(get("border-" + side + "-width"))
+			st.Border[i] = s.line(get(lyBorderWidths[i]))
 		}
-		st.BorderCol[i] = lyColor(get("border-" + side + "-color"))
-		if bs >= layout.BorderGroove && bs <= layout.BorderOutset && !collapsing && c.lyBorderCurrentColor(es, "border-"+side+"-color") {
+		st.BorderCol[i] = lyColor(get(lyBorderColors[i]))
+		if bs >= layout.BorderGroove && bs <= layout.BorderOutset && !collapsing && c.lyBorderCurrentColor(es, lyBorderColors[i]) {
 			// Blink paints a groove, ridge, inset or outset border whose
 			// color is currentcolor in the shades of #eeeeee, whatever
 			// the text's color (not a collapsed table border)
 			st.BorderCol[i] = color.NRGBA{0xee, 0xee, 0xee, 0xff}
 		}
 	}
-	for i, corner := range [4]string{"top-left", "top-right", "bottom-right", "bottom-left"} {
-		v := get("border-" + corner + "-radius")
+	for i, prop := range lyCornerRadii {
+		v := get(prop)
 		if v == "" || v == "0px" {
 			continue
 		}
@@ -1203,13 +1214,10 @@ func (c *Context) chosenColors(es *cssElemStyle, n *html.Node) (bg, fg color.NRG
 
 var authorStyledControlProps = func() []string {
 	ps := []string{"background-color", "background-image"}
-	for _, side := range []string{"top", "right", "bottom", "left"} {
-		ps = append(ps, "border-"+side+"-width", "border-"+side+"-style", "border-"+side+"-color")
+	for i := range lyBorderWidths {
+		ps = append(ps, lyBorderWidths[i], lyBorderStyleNames[i], lyBorderColors[i])
 	}
-	for _, c := range []string{"top-left", "top-right", "bottom-right", "bottom-left"} {
-		ps = append(ps, "border-"+c+"-radius")
-	}
-	return ps
+	return append(ps, lyCornerRadii[:]...)
 }()
 
 // size returns width or height without layout (the computed value).
