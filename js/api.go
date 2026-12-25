@@ -494,6 +494,11 @@ func (r *Runtime) SetImportMeta(fn func(module string, meta *Object)) {
 	r.importMeta = func(m *moduleRecord, meta *Object) { fn(m.name, meta) }
 }
 
+// SetCodeGeneration installs the HostEnsureCanCompileStrings hook: it is
+// asked before eval or a Function constructor of realm re compiles src, and
+// an error it returns is thrown instead.
+func (r *Runtime) SetCodeGeneration(fn func(re *Realm, src string) error) { r.codeGeneration = fn }
+
 // ErrTimeout is the interrupt value used by SetDeadline.
 var ErrTimeout = errors.New("js: execution deadline exceeded")
 

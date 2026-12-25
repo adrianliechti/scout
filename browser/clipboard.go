@@ -77,15 +77,26 @@ func (b *Browser) SetClipboard(text string) {
 // Text uses UTF-8. Binary values, such as image/png, are raw bytes.
 type ClipboardItem map[string][]byte
 
-func (b *Browser) setClipboardItem(item ClipboardItem) {
-	clone := make(ClipboardItem, len(item))
-	for typ, value := range item {
+func (i ClipboardItem) clone() ClipboardItem {
+	clone := make(ClipboardItem, len(i))
+	for typ, value := range i {
 		clone[typ] = bytes.Clone(value)
 	}
+	return clone
+}
+
+func (b *Browser) setClipboardItem(item ClipboardItem) {
 	s := b.shared()
 	s.mu.Lock()
-	s.clipboard = clone
+	s.clipboard = item.clone()
 	s.mu.Unlock()
+}
+
+func (b *Browser) clipboardItem() ClipboardItem {
+	s := b.shared()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clipboard
 }
 
 // clipboardEntries exchanges [type, bytes] pairs with clipboard.js.
@@ -123,15 +134,33 @@ func clipboardItem(v js.Value) ClipboardItem {
 	return item
 }
 
+func notAllowed(msg string) error { return js.DOMException("NotAllowedError", msg) }
+
 func (c *Context) installClipboardNatives(n *js.Object) {
 	vm := c.realm()
 	b := c.page.b
 	_ = n.Set("permissionState", newFn(vm, "permissionState", func(call *js.Call) (js.Value, error) {
 		return js.Str(b.PermissionState(call.String(0))), nil
 	}))
-	_ = n.Set("clipboardRead", newFn(vm, "clipboardRead", func(*js.Call) (js.Value, error) { return js.Str(b.Clipboard()), nil }))
+	_ = n.Set("clipboardRead", newFn(vm, "clipboardRead", func(*js.Call) (js.Value, error) {
+		item := b.clipboardItem()
+		if c.page.b.opts.Hooks.Paste != nil { // (it is asked about what the page gets)
+			text, ok := item["text/plain"]
+			if !ok {
+				return js.Str(""), nil
+			}
+			if item = c.mayPaste(ClipboardItem{"text/plain": text}); item == nil {
+				return js.Undefined, notAllowed("Read permission denied.")
+			}
+		}
+		return js.Str(string(item["text/plain"])), nil
+	}))
 	_ = n.Set("clipboardWrite", newFn(vm, "clipboardWrite", func(call *js.Call) (js.Value, error) {
-		b.SetClipboard(call.String(0))
+		item := ClipboardItem{"text/plain": []byte(call.String(0))}
+		if item = c.mayCopy(item); item == nil {
+			return js.Undefined, notAllowed("Write permission denied.")
+		}
+		b.setClipboardItem(item)
 		return js.Undefined, nil
 	}))
 	_ = n.Set("copySelection", newFn(vm, "copySelection", func(call *js.Call) (js.Value, error) {
@@ -140,22 +169,33 @@ func (c *Context) installClipboardNatives(n *js.Object) {
 			return js.Undefined, nil
 		}
 		if item := c.selectedItem(t); item != nil {
+			if item = c.mayCopy(item); item == nil {
+				return js.False, nil
+			}
 			b.setClipboardItem(item)
 		}
 		if t = c.execTarget(); call.Arg(0).Truthy() && t != nil {
 			c.deleteCut(t, true)
 		}
-		return js.Undefined, nil
+		return js.True, nil
 	}))
 	_ = n.Set("clipboardReadItem", newFn(vm, "clipboardReadItem", func(*js.Call) (js.Value, error) {
-		s := b.shared()
-		s.mu.Lock()
-		item := s.clipboard
-		s.mu.Unlock()
+		item := b.clipboardItem()
+		if len(item) > 0 {
+			if item = c.mayPaste(item); item == nil {
+				return js.Undefined, notAllowed("Read permission denied.")
+			}
+		}
 		return c.clipboardEntries(item), nil
 	}))
 	_ = n.Set("clipboardWriteItem", newFn(vm, "clipboardWriteItem", func(call *js.Call) (js.Value, error) {
-		b.setClipboardItem(clipboardItem(call.Arg(0)))
+		item := clipboardItem(call.Arg(0))
+		if len(item) > 0 {
+			if item = c.mayCopy(item); item == nil {
+				return js.Undefined, notAllowed("Write permission denied.")
+			}
+		}
+		b.setClipboardItem(item)
 		return js.Undefined, nil
 	}))
 }
@@ -179,11 +219,7 @@ func (c *Context) ClipboardKey(k KeyInit) {
 	case "x", "X":
 		c.Cut()
 	case "v", "V":
-		s := c.page.b.shared()
-		s.mu.Lock()
-		item := s.clipboard
-		s.mu.Unlock()
-		c.Paste(item)
+		c.Paste(c.page.b.clipboardItem())
 	}
 }
 
@@ -220,7 +256,7 @@ func (c *Context) copyOrCut(cmd string) ClipboardItem {
 	}
 	result := c.fireClipboard(c.clipboardTarget(t), cmd, js.Undefined)
 	if item := clipboardItem(result); item != nil {
-		if len(item) == 0 {
+		if item = c.mayCopy(item); len(item) == 0 {
 			return nil
 		}
 		c.page.b.setClipboardItem(item)
@@ -234,6 +270,9 @@ func (c *Context) copyOrCut(cmd string) ClipboardItem {
 	}
 	item := c.selectedItem(t)
 	if item == nil {
+		return nil
+	}
+	if item = c.mayCopy(item); item == nil {
 		return nil
 	}
 	c.page.b.setClipboardItem(item)
@@ -418,6 +457,9 @@ func (c *Context) Paste(item ClipboardItem) {
 	c = c.focusedContext()
 	t := c.keyTarget()
 	if t == nil || len(item) == 0 {
+		return
+	}
+	if item = c.mayPaste(item); item == nil {
 		return
 	}
 	entries := c.clipboardEntries(item)

@@ -346,6 +346,7 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 	if err != nil {
 		return js.Undefined, js.TypeError("Failed to fetch: invalid URL")
 	}
+	u = c.upgraded(u)
 	headers := http.Header{}
 	if arr, ok := asObj(call.Arg(2)); ok {
 		var pairs [][]string

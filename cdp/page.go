@@ -154,6 +154,14 @@ func init() {
 		return nil, nil
 	}
 	handlers["Emulation.setUserAgentOverride"] = setUserAgent
+	handlers["Page.setBypassCSP"] = func(r *request) (any, error) {
+		var p struct{ Enabled bool }
+		if err := r.decode(&p); err != nil {
+			return nil, err
+		}
+		r.s.target.page.SetBypassCSP(p.Enabled)
+		return nil, nil
+	}
 	handlers["Emulation.setScriptExecutionDisabled"] = func(r *request) (any, error) {
 		var p struct {
 			Value bool `json:"value"`
@@ -241,7 +249,7 @@ func pageNavigate(r *request) (any, error) {
 		return map[string]any{"frameId": t.id, "errorText": "Cannot navigate to invalid URL"}, nil
 	}
 	t.page.StartNavigation(p.URL, p.Referrer, func(loaderID string, err error) {
-		if err == browser.ErrDownload {
+		if errors.Is(err, browser.ErrDownload) {
 			r.reply(map[string]any{"frameId": t.id, "isDownload": true, "errorText": "net::ERR_ABORTED"}, nil)
 			return
 		}
@@ -260,6 +268,11 @@ func netErrorText(err error) string {
 	var op *net.OpError
 	s := err.Error()
 	switch {
+	case errors.Is(err, browser.ErrBlocked):
+		return "net::ERR_BLOCKED_BY_CLIENT"
+	case strings.HasPrefix(s, "net::ERR_"):
+		s, _, _ = strings.Cut(s, " ")
+		return strings.TrimSuffix(s, ":")
 	case errors.As(err, &dns):
 		return "net::ERR_NAME_NOT_RESOLVED"
 	case errors.Is(err, syscall.ECONNREFUSED):

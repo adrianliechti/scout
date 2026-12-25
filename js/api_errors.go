@@ -56,6 +56,9 @@ func ReferenceError(format string, args ...any) error {
 	return newErr(KindReferenceError, format, args)
 }
 
+// EvalError returns an error that throws an EvalError.
+func EvalError(format string, args ...any) error { return newErr(KindEvalError, format, args) }
+
 // Errorf returns an error that throws a plain Error.
 func Errorf(format string, args ...any) error { return newErr(KindError, format, args) }
 

@@ -124,7 +124,7 @@ func (c *Context) denyStorage(name string) {
 	switch f := c.bctx(); {
 	case c.url.Scheme == "data":
 		why = "Storage is disabled inside 'data:' URLs."
-	case f != nil && f.sandboxedOrigin():
+	case f != nil && c.sandboxed(sandboxOrigin):
 		why = "The document is sandboxed and lacks the 'allow-same-origin' flag."
 	}
 	c.throwDOM("SecurityError", "Failed to read the '"+name+"' property from 'Window': "+why)

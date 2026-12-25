@@ -19,7 +19,8 @@ import (
 // ArrayBuffers) that are copied between the runtimes here.
 
 type workerState struct {
-	gl       glAgent // its WebGL contexts
+	policy   *responsePolicy // of the response with its script
+	gl       glAgent         // its WebGL contexts
 	id       int64
 	page     *Page
 	owner    *Context   // the realm that created the Worker object
@@ -403,6 +404,8 @@ func (ws *workerState) begin(blob js.Value) {
 	switch {
 	case blob.IsNull():
 		ws.owner.post(ws.loadFailed)
+	case !blob.IsUndefined() && !ws.allowed(ws.url):
+		ws.owner.post(ws.loadFailed)
 	case !blob.IsUndefined():
 		src := ""
 		if o, ok := asObj(blob); ok {
@@ -414,6 +417,12 @@ func (ws *workerState) begin(blob js.Value) {
 	default:
 		ws.fetch()
 	}
+}
+
+// allowed reports whether the policy of the owner allows a worker of the
+// blob: or data: URL u. (fetch asks about the others.)
+func (ws *workerState) allowed(u *url.URL) bool {
+	return ws.owner.cspAllows(cspSubject{directive: "worker-src"}, u, true)
 }
 
 // dropOwner forgets a discarded realm using a shared worker; the worker
@@ -438,7 +447,7 @@ func (ws *workerState) fetch() {
 	p := ws.page
 	p.requestStarted()
 	referrer, docURL := ws.owner.url.String(), ws.owner.siteURL()
-	u, site := ws.url, &ws.owner.cookies
+	u, site, owner := ws.url, &ws.owner.cookies, ws.owner
 	go func() {
 		defer p.post(p.requestFinished)
 		dest := "worker"
@@ -446,12 +455,13 @@ func (ws *workerState) fetch() {
 			dest = "sharedworker"
 		}
 		res, err := p.doRequest(context.Background(), resourceRequest{url: u, typ: "Script", loaderID: ws.loaderID, referrer: referrer,
-			dest: dest, mode: "same-origin", initiator: docURL, site: site, headers: http.Header{"Accept": {"*/*"}}})
+			dest: dest, mode: "same-origin", initiator: docURL, site: site, headers: http.Header{"Accept": {"*/*"}}, owner: owner})
 		p.post(func() {
 			if err != nil || res.status < 200 || res.status >= 300 {
 				ws.loadFailed()
 				return
 			}
+			ws.policy = parseResponsePolicy(res.url, res.headers)
 			ws.start(string(res.body), res.url)
 		})
 	}()
@@ -489,14 +499,19 @@ func (ws *workerState) start(src string, u *url.URL) {
 		c.fx().origin = ws.owner.origin()
 		c.fx().originKey = ws.owner.originKey()
 	}
+	var from *securityPolicy
+	if inheritsPolicy(u) {
+		from = ws.owner.policy()
+	}
+	c.setPolicy(ws.policy, from, nil) // security_policy.go
 	c.joinSite(nil, ws.owner)
 	c.install() // worker.js reshapes the global for a worker realm
 	if ws.module {
-		c.loadModuleGraph(u, src, "anonymous", func() {
+		c.loadModuleGraph(u, src, "anonymous", cspSubject{directive: "script-src-elem"}, func() {
 			if ws.terminated {
 				return
 			}
-			c.runModule(src, u, false, false)
+			c.runModule(src, u, false, false, cspSubject{})
 			ws.scriptRan()
 		})
 		return

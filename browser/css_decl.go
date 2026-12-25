@@ -36,7 +36,7 @@ type cssStyleDecl struct {
 func (d *cssStyleDecl) block() *cssDeclBlock {
 	switch d.kind {
 	case sdInline:
-		s := attr(d.n, "style")
+		s := d.c.styleAttr(d.n)
 		if !d.parsed || s != d.inlineText {
 			d.blk = cssParseInlineStyle(s, d.c.cssQuirksMode(d.n))
 			d.inlineText = s
@@ -67,7 +67,7 @@ func (d *cssStyleDecl) changed() {
 		text := d.blk.cssText()
 		d.inlineText = text
 		d.c.cssState().inline.set(d.n, &cssInlineCache{text: text, block: d.blk.clone()})
-		d.c.setAttribute(d.n, "style", text)
+		d.c.setStyleText(d.n, text)
 		d.inlineText = attr(d.n, "style")
 	case sdRule:
 		d.c.cssChanged()

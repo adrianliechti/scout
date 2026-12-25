@@ -323,6 +323,7 @@ func (e *editor) setFormat(nodes []*html.Node, f *textFormat, on bool) {
 			}
 			span := newElement("span", "")
 			span.Attr = []html.Attribute{{Key: "style", Val: f.prop + ": " + v + ";"}}
+			e.c.allowStyle(span, attr(span, "style"))
 			e.wrap(g, span)
 		default:
 			e.wrap(g, newElement(f.tags[0], ""))
@@ -510,6 +511,7 @@ func (e *editor) setFont(nodes []*html.Node, attrName, prop, val, css string) {
 			el = newElement(tag, "")
 			if useCSS {
 				el.Attr = []html.Attribute{{Key: "style", Val: prop + ": " + css + ";"}}
+				e.c.allowStyle(el, attr(el, "style"))
 			} else {
 				el.Attr = []html.Attribute{{Key: attrName, Val: val}}
 			}
@@ -812,6 +814,7 @@ func (e *editor) indent(parts []editPart) {
 		if quote == nil || quote.NextSibling != el {
 			quote = newElement("blockquote", "")
 			quote.Attr = []html.Attribute{{Key: "style", Val: indentStyle}}
+			e.c.allowStyle(quote, indentStyle)
 			e.insert(el.Parent, quote, el)
 		}
 		e.insert(quote, el, nil)

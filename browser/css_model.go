@@ -75,6 +75,8 @@ type cssSheet struct {
 	srcMedia string
 	// a link's or @import's sheet is only listed once loaded
 	loaded bool
+	// refused: the policy does not allow the <style> element's text
+	refused bool
 	// replace() in progress
 	pending int
 	// the sheet's documents for constructed sheets

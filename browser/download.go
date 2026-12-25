@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -32,6 +33,7 @@ type Download struct {
 type downloadRequest struct {
 	origin string
 	name   *string // present for a same-origin <a download>, even if empty
+	source ActionSource
 }
 
 func (req *navRequest) downloadPolicy(b *Browser, src *Context) *downloadRequest {
@@ -42,19 +44,14 @@ func (req *navRequest) downloadPolicy(b *Browser, src *Context) *downloadRequest
 	if src != nil && !src.downloadsAllowed() {
 		return nil
 	}
-	return &downloadRequest{origin: urlOrigin(req.url), name: req.downloadName}
+	d := &downloadRequest{origin: urlOrigin(req.url), name: req.downloadName}
+	if src != nil {
+		d.source = src.actionSource()
+	}
+	return d
 }
 
-func (c *Context) downloadsAllowed() bool {
-	for f := c.bctx(); f != nil; f = f.parent {
-		if f.element != nil {
-			if v, ok := getAttr(f.element, "sandbox"); ok && !hasToken(v, "allow-downloads") {
-				return false
-			}
-		}
-	}
-	return true
-}
+func (c *Context) downloadsAllowed() bool { return !c.sandboxed(sandboxDownloads) }
 
 // A download attribute cannot choose a name for a cross-origin response.
 // For a redirect to a file host, use that host's disposition or URL.
@@ -115,6 +112,13 @@ func (p *Page) loadNavigation(r resourceRequest) (*resourceResponse, error) {
 		cancel()
 		return res, err
 	}
+	source := r.download.source
+	source.PageID = p.ID
+	if err := b.mayDownload(source, res.download); err != nil { // hooks.go
+		res.download.Body.Close()
+		cancel()
+		return nil, fmt.Errorf("%w: %w", ErrDownload, err)
+	}
 	go func() {
 		defer cancel()
 		b.saveDownload(ctx, *res.download)
@@ -147,10 +151,16 @@ func (c *Context) downloadLocal(u *url.URL, name string) {
 		}
 		body, typ = res.body, res.headers.Get("Content-Type")
 	}
+	source := c.actionSource()
 	c.consumeActivation()
 	b := c.page.b
-	go b.saveDownload(b.downloadCtx, Download{
+	d := Download{
 		URL: u.String(), Name: downloadFilename(name), ContentType: typ,
 		Size: int64(len(body)), Body: io.NopCloser(bytes.NewReader(body)),
-	})
+	}
+	go func() {
+		if b.mayDownload(source, &d) == nil { // hooks.go
+			b.saveDownload(b.downloadCtx, d)
+		}
+	}()
 }

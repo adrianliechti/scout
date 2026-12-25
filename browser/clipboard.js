@@ -353,7 +353,8 @@
     read(formats = undefined) {
       if (!(this instanceof Clipboard)) return Promise.reject(new TypeError('Illegal invocation'));
       if (permission('clipboard-read') !== 'granted') return Promise.reject(notAllowed());
-      const entries = N.clipboardReadItem();
+      let entries;
+      try { entries = N.clipboardReadItem(); } catch (e) { return Promise.reject(e); }
       if (!entries.length) return Promise.resolve([]);
       const values = Object.create(null);
       for (const [type, bytes] of entries) values[type] = new Blob([bytes], { type });
@@ -362,7 +363,7 @@
     readText() {
       if (!(this instanceof Clipboard)) return Promise.reject(new TypeError('Illegal invocation'));
       if (permission('clipboard-read') !== 'granted') return Promise.reject(notAllowed());
-      return Promise.resolve(readText());
+      try { return Promise.resolve(readText()); } catch (e) { return Promise.reject(e); }
     }
     write(data) {
       if (!(this instanceof Clipboard)) return Promise.reject(new TypeError('Illegal invocation'));
@@ -382,7 +383,8 @@
     writeText(data) {
       if (!(this instanceof Clipboard)) return Promise.reject(new TypeError('Illegal invocation'));
       if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'writeText' on 'Clipboard': 1 argument required, but only 0 present."));
-      writeText(String(data));
+      data = String(data);
+      try { writeText(data); } catch (e) { return Promise.reject(e); }
       return Promise.resolve(undefined);
     }
   }
@@ -505,14 +507,13 @@
     if (s.password) return true;
     const result = fireClipboard(s.target, cmd);
     if (result !== true) {
-      if (result) N.clipboardWriteItem(result);
+      if (result) try { N.clipboardWriteItem(result); } catch { return false; }
       return true;
     }
     if (s.collapsed) return true;
-    if (cmd === 'copy') { N.copySelection(false); return true; }
+    if (cmd === 'copy') return N.copySelection(false) !== false;
     if (!s.editable) return true;
-    N.copySelection(true);
-    return true;
+    return N.copySelection(true) !== false;
   }
   const clipboardCommands = { copy: true, cut: true, paste: false };
   define(D, 'execCommand', function execCommand(commandId) {

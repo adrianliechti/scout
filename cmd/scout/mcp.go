@@ -49,8 +49,8 @@ func runMCP(args []string) {
 	noEval := fs.Bool("no-eval", false, "do not offer the browser_eval (JavaScript) tool")
 	logLevel := fs.String("log", "warn", "log level (logs go to stderr): debug, info, warn, error")
 	var allow, block listFlag
-	fs.Var(&allow, "allow-domain", "only allow navigating to these domains and their subdomains (repeatable, comma-separated)")
-	fs.Var(&block, "block-domain", "never navigate to these domains (repeatable, comma-separated)")
+	fs.Var(&allow, "allow-domain", "only let pages request these domains and their subdomains (repeatable, comma-separated)")
+	fs.Var(&block, "block-domain", "never let pages request these domains (repeatable, comma-separated)")
 	_ = fs.Parse(args)
 	if err := browser.CheckTimeZone(*tz); err != nil {
 		fatalf("bad -timezone: %v", err)

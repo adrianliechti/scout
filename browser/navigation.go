@@ -44,8 +44,9 @@ type historyEntry struct {
 	// must not stay in memory for them. docOrigin keeps its origin.
 	doc       weak.Pointer[Context]
 	docOrigin string
-	initial   bool   // the initial about:blank document
-	askedBy   string // the origin that navigated here first, "" for the user (samesite.go)
+	policy    *securityPolicy // the document's, if it comes from no server (makerPolicy)
+	initial   bool            // the initial about:blank document
+	askedBy   string          // the origin that navigated here first, "" for the user (samesite.go)
 }
 
 // ctx returns the entry's document, nil once it has been collected.
@@ -56,6 +57,9 @@ func (e *historyEntry) setCtx(c *Context) {
 	e.doc = weak.Make(c)
 	if c != nil {
 		e.docOrigin, e.askedBy = c.origin(), c.askedBy
+		if inheritsPolicy(c.url) {
+			e.policy = c.policy()
+		}
 	}
 }
 
@@ -794,7 +798,7 @@ func (c *Context) queueJavascriptURL(req *navRequest) {
 	raw := strings.TrimPrefix(req.url.String(), req.url.Scheme+":")
 	code := percentDecode(raw)
 	c.queueTask(0, func() {
-		if !c.fullyActive() {
+		if !c.fullyActive() || !c.javascriptURLAllowed(code, src) {
 			return
 		}
 		v, err := c.runScriptSource(code, "javascript:")
@@ -803,7 +807,7 @@ func (c *Context) queueJavascriptURL(req *navRequest) {
 		}
 		if s, ok := stringOf(v); ok && c.isTopTraversable() && c.page.ctx == c {
 			u := *c.url
-			c.page.pendingNav = &navRequest{url: &u, content: &s, replace: true, histIndex: -1}
+			c.page.pendingNav = &navRequest{url: &u, content: &s, replace: true, histIndex: -1, initiator: c}
 		}
 	})
 }

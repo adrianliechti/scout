@@ -151,6 +151,7 @@ func (c *Context) buildRequest(spec *js.Object) (resourceRequest, time.Duration)
 	if err != nil || !u.IsAbs() {
 		c.throwType("Failed to fetch: invalid URL")
 	}
+	u = c.upgraded(u) // (what follows compares its origin)
 	headers := http.Header{}
 	var names []string
 	if arr, ok := asObj(jsGet(spec, "headers")); ok {
@@ -388,12 +389,24 @@ func (c *Context) installNetRequest(n *js.Object) {
 		spec := toObj(fc.Arg(0))
 		req, timeout := c.buildRequest(spec)
 		p := c.page
+		origin, integrity := c.origin(), ""
+		if v := jsGet(spec, "integrity"); !isNullish(v) {
+			integrity = toStr(v)
+		}
 		cb, async := assertFunction(fc.Arg(1))
 		do := func(ctx context.Context) (*resourceResponse, error) {
 			if badPort(req.url) {
 				return nil, errors.New("port blocked: " + req.url.Port())
 			}
-			return p.doRequest(ctx, req)
+			res, err := p.doRequest(ctx, req)
+			if err == nil && integrity != "" {
+				body, _ := decodeBody(res)
+				if err = checkIntegrity(integrity, res.url, body, req.mode == "no-cors" && responseCrossOrigin(origin, res)); err != nil {
+					c.post(func() { c.consoleError(err.Error()) })
+					return nil, err
+				}
+			}
+			return res, err
 		}
 		if !async {
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -602,14 +615,16 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 	for k, vs := range extra {
 		headers[k] = vs
 	}
+	u, refused := p.admit(&r, r.url, false) // security_policy.go
+	r.url = u
 	p.setRequestHeaders(&r, headers)
 	if r.referrer != "" && headers.Get("Referer") == "" {
 		headers.Set("Referer", r.referrer)
 	}
 	p.emit(RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, Type: r.typ, Time: time.Now()})
-	if p.b.opts.ContentBlocker.blocks(&r, r.url) {
-		p.emit(RequestFinishedEvent{ID: id, Err: errBlocked, Time: time.Now()})
-		return nil, errBlocked
+	if refused != nil {
+		p.emit(RequestFinishedEvent{ID: id, Err: refused, Time: time.Now()})
+		return nil, refused
 	}
 	if r.url.Scheme != "http" && r.url.Scheme != "https" {
 		err := errors.New("unsupported URL scheme " + r.url.Scheme)
@@ -628,20 +643,19 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 	hreq.Header = headers
 	client := *p.b.client
 	client.Timeout = 0 // a stream lives until ctx is cancelled
-	if blocker := p.b.opts.ContentBlocker; blocker != nil {
-		redirect := client.CheckRedirect
-		client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-			if blocker.blocks(&r, next.URL) {
-				return errBlocked
-			}
-			if redirect != nil {
-				return redirect(next, via)
-			}
-			if len(via) >= 10 {
-				return errors.New("too many redirects")
-			}
-			return nil
+	redirect := client.CheckRedirect
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		var err error
+		if next.URL, err = p.admit(&r, next.URL, true); err != nil {
+			return err
 		}
+		if redirect != nil {
+			return redirect(next, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		return nil
 	}
 	if r.noCookie {
 		client.Jar = nil

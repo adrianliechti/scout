@@ -34,7 +34,7 @@ func TestContentBlocker(t *testing.T) {
 	defer b.Close()
 	p := b.NewPage()
 	p.Subscribe(func(e Event) {
-		if f, ok := e.(RequestFinishedEvent); ok && errors.Is(f.Err, errBlocked) {
+		if f, ok := e.(RequestFinishedEvent); ok && errors.Is(f.Err, ErrBlocked) {
 			blocked.Add(1)
 		}
 	})
@@ -121,7 +121,7 @@ func TestContentBlockerRequests(t *testing.T) {
 		t.Fatalf("sent %d blocked requests, including preflight or redirect", blocked.Load())
 	}
 	req := resourceRequest{url: mustParse("https://news.test/"), typ: "Document", dest: "iframe"}
-	if _, err := p.doRequest(t.Context(), req); !errors.Is(err, errBlocked) {
+	if _, err := p.doRequest(t.Context(), req); !errors.Is(err, ErrBlocked) {
 		t.Errorf("subdocument: got %v, want blocked", err)
 	}
 	req.dest = "object"
@@ -214,7 +214,7 @@ func TestContentBlockerStreamsAndPopups(t *testing.T) {
 			if resp != nil {
 				resp.Body.Close()
 			}
-			if !errors.Is(err, errBlocked) {
+			if !errors.Is(err, ErrBlocked) {
 				t.Errorf("%s %s: got %v, want blocked", typ, target, err)
 			}
 		}

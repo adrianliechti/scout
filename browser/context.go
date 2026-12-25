@@ -130,6 +130,11 @@ type docState struct {
 	cookies      cookieSite // which cookies its requests and scripts have
 	disposed     bool
 
+	security       *atomic.Pointer[securityPolicy] // policy (security_policy.go)
+	sandbox        sandboxFlags                    // sandbox.go
+	violationsSent map[string]bool                 // reports sent (sendViolation)
+	evalFree       int                             // >0: running an automation client's code (evalAllowed)
+
 	scrollWait *scrollWait // of the running scroll method (scroll_smooth.go)
 	paintMarks []paintMark // the first frames a window showed (timePaint)
 
@@ -173,6 +178,8 @@ type docState struct {
 	preloads                map[string]*scriptFetch // URL -> unconsumed speculative fetch
 	credentialed            map[string]bool         // scripts of crossorigin=use-credentials (URLs, module names): their imports send cookies
 	importCredentials       bool                    // an import() from a use-credentials classic script is being fetched
+	importTrust             cspSubject              // of the script that calls import()
+	scriptTrust             map[string]cspSubject   // of scripts, by URL or module name (trustScript)
 	cssPreloads             map[string]*cssFetch    // URL -> unconsumed speculative style sheet fetch
 	imgPreloads             map[string]*imageLoad   // unconsumed speculative image downloads (image_resource.go)
 	imgLoads                map[string]weak.Pointer[imageLoad]
@@ -293,6 +300,9 @@ type docState struct {
 	revealCaret    bool
 	currentScript  *html.Node
 	startedScripts nodeMap[bool]
+	refusedBase    string                // the <base> URL that the policy does not allow (baseAllowed)
+	styleAttrs     nodeMap[styleVerdict] // under a policy (styleAttr)
+	refusedScripts nodeMap[bool]         // inline scripts that the policy does not allow
 	parserScripts  nodeMap[bool]
 	parserLinks    nodeMap[bool] // <link> and <style> elements the document's parser created (css_link.go)
 	// renderBlocked's answer at DOM version renderBlockVer (render_blocking.go)
@@ -361,6 +371,7 @@ func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Co
 		modulePromises: map[string]js.Value{},
 		wrappers:       &p.wrappers,
 		docState: &docState{
+			security:          new(atomic.Pointer[securityPolicy]),
 			fragments:         &p.fragments,
 			scripting:         scripting,
 			doc:               doc,
@@ -1140,6 +1151,7 @@ func (c *Context) runScriptAt(src, name string, line, col int) (js.Value, error)
 // Evaluate runs source in the global scope without reporting exceptions to
 // the page. It is meant for automation clients.
 func (c *Context) Evaluate(src string) (js.Value, error) {
+	defer c.freeEval()()
 	return c.guard(func() (js.Value, error) { return c.realm().RunScript("", src) })
 }
 
@@ -1154,7 +1166,15 @@ func (c *Context) CallFunction(functionDeclaration string, this js.Value, args .
 	if !ok {
 		return js.Undefined, errors.New("given expression does not evaluate to a function")
 	}
+	defer c.freeEval()()
 	return c.guard(func() (js.Value, error) { return fn(this, args...) })
+}
+
+// freeEval lets the automation client's code that is about to run use eval
+// whatever the page's policy says, until the function it returns is called.
+func (c *Context) freeEval() (end func()) {
+	c.evalFree++
+	return func() { c.evalFree-- }
 }
 
 // reportValue reports a thrown JS value (e.g. a rejected module evaluation).

@@ -52,7 +52,7 @@ func (c *Context) documentOpen(d *html.Node) {
 	lp := newLiveParser(c, c.doc)
 	// A navigated document allows declarative shadow roots, so its
 	// script-created parser attaches them.
-	lp.ps = htmlparse.NewParser(lp.hooks(), !c.page.scriptsOff())
+	lp.ps = htmlparse.NewParser(lp.hooks(), !c.page.scriptsOff() && !c.sandboxed(sandboxScripts))
 	lp.real[lp.ps.Document()] = c.doc
 	s := &scriptParser{lp: lp}
 	lp.onDone = func() { c.maybeFinishScriptParser(s) } // after waiting for a script

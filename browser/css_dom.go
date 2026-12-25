@@ -1093,9 +1093,21 @@ func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 		title = attr(n, "title")
 	}
 	s := st.elemSheets[n]
-	if s != nil && s.srcText == text && s.srcMedia == media {
+	if s != nil && s.srcText == text && (s.srcMedia == media || s.refused) {
 		s.title = title
+		if s.refused {
+			return nil
+		}
 		return s
+	}
+	if text != "" && !c.inlineAllowed(inlineCode{directive: "style-src-elem", refused: "apply inline style",
+		src: text, node: n, nonce: nonceOf(n), element: true}) {
+		if s != nil {
+			s.ownerNode = nil
+		}
+		st.elemSheets[n] = &cssSheet{c: c, ownerNode: n, srcText: text, refused: true, importFailed: true}
+		st.version++
+		return nil
 	}
 	disabled := false
 	if s != nil {
@@ -1117,9 +1129,10 @@ func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 }
 
 // cssStyleImports starts loading what the text of the <style> element n
-// imports: nothing may ask for its sheet for a while.
+// imports: nothing may ask for its sheet for a while. A policy decides
+// about the style now, too.
 func (c *Context) cssStyleImports(n *html.Node, text string) {
-	if strings.Contains(text, "@import") && c.isConnected(n) {
+	if (strings.Contains(text, "@import") || len(c.cspList()) > 0) && c.isConnected(n) {
 		c.cssStyleSheetFor(n)
 	}
 }

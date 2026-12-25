@@ -189,6 +189,9 @@ func (e *editor) setAttr(n *html.Node, name, val string) {
 	if had && old == val {
 		return
 	}
+	if name == "style" {
+		e.c.allowStyle(n, val)
+	}
 	e.c.setAttribute(n, name, val)
 	e.record(editOp{kind: opAttr, node: n, name: name, old: old, had: had, new: val, has: true})
 }

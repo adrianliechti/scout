@@ -119,6 +119,11 @@ var evalSeed = maphash.MakeSeed()
 // -1) called in caller. Scripts that eval a text often do it again; the
 // code is there as long as one of its functions.
 func (r *Runtime) compileEval(src string, caller *frame, ev *evalContext, dynParams int, parse func(*sourceInfo) (*parser.Program, error)) (*funcCode, error) {
+	if r.codeGeneration != nil {
+		if err := r.codeGeneration((*Realm)(r.realm), src); err != nil {
+			r.throwGoError(err)
+		}
+	}
 	si := r.evalSource(src, caller, dynParams >= 0)
 	k := codeKey{size: len(src), eval: evalKey{maphash.String(evalSeed, src), si.origin, si.referrer, nil, dynParams + 1}}
 	if ev != nil {

@@ -44,7 +44,9 @@ type swVersion struct {
 	host        *Page  // the hidden page whose loop runs the worker
 	ctx         *Context
 	skipWaiting bool
-	settled     chan struct{} // closed once activated or redundant
+	settled     chan struct{}            // closed once activated or redundant
+	policy      *responsePolicy          // of the response with the script
+	filter      *func(RequestInfo) error // of the page that registered it (Page.SetRequestFilter)
 }
 
 // swEvent is the outcome of an event dispatched to a worker: whether its
@@ -303,6 +305,7 @@ func (b *Browser) newHostPage() *Page {
 // it evaluated without an uncaught exception.
 func (b *Browser) swStart(v *swVersion) bool {
 	v.host = b.newHostPage()
+	v.host.requestFilter.Store(v.filter)
 	u, _ := url.Parse(v.scriptURL)
 	ok := make(chan bool, 1)
 	v.host.post(func() {
@@ -319,11 +322,12 @@ func (b *Browser) swStart(v *swVersion) bool {
 		ws.ctx = c
 		ws.owner = c
 		v.ctx = c
+		c.setPolicy(v.policy, nil, nil) // security_policy.go
 		c.joinSite(nil, nil)
 		c.install() // worker.js and serviceworker.js shape the global
 		if v.module {
-			c.loadModuleGraph(u, string(v.script), "anonymous", func() {
-				c.runModule(string(v.script), u, false, false)
+			c.loadModuleGraph(u, string(v.script), "anonymous", cspSubject{directive: "script-src-elem"}, func() {
+				c.runModule(string(v.script), u, false, false, cspSubject{})
 				ok <- true
 			})
 			return
@@ -425,7 +429,7 @@ func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.
 		return &swError{name, "Failed to register a ServiceWorker for scope ('" + scope.String() + "') with script ('" + script.String() + "'): " + what}
 	}
 	res, err := client.page.doRequest(context.Background(), resourceRequest{url: script, typ: "Script", loaderID: client.loaderID,
-		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url, site: &client.cookies, cache: "no-cache",
+		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url, site: &client.cookies, cache: "no-cache", owner: client,
 		headers: http.Header{"Accept": {"*/*"}, "Service-Worker": {"script"}}})
 	if err != nil {
 		return nil, failure("TypeError", "An unknown error occurred when fetching the script.")
@@ -468,7 +472,8 @@ func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.
 		reg = &swRegistration{id: b.sw.next(), key: key, scope: scope.String(), updateViaCache: uvc, preloadHeader: "true"}
 		b.sw.regs = append(b.sw.regs, reg)
 	}
-	v := &swVersion{id: b.sw.next(), reg: reg, scriptURL: script.String(), script: res.body, module: module, state: "parsed", settled: make(chan struct{})}
+	v := &swVersion{id: b.sw.next(), reg: reg, scriptURL: script.String(), script: res.body, module: module, state: "parsed", settled: make(chan struct{}),
+		policy: parseResponsePolicy(script, res.headers), filter: client.page.requestFilter.Load()}
 	b.sw.versions[v.id] = v
 	b.sw.mu.Unlock()
 

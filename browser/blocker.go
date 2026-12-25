@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"errors"
 	"hash/maphash"
 	"net/url"
 	"strings"
@@ -68,8 +67,6 @@ func (b *ContentBlocker) SetFilters(lists []string, styles *ContentStyles) {
 	}
 	b.current.Store(f)
 }
-
-var errBlocked = errors.New("net::ERR_BLOCKED_BY_CLIENT")
 
 func (b *ContentBlocker) blocks(r *resourceRequest, target *url.URL) bool {
 	if b == nil || r.dest == "document" || r.typ == "Preflight" {
