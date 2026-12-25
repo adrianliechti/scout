@@ -301,3 +301,31 @@ func TestCSSPendingFallbackSpacing(t *testing.T) {
 	`, "var(--x, )|inherit(--x , )")
 	expect(t, p, `s.width="calc(var(--y , ) + 1px)"; s.left="inherit(--x,)"; read()`, "calc(var(--y , ) + 1px)|inherit(--x,)")
 }
+
+func TestCSSShapeMissingCoordinates(t *testing.T) {
+	for _, input := range []string{"path(evenodd)", "path(nonzero)", "path(evenodd,)", "path('')", "path('not-a-path')", "polygon(evenodd)", "polygon(nonzero)"} {
+		t.Run(input, func(t *testing.T) {
+			if cssBlockSet(&cssDeclBlock{}, "clip-path", cssParseComponents(input), false, true) {
+				t.Errorf("accepted %s", input)
+			}
+		})
+	}
+}
+
+func TestCSSPathCommands(t *testing.T) {
+	for path, want := range map[string]string{
+		"M0 0 10 0 20 20z":                     "M 0 0 L 10 0 L 20 20 Z",
+		"m0,0L.5.9z":                           "m 0 0 L 0.5 0.9 Z",
+		"M12 2a10 10 0 100 20 10 10 0 000-20Z": "M 12 2 a 10 10 0 1 0 0 20 a 10 10 0 0 0 0 -20 Z",
+		"M1-1L3 2z":                            "M 1 -1 L 3 2 Z",
+		"m1.2.3L3.4.56":                        "m 1.2 0.3 L 3.4 0.56",
+		"M0 0ZL1 1":                            "M 0 0 Z L 1 1",
+		"M1 2 3":                               "",
+		"L0 0":                                 "",
+		"M1e44 2":                              "",
+	} {
+		if got, ok := cssPathData(path); ok != (want != "") || ok && got != want {
+			t.Errorf("cssPathData(%q) = %q,%t, want %q", path, got, ok, want)
+		}
+	}
+}

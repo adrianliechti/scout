@@ -3,7 +3,8 @@ package paint
 import (
 	"math"
 	"strconv"
-	"strings"
+
+	"github.com/adrianliechti/scout/internal/svgpath"
 )
 
 // lines are polylines, as paths are stroked and filled: in units of the
@@ -420,37 +421,18 @@ func turnCubic(p0, p1, p2, p3 float64) []float64 {
 // parsePathData parses SVG path data, up to its first error.
 func parsePathData(d string) path {
 	var p pen
-	toks := pathTokens(d)
-	var cmd byte
+	scan := svgpath.New(d)
 	var cx, cy float64 // the last control point
 	var lastCmd byte
-	i := 0
-	// nums reads the numbers of a command
-	var v [7]float64
-	nums := func(n int) bool {
-		for k := range n {
-			if i >= len(toks) || toks[i].cmd != 0 {
-				return false
+	for scan.Next() {
+		cmd, v := scan.Cmd, &scan.Args
+		if lastCmd == 0 {
+			if cmd|0x20 != 'm' {
+				break
 			}
-			v[k] = toks[i].num
-			i++
-		}
-		return true
-	}
-	for i < len(toks) {
-		if toks[i].cmd != 0 {
-			cmd = toks[i].cmd
-			i++
-			if len(p.ops) == 0 && cmd|0x20 != 'm' {
-				break // (a path starts with a move)
-			}
-			if cmd|0x20 == 'z' {
-				p.end()
-				lastCmd = cmd
-				continue
-			}
-		} else if cmd == 0 || cmd|0x20 == 'z' {
-			break
+			// Reserve a modest initial block for icon paths. The bound
+			// keeps long or malformed data from inflating a short path.
+			p.ops = make([]pathOp, 0, min(len(d)/18, 256))
 		}
 		var ox, oy float64
 		if cmd >= 'a' {
@@ -458,37 +440,19 @@ func parsePathData(d string) path {
 		}
 		switch cmd | 0x20 {
 		case 'm':
-			if !nums(2) {
-				return p.path
-			}
 			p.move(ox+v[0], oy+v[1])
-			// further pairs are line-tos
-			cmd = cmd - 'm' + 'l'
+		case 'z':
+			p.end()
 		case 'l':
-			if !nums(2) {
-				return p.path
-			}
 			p.line(ox+v[0], oy+v[1])
 		case 'h':
-			if !nums(1) {
-				return p.path
-			}
 			p.line(ox+v[0], p.y)
 		case 'v':
-			if !nums(1) {
-				return p.path
-			}
 			p.line(p.x, oy+v[0])
 		case 'c':
-			if !nums(6) {
-				return p.path
-			}
 			cx, cy = ox+v[2], oy+v[3]
 			p.cubic(ox+v[0], oy+v[1], cx, cy, ox+v[4], oy+v[5])
 		case 's':
-			if !nums(4) {
-				return p.path
-			}
 			x1, y1 := p.x, p.y
 			if lastCmd|0x20 == 'c' || lastCmd|0x20 == 's' {
 				x1, y1 = 2*p.x-cx, 2*p.y-cy
@@ -496,15 +460,9 @@ func parsePathData(d string) path {
 			cx, cy = ox+v[0], oy+v[1]
 			p.cubic(x1, y1, cx, cy, ox+v[2], oy+v[3])
 		case 'q':
-			if !nums(4) {
-				return p.path
-			}
 			cx, cy = ox+v[0], oy+v[1]
 			p.quad(cx, cy, ox+v[2], oy+v[3])
 		case 't':
-			if !nums(2) {
-				return p.path
-			}
 			if lastCmd|0x20 == 'q' || lastCmd|0x20 == 't' {
 				cx, cy = 2*p.x-cx, 2*p.y-cy
 			} else {
@@ -512,9 +470,6 @@ func parsePathData(d string) path {
 			}
 			p.quad(cx, cy, ox+v[0], oy+v[1])
 		case 'a':
-			if !nums(7) {
-				return p.path
-			}
 			p.arc(v[0], v[1], v[2], v[3] != 0, v[4] != 0, ox+v[5], oy+v[6])
 		default:
 			return p.path
@@ -524,80 +479,8 @@ func parsePathData(d string) path {
 	return p.path
 }
 
-type pathTok struct {
-	cmd byte
-	num float64
-}
-
-// pathTokens splits path data into commands and numbers ("1.5.5" is two
-// numbers; the flags of an arc are one character each, so they may be
-// written without separators: "a1 1 0 001.03 1.71").
-func pathTokens(d string) []pathTok {
-	out := make([]pathTok, 0, len(d)/4+1)
-	i := 0
-	arc, arg := false, 0 // in an arc command, at its arg-th number
-	for i < len(d) {
-		ch := d[i]
-		switch {
-		case ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f':
-			i++
-		case strings.IndexByte("MmLlHhVvCcSsQqTtAaZz", ch) >= 0:
-			out = append(out, pathTok{cmd: ch})
-			arc, arg = ch == 'a' || ch == 'A', 0
-			i++
-		case arc && (arg%7 == 3 || arg%7 == 4) && (ch == '0' || ch == '1'):
-			out = append(out, pathTok{num: float64(ch - '0')})
-			arg++
-			i++
-		default:
-			j := numberEnd(d, i)
-			if j == i {
-				return append(out, pathTok{cmd: '!'}) // an error: what is before it draws
-			}
-			f, _ := strconv.ParseFloat(d[i:j], 64)
-			if math.IsInf(f, 0) {
-				return append(out, pathTok{cmd: '!'})
-			}
-			out = append(out, pathTok{num: f})
-			arg++
-			i = j
-		}
-	}
-	return out
-}
-
-// numberEnd returns the end of the number at d[i:], i if there is none.
-func numberEnd(d string, i int) int {
-	j := i
-	if j < len(d) && (d[j] == '+' || d[j] == '-') {
-		j++
-	}
-	dot, digits := false, false
-	for ; j < len(d); j++ {
-		if c := d[j]; c >= '0' && c <= '9' {
-			digits = true
-		} else if c == '.' && !dot {
-			dot = true
-		} else {
-			break
-		}
-	}
-	if !digits {
-		return i
-	}
-	if j < len(d) && (d[j] == 'e' || d[j] == 'E') {
-		k := j + 1
-		if k < len(d) && (d[k] == '+' || d[k] == '-') {
-			k++
-		}
-		if k < len(d) && d[k] >= '0' && d[k] <= '9' {
-			for j = k; j < len(d) && d[j] >= '0' && d[j] <= '9'; {
-				j++
-			}
-		}
-	}
-	return j
-}
+// numberEnd is shared with the path command scanner.
+func numberEnd(d string, i int) int { return svgpath.NumberEnd(d, i) }
 
 // svgNumbers returns the numbers of a list, up to its first error.
 func svgNumbers(s string) []float64 {

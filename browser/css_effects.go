@@ -1,6 +1,11 @@
 package browser
 
-import "strings"
+import (
+	"math"
+	"strings"
+
+	"github.com/adrianliechti/scout/internal/svgpath"
+)
 
 // filter, backdrop-filter (Filter Effects 1 §12) and clip-path (CSS
 // Masking 1 §6.1) values, validated and serialized as Chrome serializes
@@ -463,12 +468,19 @@ func cssNormalizeBasicShape(f *cssValue, computed bool) (string, bool) {
 			}
 			parts = parts[1:]
 		}
+		if len(parts) == 0 {
+			return "", false
+		}
 		if name == "path" {
 			p := cssTrimWS(parts[0])
 			if len(parts) != 1 || len(p) != 1 || !p[0].isToken(tkString) {
 				return "", false
 			}
-			return "path(" + rule + cssQuoteString(cssPathData(p[0].tok.value)) + ")", true
+			d, ok := cssPathData(p[0].tok.value)
+			if !ok {
+				return "", false
+			}
+			return "path(" + rule + cssQuoteString(d) + ")", true
 		}
 		var pts []string
 		for _, part := range parts {
@@ -645,57 +657,31 @@ func cssShapePosition(vals []cssValue, computed bool) (string, bool) {
 	return axis(x) + " " + axis(y), true
 }
 
-// cssPathData serializes SVG path data as Chrome does: commands and
-// numbers apart, by single spaces.
-func cssPathData(d string) string {
-	var out []string
-	for _, t := range pathTokensOf(d) {
-		out = append(out, t)
-	}
-	return strings.Join(out, " ")
-}
-
-// pathTokensOf splits SVG path data into its commands and numbers.
-func pathTokensOf(d string) []string {
-	var out []string
-	i := 0
-	for i < len(d) {
-		c := d[i]
-		switch {
-		case c == ' ' || c == ',' || c == '\t' || c == '\n' || c == '\r' || c == '\f':
-			i++
-		case c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z':
-			out = append(out, string(c))
-			i++
-		default:
-			j := i
-			if d[j] == '+' || d[j] == '-' {
-				j++
+// CSS path() must parse completely. Write explicit commands and a single
+// space between tokens, including for implicit line-tos and compact arcs.
+func cssPathData(d string) (string, bool) {
+	scan := svgpath.New(d)
+	var out strings.Builder
+	for scan.Next() {
+		cmd := scan.Cmd
+		if out.Len() == 0 {
+			if cmd|0x20 != 'm' {
+				return "", false
 			}
-			dot, exp := false, false
-			for j < len(d) {
-				ch := d[j]
-				switch {
-				case ch >= '0' && ch <= '9':
-				case ch == '.' && !dot && !exp:
-					dot = true
-				case (ch == 'e' || ch == 'E') && !exp && j+1 < len(d):
-					exp = true
-					if d[j+1] == '+' || d[j+1] == '-' {
-						j++
-					}
-				default:
-					goto done
-				}
-				j++
+		} else {
+			out.WriteByte(' ')
+		}
+		if cmd == 'z' {
+			cmd = 'Z'
+		}
+		out.WriteByte(cmd)
+		for _, v := range scan.Args[:scan.N] {
+			if math.Abs(v) > math.MaxFloat32 {
+				return "", false
 			}
-		done:
-			if j == i {
-				j++ // (not a number: kept as is)
-			}
-			out = append(out, d[i:j])
-			i = j
+			out.WriteByte(' ')
+			out.WriteString(cssNumberString(v))
 		}
 	}
-	return out
+	return out.String(), scan.Complete()
 }
