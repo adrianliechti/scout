@@ -247,15 +247,24 @@ func (m *orderedMap) remove(k Value) bool {
 	if e == nil {
 		return false
 	}
+	m.erase(e)
+	if m.sparse() {
+		m.resize()
+	}
+	return true
+}
+
+func (m *orderedMap) erase(e *mapEntry) {
 	e.key, e.value = empty, Undefined
 	m.size--
 	for int(m.first) < len(m.entries) && m.entries[m.first].key.isEmpty() {
 		m.first++
 	}
-	if n := cap(m.entries); n > 4*mapSmall && int(m.size) < n/4 {
-		m.resize()
-	}
-	return true
+}
+
+func (m *orderedMap) sparse() bool {
+	n := cap(m.entries)
+	return n > 4*mapSmall && int(m.size) < n/4
 }
 
 func (m *orderedMap) clear() {
@@ -578,14 +587,15 @@ func (r *Runtime) addEntriesFromIterable(target *Object, iterable, adder Value) 
 // Set methods (§24.2.4 ES2025)
 
 type setRecord struct {
-	obj  *Object
-	size float64
-	has  Value
-	keys Value
+	obj   *Object
+	size  float64
+	has   Value
+	keys  Value
+	table *orderedMap // for the matching built-in Set or Map has method
 }
 
 // getSetRecord implements §24.2.1.2 GetSetRecord.
-func (r *Runtime) getSetRecord(v Value) *setRecord {
+func (r *Runtime) getSetRecord(v Value) setRecord {
 	if !v.IsObject() {
 		panic(r.newTypeError("set-like argument must be an object"))
 	}
@@ -607,7 +617,22 @@ func (r *Runtime) getSetRecord(v Value) *setRecord {
 	if !keys.isCallable() {
 		panic(r.newTypeError("set-like .keys is not a function"))
 	}
-	return &setRecord{obj: o, size: intSize, has: has, keys: keys}
+	rec := setRecord{obj: o, size: intSize, has: has, keys: keys}
+	// Use the method already read, even if the keys getter replaced it.
+	if f := has.obj().native(); f != nil &&
+		(f.intr == intrSetHas && o.class == classSet || f.intr == intrMapHas && o.class == classMap) {
+		rec.table, _ = o.internal().(*orderedMap)
+	}
+	return rec
+}
+
+// Entries already have canonical keys and hashes. For native membership
+// checks we can reuse both and avoid an argument slice for each call.
+func (rec *setRecord) hasEntry(r *Runtime, e *mapEntry) bool {
+	if rec.table != nil {
+		return rec.table.lookup(e.key, e.hash) != nil
+	}
+	return toBoolean(r.call(rec.has, objVal(rec.obj), e.key))
 }
 
 func (r *Runtime) setRecordKeys(rec *setRecord) *iterRecord {
@@ -633,7 +658,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 	r.defineFunc(sp, "union", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "union")
 		rec := r.getSetRecord(arg(args, 0))
-		it := r.setRecordKeys(rec)
+		it := r.setRecordKeys(&rec)
 		res := m.clone()
 		for {
 			v, ok := r.iterStep(it)
@@ -653,12 +678,12 @@ func (r *Runtime) initSetMethods(sp *Object) {
 			c := m.cursor()
 			for e := c.next(); e != nil; e = c.next() {
 				k := e.key
-				if toBoolean(r.call(rec.has, objVal(rec.obj), k)) {
+				if rec.hasEntry(r, e) {
 					res.set(k, k)
 				}
 			}
 		} else {
-			it := r.setRecordKeys(rec)
+			it := r.setRecordKeys(&rec)
 			for {
 				v, ok := r.iterStep(it)
 				if !ok {
@@ -677,17 +702,19 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		rec := r.getSetRecord(arg(args, 0))
 		res := m.clone()
 		if float64(m.size) <= rec.size {
-			// other.has may change the receiver. Visit the original values
-			// on the copy, following any compaction caused by removals.
-			c := res.cursor()
-			for e := c.next(); e != nil; e = c.next() {
-				k := e.key
-				if toBoolean(r.call(rec.has, objVal(rec.obj), k)) {
-					res.remove(k)
+			// other.has can change the receiver, but it cannot see this
+			// dense copy. Delete by index and compact at most once.
+			for i := range res.entries {
+				e := &res.entries[i]
+				if rec.hasEntry(r, e) {
+					res.erase(e)
 				}
 			}
+			if res.sparse() {
+				res = res.clone()
+			}
 		} else {
-			it := r.setRecordKeys(rec)
+			it := r.setRecordKeys(&rec)
 			for {
 				v, ok := r.iterStep(it)
 				if !ok {
@@ -701,7 +728,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 	r.defineFunc(sp, "symmetricDifference", 1, func(r *Runtime, this Value, args []Value) Value {
 		m := r.thisMap(this, classSet, "symmetricDifference")
 		rec := r.getSetRecord(arg(args, 0))
-		it := r.setRecordKeys(rec)
+		it := r.setRecordKeys(&rec)
 		res := m.clone()
 		for {
 			v, ok := r.iterStep(it)
@@ -725,7 +752,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		}
 		c := m.cursor()
 		for e := c.next(); e != nil; e = c.next() {
-			if !toBoolean(r.call(rec.has, objVal(rec.obj), e.key)) {
+			if !rec.hasEntry(r, e) {
 				return False
 			}
 		}
@@ -737,7 +764,7 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		if float64(m.size) < rec.size {
 			return False
 		}
-		it := r.setRecordKeys(rec)
+		it := r.setRecordKeys(&rec)
 		for {
 			v, ok := r.iterStep(it)
 			if !ok {
@@ -755,13 +782,13 @@ func (r *Runtime) initSetMethods(sp *Object) {
 		if float64(m.size) <= rec.size {
 			c := m.cursor()
 			for e := c.next(); e != nil; e = c.next() {
-				if toBoolean(r.call(rec.has, objVal(rec.obj), e.key)) {
+				if rec.hasEntry(r, e) {
 					return False
 				}
 			}
 			return True
 		}
-		it := r.setRecordKeys(rec)
+		it := r.setRecordKeys(&rec)
 		for {
 			v, ok := r.iterStep(it)
 			if !ok {
