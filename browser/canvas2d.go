@@ -101,10 +101,88 @@ func (c *Context) canvasDrawn() uint64 {
 	return v
 }
 
-// cvClip is a clipping region: coverage over the whole surface.
+// cvClip is a clipping region of a surface of w×h pixels: its coverage of
+// the pixels of r, and nothing outside r. A nil *cvClip doesn't clip.
 type cvClip struct {
 	w, h int
+	r    image.Rectangle
+	// rows is where in a the coverage of each row of r starts, -1 for one
+	// that is covered whole; nil: they all are. Most regions are rectangles,
+	// all of whose rows but the first and the last are the same one.
+	rows []int32
 	a    []float32
+}
+
+// newClip returns the region that a shape and an old region share.
+func newClip(w, h int, shape cvShape, evenOdd bool, old *cvClip) *cvClip {
+	cl := &cvClip{w: w, h: h, r: old.bound(polysBounds(shape.polys).Intersect(image.Rect(0, 0, w, h)))}
+	if cl.r.Empty() || len(shape.polys) == 1 && pixelRect(shape.polys[0]) && old.whole() {
+		return cl
+	}
+	cov := shape.rasterize(evenOdd, cl.r)
+	defer cov.release()
+	n := cl.r.Dx()
+	rows := make([]int32, cl.r.Dy())
+	a := make([]float32, 0, 4*n)
+	last := int32(-1)
+	whole := true
+	for i := range rows {
+		at := len(a)
+		if at+n > cap(a) {
+			a = slices.Grow(a, n*(len(rows)-i)) // (another shape)
+		}
+		a = a[:at+n]
+		row := a[at:]
+		clear(row)
+		y := cl.r.Min.Y + i
+		from, lo, _ := cov.row(y)
+		copy(row[lo:], from)
+		for j, v := range old.row(cl.r.Min.X, y) {
+			if j == n {
+				break
+			}
+			row[j] *= v
+		}
+		switch {
+		case !slices.ContainsFunc(row, func(v float32) bool { return v < 1 }):
+			a, rows[i] = a[:at], -1
+			continue
+		case last >= 0 && slices.Equal(row, a[last:][:n]):
+			a, rows[i] = a[:at], last
+		default:
+			last = int32(at)
+			rows[i] = last
+		}
+		whole = false
+	}
+	if !whole {
+		cl.rows, cl.a = rows, a
+	}
+	return cl
+}
+
+// bound returns the part of r the region has pixels in.
+func (cl *cvClip) bound(r image.Rectangle) image.Rectangle {
+	if cl == nil {
+		return r
+	}
+	return r.Intersect(cl.r)
+}
+
+// whole reports whether the region covers the pixels of its bounds whole.
+func (cl *cvClip) whole() bool { return cl == nil || cl.rows == nil }
+
+// row returns the coverage of a row of the region's bounds from x on, nil
+// where it covers them whole.
+func (cl *cvClip) row(x, y int) []float32 {
+	if cl.whole() {
+		return nil
+	}
+	at := int(cl.rows[y-cl.r.Min.Y])
+	if at < 0 {
+		return nil
+	}
+	return cl.a[at+x-cl.r.Min.X : at+cl.r.Dx()]
 }
 
 // cvImage is a snapshot of pixels (a pattern's image, an ImageBitmap, a
@@ -399,7 +477,9 @@ func (c *Context) cvReadState(v js.Value, s *cvSurface) cvState {
 	if col, ok := c.cvColor(toStr(get(k.shadowColor)), &st); ok {
 		st.shadow = col
 	}
-	st.clip, _ = cvHost(get(k.clip)).(*cvClip)
+	if cl, ok := cvHost(get(k.clip)).(*cvClip); ok && s != nil && cl.w == s.w && cl.h == s.h {
+		st.clip = cl
+	}
 	st.smoothing = get(k.imageSmoothingEnabled).Truthy()
 	st.stroke = cvStrokeStyle{
 		width:      toNum(get(k.lineWidth)),
@@ -732,14 +812,10 @@ func (s *cvSurface) drawCover(cov *cvCover, p *cvPaint, st *cvState) {
 	}
 	s.changed()
 	dst := s.img
-	r := cov.r.Intersect(dst.Bounds())
-	clip := st.clip
-	if clip != nil && (clip.w != s.w || clip.h != s.h) {
-		clip = nil
-	}
+	r := st.clip.bound(cov.r.Intersect(dst.Bounds()))
 	ga := float32(st.alpha)
 	c := p.col
-	solid := p.kind == 0 && st.op == 0 && clip == nil && c[3] == 1 && ga == 1
+	solid := p.kind == 0 && st.op == 0 && c[3] == 1 && ga == 1
 	var full uint32
 	if solid {
 		full = solidRGBA(c)
@@ -752,7 +828,8 @@ func (s *cvSurface) drawCover(cov *cvCover, p *cvPaint, st *cvState) {
 		}
 		px := dst.Pix[dst.PixOffset(cov.r.Min.X+lo, y):][:(hi-lo)*4]
 		row = row[lo-start : hi-start]
-		if solid {
+		clip := st.clip.row(cov.r.Min.X+lo, y)
+		if solid && clip == nil {
 			drawSolidRow(px, row, c, full)
 			continue
 		}
@@ -763,7 +840,7 @@ func (s *cvSurface) drawCover(cov *cvCover, p *cvPaint, st *cvState) {
 			x := cov.r.Min.X + lo + i
 			cm := float32(1)
 			if clip != nil {
-				if cm = clip.a[y*s.w+x]; cm <= 0 {
+				if cm = clip[i]; cm <= 0 {
 					continue
 				}
 			}
@@ -804,73 +881,69 @@ func drawSolidRow(px []byte, row []float32, c [4]float32, full uint32) {
 }
 
 // shadowLayer renders the shadow of l (the shadow color with l's alpha,
-// offset and blurred), clipped to bounds.
+// offset and blurred) in bounds, with what blurs into them from outside.
 func shadowLayer(l *cvLayer, st *cvState, bounds image.Rectangle) *cvLayer {
 	sigma := st.shadowBlur / 2
 	rad := int(math.Ceil(3 * sigma))
-	if sigma > 0 && rad < 1 {
-		rad = 1
-	}
-	ox, oy := int(math.Round(st.shadowX)), int(math.Round(st.shadowY))
-	r := l.r.Add(image.Pt(ox, oy)).Inset(-rad).Intersect(bounds)
-	if r.Empty() {
+	off := image.Pt(int(math.Round(st.shadowX)), int(math.Round(st.shadowY)))
+	from := l.r.Add(off).Intersect(bounds.Inset(-rad))
+	r := from.Inset(-rad).Intersect(bounds)
+	if from.Empty() || r.Empty() {
 		return nil
-	}
-	w, h := r.Dx(), r.Dy()
-	a := make([]float32, w*h)
-	lw := l.r.Dx()
-	for y := l.r.Min.Y; y < l.r.Max.Y; y++ {
-		for x := l.r.Min.X; x < l.r.Max.X; x++ {
-			sx, sy := x+ox, y+oy
-			if sx < r.Min.X || sx >= r.Max.X || sy < r.Min.Y || sy >= r.Max.Y {
-				continue
-			}
-			a[(sy-r.Min.Y)*w+sx-r.Min.X] = l.pix[((y-l.r.Min.Y)*lw+x-l.r.Min.X)*4+3]
-		}
-	}
-	if sigma > 0 {
-		k := make([]float32, 2*rad+1)
-		sum := float32(0)
-		for i := range k {
-			d := float64(i - rad)
-			k[i] = float32(math.Exp(-d * d / (2 * sigma * sigma)))
-			sum += k[i]
-		}
-		for i := range k {
-			k[i] /= sum
-		}
-		tmp := make([]float32, w*h)
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
-				v := float32(0)
-				for i, kv := range k {
-					if xx := x + i - rad; xx >= 0 && xx < w {
-						v += a[y*w+xx] * kv
-					}
-				}
-				tmp[y*w+x] = v
-			}
-		}
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
-				v := float32(0)
-				for i, kv := range k {
-					if yy := y + i - rad; yy >= 0 && yy < h {
-						v += tmp[yy*w+x] * kv
-					}
-				}
-				a[y*w+x] = v
-			}
-		}
 	}
 	col := premul(st.shadow)
 	out := newLayer(r)
-	for i, av := range a {
-		if av <= 0 {
-			continue
+	put := func(o []float32, av float32) {
+		if av > 0 {
+			o[0], o[1], o[2], o[3] = col[0]*av, col[1]*av, col[2]*av, col[3]*av
 		}
-		o := out.pix[i*4 : i*4+4]
-		o[0], o[1], o[2], o[3] = col[0]*av, col[1]*av, col[2]*av, col[3]*av
+	}
+	w := r.Dx()
+	// alphas returns l's pixels in the row y of from
+	alphas := func(y int) []float32 {
+		return l.pix[((y-off.Y-l.r.Min.Y)*l.r.Dx()+from.Min.X-off.X-l.r.Min.X)*4:][:from.Dx()*4]
+	}
+	if rad == 0 {
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			row := alphas(y)
+			for x := range w {
+				put(out.pix[((y-r.Min.Y)*w+x)*4:][:4], row[x*4+3])
+			}
+		}
+		return out
+	}
+	k := make([]float32, 2*rad+1)
+	sum := float32(0)
+	for i := range k {
+		d := float64(i - rad)
+		k[i] = float32(math.Exp(-d * d / (2 * sigma * sigma)))
+		sum += k[i]
+	}
+	for i := range k {
+		k[i] /= sum
+	}
+	// blurred along the rows of from, then along the columns of r
+	tmp := make([]float32, w*from.Dy())
+	for y := from.Min.Y; y < from.Max.Y; y++ {
+		row, to := alphas(y), tmp[(y-from.Min.Y)*w:][:w]
+		for x := range to {
+			at := r.Min.X + x - rad - from.Min.X // of k[0] in row
+			v := float32(0)
+			for i := max(0, -at); i < len(k) && at+i < from.Dx(); i++ {
+				v += row[(at+i)*4+3] * k[i]
+			}
+			to[x] = v
+		}
+	}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		at := y - rad - from.Min.Y
+		for x := range w {
+			v := float32(0)
+			for i := max(0, -at); i < len(k) && at+i < from.Dy(); i++ {
+				v += tmp[(at+i)*w+x] * k[i]
+			}
+			put(out.pix[((y-r.Min.Y)*w+x)*4:][:4], v)
+		}
 	}
 	return out
 }
@@ -887,9 +960,11 @@ func (s *cvSurface) draw(l *cvLayer, st *cvState) {
 		return
 	}
 	if st.hasShadow() {
-		if sh := shadowLayer(l, st, s.bounds()); sh != nil {
+		if sh := shadowLayer(l, st, st.clip.bound(s.bounds())); sh != nil {
 			s.composite(sh, st)
 			sh.release()
+		} else if cvUnbounded(st.op) {
+			s.composite(&cvLayer{}, st)
 		}
 	}
 	s.composite(l, st)
@@ -916,22 +991,19 @@ func (s *cvSurface) composite(l *cvLayer, st *cvState) {
 	if unbounded {
 		r = dst.Bounds()
 	}
-	if r.Empty() {
+	if r = st.clip.bound(r); r.Empty() {
 		return
-	}
-	clip := st.clip
-	if clip != nil && (clip.w != s.w || clip.h != s.h) {
-		clip = nil
 	}
 	ga := float32(st.alpha)
 	lw := l.r.Dx()
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		inY := y >= l.r.Min.Y && y < l.r.Max.Y
 		row := dst.Pix[dst.PixOffset(r.Min.X, y):]
+		clip := st.clip.row(r.Min.X, y)
 		for x := r.Min.X; x < r.Max.X; x++ {
 			cm := float32(1)
 			if clip != nil {
-				if cm = clip.a[y*s.w+x]; cm <= 0 {
+				if cm = clip[x-r.Min.X]; cm <= 0 {
 					continue
 				}
 			}
@@ -982,22 +1054,19 @@ func (s *cvSurface) compositeF(l *cvLayer, st *cvState) {
 	if unbounded {
 		r = s.bounds()
 	}
-	if r.Empty() {
+	if r = st.clip.bound(r); r.Empty() {
 		return
 	}
 	s.stale = true
-	clip := st.clip
-	if clip != nil && (clip.w != s.w || clip.h != s.h) {
-		clip = nil
-	}
 	ga := float32(st.alpha)
 	lw := l.r.Dx()
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		inY := y >= l.r.Min.Y && y < l.r.Max.Y
+		clip := st.clip.row(r.Min.X, y)
 		for x := r.Min.X; x < r.Max.X; x++ {
 			cm := float32(1)
 			if clip != nil {
-				if cm = clip.a[y*s.w+x]; cm <= 0 {
+				if cm = clip[x-r.Min.X]; cm <= 0 {
 					continue
 				}
 			}
@@ -1209,13 +1278,14 @@ const cvTol = 0.05 // flattening tolerance in device pixels
 func (s *cvSurface) bounds() image.Rectangle { return image.Rect(0, 0, s.w, s.h) }
 
 // layerRect is the part of a shape's bounds to render: what lies on the
-// surface, and what casts a shadow onto it.
-func (s *cvSurface) layerRect(shape image.Rectangle, st *cvState) image.Rectangle {
-	r := shape.Intersect(s.bounds())
+// surface in the clipping region, and what casts a shadow there.
+func (s *cvSurface) layerRect(shape image.Rectangle, st *cvState, clip *cvClip) image.Rectangle {
+	view := clip.bound(s.bounds())
+	r := shape.Intersect(view)
 	if st.hasShadow() {
 		rad := int(math.Ceil(3*st.shadowBlur/2)) + 1
 		off := image.Pt(int(math.Round(st.shadowX)), int(math.Round(st.shadowY)))
-		r = r.Union(shape.Intersect(s.bounds().Sub(off).Inset(-rad)))
+		r = r.Union(shape.Intersect(view.Sub(off).Inset(-rad)))
 	}
 	return r
 }
@@ -1252,18 +1322,19 @@ func (s *cvSurface) replaceRect(r image.Rectangle, rgba uint32) {
 
 // fillPolys paints device-space polygons.
 func (s *cvSurface) fillPolys(shape cvShape, evenOdd bool, p *cvPaint, st *cvState) {
-	if cov := s.paintPolys(shape, evenOdd, p, st); cov != nil {
+	if cov := s.paintPolys(shape, evenOdd, p, st, st.clip); cov != nil {
 		cov.release()
 	}
 }
 
-// paintPolys returns the coverage it used, if any, for the caller to release.
-func (s *cvSurface) paintPolys(shape cvShape, evenOdd bool, p *cvPaint, st *cvState) *cvCover {
+// paintPolys returns the coverage it used, if any, for the caller to release:
+// that within clip, which is st's or nil for all of the shape's.
+func (s *cvSurface) paintPolys(shape cvShape, evenOdd bool, p *cvPaint, st *cvState, clip *cvClip) *cvCover {
 	if !s.alloc() || p.kind == 5 && !cvUnbounded(st.op) {
 		return nil
 	}
 	polys := shape.polys
-	r := s.layerRect(polysBounds(polys), st)
+	r := s.layerRect(polysBounds(polys), st, clip)
 	if r.Empty() {
 		if cvUnbounded(st.op) {
 			s.draw(&cvLayer{}, st)
@@ -1271,8 +1342,10 @@ func (s *cvSurface) paintPolys(shape cvShape, evenOdd bool, p *cvPaint, st *cvSt
 		return nil
 	}
 	if len(polys) == 1 && pixelRect(polys[0]) && !s.float && p.kind == 0 && p.col[3] == 1 &&
-		st.alpha == 1 && st.op == 0 && st.clip == nil && !st.hasShadow() {
-		s.replaceRect(r, solidRGBA(p.col))
+		st.alpha == 1 && st.op == 0 && st.clip.whole() && !st.hasShadow() {
+		if r = st.clip.bound(r); !r.Empty() {
+			s.replaceRect(r, solidRGBA(p.col))
+		}
 		return nil
 	}
 	cov := shape.rasterize(evenOdd, r)
@@ -1501,7 +1574,7 @@ func (s *cvSurface) drawImage(src cvPix, sx, sy, sw, sh, dx, dy, dw, dh float64,
 	}
 	q := st.m.rect(dx, dy, dw, dh)
 	quad := [][]vec{q[:]}
-	r := s.layerRect(polysBounds(quad), st)
+	r := s.layerRect(polysBounds(quad), st, st.clip)
 	if r.Empty() {
 		if cvUnbounded(st.op) {
 			s.draw(&cvLayer{}, st)
@@ -1683,15 +1756,11 @@ func (c *Context) installCanvas2D(n *js.Object) {
 		st := c.cvReadState(call.Arg(5), s)
 		q := st.m.rect(call.Float(1), call.Float(2), call.Float(3), call.Float(4))
 		quad := [][]vec{q[:]}
-		r := polysBounds(quad).Intersect(s.bounds())
+		r := st.clip.bound(polysBounds(quad).Intersect(s.bounds()))
 		if r.Empty() {
 			return js.Undefined
 		}
-		clip := st.clip
-		if clip != nil && (clip.w != s.w || clip.h != s.h) {
-			clip = nil
-		}
-		if clip == nil && !s.float && pixelRect(q[:]) {
+		if st.clip.whole() && !s.float && pixelRect(q[:]) {
 			var rgba uint32
 			if s.opaque {
 				rgba = 255 << 24
@@ -1703,6 +1772,7 @@ func (c *Context) installCanvas2D(n *js.Object) {
 		s.changed()
 		for yy := r.Min.Y; yy < r.Max.Y; yy++ {
 			row, lo, hi := cov.row(yy)
+			clip := st.clip.row(r.Min.X+lo, yy)
 			if clip == nil && !s.float && lo < hi && row[0] >= 1 && row[len(row)-1] >= 1 && !slices.ContainsFunc(row, func(v float32) bool { return v < 1 }) {
 				clear(s.img.Pix[s.img.PixOffset(r.Min.X+lo, yy):][:(hi-lo)*4])
 				continue
@@ -1710,7 +1780,7 @@ func (c *Context) installCanvas2D(n *js.Object) {
 			for i, cv := range row {
 				xx := r.Min.X + lo + i
 				if clip != nil {
-					cv *= clip.a[yy*s.w+xx]
+					cv *= clip[i]
 				}
 				if cv <= 0 {
 					continue
@@ -1743,26 +1813,10 @@ func (c *Context) installCanvas2D(n *js.Object) {
 		if old != nil && (old.w != s.w || old.h != s.h) {
 			old = nil
 		}
-		nc := &cvClip{w: s.w, h: s.h, a: make([]float32, s.w*s.h)}
 		g := newGeometry()
 		defer g.release()
 		shape := g.devicePolys(g.path(call.Arg(1)), jsMat(call.Arg(2)))
-		r := polysBounds(shape.polys).Intersect(s.bounds())
-		if !r.Empty() {
-			cov := shape.rasterize(call.Bool(3), r)
-			for y := r.Min.Y; y < r.Max.Y; y++ {
-				row, lo, hi := cov.row(y)
-				at := y*s.w + r.Min.X
-				copy(nc.a[at+lo:at+hi], row)
-				if old != nil {
-					for i := at + lo; i < at+hi; i++ {
-						nc.a[i] *= old.a[i]
-					}
-				}
-			}
-			cov.release()
-		}
-		return c.cvHandle(nc)
+		return c.cvHandle(newClip(s.w, s.h, shape, call.Bool(3), old))
 	})
 	// cvDrawImage(surface, source, sx, sy, sw, sh, dx, dy, dw, dh, state)
 	// returns false when the source can't be drawn.
