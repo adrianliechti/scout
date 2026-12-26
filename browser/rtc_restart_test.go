@@ -35,9 +35,12 @@ func TestWebRTCRestart(t *testing.T) {
 			if (credentials(pending) === before[0]) return 'old offer credentials';
 			await a.setLocalDescription({type:'rollback'});
 			if (credentials(a.currentLocalDescription) !== before[0] || a.connectionState !== 'connected') return 'rollback broke connection';
+			if (!a.localDescription.sdp.includes('a=candidate:') ||
+			    stale.usernameFragment !== dtls.iceTransport.getLocalParameters()?.usernameFragment) return 'rollback lost the selected generation';
 			await exchange();
 			if ([a,b].some((pc,i) => credentials(pc.currentLocalDescription) === before[i])) return 'old negotiated credentials';
 			if (a.getTransceivers()[0].sender.transport !== dtls) return 'replaced DTLS transport';
+			if (credentials(await a.createOffer()) !== credentials(a.currentLocalDescription)) return 'restart request still pending';
 			try {
 				await b.addIceCandidate(stale);
 				return 'accepted stale candidate';

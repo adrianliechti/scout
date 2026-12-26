@@ -28,15 +28,17 @@ type Event struct {
 // Agent keeps the selected path available while a restart checks new
 // candidates. DTLS and RTP keep using the same Agent during the switch.
 type Agent struct {
-	mu       sync.Mutex
-	current  *generation
-	selected *generation
-	nextID   int
-	loopback bool
-	notify   func(Event)
-	done     chan struct{}
-	packets  chan []byte
-	stats    Stats
+	mu            sync.Mutex
+	current       *generation
+	currentState  string
+	selected      *generation
+	selectedState string
+	nextID        int
+	loopback      bool
+	notify        func(Event)
+	done          chan struct{}
+	packets       chan []byte
+	stats         Stats
 }
 
 // Stats counts datagrams on the transport, excluding ICE checks.
@@ -64,6 +66,7 @@ func (a *Agent) Gather(cfg Config) (int, error) {
 	g := newGeneration(a, cfg, a.nextID)
 	old := a.current
 	a.current = g
+	a.currentState = "new"
 	if old == a.selected {
 		old = nil
 	}
@@ -78,10 +81,13 @@ func (a *Agent) Gather(cfg Config) (int, error) {
 func (a *Agent) stateChanged(g *generation, state string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.current != g {
+	if a.current == nil || a.current != g && a.selected != g {
 		return
 	}
-	if state == "connected" && a.selected != g {
+	if g == a.current {
+		a.currentState = state
+	}
+	if g == a.current && state == "connected" && a.selected != g {
 		old := a.selected
 		a.selected = g
 		if old != nil {
@@ -89,7 +95,18 @@ func (a *Agent) stateChanged(g *generation, state string) {
 			go old.close()
 		}
 	}
-	a.notify(Event{Generation: g.id, Kind: "connection", Value: state})
+	if g == a.selected {
+		a.selectedState = state
+	}
+	// A restart checks a replacement path while media still flows
+	// over the selected pair. Report that pair until it stops working.
+	value := a.currentState
+	if a.selected != nil && a.selected != a.current {
+		if a.selectedState == "connected" || value == "new" {
+			value = a.selectedState
+		}
+	}
+	a.notify(Event{Generation: a.current.id, Kind: "connection", Value: value})
 }
 
 // Rollback abandons the pending generation and restores the selected path.
@@ -97,6 +114,7 @@ func (a *Agent) Rollback() int {
 	a.mu.Lock()
 	old, selected := a.current, a.selected
 	a.current = selected
+	a.currentState = a.selectedState
 	a.mu.Unlock()
 	if old != nil && old != selected {
 		old.close()

@@ -2,6 +2,51 @@ package browser
 
 import "testing"
 
+func TestWebRTCTrickledDescriptions(t *testing.T) {
+	p := fingerprintPage(t, Options{})
+	got := await(t, p, `(async () => {
+		const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+		const attribute = 'candidate:1 1 udp 2113929471 192.0.2.1 5000 typ host';
+		const parts = d => d.sdp.split(/\r?\n(?=m=)/).slice(1);
+		const line = (sdp, value) => sdp.split(/\r?\n/).filter(l => l === value).length;
+		try {
+			a.addTransceiver('audio');
+			a.addTransceiver('video');
+			await a.setLocalDescription();
+			await b.setRemoteDescription(a.localDescription);
+			const old = b.pendingRemoteDescription;
+			const fragment = /^a=ice-ufrag:(\S+)/m.exec(old.sdp)[1];
+			const candidate = {candidate:attribute, sdpMLineIndex:1, usernameFragment:fragment};
+			await b.addIceCandidate(candidate);
+			await b.addIceCandidate(candidate);
+			await b.addIceCandidate({sdpMLineIndex:0});
+			let sections = parts(b.pendingRemoteDescription);
+			if (sections.length !== 2 || old.sdp.includes(attribute) || sections[0].includes(attribute) ||
+			    line(sections[1], 'a='+attribute) !== 1 || line(sections[0], 'a=end-of-candidates') !== 1 ||
+			    sections[1].includes('a=end-of-candidates')) return 'wrong pending description';
+			for (const init of [{usernameFragment:'unknown'},
+				{candidate:attribute+'\r\na=ice-ufrag:other', sdpMLineIndex:1}]) {
+				try { await b.addIceCandidate(init); return 'accepted invalid candidate'; }
+				catch (e) { if (e.name !== 'OperationError') return e.name; }
+			}
+			await b.setLocalDescription();
+			await a.setRemoteDescription(b.localDescription);
+			a.restartIce();
+			await a.setLocalDescription();
+			await b.setRemoteDescription(a.localDescription);
+			const late = attribute.replace('5000', '5001');
+			await b.addIceCandidate({...candidate, candidate:late});
+			if (!b.currentRemoteDescription.sdp.includes(late) || b.pendingRemoteDescription.sdp.includes(late)) return 'late candidate changed wrong generation';
+			await b.addIceCandidate(null);
+			sections = parts(b.remoteDescription);
+			return sections.map(s => line(s, 'a=end-of-candidates')).join();
+		} finally { a.close(); b.close(); }
+	})()`)
+	if got != "1,1" {
+		t.Fatal(got)
+	}
+}
+
 // Candidates often arrive while setRemoteDescription is still applying
 // the offer. Both the candidate and the end marker must wait for it.
 func TestWebRTCCandidateOrder(t *testing.T) {
