@@ -61,6 +61,7 @@ type profile struct {
 
 	mu      sync.Mutex                   // (one writer at a time)
 	saved   map[string][storeParts]int64 // the edits of each storage key written
+	idbBuf  []byte                       // scratch for consecutive IndexedDB snapshots on disk
 	cookies int64                        // the cookie edits written
 	hsts    int                          // the version of the hstsStore written
 	stop    chan struct{}
@@ -202,6 +203,7 @@ func (p *profile) flush() {
 		stores = append(stores, s)
 	}
 	p.b.mu.Unlock()
+	wroteIDB := false
 	for i, s := range stores {
 		key := keys[i]
 		saved := p.saved[key]
@@ -209,15 +211,33 @@ func (p *profile) flush() {
 		for part := range storeParts {
 			if edits[part] != saved[part] {
 				p.savePart(key, s, part)
+				wroteIDB = wroteIDB || part == partIDB
 			}
 		}
+	}
+	if !wroteIDB {
+		p.idbBuf = nil
 	}
 }
 
 // savePart writes a changed part with p.mu held. The edits count comes
 // from the same snapshot as the bytes, even if other pages keep writing.
 func (p *profile) savePart(key string, s *originStorage, part int) bool {
-	revision, data, empty := s.encodePart(key, part)
+	// During a sync even a small edit can mean encoding tens of MiB
+	// again under the storage lock. Reuse the last buffer until a quiet
+	// tick. Only the disk backend is known to consume it synchronously
+	// without retaining it or making an in-memory copy.
+	var buf []byte
+	if part == partIDB {
+		buf = p.idbBuf
+	}
+	revision, data, empty := s.encodePart(key, part, buf)
+	if _, disk := p.fsys.(*dirCache); disk && part == partIDB {
+		p.idbBuf = nil
+		if !empty && cap(data) <= 64<<20 {
+			p.idbBuf = data[:0]
+		}
+	}
 	if !p.write(storeName(key, part), empty, func() []byte { return data }) {
 		return false
 	}
@@ -277,8 +297,8 @@ func (s *originStorage) editCounts() [storeParts]int64 {
 
 // encodePart encodes a part of s, with the count of edits it reflects,
 // and whether it is empty.
-func (s *originStorage) encodePart(key string, part int) (int64, []byte, bool) {
-	w := &storeWriter{}
+func (s *originStorage) encodePart(key string, part int, buf []byte) (int64, []byte, bool) {
+	w := &storeWriter{buf: buf[:0]}
 	if part == partOPFS && s.files.profile != nil {
 		w.buf = append(w.buf, opfsMagic...)
 		w.str(key)
