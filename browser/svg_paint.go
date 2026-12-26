@@ -80,8 +80,19 @@ func (c *Context) svgProps(es *cssElemStyle, f func(name, value string)) {
 	}
 }
 
+// svgOverflow is how far a drawing with a signature paints beyond its
+// viewport. of holds what the signature is made of (paint.SVG.SigOf).
+type svgOverflow struct {
+	sig  uint64
+	of   []any
+	area layout.Rect
+}
+
 // inlineSVG returns an inline <svg> element as a renderable image, with
-// its elements' presentation properties from the cascade.
+// its elements' presentation properties from the cascade. The image has a
+// Sig unless it is too large to sign: its renderings are kept while it
+// paints the same, and so is its overflow, which takes all of its scene to
+// measure.
 func (c *Context) inlineSVG(n *html.Node) image.Image {
 	b := c.lyBox(n)
 	if b == nil {
@@ -94,7 +105,24 @@ func (c *Context) inlineSVG(n *html.Node) image.Image {
 	z := c.zoomOf(n) // (a drawing without a viewBox zooms by its viewport's size)
 	im := c.svgImage(n, cb.W/z, cb.H/z)
 	im.Over = b.Over()
-	im.ShowOverflow(b.Style.OverflowX == layout.OverflowVisible, b.Style.OverflowY == layout.OverflowVisible)
+	x, y := b.Style.OverflowX == layout.OverflowVisible, b.Style.OverflowY == layout.OverflowVisible
+	h := newSig()
+	var of []any
+	if !svgSigOf(&h, c, n, &of) {
+		im.ShowOverflow(x, y)
+		return im
+	}
+	h.f64(im.W)
+	h.f64(im.H)
+	h.bool(x)
+	h.bool(y)
+	im.Sig, im.SigOf = max(h.h, 1), of
+	if o := c.svgOverflows.get(n); o != nil && o.sig == im.Sig {
+		im.Overflow = o.area
+		return im
+	}
+	im.ShowOverflow(x, y)
+	c.svgOverflows.set(n, &svgOverflow{im.Sig, of, im.Overflow})
 	return im
 }
 

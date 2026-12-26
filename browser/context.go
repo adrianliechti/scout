@@ -326,6 +326,7 @@ type docState struct {
 	mutationVersion                int
 	layoutCache                    *layoutState
 	svgDrawings                    map[*html.Node]*svgDrawing // by their <svg>
+	svgOverflows                   nodeMap[*svgOverflow]      // likewise
 	viewportSeen                   [2]float64                 // the viewport size the rendering update last saw (viewportChanged)
 	viewportKnown                  bool
 	viewportQueued                 bool

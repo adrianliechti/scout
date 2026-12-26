@@ -425,7 +425,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		}
 		s, ok := refs[t]
 		if !ok {
-			rh := sigHash{h: 14695981039346656037}
+			rh := newSig()
 			if !svgSig(&rh, c, t) {
 				*nonce++
 				rh.u64(*nonce)
@@ -439,6 +439,11 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 	for k, a := range areas {
 		it := &list[a.Index]
 		b := it.Box
+		if a.Area.Empty() && len(a.Effects) == 0 && it.Kind != layout.ItemReplaced {
+			// it paints nothing: like any other such item
+			out[k] = itemSig{base: noSig, sig: highlightSig(noSig, opt.Highlight, it), index: a.Index, fixed: b != nil && b.Fixed()}
+			continue
+		}
 		var dx, dy float64
 		if offset != nil && b != nil {
 			dx, dy = offset(b)
@@ -448,7 +453,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 			r.Y -= dy
 			h.rect(r)
 		}
-		h := sigHash{h: 14695981039346656037}
+		h := newSig()
 		h.u64(uint64(it.Kind))
 		h.u64(uint64(it.Frag))
 		h.f64(a.Alpha)
@@ -722,7 +727,7 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 // canvasSig signs what paints the canvas. Only a background image
 // depends on the size and position of its source box.
 func canvasSig(ly *lyState, t *layout.Tree) uint64 {
-	h := sigHash{h: 14695981039346656037}
+	h := newSig()
 	h.color(paint.CanvasColor(t))
 	if b := paint.CanvasSource(t); b != nil {
 		h.color(b.Style.BgColor)
@@ -836,6 +841,11 @@ func diffItems(old, cur []itemSig, shift image.Point) []image.Rectangle {
 
 // sigHash hashes the parts of a signature (FNV-1a over 64-bit words).
 type sigHash struct{ h uint64 }
+
+func newSig() sigHash { return sigHash{h: noSig} }
+
+// noSig is the signature of nothing.
+const noSig = 14695981039346656037
 
 func (s *sigHash) u64(v uint64) {
 	s.h ^= v
@@ -960,9 +970,7 @@ func coalesce(rects []image.Rectangle, bounds image.Rectangle) []image.Rectangle
 			}
 			next = append(next, run)
 		}
-		for _, o := range open {
-			out = append(out, o)
-		}
+		out = append(out, open...)
 		open = next
 	}
 	for i, r := range out {

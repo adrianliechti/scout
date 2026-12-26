@@ -640,7 +640,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		ScrollX:       sx,
 		ScrollY:       sy,
 		Scale:         scale,
-		Image:         signedImages(c, c.paintImages(nil, scale, 0, buffers)),
+		Image:         c.paintImages(nil, scale, 0, buffers),
 		URLImage:      c.lyState().paintable,
 		Refs:          c.svgRefs,
 		MediaControls: c.mediaControls,
@@ -1690,26 +1690,6 @@ func (cp *Compositor) commit(j *compJob, f *CompositorFrame) {
 	}
 }
 
-// signedImages returns images, an Options.Image of c's document, with a Sig
-// on the inline SVG images: their renderings are kept while they paint the
-// same.
-func signedImages(c *Context, images func(*html.Node) image.Image) func(*html.Node) image.Image {
-	return func(n *html.Node) image.Image {
-		im := images(n)
-		if sv, ok := im.(*paint.SVG); ok && n.Namespace == "svg" && sv.Raster == nil && sv.Sig == 0 {
-			h := sigHash{h: 14695981039346656037}
-			var of []any
-			if svgSigOf(&h, c, n, &of) {
-				h.f64(sv.W)
-				h.f64(sv.H)
-				h.rect(sv.Overflow)
-				sv.Sig, sv.SigOf = max(h.h, 1), of
-			}
-		}
-		return im
-	}
-}
-
 // redraw marks the canvases to repaint whose bitmaps changed since the
 // layers had them painted, and what filters them from above, as relayer
 // does for the items that changed. (A window that has the tiles a canvas
@@ -1800,6 +1780,7 @@ func serializeCallbacks(opt paint.Options) paint.Options {
 // scroll, in tree order.
 func (c *Context) scrollers(t *layout.Tree) []Scroller {
 	var out []Scroller
+	t.UpdateScrollSizes()
 	t.Root.Walk(func(b *layout.Box) bool {
 		st := b.Style
 		if st == nil || st.Display == layout.DisplayNone {
@@ -1809,9 +1790,8 @@ func (c *Context) scrollers(t *layout.Tree) []Scroller {
 		if n == nil || b == t.Root || c.isRootScroller(n) {
 			return true
 		}
-		if b.IsScrollContainer() {
-			ux, uy := userScrolls(st.OverflowX), userScrolls(st.OverflowY)
-			if mx, my, ok := c.maxScroll(n); ok && (ux && mx > 0 || uy && my > 0) {
+		if ux, uy := userScrolls(st.OverflowX), userScrolls(st.OverflowY); (ux || uy) && b.IsScrollContainer() {
+			if mx, my := c.scrollRoom(b); ux && mx > 0 || uy && my > 0 {
 				x, y := c.elementScroll(n)
 				lo, _ := c.scrollRangeX(n, mx)
 				top, _ := c.scrollRangeY(n, my)
