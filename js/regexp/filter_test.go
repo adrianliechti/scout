@@ -32,13 +32,11 @@ func TestFilters(t *testing.T) {
 	for range 20000 {
 		pattern := randomPattern(rnd, 4)
 		flags := []string{"", "i", "u", "m", "iu", "s"}[rnd.Intn(6)]
-		re, err := Compile(utf16.Encode([]rune(pattern)), flags)
+		re, err := generated(pattern, flags)
 		if err != nil {
 			continue
 		}
-		plain := *re
-		plain.prefix, plain.required = lit{}, lit{}
-		plain.useFirst, plain.anchored, plain.ahead = false, false, nil
+		plain := interpreted(re)
 		if re.ahead != nil {
 			filters++
 		}
@@ -60,7 +58,7 @@ func TestFilters(t *testing.T) {
 				u = []uint16{}
 			}
 			var m, p Machine
-			got, want := m.Exec(re, s, u, start, sticky, nil), p.Exec(&plain, s, u, start, sticky, nil)
+			got, want := m.Exec(re, s, u, start, sticky, nil), p.Exec(plain, s, u, start, sticky, nil)
 			if !slices.Equal(got, want) {
 				t.Fatalf("/%s/%s of %q %x from %d (sticky: %v): %v, want %v", pattern, flags, s, u, start, sticky, got, want)
 			}

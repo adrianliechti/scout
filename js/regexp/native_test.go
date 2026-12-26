@@ -58,10 +58,22 @@ func nativePattern(rnd *rand.Rand, depth int, n *int) string {
 // interpreted returns re without what is known of how matches start, so that
 // nothing but the program decides.
 func interpreted(re *Regexp) *Regexp {
-	plain := *re
-	plain.prefix, plain.required = lit{}, lit{}
-	plain.useFirst, plain.anchored, plain.ahead, plain.code = false, false, nil, nil
-	return &plain
+	plain := &Regexp{ngroups: re.ngroups, names: re.names, flags: re.flags, unicode: re.unicode,
+		prog: re.prog, classes: re.classes, lits: re.lits, brefs: re.brefs, nregs: re.nregs}
+	plain.once.Do(func() {})
+	for i := range plain.code {
+		plain.code[i].uses.Store(-1)
+	}
+	return plain
+}
+
+// generated returns a regular expression with its program.
+func generated(pattern, flags string) (*Regexp, error) {
+	re, err := Compile(utf16.Encode([]rune(pattern)), flags)
+	if err == nil {
+		re.once.Do(re.generate)
+	}
+	return re, err
 }
 
 // Compiled code finds what the interpreter does.
@@ -78,7 +90,7 @@ func TestNative(t *testing.T) {
 		groups := 0
 		pattern := nativePattern(rnd, 1+rnd.Intn(5), &groups)
 		flags := []string{"", "", "i", "u", "m", "iu", "s", "im"}[rnd.Intn(8)]
-		re, err := Compile(utf16.Encode([]rune(pattern)), flags)
+		re, err := generated(pattern, flags)
 		if err != nil {
 			continue
 		}
@@ -147,7 +159,7 @@ func TestNativeStack(t *testing.T) {
 	for _, n := range []int{10, 1000, 100000} {
 		s := strings.Repeat("ab", n) + "c" + strings.Repeat("ab", min(n, 1000))
 		for _, pattern := range []string{`(?:a|b)*c`, `(a|b)*c`, `^(?:(a)|(b))*(?:d|c)`, `(?:a(?=(b))b)*?c(a)`, `[ab]*bc`, `^(.)*(..)$`, `(?:[ab]{2,3}?)*c`, `^(?=(?:a|b)*(c)).*(?<=(?:a|b)*)$`} {
-			re, err := Compile(utf16.Encode([]rune(pattern)), "")
+			re, err := generated(pattern, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -166,7 +178,7 @@ func TestNativeStack(t *testing.T) {
 			}
 		}
 	}
-	re, _ := Compile(utf16.Encode([]rune(`^(?:a*)*[bc]`)), "")
+	re, _ := generated(`^(?:a*)*[bc]`, "")
 	re.code[0].native.Store(compileNative(re, false))
 	var m Machine
 	checks := 0
@@ -245,7 +257,7 @@ func TestNativeMissing(t *testing.T) {
 
 func TestNativeBufferBoundaries(t *testing.T) {
 	for _, pattern := range []string{`\Ax\z`, `\Z`, `x*\Z`, `\Z\n`, `(?<=x\Z)`} {
-		re, err := Compile(utf16.Encode([]rune(pattern)), "mu")
+		re, err := generated(pattern, "mu")
 		if err != nil {
 			t.Fatal(err)
 		}
