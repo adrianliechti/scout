@@ -45,6 +45,7 @@ func rtcPage(t *testing.T, options browser.Options) (*browser.Page, func(string)
 }
 
 type syntheticCapture struct {
+	aac   bool
 	video browser.MediaTrack
 	frame []byte
 }
@@ -83,6 +84,12 @@ func (c syntheticCapture) Capture(ctx context.Context, kind string, emit func(br
 	format := browser.MediaTrack{Kind: "audio", Format: "Opus", Codec: "opus", ConfigBox: "OpusHead",
 		Config: codec.OpusHead(1, 48000), SampleRate: 48000, Timescale: 48000, Channels: 1}
 	data, step := []byte{0xf8, 0xff, 0xfe}, 960
+	if c.aac && kind == "audio" {
+		format.Format, format.Codec = "mp4a", "mp4a.40.2"
+		format.ConfigBox, format.Config = "esds", codec.ESDescriptor([]byte{0x11, 0x88})
+		// A silent mono AAC-LC access unit.
+		data, step = []byte{1, 0x18, 0x20, 7}, 1024
+	}
 	if kind == "video" {
 		format, data, step = c.video, c.frame, 1800
 	}
@@ -187,4 +194,76 @@ func TestHTMLMediaStream(t *testing.T) {
 	host.mu.Unlock()
 	state, _ := eval(`JSON.stringify(window.capture?.getTracks().map(track => [track.kind, track.readyState]))`).AsString()
 	t.Log(state)
+}
+
+// Record the original microphone stream, then let an HTML audio element
+// play the blob. The clip must reach the media host as real audio packets.
+func TestMicrophoneRecording(t *testing.T) {
+	for _, mode := range []string{"stop", "track", "chunks", "mp4", "aac"} {
+		t.Run(mode, func(t *testing.T) {
+			input := testCapture(t)
+			input.aac = mode == "aac"
+			p, eval := rtcPage(t, browser.Options{MediaCapture: input, Audio: browser.ChromeAudio})
+			host := &captureHost{players: make(map[int][]browser.MediaTrack)}
+			p.SetMediaHost(host)
+			eval(`(async mode => {
+				const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+				const recorder = new MediaRecorder(stream, mode === 'mp4' ? {mimeType:'audio/mp4'} : {});
+				const expected = mode === 'aac' ? 'audio/mp4;codecs=mp4a.40.2'
+					: mode === 'mp4' ? 'audio/mp4;codecs=opus' : 'audio/webm;codecs=opus';
+				const chunks = [];
+				const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+				const stopped = new Promise((resolve,reject) => {
+					recorder.ondataavailable = e => chunks.push(e.data);
+					recorder.onstop = resolve;
+					recorder.onerror = e => reject(e.error);
+				});
+				if (mode === 'chunks') {
+					recorder.start(60);
+					await sleep(130);
+					recorder.pause();
+					recorder.requestData();
+					await sleep(60);
+					recorder.resume();
+				} else {
+					recorder.start();
+				}
+				await sleep(180);
+				if (mode === 'track') stream.getTracks()[0].stop();
+				else recorder.stop();
+				await stopped;
+				stream.getTracks()[0].stop();
+				if (mode === 'chunks' && chunks.filter(b => b.size > 0).length < 2) throw Error("missing chunks");
+				const blob = new Blob(chunks, {type:recorder.mimeType});
+				if (!blob.size || blob.type !== expected) throw Error("empty or mislabeled recording");
+				const url = URL.createObjectURL(blob);
+				const el = new Audio(url);
+				document.body.append(el);
+				await new Promise((resolve,reject) => {
+					el.onended = resolve;
+					el.onerror = () => reject(Error(el.error.message));
+					el.play().catch(reject);
+				});
+				URL.revokeObjectURL(url);
+				if (!(el.duration > 0 && el.duration < 10)) throw Error("bad duration " + el.duration);
+				window.result = 'played';
+			})('` + mode + `').catch(e => window.result=String(e))`)
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				if result, ok := eval("window.result").AsString(); ok {
+					if result != "played" {
+						t.Fatal(result)
+					}
+					host.mu.Lock()
+					defer host.mu.Unlock()
+					if host.audio < 2 || host.video != 0 {
+						t.Fatalf("got %d audio, %d video samples", host.audio, host.video)
+					}
+					return
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			t.Fatal("recording or playback did not finish")
+		})
+	}
 }

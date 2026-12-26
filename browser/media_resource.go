@@ -64,6 +64,7 @@ func (c *Context) mediaRequest(n *html.Node, u *url.URL) resourceRequest {
 		}
 	}
 	setFetchMetadata(&r, r.headers)
+	c.bindBlob(&r)
 	return r
 }
 

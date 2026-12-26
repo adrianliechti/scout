@@ -103,6 +103,7 @@ func (c *Context) installRTCNatives(n *js.Object) {
 	if c.worker == nil && (c.page.b.opts.WebRTC || c.page.b.opts.MediaCapture != nil) {
 		sources := new(js.ObjectMap[*rtcMediaRef])
 		c.installRTCPlayback(n, sources)
+		c.installRTCRecorder(n, sources)
 		if c.page.b.opts.WebRTC {
 			c.installRTCNetwork(n, keys, sources)
 		}

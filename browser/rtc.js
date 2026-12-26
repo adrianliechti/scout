@@ -1,12 +1,7 @@
 (function (N) {
   'use strict';
-  // Media streams, recording and WebRTC as Chrome has them on a machine
-  // with no camera, no microphone and no network path for ICE: streams and
-  // tracks (canvas capture's included) are real objects that carry no
-  // frames, MediaRecorder runs its state machine and records nothing, and
-  // a peer connection negotiates (offers and answers shaped like Chrome's
-  // SDP, with a real DTLS certificate from rtc.go) but gathers no ICE
-  // candidate, so it never connects and its data channels never open.
+  // Media streams and WebRTC. The embedder can supply native capture
+  // and enable ICE. Without them, devices and network paths are absent.
   const G = globalThis;
   if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
@@ -19,7 +14,7 @@
   const invalid = () => { throw new TypeError('Illegal invocation'); };
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
   const apply = Reflect.apply;
-  const setTimeout_ = setTimeout;
+  const setTimeout_ = setTimeout, clearTimeout_ = clearTimeout;
   const later = (fn, ms = 0) => apply(setTimeout_, G, [fn, ms]);
   const fire = (target, ev) => (N.dispatchTrusted ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
   const handlers = (proto, names) => { if (N.defineEventHandler) for (const n of names) N.defineEventHandler(proto, n); };
@@ -398,7 +393,7 @@
     'video/x-matroska': ['vp8', 'vp9', 'h264', 'avc1', 'av1', 'opus', 'pcm', 'vp8.0', 'vp9.0', 'av01'],
     'audio/webm': ['opus', 'pcm'],
     'video/mp4': ['avc1', 'avc3', 'vp9', 'vp09', 'av01', 'av1', 'opus'],
-    'audio/mp4': ['opus'],
+    'audio/mp4': ['opus', 'mp4a.40.2'],
   };
   const parseRecorderType = (type) => {
     const s = String(type);
@@ -437,7 +432,8 @@
       if (!isStream(stream)) throw new TypeError(ctorMsg('MediaRecorder', "parameter 1 is not of type 'MediaStream'."));
       const o = dictionary(options, 'MediaRecorderOptions', ctorMsg('MediaRecorder', ''));
       const mimeType = o.mimeType === undefined ? '' : String(o.mimeType);
-      if (!parseRecorderType(mimeType)) throw domError(ctorMsg('MediaRecorder', `Failed to initialize native MediaRecorder the type provided (${mimeType}) is not supported.`), 'NotSupportedError');
+      const requested = parseRecorderType(mimeType);
+      if (!requested) throw domError(ctorMsg('MediaRecorder', `Failed to initialize native MediaRecorder the type provided (${mimeType}) is not supported.`), 'NotSupportedError');
       let video = 2500000, audio = 128000;
       if (o.bitsPerSecond !== undefined) {
         const bps = Number(o.bitsPerSecond) >>> 0;
@@ -448,7 +444,7 @@
       if (o.audioBitsPerSecond !== undefined) audio = Number(o.audioBitsPerSecond) >>> 0;
       const mode = o.audioBitrateMode === undefined ? 'variable' : enumValue(o.audioBitrateMode, ['constant', 'variable'], 'BitrateMode', ctorMsg('MediaRecorder', "Failed to read the 'audioBitrateMode' property from 'MediaRecorderOptions': "));
       super();
-      RECORDERS.set(this, { stream, mimeType, state: 'inactive', video, audio, mode, started: 0 });
+      RECORDERS.set(this, { stream, mimeType, requested, state: 'inactive', video, audio, mode, started: 0 });
     }
     static isTypeSupported(type) {
       needExec(arguments, 1, 'isTypeSupported', 'MediaRecorder');
@@ -460,7 +456,25 @@
     if (want ? s.state !== want : s.state === 'inactive') throw domError(execMsg(method, 'MediaRecorder', `The MediaRecorder's state is '${s.state}'.`), 'InvalidStateError');
     return s;
   };
-  const blobEvent = (r, s) => new BlobEvent('dataavailable', { data: new Blob([], { type: s.mimeType }), timecode: now() });
+  const recorderData = (s, final) => {
+    const data = s.control ? [s.control(final ? 'stop' : 'data')] : [];
+    const time = now();
+    if (s.first === undefined) s.first = time;
+    return new BlobEvent('dataavailable', { data: new Blob(data, { type: s.mimeType }), timecode: time - s.first });
+  };
+  const finishRecorder = (r, s, error) => {
+    if (s.state === 'inactive') return;
+    s.state = 'inactive';
+    if (s.timer !== undefined) apply(clearTimeout_, G, [s.timer]);
+    if (s.update) ss(s.stream).attachments.delete(s.update);
+    const event = recorderData(s, true);
+    s.timer = s.control = s.update = undefined;
+    later(() => {
+      if (error) fire(r, new ErrorEvent('error', { error }));
+      fire(r, event);
+      fire(r, new Event('stop'));
+    });
+  };
   members(MediaRecorder.prototype, {
     get stream() { return rs(this).stream; },
     get mimeType() { return rs(this).mimeType; },
@@ -472,24 +486,47 @@
       const s = recorderState(this, 'pause');
       if (s.state === 'paused') return;
       s.state = 'paused';
+      if (s.control) s.control('pause');
       later(() => fire(this, new Event('pause')));
     },
     requestData() {
       const s = recorderState(this, 'requestData');
-      later(() => { if (s.state !== 'inactive') fire(this, blobEvent(this, s)); });
+      const event = recorderData(s, false);
+      later(() => fire(this, event));
     },
     resume() {
       const s = recorderState(this, 'resume');
       if (s.state === 'recording') return;
       s.state = 'recording';
+      if (s.control) s.control('resume');
       later(() => fire(this, new Event('resume')));
     },
     start(timeslice = undefined) {
       const s = recorderState(this, 'start', 'inactive');
       const tracks = STREAMS.get(s.stream).tracks;
       if (!tracks.length) throw domError(execMsg('start', 'MediaRecorder', 'The MediaRecorder cannot start becausethere are no audio or video tracks available.'), 'NotSupportedError');
+      const slice = timeslice === undefined ? 0xffffffff : Number(timeslice) >>> 0;
+      const live = tracks.filter(t => ts(t).readyState === 'live');
+      if (!live.length) throw domError(execMsg('start', 'MediaRecorder', 'The stream is inactive.'), 'NotSupportedError');
+      const hasVideo = live.some(t => ts(t).kind === 'video'), hasAudio = live.some(t => ts(t).kind === 'audio');
+      if (N.rtcRecord && live.some(t => ts(t).source)) {
+        const { container, codecs } = s.requested;
+        const recording = live.length === 1 && N.rtcRecord(ts(live[0]).source, container, codecs.join(','),
+          () => finishRecorder(this, s, domError('Recording buffer full.', 'UnknownError')));
+        if (!recording) throw domError(execMsg('start', 'MediaRecorder', 'Cannot record these tracks in the requested format.'), 'NotSupportedError');
+        [s.mimeType, s.control] = recording;
+        const initial = tracks.slice();
+        s.update = () => {
+          if (tracks.length !== initial.length || initial.some(t => !tracks.includes(t))) {
+            finishRecorder(this, s, domError('The track set changed.', 'InvalidModificationError'));
+          } else if (ts(live[0]).readyState === 'ended') {
+            finishRecorder(this, s);
+          }
+        };
+        ss(s.stream).attachments.add(s.update);
+      }
       s.state = 'recording';
-      const hasVideo = tracks.some((t) => TRACKS.get(t).kind === 'video'), hasAudio = tracks.some((t) => TRACKS.get(t).kind === 'audio');
+      s.first = undefined;
       const gen = ++s.started;
       // the encoder is set up asynchronously: start comes after pause and
       // resume events of the same task, and the type then shows
@@ -503,14 +540,17 @@
           s.mimeType = `${container};codecs=${codecs.join(',')}`;
         }
         fire(this, new Event('start'));
-      }, 10);
+      }, s.control ? 0 : 10);
+      if (s.control && slice < 0x7fffffff) {
+        const tick = () => {
+          if (s.started !== gen || s.state === 'inactive') return;
+          s.timer = later(tick, Math.max(slice, 20));
+          if (s.state === 'recording') fire(this, recorderData(s, false));
+        };
+        s.timer = later(tick, Math.max(slice, 20));
+      }
     },
-    stop() {
-      const s = rs(this);
-      if (s.state === 'inactive') return;
-      s.state = 'inactive';
-      later(() => { fire(this, blobEvent(this, s)); fire(this, new Event('stop')); });
-    },
+    stop() { finishRecorder(this, rs(this)); },
   });
   handlers(MediaRecorder.prototype, ['start', 'stop', 'dataavailable', 'pause', 'resume', 'error']);
   iface(MediaRecorder, 'MediaRecorder');
