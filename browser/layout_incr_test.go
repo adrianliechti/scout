@@ -352,3 +352,39 @@ const at = () => [b.getBoundingClientRect().x, r.getElementById('two').offsetHei
 		}
 	}
 }
+
+// A full-height flex container below auto-height blocks uses the viewport in
+// quirks mode. The cache must follow a change to the nearest definite height.
+func TestQuirksPercentageHeight(t *testing.T) {
+	const page = `<style>
+		body { margin:8px; padding:2px }
+		#wrapper { position:relative; padding:3px }
+		#screen { display:flex; height:100% }
+		#preview { position:relative; min-height:100%; width:100% }
+		#dialog { position:absolute; inset:0; display:flex; padding:16px }
+		#card { max-height:100%; height:850px }
+	</style><div id=mount><div id=wrapper><div id=screen><div id=preview>
+	<div id=dialog><div id=card></div></div></div></div></div></div>`
+	_, p := newTestPage(t)
+	p.SetViewport(800, 600)
+	loadHTML(t, p, page)
+	const check = `[screenEl.offsetHeight,preview.offsetHeight,card.offsetHeight].join(',')`
+	const init = `window.screenEl=document.getElementById('screen');`
+	if got := eval(t, p, init+check); got != "580,580,548" {
+		t.Errorf("initial size %s", got)
+	}
+	p.SetViewport(800, 430)
+	if got := eval(t, p, check); got != "410,410,378" {
+		t.Errorf("resized %s", got)
+	}
+	if got := eval(t, p, `mount.style.height='200px';`+check); got != "200,200,168" {
+		t.Errorf("definite ancestor %s", got)
+	}
+	if got := eval(t, p, `wrapper.style.position='absolute'; screenEl.offsetHeight`); got != "0" {
+		t.Errorf("through an absolute block %s", got)
+	}
+	loadHTML(t, p, "<!doctype html>"+page)
+	if got := eval(t, p, init+`screenEl.offsetHeight`); got != "0" {
+		t.Errorf("standards mode height %s", got)
+	}
+}

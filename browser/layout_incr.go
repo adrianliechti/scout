@@ -470,7 +470,7 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	}
 	root := documentElement(c.doc)
 	tree = layout.Relayout(tree, root, s, func(n *html.Node) bool { return dirty[n] },
-		layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
+		c.layoutOptions(vw, vh, sx, sy))
 	ly.layouts++
 	st.clearStale()
 	c.lyLaidOut(tree, st, vw, vh, false)
@@ -521,7 +521,7 @@ func (c *Context) lyCheck(tree *layout.Tree, st *cssState, vw, vh, sx, sy float6
 	if g := &ly.generated; g.used && !maps.EqualFunc(g.texts, s.lyGenerate(documentElement(c.doc)), slices.Equal[[]string]) {
 		d = "other counters"
 	}
-	full := layout.Layout(documentElement(c.doc), s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
+	full := layout.Layout(documentElement(c.doc), s, c.layoutOptions(vw, vh, sx, sy))
 	st.unpin()
 	if d == "" {
 		d = layout.Diff(tree, full)

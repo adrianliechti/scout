@@ -36,6 +36,8 @@ type Options struct {
 	// ScrollX and ScrollY are the viewport's scroll position, which the
 	// offsets of sticky positioned boxes depend on (see Tree.Scroll).
 	ScrollX, ScrollY float64
+	// QuirksMode enables HTML's percentage height calculation quirk.
+	QuirksMode bool
 }
 
 // Tree is a laid-out document.
@@ -101,6 +103,7 @@ func Layout(root *html.Node, s Styler, opt Options) *Tree {
 func Relayout(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bool, opt Options) *Tree {
 	opt = opt.defaults()
 	if prev == nil || prev.Root == nil || prev.boxes == nil || dirty == nil ||
+		prev.lc == nil || prev.lc.quirks != opt.QuirksMode ||
 		prev.vertical && (prev.Viewport.W != opt.ViewportWidth || prev.Viewport.H != opt.ViewportHeight) {
 		// (orthogonal flows read the viewport's size: layoutWMRoot)
 		return Layout(root, s, opt)
@@ -158,7 +161,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 		clear(t.boxes)
 		return t
 	}
-	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY}
+	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY, quirks: opt.QuirksMode}
 	t.lc = lc
 	lc.scroller, _ = s.(Scroller)
 	lc.drawer, _ = s.(Drawer)
@@ -478,6 +481,7 @@ type lctx struct {
 	vw, vh float64
 	sx, sy float64 // the viewport's scroll position
 	sticky bool    // the tree has sticky positioned boxes
+	quirks bool
 	// Line.shift and Line.over of the line finishLine placed last
 	lineShift float64
 	lineOver  bool
@@ -521,8 +525,8 @@ const tiny = 1e-9
 // constraints of equal layouts are equal: a forced width makes the
 // shrink-to-fit inputs moot, a forced or auto height ignoreH, and the
 // containing block's height matters only to percentages and stretch in b's
-// own height properties (its children's resolve against b's height).
-func (c cons) normalize(b *Box) cons {
+// own height properties and when its children also depend on it.
+func (c cons) normalize(b *Box, quirks bool) cons {
 	if c.availW == 0 && !c.shrink {
 		c.availW = c.cbW
 	}
@@ -536,7 +540,7 @@ func (c cons) normalize(b *Box) cons {
 	if c.h >= 0 || st.Height.IsAuto() && st.AspectRatio <= 0 {
 		c.ignoreH = false
 	}
-	if !st.Height.ofContainer() && !st.MinHeight.ofContainer() && !st.MaxHeight.ofContainer() && !(b.wmRoot() && b.orthogonal()) && !b.passesHeight() {
+	if !st.Height.ofContainer() && !st.MinHeight.ofContainer() && !st.MaxHeight.ofContainer() && !(b.wmRoot() && b.orthogonal()) && !b.forwardsHeight(quirks) {
 		// (an orthogonal flow's inline size fits in it, writing.go)
 		c.cbH = -1
 	}
@@ -548,6 +552,13 @@ func (c cons) normalize(b *Box) cons {
 // (CSS 2.1 §9.2.1.1).
 func (b *Box) passesHeight() bool {
 	return b.anonymous && b.kind == kBlock && !b.bfcRoot && b.Parent != nil && b.Parent.kind == kBlock
+}
+
+// In quirks mode, percentages in a descendant's height can skip
+// auto-height block containers. This does not apply to relative offsets.
+// https://quirks.spec.whatwg.org/#the-percentage-height-calculation-quirk
+func (b *Box) forwardsHeight(quirks bool) bool {
+	return b.passesHeight() || quirks && b.kind == kBlock && b.Style.Height.IsAuto() && !b.isOutOfFlow()
 }
 
 // result is what a layout under c made of a box itself, its subtree
@@ -836,7 +847,7 @@ var noCache bool
 // in, (fx, fy) the BFC position of b's containing block's content left edge
 // and of b's border-box top.
 func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
-	c = c.normalize(b)
+	c = c.normalize(b, lc.quirks)
 	// a block in flow where there are no floats
 	inFlow := !b.bfcRoot && b.kind == kBlock && f != nil && len(f.list) == 0
 	if b.cur != nil && b.cur.c == c && !noCache &&
@@ -944,7 +955,7 @@ func (b *Box) keep(r result) {
 // of that layout while its subtree stays in its current one, so a caller
 // lays b out under its final constraints after.
 func (lc *lctx) measure(b *Box, c cons) result {
-	c = c.normalize(b)
+	c = c.normalize(b, lc.quirks)
 	if b.bfcRoot && b.cur != nil && !noCache {
 		if b.cur.c == c {
 			b.cur.apply(b)

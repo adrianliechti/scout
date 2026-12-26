@@ -151,6 +151,13 @@ func (c *Context) lyAttrOnly(rec *mutationRecord, style bool) bool {
 	return true
 }
 
+func (c *Context) layoutOptions(vw, vh, sx, sy float64) layout.Options {
+	return layout.Options{
+		ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy,
+		QuirksMode: c.quirksMode() && !c.xmlDocs.get(c.doc),
+	}
+}
+
 // layoutTree returns the document's layout, computing it when stale:
 // incrementally when it can (layout_incr.go), else anew. A layout that
 // finds elements with content-visibility: auto more or less relevant to
@@ -230,7 +237,7 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 			if ly.generated.used {
 				ly.generated.texts, ly.generated.stale = s.lyGenerate(root), false
 			}
-			tree = layout.Layout(root, s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
+			tree = layout.Layout(root, s, c.layoutOptions(vw, vh, sx, sy))
 		}()
 		ly.layouts++
 		ly.styles, ly.pseudo = s.styles, s.pseudo

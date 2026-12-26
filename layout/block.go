@@ -36,8 +36,11 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	cbH := -1.0
 	if hasDefH {
 		cbH = math.Max(0, defH-b.bpV())
-	} else if b.passesHeight() {
+	} else if b.forwardsHeight(lc.quirks) {
 		cbH = c.cbH
+		if lc.quirks && cbH >= 0 && (b == lc.t.Root || b.Parent == lc.t.Root && isTag(b.Node, "body")) {
+			cbH = max(0, cbH-b.bpV()-b.mV())
+		}
 	}
 	if b.bfcRoot || f == nil {
 		f = newFloats()
