@@ -195,7 +195,7 @@ func (c *Context) buildRequest(spec *js.Object, reqs *netRequests) (resourceRequ
 		headers.Set("Accept", "*/*")
 	}
 	if u.Scheme == "http" || u.Scheme == "https" {
-		if ch := secCHUA(c.page.userAgentString()); ch != "" {
+		if ch := secCHUA(c.page.userAgentProducts()); ch != "" {
 			headers.Set("Sec-Ch-Ua", ch)
 		}
 	}

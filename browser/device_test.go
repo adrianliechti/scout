@@ -112,7 +112,7 @@ func TestSetWindow(t *testing.T) {
 // A site can ask for Chromium hints even when the browser doesn't
 // support them. Retrying the sign-in form would send the same request.
 func TestScoutProfile(t *testing.T) {
-	const ua = "Mozilla/5.0 (Macintosh) Scout/1.0.0"
+	const ua = "Mozilla/5.0 (Macintosh) Scout/1.0.0 (like Chrome/159.0.0.0, WebKit/537.36)"
 	var forms atomic.Int32
 	site := func(r *http.Request) *http.Response {
 		if r.UserAgent() != ua || r.Header.Get("Sec-CH-UA") != "" || r.Header.Get("Sec-CH-UA-Arch") != "" {

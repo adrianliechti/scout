@@ -169,7 +169,7 @@ func (c *Context) deferrable(f *polyfillFile) bool {
 		return false
 	}
 	if f.name == "navapis.js" {
-		ua := c.page.userAgentString()
+		ua := c.page.userAgentProducts()
 		return strings.HasPrefix(ua, "Mozilla/") && strings.Contains(ua, "Chrome/") && !strings.Contains(ua, "Mobile") && !strings.Contains(ua, "Android")
 	}
 	return true
@@ -200,7 +200,7 @@ func (c *Context) installLazyNatives(n *js.Object) {
 		to, from := call.Arg(0).Object(), call.Arg(1).Object()
 		return js.Bool(to != nil && from != nil && to.ShareAccessor(from, c.rt.Atom(call.String(2)))), nil
 	}))
-	_ = n.Set("userAgent", js.Str(c.page.userAgentString()))
+	_ = n.Set("userAgent", js.Str(c.page.userAgentProducts()))
 }
 
 // deferFile gives c's realm the placeholders of what f defines.

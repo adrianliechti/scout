@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/adrianliechti/scout"
 	"github.com/adrianliechti/scout/browser"
 )
 
@@ -14,8 +15,9 @@ import (
 // languages its user prefers. (The window tells its place and screen, see
 // page.js.)
 
-// Identify the desktop browser consistently across sites. In particular,
-// Google Accounts uses this to choose a compatible sign-in form.
+// Teams checks for a versioned Chrome token and Jitsi checks for WebKit.
+// Keep both in a compatibility comment so the desktop retains its Scout
+// profile, including for Google sign-in.
 func userAgent() string {
 	if ua := strings.TrimSpace(os.Getenv("SCOUT_USER_AGENT")); ua != "" && strings.IndexFunc(ua, unicode.IsControl) < 0 {
 		return ua
@@ -24,7 +26,7 @@ func userAgent() string {
 	if runtime.GOOS == "windows" {
 		platform = "Windows NT 10.0"
 	}
-	return "Mozilla/5.0 (" + platform + ") Scout/1.0.0"
+	return "Mozilla/5.0 (" + platform + ") Scout/1.0.0 (like Chrome/" + scout.ChromeVersion + ", WebKit/537.36)"
 }
 
 func thisDevice() *browser.Device {

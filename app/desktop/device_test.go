@@ -13,9 +13,9 @@ import (
 )
 
 func TestDesktopUserAgent(t *testing.T) {
-	want := "Mozilla/5.0 (Macintosh) Scout/1.0.0"
+	want := "Mozilla/5.0 (Macintosh) Scout/1.0.0 (like Chrome/159.0.0.0, WebKit/537.36)"
 	if runtime.GOOS == "windows" {
-		want = "Mozilla/5.0 (Windows NT 10.0) Scout/1.0.0"
+		want = "Mozilla/5.0 (Windows NT 10.0) Scout/1.0.0 (like Chrome/159.0.0.0, WebKit/537.36)"
 	}
 	for _, value := range []string{"", "  ", "invalid\r\nInjected: header"} {
 		t.Setenv("SCOUT_USER_AGENT", value)
@@ -34,6 +34,9 @@ func TestDesktopUserAgent(t *testing.T) {
 			site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if got := r.UserAgent(); got != tt.want {
 					t.Errorf("User-Agent = %q, want %q", got, tt.want)
+				}
+				if got := r.Header.Get("Sec-CH-UA"); got != "" {
+					t.Errorf("unexpected Sec-CH-UA = %q", got)
 				}
 				if r.URL.Path == "/" {
 					http.Redirect(w, r, "/signin", http.StatusFound)
@@ -56,8 +59,33 @@ func TestDesktopUserAgent(t *testing.T) {
 				if got := p.Title(); got != tt.want {
 					t.Errorf("navigator.userAgent = %q, want %q", got, tt.want)
 				}
+				if tt.env == "" {
+					checkDesktopWebRTC(t, p)
+				}
 			}
 		})
+	}
+}
+
+// Jitsi checks both the APIs and the engine in the user agent. Exercise
+// the actual desktop profile here, since headless Scout defaults to Chrome.
+func checkDesktopWebRTC(t *testing.T, p *browser.Page) {
+	t.Helper()
+	if profile := p.Profile(); profile.Engine != "scout" || profile.Chromium {
+		t.Fatalf("desktop engine = %q, want Scout", profile.Engine)
+	}
+	if err := p.Do(func(c *browser.Context) {
+		v, err := c.Evaluate(`typeof RTCPeerConnection === "function" &&
+			typeof navigator.mediaDevices?.getUserMedia === "function" &&
+			typeof navigator.mediaDevices?.enumerateDevices === "function" &&
+			typeof navigator.userAgentData === "undefined" && typeof window.chrome === "undefined" &&
+			/Chrome\/[0-9]+\./.test(navigator.userAgent) &&
+			/WebKit\/[\d.]+/i.test(navigator.userAgent)`)
+		if err != nil || !v.Truthy() {
+			t.Errorf("desktop WebRTC detection = %v, err = %v", v, err)
+		}
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
