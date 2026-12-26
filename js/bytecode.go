@@ -133,7 +133,7 @@ const (
 	OpFieldInit    // A=label: this func -> this init | (it has no fields: jump)
 	OpCall         // A=argc, C<0 for private exec results: this fn args... -> v
 	OpNew          // A=argc: fn args... -> v
-	OpApply        // A=mode: this fn arr -> v  (mode 1: fn newTarget arr; 2: super)
+	OpApply        // A=mode: this fn arr -> v  (mode 1: fn newTarget arr; 2: super; 3: eval; 4: fn apply thisArg)
 	OpSuperCall    // A=argc: parent newTarget args... -> this  (B=1: the function's own arguments)
 	OpCallSpread   // A=n B=atom C=spread*: this fn v1..vn iterable -> v, with the elements as arguments too
 	OpEval         // A=argc B=eval scope: this fn args... -> v
@@ -253,6 +253,8 @@ const (
 	OpGeJmp
 	OpLast
 )
+
+const applyForward = 4 // OpApply with the current frame's own arguments
 
 // what OpCallSpread does with the arguments
 const (

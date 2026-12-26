@@ -294,7 +294,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 	case OpRestArgs:
 		c.restArgs(pc, in)
 	case OpApply:
-		if in.a != 0 && in.a != 2 {
+		if in.a != 0 && in.a != 2 && in.a != applyForward {
 			return c.step(pc, in)
 		}
 		c.apply(pc, in)
@@ -2390,7 +2390,7 @@ func (c *jitCompiler) apply(pc int, in *instr) {
 	back := c.away(pc, len(c.stack))
 	c.exitCall()
 	c.comeBack(back, pc, len(c.stack))
-	if in.a == 0 {
+	if in.a == 0 || in.a == applyForward {
 		c.storeReturned(base)
 		c.returned(base)
 		return

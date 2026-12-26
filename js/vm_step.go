@@ -627,8 +627,22 @@ func (r *Runtime) stepOp(fr *frame, in *instr, sp int) (int, int) {
 		sp = base + 1
 	case OpApply:
 		sp -= 2
-		args := r.arrayToArgs(stack[sp+1])
 		a, b := stack[sp-1], stack[sp]
+		if in.a == applyForward {
+			receiver := stack[sp+1]
+			if r.canForward(a, b, fr.args) {
+				stack[sp-1] = r.callObj(a.obj(), receiver, fr.args)
+			} else {
+				if !b.isCallable() {
+					r.throwNotFunction(b, in.b, consts)
+				}
+				list := r.createArguments(fr, !code.strict)
+				stack[sp-1] = r.callObj(b.obj(), a, []Value{receiver, objVal(list)})
+			}
+			clear(stack[sp : sp+2])
+			break
+		}
+		args := r.arrayToArgs(stack[sp+1])
 		switch in.a {
 		case 0:
 			if !b.IsObject() || b.obj().flags&objCallable == 0 {

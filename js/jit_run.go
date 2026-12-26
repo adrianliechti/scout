@@ -579,6 +579,13 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		args = slices.Concat(fr.stack[base+2:fr.sp-1], list.arr)
 	case OpApply:
 		base = fr.sp - 3
+		if in.a == applyForward {
+			if !r.canForward(fr.stack[base], fr.stack[base+1], fr.args) {
+				return false
+			}
+			super, args = false, fr.args
+			break
+		}
 		list := fr.stack[base+2].obj()
 		if in.a != 0 && in.a != 2 || list.isExotic() || list.flags&objFastArray == 0 {
 			return false
@@ -591,6 +598,9 @@ func (r *Runtime) jitSuper(fr *frame, in *instr) bool {
 		}
 	}
 	this, fn, nt := fr.stack[base], fr.stack[base+1], (*Object)(nil)
+	if in.op == OpApply && in.a == applyForward {
+		this, fn = fr.stack[base+2], this
+	}
 	if super && !fn.IsObject() {
 		return false
 	}

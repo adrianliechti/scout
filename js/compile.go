@@ -355,8 +355,9 @@ type funcState struct {
 	strict   bool
 	isArrow  bool
 	hasEval  bool
-	dummy    bool // eval-outer dummy parent
-	inParams bool // emitting non-simple parameter initializers
+	dummy    bool             // eval-outer dummy parent
+	inParams bool             // emitting non-simple parameter initializers
+	forward  *parser.CallExpr // final f.apply(receiver, arguments) without other uses
 	// body is the scope of what the body declares, if it isn't in scope
 	body    *scope
 	kind    parser.FuncKind
@@ -1671,6 +1672,9 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	// mapped arguments object: parameters must be cells
 	argsVar := sc.find("arguments")
 	usesArgs := argsVar != nil && argsVar.kind == vkArguments && argsVar.used
+	if usesArgs {
+		fs.forward = nil
+	}
 	mapped := usesArgs && fs.mapsArguments()
 	if mapped {
 		for _, p := range f.Params {
