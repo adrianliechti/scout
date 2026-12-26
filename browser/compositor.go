@@ -68,6 +68,7 @@ type Compositor struct {
 	signs             signBuf
 	nextID            int
 	layers            []*compLayer
+	moved             bool // the last layering has other layers, or some elsewhere (sameShown)
 	scroll            []Scroller
 	popup             int // the popup's layer (popup.go; 0: none)
 
@@ -672,7 +673,8 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	if pw != cp.pw || ph != cp.ph {
 		cp.resize(pw, ph, ts, &f)
 	}
-	if sx != cp.sx || sy != cp.sy {
+	scrolled := sx != cp.sx || sy != cp.sy
+	if scrolled {
 		// what is below a fixed or sticky layer moved: what it filters or
 		// blends with is painted again
 		for _, l := range cp.layers {
@@ -709,6 +711,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		cp.timePaint(c, tree, opt, start)
 	}
 	cp.popupLayer(c, scale, &f)
+	c.page.unseen = !scrolled && !f.Reset && !(relayered && cp.moved) && len(f.Contents) == 0 && !slices.ContainsFunc(jobs, func(j compJob) bool { return !j.near })
 	cp.last = f.metrics()
 	if o.Window != nil && !cp.animating(now, relayered, now.Sub(c.page.userScrolled) < scrollingFor) {
 		cp.snapshot(c, tree, opt, false)
@@ -1052,6 +1055,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	// match the layers with those of the frame before, and find what
 	// changed in them
 	same := len(layers) == len(cp.layers)
+	cp.moved = !same
 	damaged := map[*compLayer][]image.Rectangle{}
 	for i, l := range layers {
 		if l.Kind == FixedLayer || l.Kind == StickyLayer {
@@ -1064,13 +1068,15 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			cp.nextID++
 			l.tiles = map[image.Point]*compTile{}
 			l.stale = true
-			same = false
+			same, cp.moved = false, true
 			continue
 		}
 		delete(old, l.key)
 		l.ID = p.ID
-		if same && (cp.layers[i].ID != l.ID || !sameLayer(&cp.layers[i].CompositorLayer, &l.CompositorLayer)) {
-			same = false
+		if !cp.moved {
+			was := &cp.layers[i].CompositorLayer
+			same = same && sameLayer(was, &l.CompositorLayer)
+			cp.moved = !same && !sameShown(was, &l.CompositorLayer, cp.sx, cp.sy)
 		}
 		if l.Kind == DocumentLayer {
 			l.tiles = p.tiles
@@ -1358,6 +1364,20 @@ func sameLayer(a, b *CompositorLayer) bool {
 	}
 	return sa.Rect == sb.Rect && sa.Container == sb.Container && sa.Viewport == sb.Viewport &&
 		sa.Width == sb.Width && sa.Height == sb.Height
+}
+
+// sameShown reports whether two layers show the same with the window
+// scrolled to sx, sy: a sticky one can stick for longer as the page grows.
+func sameShown(a, b *CompositorLayer, sx, sy float64) bool {
+	c := *b
+	if a.Sticky.Rect == b.Sticky.Rect {
+		ax, ay := a.Sticky.Offset(sx, sy)
+		bx, by := b.Sticky.Offset(sx, sy)
+		if ax == bx && ay == by {
+			c.Sticky = a.Sticky
+		}
+	}
+	return sameLayer(a, &c)
 }
 
 // damage marks an area of the document (device px) to repaint in the

@@ -78,6 +78,7 @@ type Page struct {
 	firstNext      time.Time    // until then the page's queued tasks go before DoFirst's (firstShare)
 	resumeScripts  func()       // the rest of a script batch that yielded to DoFirst
 	discreteInput  bool         // a trusted click, key or button transition in the current priority task
+	unseen         bool         // the current priority task is a frame that shows nothing new (unseenShare)
 	scrollShift    float64      // see Context.ScrollShift
 	userScrolled   time.Time    // when the window last scrolled a viewport (scrollShare)
 	fx             *pageFrames  // browsing contexts (frames.go)
@@ -439,22 +440,32 @@ func (p *Page) do(queue func(task func()), fn func(c *Context)) error {
 // tasks of its own. After a DoFirst task that took d, those tasks keep the
 // event loop for firstShare×d, up to firstTurn, before the next DoFirst
 // task can go ahead of them. A window's frames lay the page out again as
-// it changes. They thus take about a seventh of a busy page's time, as
-// much as they had behind its queue, but evenly: one comes at least every
-// firstTurn plus the task running (but see scrollShare). When the page
-// has nothing queued, a DoFirst task runs at once.
+// it changes: cheap ones take up to a third of a busy page's time, and
+// expensive ones come at least every firstTurn plus the task running (but
+// see scrollShare). Chrome's scheduler also puts a frame before all other
+// tasks 100 ms after the last one. When the page has nothing queued, a
+// DoFirst task runs at once.
 const (
-	firstShare = 6
-	firstTurn  = 250 * time.Millisecond
+	firstShare = 2
+	firstTurn  = 100 * time.Millisecond
+)
+
+// After a frame that showed nothing new in the viewport, such as one of a
+// page that loads what is below it, the page's turn is unseenShare×d, up
+// to unseenTurn: likely the next ones show nothing either, and the page is
+// done sooner without them.
+const (
+	unseenShare = 6
+	unseenTurn  = 250 * time.Millisecond
 )
 
 // While the user scrolls (the window scrolled a viewport in the last
 // scrollingFor), the page's turn is scrollShare×d, up to scrollTurn: the
 // window needs a frame at every refresh of the display for the tiles that
-// come into view, which a turn of firstShare×d would hold back for a
-// quarter of a second each time. Chrome's scheduler likewise gives
-// rendering priority over the page's timers and loading during a scroll.
-// So it is while the window still waits for the page's initial content.
+// come into view, which a turn of firstShare×d would hold back. Chrome's
+// scheduler likewise gives rendering priority over the page's timers and
+// loading during a scroll. So it is while the window still waits for the
+// page's initial content.
 const (
 	scrollShare  = 1
 	scrollTurn   = 16 * time.Millisecond
@@ -478,7 +489,7 @@ func (p *Page) runFirst() {
 // runFirstTask runs a DoFirst task and starts the page's turn after it.
 func (p *Page) runFirstTask(fn func()) {
 	start := time.Now()
-	p.discreteInput = false
+	p.discreteInput, p.unseen = false, false
 	p.runTask(fn)
 	end := time.Now()
 	// A key or button can spend its whole task running page script. Give the
@@ -489,6 +500,9 @@ func (p *Page) runFirstTask(fn func()) {
 		return
 	}
 	share, turn := time.Duration(firstShare), firstTurn
+	if p.unseen {
+		share, turn = unseenShare, unseenTurn
+	}
 	awaited := p.ctx != nil && !p.ctx.disposed && p.ctx.awaitingPaint()
 	if awaited || end.Sub(p.userScrolled) < scrollingFor {
 		share, turn = scrollShare, scrollTurn

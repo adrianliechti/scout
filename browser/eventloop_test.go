@@ -183,6 +183,50 @@ func TestDoFirstPageTurn(t *testing.T) {
 	}
 }
 
+// A frame that shows nothing new in the viewport gives the page a longer
+// turn than one that does (unseenShare).
+func TestPageTurnAfterUnseenFrame(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(400, 300)
+	loadHTML(t, p, `<body style="margin:0"><p id=top>top</p>
+		<main style="background:#eee"><nav id=nav style="position:sticky;top:0">nav</nav>
+		<div style="height:1500px"></div><table style="border-collapse:collapse"><tr><td style="border:1px solid">cell</table>
+		<div id=gap style="height:3000px"></div><p id=end>end</p></main>`)
+	cp := p.NewCompositor(nil)
+	frame := func() (unseen bool) {
+		t.Helper()
+		for more := true; more; {
+			f, err := cp.Frame(CompositeOptions{Live: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = p.Do(func(*Context) { unseen = p.unseen })
+			more = f.More
+		}
+		return unseen
+	}
+	frame()
+	for _, step := range []struct {
+		change string
+		unseen bool
+	}{
+		{`end.textContent = "changed"`, true},
+		{`document.getElementById("top").textContent = "changed"`, false},
+		{`document.body.append("more")`, true},
+		{`document.querySelector("main").append("more")`, true}, // (its background grows, and how far nav sticks)
+		{`gap.before("more")`, true},
+		{`document.querySelector("table").before("more")`, true}, // (its borders move)
+		{`document.querySelector("main").style.background = "#ddd"`, false},
+		{`nav.style.position = "static"`, false},
+		{`scrollTo(0, 20)`, false},
+	} {
+		eval(t, p, step.change)
+		if got := frame(); got != step.unseen {
+			t.Errorf("after %s: unseen = %v, want %v", step.change, got, step.unseen)
+		}
+	}
+}
+
 // A window can paint what a click changed before the page's next task,
 // after the click handler's microtasks. A script cannot claim that turn
 // for itself with element.click().
