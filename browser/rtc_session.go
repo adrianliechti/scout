@@ -18,6 +18,7 @@ type rtcMediaConfig struct {
 	Kind                      string
 	MID                       string
 	MIDExt                    uint8
+	RequireMID                bool
 	RemoteSSRCs               []uint32
 	Payloads                  []uint8
 	SendPayload               int
@@ -80,6 +81,38 @@ type rtcIncoming struct {
 	lastFeedback time.Time
 	lastPLI      time.Time
 	reception    rtcReception
+	payloadType  uint8
+	payloadBytes uint64
+	headerBytes  uint64
+	frames       uint64
+}
+
+type rtcReceiverStats struct {
+	ssrc, packets, lost uint32
+	payloadType         uint8
+	payload, headers    uint64
+	frames              uint64
+	jitter              float64
+}
+
+func (s *rtcMediaSession) receiverStats(mid string) rtcReceiverStats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	track := s.tracks[mid]
+	if track == nil || track.in.reception.packets == 0 {
+		return rtcReceiverStats{}
+	}
+	in := &track.in
+	r := &in.reception
+	rate := 90000.0
+	if track.config.Kind == "audio" {
+		rate = 48000
+	}
+	return rtcReceiverStats{
+		ssrc: track.receiveSSRC, payloadType: in.payloadType,
+		packets: r.packets, lost: r.highest - r.first + 1 - r.packets,
+		payload: in.payloadBytes, headers: in.headerBytes, frames: in.frames, jitter: r.jitter / rate,
+	}
 }
 
 func (s *rtcMediaSession) configure(config rtcMediaConfig, receive, send *rtcMediaRef) {
@@ -212,7 +245,13 @@ func (s *rtcMediaSession) receivePacket(packet []byte) {
 	if audio {
 		rate = 48000
 	}
+	packets := in.reception.packets
 	gap := in.reception.record(seq, stamp, rate, now)
+	if in.reception.packets != packets {
+		in.payloadType = pt
+		in.payloadBytes += uint64(len(data))
+		in.headerBytes += uint64(len(packet) - len(data))
+	}
 	if gap > 0 && gap <= rtcVideoReorderWindow && containsRTCValue(track.config.NACKPayloads, pt) {
 		s.nack(track.config.SendSSRC, ssrc, seq-uint16(gap), gap)
 	}
@@ -242,6 +281,9 @@ func (s *rtcMediaSession) receiveVideo(track *rtcMediaBinding, packet rtcVideoPa
 	in := &track.in
 	in.format.Kind, in.format.Format, in.format.Codec, in.format.ConfigBox, in.format.Timescale = "video", "avc1", "avc1", "avcC", 90000
 	data, key := in.video.push(packet.seq, packet.stamp, packet.marker, packet.data, &in.format)
+	if len(data) > 0 {
+		in.frames++
+	}
 	if len(data) == 0 || !in.received && !key {
 		if packet.marker && containsRTCValue(track.config.PLIPayloads, packet.payload) && time.Since(in.lastPLI) >= time.Second {
 			s.pictureLoss(track.config.SendSSRC, track.receiveSSRC)
@@ -266,12 +308,19 @@ func (s *rtcMediaSession) deliverMedia(track *rtcMediaBinding, seq uint16, stamp
 func (s *rtcMediaSession) findTrack(packet []byte, pt uint8, ssrc uint32) *rtcMediaBinding {
 	var candidate *rtcMediaBinding
 	matches := 0
+	hasMID := false
 	for _, track := range s.tracks {
 		if track.receive == nil || !containsRTCValue(track.config.Payloads, pt) {
 			continue
 		}
-		if track.receiveSSRC == ssrc || containsRTCValue(track.config.RemoteSSRCs, ssrc) ||
-			track.config.MIDExt != 0 && rtpMID(packet, track.config.MIDExt) == track.config.MID {
+		bound := track.receiveSSRC != 0 || track.in.reception.packets != 0
+		matchesSource := bound && track.receiveSSRC == ssrc || containsRTCValue(track.config.RemoteSSRCs, ssrc)
+		if !matchesSource && track.config.MIDExt != 0 {
+			mid := rtpMID(packet, track.config.MIDExt)
+			hasMID = hasMID || mid != ""
+			matchesSource = mid != "" && mid == track.config.MID
+		}
+		if matchesSource {
 			if track.receiveSSRC != ssrc {
 				track.in.order.stop()
 				track.in = rtcIncoming{}
@@ -279,11 +328,11 @@ func (s *rtcMediaSession) findTrack(packet []byte, pt uint8, ssrc uint32) *rtcMe
 			track.receiveSSRC = ssrc
 			return track
 		}
-		if track.receiveSSRC == 0 {
+		if !bound && !track.config.RequireMID {
 			candidate, matches = track, matches+1
 		}
 	}
-	if matches == 1 {
+	if matches == 1 && !hasMID {
 		candidate.receiveSSRC = ssrc
 		return candidate
 	}

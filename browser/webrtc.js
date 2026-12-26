@@ -627,7 +627,13 @@
       const s = rcv(this);
       return { codecs: [], headerExtensions: [], rtcp: { reducedSize: false }, encodings: s.tx.remoteKnown ? [{}] : [] };
     },
-    getStats() { return promise(async () => { rcv(this); await task(); return emptyReport(); }); },
+    getStats() {
+      return promise(async () => {
+        const s = rcv(this);
+        await task();
+        return s.pc.networkICE && !s.pc.closed && !s.tx.stopped ? statsOf(s.pc, this) : emptyReport();
+      });
+    },
     getSynchronizationSources() { rcv(this); return []; },
     get jitterBufferTarget() { return rcv(this).jitterBufferTarget; },
     set jitterBufferTarget(v) {
@@ -1013,6 +1019,47 @@
     const send = !ts.stopping && m.sending && sn.active && sn.track && TRACKS.get(sn.track).source;
     ts.pc.networkICE.media(m.config, ts.stopping ? null : m.receive, send || null);
   };
+  const mediaPayloads = (kind, section) => {
+    const name = kind === 'audio' ? 'opus/' : 'h264/';
+    return section.fmts.filter((pt) => (section.rtpmap.get(pt) || '').toLowerCase().startsWith(name));
+  };
+  const midExtension = (section) => Number(section.extmap.find(([, uri]) => uri === 'urn:ietf:params:rtp-hdrext:sdes:mid')?.[0] || 0);
+  const discardEarlyReceiver = (ts) => {
+    if (!ts.media?.provisional) return;
+    ts.media.receive = null;
+    bindNetworkTrack(ts);
+    ts.media = null;
+    const track = TRACKS.get(rcv(ts.receiver).track);
+    if (!ts.receiving) {
+      track.source = null;
+      track.muted = true;
+    }
+  };
+  // Early media uses the last negotiated BUNDLE transport. New receivers
+  // can only bind to RTP that identifies their MID on that transport.
+  const prepareEarlyReceivers = (s, offer) => {
+    if (!s.networkICE || !N.rtcRemoteSource || !s.stableICE || s.iceGeneration !== s.stableICE) return;
+    const bundle = iceSection(offer);
+    const remote = iceSection(s.stableRemoteParsed);
+    if (!bundle || bundle.mid !== s.stableICE.section.mid || bundle.mid !== remote?.mid ||
+        !offer.bundle.includes(bundle.mid) || !s.stableRemoteParsed.bundle.includes(bundle.mid)) return;
+    for (const { t, mid } of s.offerSections) {
+      if (!t || s.sections.some((sec) => sec.t === t)) continue;
+      const ts = TRANSCEIVERS.get(t);
+      const section = offer.sections.find((sec) => sec.mid === mid);
+      if (!section?.port || kindOf(section) !== ts.kind || !sends(REVERSE[section.dir]) || ts.stopping ||
+          !offer.bundle.includes(mid) || !sameCredentials(bundle, section)) continue;
+      const payloads = mediaPayloads(ts.kind, section).map(Number);
+      const midExt = midExtension(section);
+      if (!Number.isInteger(midExt) || midExt < 1 || midExt > 255 || !payloads.length) continue;
+      const track = TRACKS.get(rcv(ts.receiver).track);
+      track.source ||= N.rtcRemoteSource(ts.kind);
+      const config = stringify({ mid, kind: ts.kind, midExt, requireMID: true, payloads,
+        sendPayload: -1, sendPCMU: -1, sendSSRC: SENDERS.get(ts.sender).ssrc, cname: s.cname });
+      ts.media = { config, sending: false, receive: track.source, codecSection: section, provisional: true };
+      bindNetworkTrack(ts);
+    }
+  };
   const syncNetworkMedia = (s) => {
     if (s.closed || !s.networkICE || !s.local || !s.remoteParsed || s.signalingState !== 'stable') return;
     const local = parseSDP(s.local.sdp, 'setLocalDescription');
@@ -1021,12 +1068,13 @@
       if (ts.stopped) continue;
       const offer = s.remoteParsed.sections.find((sec) => sec.mid === ts.mid);
       const answer = local.sections.find((sec) => sec.mid === ts.mid);
-      if (!offer || !answer) continue;
+      if (!offer || !answer) {
+        discardEarlyReceiver(ts);
+        continue;
+      }
       const track = RECEIVERS.get(ts.receiver).track;
       const state = TRACKS.get(track);
-      const name = ts.kind === 'audio' ? 'opus/' : 'h264/';
-      const payloads = answer.fmts.filter((pt) => (answer.rtpmap.get(pt) || '').toLowerCase().startsWith(name) && offer.fmts.includes(pt)).map(Number);
-      const midExt = offer.extmap.find((pair) => pair[1] === 'urn:ietf:params:rtp-hdrext:sdes:mid');
+      const payloads = mediaPayloads(ts.kind, answer).filter((pt) => offer.fmts.includes(pt)).map(Number);
       const accepted = offer.port !== 0 && answer.port !== 0;
       const sending = accepted && sends(ts.currentDirection);
       const receiving = accepted && (ts.currentDirection === 'recvonly' || ts.currentDirection === 'sendrecv');
@@ -1035,19 +1083,22 @@
       const feedback = (kind) => answer.fmts.filter((pt) => payloads.includes(Number(pt)) &&
         hasFeedback(offer, pt, kind) && hasFeedback(answer, pt, kind)).map(Number);
       const nacks = ts.kind === 'video' ? feedback('nack') : [];
-      const config = stringify({ mid: ts.mid, kind: ts.kind, midExt: midExt ? Number(midExt[0]) : 0,
+      const config = stringify({ mid: ts.mid, kind: ts.kind, midExt: midExtension(offer),
         payloads, remoteSSRCs: offer.ssrcs, sendPayload: sending && payloads.length ? payloads[0] : -1,
         sendPCMU: pcmu === undefined ? -1 : Number(pcmu), sendSSRC: sn.ssrc, cname: s.cname,
         nackPayloads: nacks, sendNACK: nacks.includes(payloads[0]), pliPayloads: ts.kind === 'video' ? feedback('nack pli') : [],
 
       });
-      ts.media = { config, sending, receive: receiving && state.source || null };
+      if (!receiving) discardEarlyReceiver(ts);
+      ts.media = { config, sending, receive: receiving && state.source || null, codecSection: s.local.type === 'offer' ? offer : answer };
       bindNetworkTrack(ts);
     }
   };
   const startNetworkDTLS = (s) => {
-    if (s.dtlsStarted || !['connected', 'completed'].includes(s.iceConnectionState) || s.signalingState !== 'stable' || !s.dtlsRole || !s.remoteParsed) return;
-    const section = s.remoteParsed.sections.find((m) => m.port && m.fingerprint);
+    const network = s.networkICE, role = s.dtlsRole;
+    if (s.closed || !network || s.dtlsStarted || !['connected', 'completed'].includes(s.iceConnectionState) ||
+        !role || !s.stableRemoteParsed || s.iceGeneration !== s.stableICE) return;
+    const section = s.stableRemoteParsed.sections.find((m) => m.port && m.fingerprint);
     const fp = section && /^sha-256\s+((?:[0-9a-f]{2}:){31}[0-9a-f]{2})$/i.exec(section.fingerprint);
     if (!fp) return;
     s.dtlsStarted = true;
@@ -1055,9 +1106,9 @@
     TRANSPORTS.get(s.dtls).state = 'connecting';
     fire(s.dtls, new Event('statechange'));
     s.certificate.then((cert) => {
-      if (s.closed) return;
+      if (s.closed || s.networkICE !== network) return;
       const state = CERTS.get(cert);
-      s.networkICE.secure(fp[1], state.key, state.der, s.dtlsRole === 'client');
+      network.secure(fp[1], state.key, state.der, role === 'client');
     });
   };
   const localWithICE = (s, description) => {
@@ -1255,7 +1306,7 @@
         ts.receiving = true;
         if (N.rtcRemoteSource) {
           const track = TRACKS.get(RECEIVERS.get(ts.receiver).track);
-          track.source = N.rtcRemoteSource(kind);
+          if (!ts.media?.provisional) track.source = N.rtcRemoteSource(kind);
           if (sec.msids.length && sec.msids[0][1]) track.id = sec.msids[0][1];
         }
         const ids = [...new Set(sec.msids.map((m) => m[0]).filter((id) => id && id !== '-'))];
@@ -1331,6 +1382,7 @@
     s.pendingLocal = null;
     for (const t of s.transceivers) {
       const ts = TRANSCEIVERS.get(t);
+      discardEarlyReceiver(ts);
       if (!s.sections.some((x) => x.t === t)) ts.mid = ts.pmid = null;
     }
     s.offerSections = null;
@@ -1370,6 +1422,7 @@
     if (type === 'offer') {
       if (s.signalingState !== 'stable' && s.signalingState !== 'have-local-offer') throw wrongState(method, 'local', 'offer', s.signalingState);
       const sections = s.lastOfferSections || buildOffer(s, await s.certificate).sections;
+      for (const t of s.transceivers) discardEarlyReceiver(TRANSCEIVERS.get(t));
       for (const sec of sections) {
         if (sec.t) TRANSCEIVERS.get(sec.t).mid = sec.mid;
         else if (sec.data) s.dataSection = sec.mid;
@@ -1403,6 +1456,7 @@
       s.pwd = section.pwd;
     }
     gather(s, parsed);
+    if (type === 'offer') prepareEarlyReceivers(s, parsed);
     if (type === 'answer') {
       commitICE(s);
       s.negotiationFired = false;
@@ -1463,11 +1517,36 @@
     syncNetworkMedia(s);
     startNetworkDTLS(s);
   };
-  const statsOf = async (s, sender) => {
+  const codecStats = (out, codec, kind, timestamp, direction) => {
+    const { pt, clock, name, ch, fmtp } = codec;
+    const id = `C${direction}T01_${pt}${fmtp ? '_' + fmtp : ''}`;
+    if (!out.some((e) => e.id === id)) {
+      const e = { id, timestamp, type: 'codec', clockRate: clock, mimeType: `${kind}/${name}`, payloadType: pt, transportId: 'T01' };
+      if (kind === 'audio') e.channels = ch;
+      if (fmtp) e.sdpFmtpLine = fmtp;
+      out.push(e);
+    }
+    return id;
+  };
+  const appendInboundStats = (out, ts, timestamp) => {
+    if (!ts.media?.receive || ts.stopping) return;
+    const stats = ts.pc.networkICE.receiverStats(ts.mid, ts.kind);
+    if (!stats) return;
+    const { payloadType, ...metrics } = stats;
+    const section = ts.media.codecSection;
+    const pt = String(payloadType);
+    const mapping = section.rtpmap.get(pt);
+    if (!mapping) return;
+    const [name, clock, ch = '1'] = mapping.split('/');
+    const codecId = codecStats(out, { pt: payloadType, name, clock: Number(clock), ch: Number(ch), fmtp: section.fmtp.get(pt) }, ts.kind, timestamp, 'I');
+    out.push({ id: `IT01_${ts.mid}_${metrics.ssrc}`, timestamp, type: 'inbound-rtp', codecId,
+      kind: ts.kind, mid: ts.mid, transportId: 'T01', trackIdentifier: TRACKS.get(rcv(ts.receiver).track).id, ...metrics });
+  };
+  const statsOf = async (s, selector) => {
     const t = now();
-    const out = sender ? [] : [{ id: 'P', timestamp: t, type: 'peer-connection', dataChannelsClosed: 0, dataChannelsOpened: 0 }];
+    const out = selector ? [] : [{ id: 'P', timestamp: t, type: 'peer-connection', dataChannelsClosed: 0, dataChannelsOpened: 0 }];
     if (s.closed) return report(out);
-    for (const c of sender ? [] : s.channels) {
+    for (const c of selector ? [] : s.channels) {
       const x = CHANNELS.get(c);
       const e = { id: `D${x.seq}`, timestamp: t, type: 'data-channel', bytesReceived: 0, bytesSent: 0 };
       if (x.id !== null) e.dataChannelIdentifier = x.id;
@@ -1476,23 +1555,16 @@
     }
     if (s.dtls) {
       const cert = await s.certificate;
+      if (s.closed || !s.dtls) return report(out);
       const c = CERTS.get(cert);
       out.push({ id: `CF${c.fingerprint}`, timestamp: t, type: 'certificate', base64Certificate: base64(c.der), fingerprint: c.fingerprint, fingerprintAlgorithm: 'sha-256' });
       for (const tx of s.transceivers) {
         const ts = TRANSCEIVERS.get(tx), sn = SENDERS.get(ts.sender);
-        if (sender && ts.sender !== sender) continue;
+        if (s.networkICE && (!selector || ts.receiver === selector)) appendInboundStats(out, ts, t);
+        if (selector && ts.sender !== selector) continue;
         if (!ts.currentDirection || !sends(ts.currentDirection)) continue;
         const c = (ts.answerCodecs || codecsFor(ts.kind, 'sendrecv'))[0];
-        const fmtp = ts.kind === 'audio' ? c.cap : c.fmtp;
-        const codecId = `COT01_${c.pt}${fmtp ? '_' + fmtp : ''}`;
-        if (!out.some((e) => e.id === codecId)) {
-          const e = { id: codecId, timestamp: t, type: 'codec' };
-          if (ts.kind === 'audio') e.channels = c.ch;
-          Object.assign(e, { clockRate: c.clock, mimeType: `${ts.kind}/${c.name}`, payloadType: c.pt });
-          if (fmtp) e.sdpFmtpLine = fmtp;
-          e.transportId = 'T01';
-          out.push(e);
-        }
+        const codecId = codecStats(out, { ...c, fmtp: ts.kind === 'audio' ? c.cap : c.fmtp }, ts.kind, t, 'O');
         const o = { id: `OT01${ts.kind === 'audio' ? 'A' : 'V'}${sn.ssrc}`, timestamp: t, type: 'outbound-rtp', codecId, kind: ts.kind, mediaType: ts.kind, ssrc: sn.ssrc, transportId: 'T01', bytesSent: 0, packetsSent: 0, active: sn.active && !ts.stopping };
         if (ts.kind === 'audio') {
           Object.assign(o, { headerBytesSent: 0, mediaSourceId: 'SA0', mid: ts.mid, nackCount: 0, packetsSentWithEct1: 0, retransmittedBytesSent: 0, retransmittedPacketsSent: 0, totalPacketSendDelay: 0 });
@@ -1506,6 +1578,7 @@
         if (s.networkICE) Object.assign(o, s.networkICE.senderStats(ts.mid, ts.kind));
         out.push(o);
       }
+      if (RECEIVERS.has(selector) && out.length === 1) return emptyReport();
       const transport = {
         id: 'T01', timestamp: t, type: 'transport', bytesReceived: 0, bytesSent: 0, dtlsRole: s.dtlsRole || 'unknown', dtlsState: TRANSPORTS.get(s.dtls).state,
         iceLocalUsernameFragment: s.ufrag, iceRole: s.iceRole, iceState: s.iceConnectionState, localCertificateId: `CF${c.fingerprint}`,

@@ -158,6 +158,27 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 			}
 			return o.Value(), nil
 		}))
+		_ = object.Set("receiverStats", newFn(realm, "receiverStats", func(call *js.Call) (js.Value, error) {
+			if access.Err() != nil {
+				return js.Null, nil
+			}
+			stats := session.receiverStats(call.String(0))
+			if stats.packets == 0 {
+				return js.Null, nil
+			}
+			o := realm.NewObject()
+			_ = o.Set("ssrc", js.Int(int64(stats.ssrc)))
+			_ = o.Set("payloadType", js.Int(int64(stats.payloadType)))
+			_ = o.Set("packetsReceived", js.Int(int64(stats.packets)))
+			_ = o.Set("packetsLost", js.Int(int64(stats.lost)))
+			_ = o.Set("jitter", js.Number(stats.jitter))
+			_ = o.Set("bytesReceived", js.Number(float64(stats.payload)))
+			_ = o.Set("headerBytesReceived", js.Number(float64(stats.headers)))
+			if call.String(1) == "video" {
+				_ = o.Set("framesReceived", js.Number(float64(stats.frames)))
+			}
+			return o.Value(), nil
+		}))
 		_ = object.Set("transportStats", newFn(realm, "transportStats", func(*js.Call) (js.Value, error) {
 			stats := a.Stats()
 			o := realm.NewObject()

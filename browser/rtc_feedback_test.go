@@ -1,10 +1,45 @@
 package browser
 
 import (
+	"encoding/binary"
 	"slices"
 	"testing"
 	"time"
 )
+
+func TestRTCProvisionalReceiverMID(t *testing.T) {
+	source := &rtcMediaSource{}
+	track := &rtcMediaBinding{receive: source, config: rtcMediaConfig{
+		Kind: "audio", MID: "1", MIDExt: 1, RequireMID: true, Payloads: []uint8{111},
+	}}
+	s := &rtcMediaSession{tracks: map[string]*rtcMediaBinding{"1": track}, notify: func(string, string) {}}
+	packet := func(seq uint16, mid byte) []byte {
+		p := make([]byte, 12)
+		p[0], p[1] = 0x80, 111
+		binary.BigEndian.PutUint16(p[2:], seq)
+		binary.BigEndian.PutUint32(p[4:], uint32(seq)*960)
+		if mid != 0 {
+			p[0] |= 0x10
+			p = append(p, 0xbe, 0xde, 0, 1, 0x10, mid, 0, 0)
+		}
+		return append(p, 0xf8, 0xff, 0xfe)
+	}
+	s.receivePacket(packet(10, 0))
+	s.receivePacket(packet(10, '2'))
+	if got := s.receiverStats("1"); got.packets != 0 {
+		t.Fatalf("unidentified RTP created stats: %+v", got)
+	}
+	s.receivePacket(packet(10, '1'))
+	s.receivePacket(packet(12, 0))
+	if got := s.receiverStats("1"); got.packets != 2 || got.lost != 1 || got.payload != 6 || got.headers != 32 {
+		t.Fatalf("RTP with one gap: %+v", got)
+	}
+	s.receivePacket(packet(11, 0))
+	s.receivePacket(packet(11, 0))
+	if got := s.receiverStats("1"); got.packets != 3 || got.lost != 0 || got.payload != 9 || got.headers != 44 {
+		t.Fatalf("RTP after reordering and duplication: %+v", got)
+	}
+}
 
 func TestRTCVideoReorder(t *testing.T) {
 	var q rtcVideoOrder
