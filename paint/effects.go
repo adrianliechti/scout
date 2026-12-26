@@ -50,14 +50,16 @@ type fxGroup struct {
 }
 
 // A group owns its layer until it is composited, including while painting
-// nested groups. Keep tile-sized buffers for the next frame, without
-// retaining large full-page images.
+// nested groups. Fixed and sticky layers can be a full window at device
+// scale. Keep buffers up to 2048 x 2048, excluding larger page captures.
 type effectBuffers struct {
 	layer *image.RGBA
 	clip  *image.Alpha
 }
 
 var effectPool = sync.Pool{New: func() any { return new(effectBuffers) }}
+
+const maxEffectPixels = 2048 * 2048
 
 func (buf *effectBuffers) reset(r image.Rectangle) {
 	im := buf.layer
@@ -71,7 +73,7 @@ func (buf *effectBuffers) reset(r image.Rectangle) {
 }
 
 func (buf *effectBuffers) release() {
-	if cap(buf.layer.Pix) <= 4<<20 && (buf.clip == nil || cap(buf.clip.Pix) <= 1<<20) {
+	if cap(buf.layer.Pix) <= 4*maxEffectPixels && (buf.clip == nil || cap(buf.clip.Pix) <= maxEffectPixels) {
 		effectPool.Put(buf)
 	}
 }
