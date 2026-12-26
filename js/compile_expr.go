@@ -775,6 +775,13 @@ func (fs *funcState) emitCall(n *parser.CallExpr, sc *scope) {
 		isEval = id.Name == "eval" && !n.Optional // (eval?.() is an indirect one)
 	}
 	fs.emitCalleeRef(n.Callee, sc)
+	if n == fs.forward {
+		fs.code.readsArgs = true
+		fs.emitExpr(n.Args[0], sc)
+		fs.setPos(n)
+		fs.emit(OpApply, applyForward, fs.calleeAtom(n.Callee))
+		return
+	}
 	if n.Optional {
 		fs.jumpIfNullish()
 	}

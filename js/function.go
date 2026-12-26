@@ -511,6 +511,20 @@ func nativePropertyName(s string) bool {
 	return s != ""
 }
 
+// canForward reports whether f.apply(receiver, arguments) may borrow the
+// caller's argument slice. The method has already been read, so an own
+// property, getter or replaced prototype method is respected on every call.
+func (r *Runtime) canForward(f, method Value, args []Value) bool {
+	if !method.isCallable() || !f.isCallable() || Trace != nil || len(args) > 1<<24 {
+		return false
+	}
+	if n := method.obj().native(); n == nil || n.intr != intrApply || n.realm != r.realm {
+		return false
+	}
+	c := f.obj().closure()
+	return c != nil && c.realm == r.realm && !c.code.isAsync && !c.code.isGen
+}
+
 // createListFromArrayLike implements §7.3.19.
 func (r *Runtime) createListFromArrayLike(v Value) []Value {
 	if !v.IsObject() {

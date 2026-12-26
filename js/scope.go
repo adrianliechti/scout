@@ -333,6 +333,36 @@ func isArgRead(n *parser.MemberExpr) bool {
 	return ok && id.Name == "arguments" && (n.Computed || n.Name == "length" && !n.Private) && !n.Optional
 }
 
+// forwardsArgs recognizes a wrapper that forwards its own arguments. Only
+// a final statement can use this shortcut: a replacement apply must see a
+// single arguments object, even if called in a loop. With no parameters,
+// none of its elements can be changed through an alias.
+func (s *scope) forwardsArgs(n *parser.CallExpr) bool {
+	m, ok := n.Callee.(*parser.MemberExpr)
+	if !ok || m.Name != "apply" || m.Computed || m.Private || m.Optional || n.Optional || len(n.Args) != 2 {
+		return false
+	}
+	id, ok := n.Args[1].(*parser.Identifier)
+	if !ok || id.Name != "arguments" || hasSpread(n.Args) {
+		return false
+	}
+	f := s.fn.f
+	if s != s.fn.scope || f == nil || len(f.Params) != 0 || f.IsGenerator || f.IsAsync || len(f.Body) == 0 {
+		return false
+	}
+	v := s.get("arguments")
+	if v == nil || v.kind != vkArguments {
+		return false
+	}
+	switch last := f.Body[len(f.Body)-1].(type) {
+	case *parser.ReturnStmt:
+		return last.X == n
+	case *parser.ExprStmt:
+		return last.X == n
+	}
+	return false
+}
+
 // walkRef is walkExpr for a member that isn't, or not only, read.
 func (rs *resolver) walkRef(e parser.Expr, sc *scope) {
 	if n, ok := e.(*parser.MemberExpr); ok && isArgRead(n) {
@@ -356,7 +386,7 @@ func (rs *resolver) resolveArgReads() {
 			s = s.parent
 		}
 		if s != nil && s.withVar == nil && s.varObj == nil && s.fn == r.sc.fn && s.get("arguments").kind == vkArguments &&
-			!s.fn.f.IsAsync && !s.fn.f.IsGenerator { // (whose frames move)
+			s.fn.forward == nil && !s.fn.f.IsAsync && !s.fn.f.IsGenerator { // (whose frames move)
 			own = append(own, r)
 		} else {
 			rs.resolveRef("arguments", r.sc)
@@ -1018,6 +1048,11 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 			rs.addRef("<func>", sc)
 		} else {
 			rs.walkRef(n.Callee, sc)
+		}
+		if sc.forwardsArgs(n) {
+			sc.fn.forward = n // any other reference or direct eval cancels this
+			rs.walkExpr(n.Args[0], sc)
+			return
 		}
 		rs.walkExprs(n.Args, sc)
 		if id, ok := n.Callee.(*parser.Identifier); ok && id.Name == "eval" && !n.Optional {

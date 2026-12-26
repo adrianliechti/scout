@@ -44,6 +44,68 @@ func TestForwardArguments(t *testing.T) {
 	}
 }
 
+func TestForwardOwnArguments(t *testing.T) {
+	got := mustRun(t, New().Realm(), `
+		const ctx = {id:10};
+		function sum(a, b) { return this.id + (a || 0) + (b || 0) + arguments.length }
+		let target = sum;
+		function forward() { return target.apply(ctx, arguments) }
+		function strictForward() { "use strict"; return target.apply(ctx, arguments) }
+		function check(x, label) { if (!x) throw Error(label) }
+		for (let i = 0; i < 2000; i++) {
+			check(forward(i, 1) === i+13 && strictForward() === 10, "warm");
+		}
+		let order = "";
+		function receiver() { order += "r"; return ctx }
+		function statement() { target.apply(receiver(), arguments) }
+		Object.defineProperty(sum, "apply", {configurable:true, get() {
+			order += "g";
+			return function(r, list) {
+				order += "c";
+				check(this === sum && r === ctx, "receiver");
+				check(Object.prototype.toString.call(list) === "[object Arguments]", "type");
+				return list;
+			}
+		}});
+		statement();
+		check(order === "grc", "order");
+		const list = forward(4, 5);
+		check(list.callee === forward && list[0] === 4 && list.length === 2, "custom apply");
+		const strictList = strictForward(3);
+		let threw = false;
+		try { strictList.callee } catch (e) { threw = e instanceof TypeError }
+		check(threw && strictList[0] === 3, "strict callee");
+		delete sum.apply;
+		check(forward(1, 2) === 15 && list[1] === 5, "restored");
+		target = {apply: 1};
+		threw = false;
+		try { forward() } catch (e) { threw = e instanceof TypeError }
+		check(threw, "non-callable");
+		target = Math.max;
+		check(forward(7, 1, 19, 5) === 19, "builtin");
+		target = sum;
+		function changed() { arguments[0] = 6; return sum.apply(ctx, arguments) }
+		function captured() { const set = () => arguments[0] = 8; set(); return sum.apply(ctx, arguments) }
+		function evaluated() { eval("arguments[0] = 9"); return sum.apply(ctx, arguments) }
+		function shadowed() { let arguments = [5, 6]; return sum.apply(ctx, arguments) }
+		function arrow() { return (() => { return sum.apply(ctx, arguments) })() }
+		check(changed(2) === 17 && captured(2) === 19 && evaluated(2) === 20, "other references");
+		check(shadowed(7) === 23 && arrow(8) === 19, "binding");
+		let n;
+		function count() { n = arguments.length }
+		function executor() { return count.apply(null, arguments) }
+		new Promise(executor);
+		check(n === 2, "executor arguments");
+		forward
+	`)
+	for _, in := range got.obj().closure().code.code {
+		if in.op == OpApply && in.a == applyForward {
+			return
+		}
+	}
+	t.Error("did not emit the forwarding call")
+}
+
 func TestRestrictedFunctionAccessors(t *testing.T) {
 	re := New().Realm()
 	got := mustRun(t, re, `
