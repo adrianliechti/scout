@@ -13,7 +13,9 @@ frames and its workers all run on it.
 - Timers and queued tasks run one at a time, in the order they became due:
   a timer when it is due, a task when it was queued. `Context.post` queues a
   task of a document's, `Page.post` one of the page's. `Page.DoFirst` goes
-  ahead of both, for a window's frames and input.
+  ahead of both, for a window's frames and input. After a frame the page's
+  own tasks have a turn of up to 100 ms (`firstTurn`): a busy page still
+  shows how far it is, and isn't slowed down by more frames than that takes.
 - Chrome runs other sites' frames in processes and workers on threads of
   their own. Here both are in a second lane, which gets a quarter of the
   time while the page has work waiting (`asideShare`) and all of it
