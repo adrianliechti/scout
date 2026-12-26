@@ -284,7 +284,7 @@ func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, 
 	}
 	ix := math.Floor(gx)
 	sub := uint8(math.Floor((gx - ix) * 4))
-	by := int(math.Round(y))
+	by := SnapPixel(y)
 	if g.Font.IsColor() && p.strokeW == 0 {
 		// (Skia places a glyph at the nearest quarter pixel)
 		cx := math.Floor(gx*4+0.5) / 4
@@ -441,7 +441,7 @@ func (p *painter) drawIcons(dst *image.RGBA, s string, f *font.Font, obl bool, s
 		ix := math.Floor(gx)
 		gi := p.glyph(g.Font, g.ID, size, uint8(math.Floor((gx-ix)*4)), obl || g.Oblique, g.Bold)
 		if gi.mask != nil {
-			drawGlyphMask(dst, image.Pt(int(ix)+gi.off.X, int(math.Round(y))+gi.off.Y), gi.mask, c)
+			drawGlyphMask(dst, image.Pt(int(ix)+gi.off.X, SnapPixel(y)+gi.off.Y), gi.mask, c)
 		}
 		pen += adv * p.s
 	}

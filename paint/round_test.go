@@ -9,6 +9,35 @@ import (
 	"golang.org/x/image/vector"
 )
 
+// Repainting part of a corner, for example after a color change below
+// it, must leave both its fill and its clip mask unchanged.
+func TestRoundPartialRepaint(t *testing.T) {
+	p := &painter{rz: new(vector.Rasterizer)}
+	all := image.Rect(0, 0, 128, 128)
+	rad := radii{{112.5, 112.5}}
+	for _, r := range []frect{{1.40625, 2.5, 318.59375, 1255}, {0, 0, 320, 1256}, {-40, -22, 650, 740}} {
+		for _, c := range []color.NRGBA{{0, 128, 128, 255}, {200, 30, 90, 100}} {
+			render := func(clip image.Rectangle) (*image.RGBA, *image.Alpha) {
+				dst := image.NewRGBA(clip)
+				fillRect(dst, clip, color.NRGBA{44, 200, 80, 255})
+				p.fillRounded(dst, r, rad, c)
+				return dst, p.roundedMask(clip, r, rad)
+			}
+			full, mask := render(all)
+			for _, clip := range []image.Rectangle{image.Rect(0, 37, 128, 119), image.Rect(23, 7, 96, 88), image.Rect(0, 0, 49, 121)} {
+				part, m := render(clip)
+				for y := clip.Min.Y; y < clip.Max.Y; y++ {
+					for x := clip.Min.X; x < clip.Max.X; x++ {
+						if part.RGBAAt(x, y) != full.RGBAAt(x, y) || m.AlphaAt(x, y) != mask.AlphaAt(x, y) {
+							t.Fatalf("box %v, color %v, clip %v differs at (%d, %d)", r, c, clip, x, y)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 // Rounded rectangles filled, masked and clipped to by their corners are as
 // those rasterized whole.
 func TestRoundParts(t *testing.T) {

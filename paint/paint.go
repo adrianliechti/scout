@@ -124,6 +124,7 @@ type painter struct {
 	stack    []frame // the open groups
 	rz       *vector.Rasterizer
 	roundOps []pathOp // shared only while drawing a single rounded box
+	curves   *roundRaster
 	buf      sfnt.Buffer
 	textBuf  *textBuffer
 
@@ -206,7 +207,7 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 		scratch := rasterizers.Get().(*rasterBuffers)
 		defer rasterizers.Put(scratch)
 		p := &painter{dst: dst.SubImage(band).(*image.RGBA), full: full, opt: opt, s: opt.Scale,
-			ox: clip.X, oy: clip.Y, tree: t, alpha: 1, sh: sh, rz: &scratch.rz, roundOps: scratch.round[:0]}
+			ox: clip.X, oy: clip.Y, tree: t, alpha: 1, sh: sh, rz: &scratch.rz, roundOps: scratch.round[:0], curves: &scratch.curves}
 		p.canvasBox = CanvasSource(p.tree)
 		p.paint(items)
 	}
@@ -232,8 +233,9 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 var rasterizers = sync.Pool{New: func() any { return new(rasterBuffers) }}
 
 type rasterBuffers struct {
-	rz    vector.Rasterizer
-	round [20]pathOp // outer and inner rounded rectangles
+	rz     vector.Rasterizer
+	round  [20]pathOp // outer and inner rounded rectangles
+	curves roundRaster
 }
 
 // A layer lives only until it is drawn into its destination. Its pixels are
@@ -1173,8 +1175,16 @@ func (p *painter) col(c color.NRGBA) color.NRGBA {
 // frect is a rectangle in device pixels.
 type frect struct{ x0, y0, x1, y1 float64 }
 
+// SnapPixel rounds a device coordinate to the nearest pixel. Round ties
+// up even left of or above the origin, and allow for roundoff converting
+// a tile's origin to CSS pixels and back. Moving the origin a whole pixel
+// must move an edge or a text baseline by exactly one pixel.
+func SnapPixel(v float64) int {
+	return int(math.Floor(v + 0.5 + 1e-7))
+}
+
 func (r frect) snap() image.Rectangle {
-	return image.Rect(int(math.Round(r.x0)), int(math.Round(r.y0)), int(math.Round(r.x1)), int(math.Round(r.y1)))
+	return image.Rect(SnapPixel(r.x0), SnapPixel(r.y0), SnapPixel(r.x1), SnapPixel(r.y1))
 }
 
 func (r frect) w() float64 { return r.x1 - r.x0 }

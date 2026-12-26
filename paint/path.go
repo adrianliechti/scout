@@ -67,6 +67,7 @@ func (pa *path) roundRect(r frect, rad radii, rev bool) {
 	if r.empty() {
 		return
 	}
+	pa.round = true
 	pa.ops = slices.Grow(pa.ops, 10)
 	tl, tr, br, bl := rad[0], rad[1], rad[2], rad[3]
 	if !rev {
@@ -174,6 +175,45 @@ func pathBounds(pa *path, clip image.Rectangle) image.Rectangle {
 	return r.Intersect(clip)
 }
 
+// A rounded corner often straddles two tiles or a partial repaint. Flatten
+// the curves before clipping and accumulate coverage one row at a time.
+// Translating the control points into a clipped vector.Rasterizer instead
+// can change the low bits of a pixel when the clip changes.
+type roundRaster struct {
+	lines lines
+	z     coverage
+}
+
+func (p *painter) roundRows(pa *path, parts []image.Rectangle, row func(int, int, []uint8)) {
+	var rr *roundRaster
+	for _, r := range parts {
+		if r.Empty() {
+			continue
+		}
+		if rr == nil {
+			if p.curves == nil {
+				p.curves = new(roundRaster)
+			}
+			rr = p.curves
+			rr.lines = pa.flatten(rr.lines, svgIdentity, .2, 0)
+		}
+		rr.z.fillRows(rr.lines, r, false, false, row)
+	}
+}
+
+func (p *painter) fillCurves(dst *image.RGBA, pa *path, c color.NRGBA, parts []image.Rectangle) {
+	s := premulRound(c)
+	p.roundRows(pa, parts, func(x, y int, cov []uint8) {
+		blendColor(dst.Pix[dst.PixOffset(x, y):], s, cov)
+	})
+}
+
+func (p *painter) maskCurves(m *image.Alpha, pa *path, parts []image.Rectangle) {
+	p.roundRows(pa, parts, func(x, y int, cov []uint8) {
+		copy(m.Pix[m.PixOffset(x, y):], cov)
+	})
+}
+
 // fillPath fills a path with a color (source-over, antialiased).
 func (p *painter) fillPath(dst *image.RGBA, pa *path, c color.NRGBA) {
 	if c.A == 0 {
@@ -181,6 +221,10 @@ func (p *painter) fillPath(dst *image.RGBA, pa *path, c color.NRGBA) {
 	}
 	r := pathBounds(pa, dst.Bounds())
 	if r.Empty() {
+		return
+	}
+	if pa.round {
+		p.fillCurves(dst, pa, c, []image.Rectangle{r})
 		return
 	}
 	p.rasterize(r, pa)
@@ -197,6 +241,10 @@ func (p *painter) maskPath(bounds image.Rectangle, pa *path) *image.Alpha {
 func (p *painter) maskPathInto(m *image.Alpha, pa *path) *image.Alpha {
 	bounds := m.Bounds()
 	if bounds.Empty() || !pa.started {
+		return m
+	}
+	if pa.round {
+		p.maskCurves(m, pa, []image.Rectangle{bounds})
 		return m
 	}
 	p.rasterize(bounds, pa)
