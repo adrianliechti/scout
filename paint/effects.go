@@ -315,20 +315,6 @@ func (p *painter) popEffect(g *fxGroup) {
 	if len(st.Filter) > 0 {
 		layer = p.filters(it, layer, st.Filter, false)
 	}
-	if st.ClipShape != nil {
-		if m := p.shapeMask(it, layer.Bounds(), g.buf.clip); m != nil {
-			mulAlpha(layer, m)
-			g.buf.clip = m
-		}
-	}
-	if st.ClipRef != "" {
-		if m := p.clipRef(it, st.ClipRef, layer.Bounds()); m != nil {
-			mulAlpha(layer, m)
-		}
-	}
-	if len(st.MaskLayers) > 0 {
-		mulAlpha(layer, p.mask(it, layer.Bounds()))
-	}
 	r := layer.Bounds().Intersect(p.dst.Bounds())
 	if cr, ok := p.groupClip(it); ok {
 		r = r.Intersect(p.boxRect(b, cr))
@@ -341,12 +327,33 @@ func (p *painter) popEffect(g *fxGroup) {
 	if b == p.tree.Root {
 		mode = layout.BlendNormal
 	}
+	opacity := g.alpha * it.Opacity
+	if st.ClipShape != nil {
+		if shape := p.shapeMask(it, layer.Bounds(), g.buf.clip); shape != nil {
+			g.buf.clip = shape
+			// With just one mask and no blending or opacity adjustment,
+			// source-over applies exactly the same rounding as mulAlpha.
+			if m == nil && mode == layout.BlendNormal && opacity == 1 && st.ClipRef == "" && len(st.MaskLayers) == 0 && r.In(shape.Rect) {
+				m = shape
+			} else {
+				mulAlpha(layer, shape)
+			}
+		}
+	}
+	if st.ClipRef != "" {
+		if m := p.clipRef(it, st.ClipRef, layer.Bounds()); m != nil {
+			mulAlpha(layer, m)
+		}
+	}
+	if len(st.MaskLayers) > 0 {
+		mulAlpha(layer, p.mask(it, layer.Bounds()))
+	}
 	if mode != layout.BlendNormal && p.depth == 0 && p.opt.NoCanvas && p.opt.Below != nil {
 		// a transparent layer of a compositor: what it blends with is
 		// below it, which it paints there
 		p.fillBelow(it, r)
 	}
-	composite(p.dst, r, layer, g.alpha*it.Opacity, m, mode)
+	composite(p.dst, r, layer, opacity, m, mode)
 }
 
 // backdrop applies a box's backdrop-filter (Filter Effects 2 §3): what is
@@ -938,6 +945,18 @@ func composite(dst *image.RGBA, r image.Rectangle, src *image.RGBA, opacity floa
 			sp := s[4*x : 4*x+4 : 4*x+4]
 			dp := d[4*x : 4*x+4 : 4*x+4]
 			if mode == layout.BlendNormal {
+				if a == 255 {
+					if sa == 255 {
+						copy(dp, sp)
+						continue
+					}
+					ia := 255 - sa
+					dp[0] = sp[0] + uint8((uint32(dp[0])*ia+127)/255)
+					dp[1] = sp[1] + uint8((uint32(dp[1])*ia+127)/255)
+					dp[2] = sp[2] + uint8((uint32(dp[2])*ia+127)/255)
+					dp[3] = sp[3] + uint8((uint32(dp[3])*ia+127)/255)
+					continue
+				}
 				// source-over
 				var sv [4]uint32
 				for c := 0; c < 4; c++ {

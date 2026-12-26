@@ -36,6 +36,39 @@ func TestEffectBufferReuse(t *testing.T) {
 	}
 }
 
+func TestCompositeClipShape(t *testing.T) {
+	// Every combination of source and mask alpha, with an offset tile
+	// inside a larger layer. Masking in-place used to be a separate pass.
+	r := image.Rect(-5, 8, 251, 264)
+	layer := image.NewRGBA(r.Inset(-3))
+	m := image.NewAlpha(layer.Bounds())
+	dst, want := image.NewRGBA(r), image.NewRGBA(r)
+	for y := range 256 {
+		for x := range 256 {
+			i, j := r.Min.X+x, r.Min.Y+y
+			a := uint8(y)
+			layer.SetRGBA(i, j, color.RGBA{a, a / 2, a / 3, a})
+			m.SetAlpha(i, j, color.Alpha{uint8(x)})
+			dst.SetRGBA(i, j, color.RGBA{43, 32, 100, 177})
+		}
+	}
+	copy(want.Pix, dst.Pix)
+	composite(dst, r, layer, 1, m, layout.BlendNormal)
+	mulAlpha(layer, m)
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			s, d := layer.PixOffset(x, y), want.PixOffset(x, y)
+			ia := 255 - int(layer.Pix[s+3])
+			for c := range 4 {
+				want.Pix[d+c] = layer.Pix[s+c] + uint8((int(want.Pix[d+c])*ia+127)/255)
+			}
+		}
+	}
+	if !bytes.Equal(dst.Pix, want.Pix) {
+		t.Error("combining the mask with source-over changed the pixels")
+	}
+}
+
 func BenchmarkPaintClippedLayers(b *testing.B) {
 	root, s := layouttest.Parse(`<!doctype html><style>
 	body{margin:0;background-color:#fefefe}
