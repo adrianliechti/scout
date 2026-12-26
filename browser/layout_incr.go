@@ -363,17 +363,40 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 		for n, e := range ly.styles {
 			if nl := s.refont(e.ls, e.es); nl != e.ls {
 				old[n] = e
-				ly.styles[n] = lyEntry{e.es, nl}
+				ly.styles[n] = lyEntry{es: e.es, ls: nl}
 			}
 		}
 		for k, e := range ly.pseudo {
 			if nl := s.refont(e.ls, e.es); nl != e.ls {
 				oldPseudo[k] = e
-				ly.pseudo[k] = lyEntry{e.es, nl}
+				ly.pseudo[k] = lyEntry{es: e.es, ls: nl}
 			}
 		}
 	}
 	if g := &ly.generated; g.used && (g.stale || len(ly.changes) > 0 || len(old) > 0 || len(oldPseudo) > 0) {
+		// what is above a change may count from now on
+		seen := map[*html.Node]bool{}
+		changed := func(n *html.Node) {
+			for ; n != nil && !seen[n]; n = c.lyFlatParent(n) {
+				seen[n] = true
+				if e, ok := ly.styles[n]; ok && e.quiet {
+					e.quiet = false
+					ly.styles[n] = e
+				}
+			}
+		}
+		for n := range self {
+			changed(n)
+		}
+		for n := range old {
+			changed(n)
+		}
+		for k := range oldPseudo {
+			changed(k.n)
+		}
+		for _, n := range dropped {
+			changed(n)
+		}
 		s.lyRegenerate(documentElement(c.doc), func(k cssStyleKey) {
 			if e, ok := ly.pseudo[k]; ok {
 				oldPseudo[k] = e

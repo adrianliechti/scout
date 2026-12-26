@@ -20,6 +20,7 @@ type lyGenerated struct {
 	used   bool // a pseudo-element has some
 	missed bool // one was laid out without its texts: the layout is redone
 	stale  bool // the texts are computed anew though nothing changed
+	items  bool // one shows the list-item counter, which lists count with
 	// the texts of the counters and quotes in the content of a
 	// pseudo-element, in order
 	texts map[cssStyleKey][]string
@@ -112,6 +113,9 @@ type cssCounter struct {
 // counterWalk computes the texts of a document.
 type counterWalk struct {
 	s        *lyStyler
+	items    bool                    // lists count (lyGenerated.items)
+	missed   bool                    // they didn't, though one shows their counter
+	kids     []*html.Node            // the children of the elements the walk is in
 	counters map[string][]cssCounter // the innermost last
 	made     []cssCounterMade
 	quotes   int
@@ -125,9 +129,21 @@ type cssCounterMade struct {
 
 // lyGenerate computes the texts of generated content.
 func (s *lyStyler) lyGenerate(root *html.Node) map[cssStyleKey][]string {
-	w := &counterWalk{s: s, counters: map[string][]cssCounter{}, texts: map[cssStyleKey][]string{}}
-	w.element(root, nil)
-	return w.texts
+	g := &s.c.lyState().generated
+	for {
+		w := &counterWalk{s: s, items: g.items, counters: map[string][]cssCounter{}, texts: map[cssStyleKey][]string{}}
+		w.element(root, nil)
+		if !w.missed {
+			return w.texts
+		}
+		g.items = true
+		for n, e := range s.styles {
+			if e.quiet {
+				e.quiet = false
+				s.styles[n] = e
+			}
+		}
+	}
 }
 
 // reset makes a counter of the children of in, or sets the one a sibling made.
@@ -154,11 +170,11 @@ func (w *counterWalk) change(in *html.Node, name string, n int, add bool) {
 }
 
 // ops applies the counter properties of an element or pseudo-element whose
-// siblings are the children of in. It reports whether it increments or sets
-// the list-item counter.
-func (w *counterWalk) ops(es *cssElemStyle, in *html.Node) (item bool) {
+// siblings are the children of in. It reports whether it has some, and
+// whether it increments or sets the list-item counter.
+func (w *counterWalk) ops(es *cssElemStyle, in *html.Node) (counts, item bool) {
 	if !slices.ContainsFunc(es.matched, func(m cssMatched) bool { return m.block.counts }) {
-		return false
+		return false, false
 	}
 	c := w.s.c
 	for _, op := range cssParseCounterOps(c.cssGet(es, "counter-reset")) {
@@ -172,18 +188,24 @@ func (w *counterWalk) ops(es *cssElemStyle, in *html.Node) (item bool) {
 		w.change(in, op.name, op.n, false)
 		item = item || op.name == "list-item"
 	}
-	return item
+	return true, item
 }
 
 // element walks an element with its subtree; parent is its parent in the
-// flat tree.
-func (w *counterWalk) element(n, parent *html.Node) {
+// flat tree. It reports whether they do nothing to counters and quotes and
+// show none. The next walks then pass them by until something in them
+// changes: most of a document does not count, and all of it was walked for
+// each of its layouts.
+func (w *counterWalk) element(n, parent *html.Node) (quiet bool) {
 	s := w.s
 	ls := s.Style(n)
 	if ls == nil || ls.Display == layout.DisplayNone {
-		return
+		return true
 	}
 	e := s.styles[n]
+	if e.quiet {
+		return true
+	}
 	if contain := ls.Contain != 0 || ls.ContentVisibility != layout.CVVisible; contain && cssContainsStyle(s.c, e.es, ls) {
 		// counters and quotes in it don't change those after it
 		counters, quotes, made := w.counters, w.quotes, w.made
@@ -194,12 +216,20 @@ func (w *counterWalk) element(n, parent *html.Node) {
 		w.made = slices.Clip(made)
 		defer func() { w.counters, w.quotes, w.made = counters, quotes, made }()
 	}
-	list := isTag(n, "ol", "ul", "menu")
-	if list {
+	// (an element may come to skip its contents without a change)
+	quiet = ls.ContentVisibility != layout.CVAuto
+	if w.items && isTag(n, "ol", "ul", "menu") {
 		w.reset(parent, "list-item", listStart(n))
+		quiet = false
 	}
-	// (display: contents makes no box, which counts)
-	if item := ls.Display != layout.DisplayContents && w.ops(e.es, parent); ls.Display == layout.DisplayListItem && !item && isTag(n, "li") {
+	item := false
+	if ls.Display != layout.DisplayContents { // (which makes no box, which counts)
+		var counts bool
+		counts, item = w.ops(e.es, parent)
+		quiet = quiet && !counts
+	}
+	if w.items && ls.Display == layout.DisplayListItem && !item && isTag(n, "li") {
+		quiet = false
 		by := 1
 		if parent != nil && isTag(parent, "ol") && hasAttr(parent, "reversed") {
 			by = -1
@@ -218,17 +248,20 @@ func (w *counterWalk) element(n, parent *html.Node) {
 	}
 	made := len(w.made)
 	if ls.Display == layout.DisplayListItem {
-		w.pseudo(n, "marker")
+		quiet = w.pseudo(n, "marker") && quiet
 	}
-	w.pseudo(n, "before")
+	quiet = w.pseudo(n, "before") && quiet
 	if w.enters(n, ls) {
-		for _, ch := range s.Children(n, nil) {
+		first := len(w.kids)
+		w.kids = s.Children(n, w.kids)
+		for _, ch := range w.kids[first:] {
 			if ch.Type == html.ElementNode {
-				w.element(ch, n)
+				quiet = w.element(ch, n) && quiet
 			}
 		}
+		w.kids = w.kids[:first]
 	}
-	w.pseudo(n, "after")
+	quiet = w.pseudo(n, "after") && quiet
 	// the counters made below n end with it
 	for _, m := range w.made[min(made, len(w.made)):] {
 		if l := w.counters[m.name]; m.in == n && len(l) > 0 {
@@ -236,6 +269,11 @@ func (w *counterWalk) element(n, parent *html.Node) {
 		}
 	}
 	w.made = w.made[:made]
+	if quiet {
+		e.quiet = true
+		s.styles[n] = e
+	}
+	return quiet
 }
 
 // enters reports whether the children of n have boxes.
@@ -290,31 +328,31 @@ func listStart(n *html.Node) int {
 }
 
 // pseudo applies the counters of a pseudo-element of n, and evaluates those
-// its content shows.
-func (w *counterWalk) pseudo(n *html.Node, which string) {
+// its content shows. It reports whether it has neither.
+func (w *counterWalk) pseudo(n *html.Node, which string) (quiet bool) {
 	s, c := w.s, w.s.c
 	k := cssStyleKey{n, which}
 	e, ok := s.pseudo[k]
 	if ok && e.ls == nil {
-		return
+		return true
 	}
 	es := e.es
 	if es == nil {
 		es = c.cssStyleOf(n, which)
 	}
 	if len(es.matched) == 0 {
-		return
+		return true
 	}
 	content := c.cssGet(es, "content")
 	if content == "none" || content == "normal" {
-		return
+		return true
 	}
 	if !ok && c.cssGet(es, "display") == "none" {
-		return
+		return true
 	}
-	w.ops(es, n)
+	counts, _ := w.ops(es, n)
 	if !cssCounts(content) {
-		return
+		return !counts
 	}
 	var out []string
 	for _, v := range cssParseComponents(content) {
@@ -341,6 +379,7 @@ func (w *counterWalk) pseudo(n *html.Node, which string) {
 		}
 	}
 	w.texts[k] = out
+	return false
 }
 
 func cssIsCounterFn(v *cssValue) bool {
@@ -358,7 +397,9 @@ func (w *counterWalk) counter(v *cssValue) string {
 		}
 		return ""
 	}
-	l := w.counters[arg(0)]
+	name := arg(0)
+	w.missed = w.missed || name == "list-item" && !w.items
+	l := w.counters[name]
 	if strings.EqualFold(v.tok.value, "counter") {
 		n := 0
 		if len(l) > 0 {

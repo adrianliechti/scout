@@ -254,7 +254,8 @@ const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 const pick = (a) => a[Math.floor(rnd() * a.length)];
 const css = ['p { margin: 3px }', '.a { color: green; padding: 2px }', ':host { display: block; border: 1px solid }', ':host(.b) { color: navy; font-size: 18px }',
   '::slotted(*) { letter-spacing: 1px }', '::slotted(.a) { color: red; display: inline-block }', 'slot { color: purple }', 'slot[name=x] { font-weight: bold; display: block }',
-  '.a + * { text-indent: 4px }', '* > :first-child { padding-left: 5px }', 'div { line-height: 1.5 }', '.b slot { font-style: italic }', 'span { font-size: 1.2em }'];
+  '.a + * { text-indent: 4px }', '* > :first-child { padding-left: 5px }', 'div { line-height: 1.5 }', '.b slot { font-style: italic }', 'span { font-size: 1.2em }',
+  '.a { counter-increment: k }', '.b::before { content: counter(k) open-quote }', 'section::after { content: counters(k, "."); counter-reset: k 3 }'];
 const roots = () => { const out = [document.body]; for (let i = 0; i < out.length; i++) for (const e of out[i].querySelectorAll('*')) if (e.shadowRoot) out.push(e.shadowRoot); return out; };
 const els = () => roots().flatMap((r) => [...r.querySelectorAll('*:not(style)')]);
 const make = (depth) => {
