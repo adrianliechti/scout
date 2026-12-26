@@ -517,25 +517,43 @@ func (r *Runtime) createListFromArrayLike(v Value) []Value {
 		panic(r.newTypeError("CreateListFromArrayLike called on non-object"))
 	}
 	o := v.obj()
-	if !o.isExotic() && o.flags&objFastArray != 0 && (o.class == classArray || o.class == classArguments) {
-		if o.class == classArray || int(r.toLength(r.get(o, atomLength, v))) == len(o.elements()) {
-			elems := o.elements()
-			out := make([]Value, len(elems))
-			for i, x := range elems {
-				if x.isEmpty() {
-					x = r.get(o, indexAtom(uint32(i)), v)
-				}
-				out[i] = x
+	if !o.isExotic() && o.flags&objFastArray != 0 && o.class == classArray {
+		elems := o.elements()
+		out := make([]Value, len(elems))
+		for i, x := range elems {
+			if x.isEmpty() {
+				x = r.get(o, indexAtom(uint32(i)), v)
 			}
-			return out
+			out[i] = x
 		}
+		return out
 	}
 	n := r.toLength(r.get(o, atomLength, v))
 	if n > 1<<24 {
 		panic(r.newRangeError("too many arguments"))
 	}
 	out := make([]Value, n)
-	for i := int64(0); i < n; i++ {
+	// f.apply(this, arguments) can copy the dense elements directly.
+	// A mapped parameter is read from its cell. A hole can invoke a
+	// prototype getter and change later elements, so resume ordinary
+	// property reads there, without reading length again.
+	start := 0
+	if o.class == classArguments && o.flags&objFastArray != 0 {
+		elems := o.elements()
+		var cells []*Cell
+		if d, ok := o.internal().(*argumentsData); ok {
+			cells = d.cells
+		}
+		for start < len(out) && start < len(elems) && !elems[start].isEmpty() {
+			x := elems[start]
+			if start < len(cells) && cells[start] != nil {
+				x = cells[start].v
+			}
+			out[start] = x
+			start++
+		}
+	}
+	for i := int64(start); i < n; i++ {
 		out[i] = r.get(o, r.indexKey(uint32(i)), v)
 	}
 	return out
