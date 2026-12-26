@@ -719,6 +719,7 @@ type cssHasArgs struct {
 	attrState, structural bool
 	text                  bool // :dir(), which dir=auto reads from text
 	outside               bool // a selector inside an argument may start outside the anchor
+	outsideTree           bool // a tree edit can change that part of the selector
 	// :valid, :checked, :placeholder-shown...: form state, which the text
 	// of a textarea or option and the options of a select change too
 	form bool
@@ -921,7 +922,10 @@ func (h *cssHasArgs) add(l *selectorList, outer *compoundSel) {
 							subject = required
 						}
 						for _, arg := range s.list.sels {
-							h.outside = h.outside || len(arg.combs) != 0
+							if len(arg.combs) != 0 {
+								h.outside = true
+								h.outsideTree = h.outsideTree || !cssStaticAncestors(arg)
+							}
 						}
 						h.add(s.list, subject)
 					}
@@ -932,6 +936,25 @@ func (h *cssHasArgs) add(l *selectorList, outer *compoundSel) {
 			}
 		}
 	}
+}
+
+// In :has(.x:not(.a > .b .y)), inserting or removing a subtree cannot
+// change the .a > .b ancestors of an existing .y outside that subtree.
+// The inserted/removed subtree itself is already checked along the path
+// to its anchors. Sibling combinators and pseudo-classes such as
+// :first-child on an ancestor still need the wider check.
+func cssStaticAncestors(arg *complexSel) bool {
+	for i, comb := range arg.combs {
+		if comb != ' ' && comb != '>' {
+			return false
+		}
+		for _, s := range arg.comps[i].simples {
+			if s.kind == skPseudo {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // cssMutation is what a mutation touched, for the arguments of :has():
@@ -1176,6 +1199,7 @@ func (inv *cssInvalidator) hasAnchors(rec *mutationRecord, m *cssMutation) {
 	var anchors []anchor
 	tree := rootOf(rec.target)
 	add := func(sc *cssScope, own bool) {
+		var outside []int
 		for i := range sc.hasAnchors {
 			if a := &sc.hasAnchors[i]; own || a.host {
 				if m == nil {
@@ -1184,7 +1208,7 @@ func (inv *cssInvalidator) hasAnchors(rec *mutationRecord, m *cssMutation) {
 				if !a.relevant(m, rec.target) {
 					continue
 				}
-				if a.args.outside {
+				if a.args.outside && (a.args.outsideTree || a.reach != 0 || a.host || m.typ == "attributes" || m.states != 0) {
 					// In :has(.x:not([data-q] .y)), [data-q] can be
 					// on or above the anchor. Check the subjects of
 					// these rules anywhere in the tree.
@@ -1193,20 +1217,20 @@ func (inv *cssInvalidator) hasAnchors(rec *mutationRecord, m *cssMutation) {
 						inv.all = true
 						return
 					}
-					var entries []int
 					for _, l := range a.lists {
 						for _, r := range ix.has[l] {
-							entries = append(entries, r.entry)
+							outside = append(outside, r.entry)
 						}
-					}
-					if len(entries) > 0 {
-						w := inv.ruleWalk(sc, tree, "")
-						w.below(tree, w.index(entries))
 					}
 					continue
 				}
 				anchors = append(anchors, anchor{a, sc})
 			}
+		}
+		// Check the subjects of all the affected rules in a single walk.
+		if len(outside) > 0 {
+			w := inv.ruleWalk(sc, tree, "")
+			w.below(tree, w.index(outside))
 		}
 	}
 	add(inv.c.cssUAScope(), true)
