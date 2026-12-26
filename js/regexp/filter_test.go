@@ -7,6 +7,27 @@ import (
 	"unicode/utf16"
 )
 
+// interpreted returns re without what is known of how matches start, so that
+// nothing but the program decides.
+func interpreted(re *Regexp) *Regexp {
+	plain := &Regexp{ngroups: re.ngroups, names: re.names, flags: re.flags, unicode: re.unicode,
+		prog: re.prog, classes: re.classes, lits: re.lits, brefs: re.brefs, nregs: re.nregs}
+	plain.once.Do(func() {})
+	for i := range plain.code {
+		plain.code[i].uses.Store(-1)
+	}
+	return plain
+}
+
+// generated returns a regular expression with its program.
+func generated(pattern, flags string) (*Regexp, error) {
+	re, err := Compile(utf16.Encode([]rune(pattern)), flags)
+	if err == nil {
+		re.once.Do(re.generate)
+	}
+	return re, err
+}
+
 func randomPattern(rnd *rand.Rand, depth int) string {
 	atoms := []string{"a", "b", "c", "[ab]", "[^a]", ".", "\\w", "\\b", "^", "$", "(?=a)", "(?!b)", "(?<=a)", "é", "\\u{1f600}", "\\W", "ab", ""}
 	if depth <= 0 {
