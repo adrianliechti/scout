@@ -212,6 +212,7 @@ func (c *Context) deferFile(f *polyfillFile) {
 	}
 	c.lazyGroups[f.name] = g
 	secure := c.isSecureContext()
+	nativeRTC := f.name == "webrtc.js" && c.page.b.opts.WebRTC
 	for i, d := range f.defines {
 		o := c.lazyObjectOf(d.path)
 		if o == nil {
@@ -220,6 +221,10 @@ func (c *Context) deferFile(f *polyfillFile) {
 		objs[i] = o
 		for _, k := range d.keys {
 			if k.secure && !secure {
+				continue
+			}
+			// Match webrtc.js even for feature detection before the file runs.
+			if nativeRTC && (k.name == "RTCRtpScriptTransform" || k.name == "RTCEncodedAudioFrame" || k.name == "RTCEncodedVideoFrame") {
 				continue
 			}
 			if key, ok := c.surfaceAtom(k.name); ok {

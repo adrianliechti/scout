@@ -180,3 +180,88 @@ func TestCaptureDeviceOrigins(t *testing.T) {
 		t.Fatal("camera identifier changed on return to the same origin")
 	}
 }
+
+func TestCapturePermissionsPolicy(t *testing.T) {
+	input := &inputPicker{syntheticCapture: testCapture(t)}
+	p, eval := rtcPage(t, browser.Options{MediaCapture: input})
+	blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=()")
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<!doctype html><title>Blocked</title>"))
+	}))
+	defer blocked.Close()
+	if err := p.Navigate(t.Context(), blocked.URL); err != nil {
+		t.Fatal(err)
+	}
+	eval(`(async () => {
+		const md = navigator.mediaDevices, results = [(await md.enumerateDevices()).length];
+		for (const name of ['microphone', 'camera'])
+			results.push((await navigator.permissions.query({name})).state);
+		for (const constraints of [{audio:true}, {video:true}, {audio:true,video:true}])
+			results.push(await md.getUserMedia(constraints).then(() => 'allowed', e => e.name));
+		return results.join();
+	})().then(v => window.result = v, e => window.result = String(e))`)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		if got, ok := eval("window.result").AsString(); ok {
+			input.mu.Lock()
+			defer input.mu.Unlock()
+			if got != "0,denied,denied,NotAllowedError,NotAllowedError,NotAllowedError" || len(input.asked)+len(input.opened) != 0 {
+				t.Fatalf("blocked page got %q, asked %v, opened %v", got, input.asked, input.opened)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("missing permission result")
+}
+
+type unplugInput struct {
+	syntheticCapture
+	unplug context.Context
+}
+
+func (d unplugInput) Capture(ctx context.Context, kind string, frame func(browser.MediaTrack, browser.MediaSample)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	unwatch := context.AfterFunc(d.unplug, cancel)
+	defer unwatch()
+	return d.syntheticCapture.Capture(ctx, kind, frame)
+}
+
+// Device loss ends every live clone and flushes the recorder. An explicit
+// track.stop() must not fire an ended event or stop the other consumers.
+func TestCaptureEnded(t *testing.T) {
+	ctx, unplug := context.WithCancel(t.Context())
+	defer unplug()
+	_, eval := rtcPage(t, browser.Options{MediaCapture: unplugInput{testCapture(t), ctx}})
+	eval(`(async () => {
+		const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+		const [mic] = stream.getTracks(), copy = mic.clone(), stopped = mic.clone();
+		const events = [];
+		mic.onended = () => events.push('mic');
+		copy.onended = () => events.push('copy');
+		stopped.onended = () => events.push('stopped');
+		stopped.stop();
+		const recorder = new MediaRecorder(stream);
+		let data = 0;
+		recorder.ondataavailable = e => data += e.data.size;
+		recorder.onstop = () => events.push('stop');
+		recorder.start(60);
+		window.state = () => [mic.readyState, copy.readyState, stream.active, recorder.state, events.sort(), data > 0].join();
+	})().catch(e => window.problem = String(e))`)
+	awaitState := func(want string) {
+		t.Helper()
+		var state string
+		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
+			state, _ = eval("window.problem || window.state?.()").AsString()
+			if state == want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("got %q, want %q", state, want)
+	}
+	awaitState("live,live,true,recording,,true")
+	unplug()
+	awaitState("ended,ended,false,inactive,copy,mic,stop,true")
+}

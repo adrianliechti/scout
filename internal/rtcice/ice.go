@@ -43,6 +43,19 @@ type Agent struct {
 	checking    map[netip.AddrPort]struct{}
 	outstanding map[transaction]chan reply
 	packets     chan []byte
+	stats       Stats
+}
+
+// Stats counts datagrams on the selected transport, excluding ICE checks.
+type Stats struct {
+	PacketsSent, BytesSent         uint64
+	PacketsReceived, BytesReceived uint64
+}
+
+func (a *Agent) Stats() Stats {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.stats
 }
 
 type parameters struct{ fragment, password string }
@@ -94,7 +107,13 @@ func (a *Agent) Write(packet []byte) error {
 	if !addr.IsValid() {
 		return errors.New("ICE has no nominated address")
 	}
-	_, err := a.conn.WriteToUDPAddrPort(packet, addr)
+	n, err := a.conn.WriteToUDPAddrPort(packet, addr)
+	if err == nil {
+		a.mu.Lock()
+		a.stats.PacketsSent++
+		a.stats.BytesSent += uint64(n)
+		a.mu.Unlock()
+	}
 	return err
 }
 
@@ -313,11 +332,15 @@ func (a *Agent) read() {
 				default:
 				}
 			}
-		} else if a.best == addr && len(a.packets) < cap(a.packets) && len(packet) > 0 &&
+		} else if a.best == addr && len(packet) > 0 &&
 			(packet[0] >= 20 && packet[0] <= 25 || packet[0]>>6 == 2) {
-			select {
-			case a.packets <- bytes.Clone(packet):
-			default:
+			a.stats.PacketsReceived++
+			a.stats.BytesReceived += uint64(n)
+			if len(a.packets) < cap(a.packets) {
+				select {
+				case a.packets <- bytes.Clone(packet):
+				default:
+				}
 			}
 		}
 		a.mu.Unlock()

@@ -19,6 +19,7 @@ type rtcMediaSource struct {
 	refs      int
 	ended     bool
 	wave      *rtcWaveform
+	capture   context.Context // ends with the input, nil for remote tracks
 	cancel    context.CancelFunc
 	kind      mp4.Kind
 	timescale uint32

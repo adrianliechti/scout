@@ -198,7 +198,7 @@ func (d *rtcInputs) start(device rtcDevice) rtcCapture {
 		}
 	}
 	ctx, cancel := context.WithCancel(d.ctx)
-	source := &rtcMediaSource{kind: mp4.Audio, timescale: 48000, cancel: cancel}
+	source := &rtcMediaSource{kind: mp4.Audio, timescale: 48000, capture: ctx, cancel: cancel}
 	if device.kind == "video" {
 		source.kind, source.timescale = mp4.Video, 90000
 	}

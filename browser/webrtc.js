@@ -536,19 +536,24 @@
       s.transactionId = uuid();
       return {
         codecs: [], headerExtensions: [], rtcp: { cname: s.pc.local ? s.pc.cname : '', reducedSize: false },
-        encodings: [{ active: true, adaptivePtime: false, networkPriority: 'low', priority: 'low' }], transactionId: s.transactionId,
+        encodings: [{ active: s.active, adaptivePtime: false, networkPriority: 'low', priority: 'low' }], transactionId: s.transactionId,
       };
     },
-    getStats() { return promise(() => { snd(this); return emptyReport(); }); },
+    getStats() {
+      return promise(() => {
+        const s = snd(this);
+        return s.pc.networkICE && !s.pc.closed && sends(s.tx.currentDirection) ? statsOf(s.pc, this) : emptyReport();
+      });
+    },
     replaceTrack(withTrack) {
       return promise(() => {
         const s = snd(this);
         needExec(arguments, 1, 'replaceTrack', 'RTCRtpSender');
         if (withTrack !== null && !isTrack(withTrack)) throw new TypeError(execMsg('replaceTrack', 'RTCRtpSender', "parameter 1 is not of type 'MediaStreamTrack'."));
-        if (s.pc.closed) throw domError('The peer connection is closed.', 'InvalidStateError');
+        if (s.pc.closed || s.tx.stopping) throw domError('The sender is stopped.', 'InvalidStateError');
         if (withTrack && TRACKS.get(withTrack).kind !== s.kind) throw new TypeError('The track kind does not match the sender kind.');
         s.track = withTrack;
-        if (s.pc.networkICE) syncNetworkMedia(s.pc);
+        bindNetworkTrack(s.tx);
       });
     },
     setParameters(parameters, setParameterOptions = undefined) {
@@ -556,9 +561,14 @@
         const s = snd(this);
         needExec(arguments, 1, 'setParameters', 'RTCRtpSender');
         if (!isObject(parameters)) throw new TypeError(execMsg('setParameters', 'RTCRtpSender', "The provided value is not of type 'RTCRtpSendParameters'."));
-        if (s.pc.closed) throw domError('The peer connection is closed.', 'InvalidStateError');
+        if (s.pc.closed || s.tx.stopping) throw domError('The sender is stopped.', 'InvalidStateError');
         if (s.transactionId === null || parameters.transactionId !== s.transactionId) throw domError('Read-only field modified in setParameters().', 'InvalidModificationError');
+        const encodings = parameters.encodings;
+        if (!encodings || encodings.length !== 1) throw domError('Cannot change the number of encodings.', 'InvalidModificationError');
+        const active = encodings[0].active;
         s.transactionId = null;
+        s.active = active === undefined || !!active;
+        bindNetworkTrack(s.tx);
       });
     },
     setStreams() {
@@ -660,6 +670,7 @@
       if (s.stopping) return;
       s.stopping = true;
       s.direction = 'stopped';
+      bindNetworkTrack(s);
       endTrack(s.receiver.track);
       needNegotiation(s.pc);
     },
@@ -672,7 +683,7 @@
     const rtrack = newTrack(MediaStreamTrack, { kind, id: uuid(), label: `remote ${kind}`, muted: true });
     ts.sender = new RTCRtpSender(KEY, {
       pc, kind, track, streams: streams || [], ssrc: u32(), rtxSsrc: kind === 'video' ? u32() : 0, trackId: track ? TRACKS.get(track).id : uuid(),
-      dtmf: kind === 'audio' ? new RTCDTMFSender(KEY) : null, transactionId: null,
+      dtmf: kind === 'audio' ? new RTCDTMFSender(KEY) : null, transactionId: null, tx: ts, active: true,
     });
     ts.receiver = new RTCRtpReceiver(KEY, { pc, track: rtrack, playoutDelayHint: null, jitterBufferTarget: null });
     const t = new RTCRtpTransceiver(KEY, ts);
@@ -735,6 +746,7 @@
       for (const c of r.certificates) if (CERTS.get(c).expires <= Date.now()) throw domError(`${where}Expired certificate(s).`, 'InvalidAccessError');
     }
     if (o.encodedInsertableStreams !== undefined && !base) r.encodedInsertableStreams = !!o.encodedInsertableStreams;
+    if (N.rtcOpenICE && r.encodedInsertableStreams) throw domError('Encoded media transforms are unavailable.', 'NotSupportedError');
     if (o.iceServers !== undefined) {
       if (!isObject(o.iceServers)) throw new TypeError(`${read('iceServers')}The provided value cannot be converted to a sequence.`);
       r.iceServers = Array.from(o.iceServers, (srv) => {
@@ -949,8 +961,17 @@
     s.networkICE.remote(section.ufrag, section.pwd, !!parsed.iceLite);
     for (const media of parsed.sections) for (const candidate of media.candidates) sendRemoteICE(s, candidate);
   };
+  // A sender can change or stop its source even with another offer pending.
+  // Use the last negotiated media parameters until the next answer.
+  const bindNetworkTrack = (ts) => {
+    const m = ts.media;
+    if (!m || ts.pc.closed) return;
+    const sn = SENDERS.get(ts.sender);
+    const send = !ts.stopping && m.sending && sn.active && sn.track && TRACKS.get(sn.track).source;
+    ts.pc.networkICE.media(m.config, ts.stopping ? null : m.receive, send || null);
+  };
   const syncNetworkMedia = (s) => {
-    if (!s.networkICE || !s.local || !s.remoteParsed || s.signalingState !== 'stable') return;
+    if (s.closed || !s.networkICE || !s.local || !s.remoteParsed || s.signalingState !== 'stable') return;
     const local = parseSDP(s.local.sdp, 'setLocalDescription');
     for (const t of s.transceivers) {
       const ts = TRANSCEIVERS.get(t), sn = SENDERS.get(ts.sender);
@@ -962,13 +983,17 @@
       const name = ts.kind === 'audio' ? 'opus/' : 'h264/';
       const payloads = answer.fmts.filter((pt) => (answer.rtpmap.get(pt) || '').toLowerCase().startsWith(name) && offer.fmts.includes(pt)).map(Number);
       const midExt = offer.extmap.find((pair) => pair[1] === 'urn:ietf:params:rtp-hdrext:sdes:mid');
-      const sending = sends(ts.currentDirection) && answer.port;
+      const accepted = offer.port !== 0 && answer.port !== 0;
+      const sending = accepted && sends(ts.currentDirection);
+      const receiving = accepted && (ts.currentDirection === 'recvonly' || ts.currentDirection === 'sendrecv');
       const pcmu = ts.kind === 'audio' && sending ? answer.fmts.find((pt) => offer.fmts.includes(pt) &&
         ((answer.rtpmap.get(pt) || '').toLowerCase().startsWith('pcmu/') || pt === '0')) : undefined;
-      s.networkICE.media(stringify({ mid: ts.mid, kind: ts.kind, midExt: midExt ? Number(midExt[0]) : 0,
+      const config = stringify({ mid: ts.mid, kind: ts.kind, midExt: midExt ? Number(midExt[0]) : 0,
         payloads, remoteSSRCs: offer.ssrcs, sendPayload: sending && payloads.length ? payloads[0] : -1,
         sendPCMU: pcmu === undefined ? -1 : Number(pcmu), sendSSRC: sn.ssrc,
-      }), offer.port && answer.port && state.source || null, sn.track && TRACKS.get(sn.track).source || null);
+      });
+      ts.media = { config, sending, receive: receiving && state.source || null };
+      bindNetworkTrack(ts);
     }
   };
   const startNetworkDTLS = (s) => {
@@ -1260,11 +1285,11 @@
     syncNetworkMedia(s);
     startNetworkDTLS(s);
   };
-  const statsOf = async (s) => {
+  const statsOf = async (s, sender) => {
     const t = now();
-    const out = [{ id: 'P', timestamp: t, type: 'peer-connection', dataChannelsClosed: 0, dataChannelsOpened: 0 }];
+    const out = sender ? [] : [{ id: 'P', timestamp: t, type: 'peer-connection', dataChannelsClosed: 0, dataChannelsOpened: 0 }];
     if (s.closed) return report(out);
-    for (const c of s.channels) {
+    for (const c of sender ? [] : s.channels) {
       const x = CHANNELS.get(c);
       const e = { id: `D${x.seq}`, timestamp: t, type: 'data-channel', bytesReceived: 0, bytesSent: 0 };
       if (x.id !== null) e.dataChannelIdentifier = x.id;
@@ -1277,6 +1302,7 @@
       out.push({ id: `CF${c.fingerprint}`, timestamp: t, type: 'certificate', base64Certificate: base64(c.der), fingerprint: c.fingerprint, fingerprintAlgorithm: 'sha-256' });
       for (const tx of s.transceivers) {
         const ts = TRANSCEIVERS.get(tx), sn = SENDERS.get(ts.sender);
+        if (sender && ts.sender !== sender) continue;
         if (!ts.currentDirection || !sends(ts.currentDirection)) continue;
         const c = (ts.answerCodecs || codecsFor(ts.kind, 'sendrecv'))[0];
         const fmtp = ts.kind === 'audio' ? c.cap : c.fmtp;
@@ -1289,7 +1315,7 @@
           e.transportId = 'T01';
           out.push(e);
         }
-        const o = { id: `OT01${ts.kind === 'audio' ? 'A' : 'V'}${sn.ssrc}`, timestamp: t, type: 'outbound-rtp', codecId, kind: ts.kind, mediaType: ts.kind, ssrc: sn.ssrc, transportId: 'T01', bytesSent: 0, packetsSent: 0, active: true };
+        const o = { id: `OT01${ts.kind === 'audio' ? 'A' : 'V'}${sn.ssrc}`, timestamp: t, type: 'outbound-rtp', codecId, kind: ts.kind, mediaType: ts.kind, ssrc: sn.ssrc, transportId: 'T01', bytesSent: 0, packetsSent: 0, active: sn.active && !ts.stopping };
         if (ts.kind === 'audio') {
           Object.assign(o, { headerBytesSent: 0, mediaSourceId: 'SA0', mid: ts.mid, nackCount: 0, packetsSentWithEct1: 0, retransmittedBytesSent: 0, retransmittedPacketsSent: 0, totalPacketSendDelay: 0 });
         } else {
@@ -1299,13 +1325,16 @@
             qualityLimitationReason: 'none', qualityLimitationResolutionChanges: 0, retransmittedBytesSent: 0, retransmittedPacketsSent: 0, rtxSsrc: sn.rtxSsrc, totalEncodeTime: 0, totalPacketSendDelay: 0,
           });
         }
+        if (s.networkICE) Object.assign(o, s.networkICE.senderStats(ts.mid, ts.kind));
         out.push(o);
       }
-      out.push({
-        id: 'T01', timestamp: t, type: 'transport', bytesReceived: 0, bytesSent: 0, dtlsRole: s.dtlsRole || 'unknown', dtlsState: 'new',
-        iceLocalUsernameFragment: s.ufrag, iceRole: s.iceRole, iceState: 'new', localCertificateId: `CF${c.fingerprint}`,
+      const transport = {
+        id: 'T01', timestamp: t, type: 'transport', bytesReceived: 0, bytesSent: 0, dtlsRole: s.dtlsRole || 'unknown', dtlsState: TRANSPORTS.get(s.dtls).state,
+        iceLocalUsernameFragment: s.ufrag, iceRole: s.iceRole, iceState: s.iceConnectionState, localCertificateId: `CF${c.fingerprint}`,
         packetsReceived: 0, packetsSent: 0, selectedCandidatePairChanges: 0,
-      });
+      };
+      if (s.networkICE) Object.assign(transport, s.networkICE.transportStats());
+      out.push(transport);
     }
     return report(out);
   };
@@ -1391,7 +1420,10 @@
       const streams = o.streams === undefined ? [] : Array.from(o.streams, (ms) => { if (!isStream(ms)) throw new TypeError(execMsg('addTransceiver', 'RTCPeerConnection', "Failed to read the 'streams' property from 'RTCRtpTransceiverInit': Failed to convert value to 'MediaStream'.")); return STREAMS.get(ms).id; });
       checkOpen(s, 'addTransceiver');
       if (direction === 'stopped') throw new TypeError(execMsg('addTransceiver', 'RTCPeerConnection', 'The provided direction is not supported.'));
+      const encodings = o.sendEncodings === undefined ? [] : Array.from(o.sendEncodings);
+      const active = encodings.length ? encodings[0].active : undefined;
       const t = newTransceiver(s, kind, direction, track, streams);
+      SENDERS.get(TRANSCEIVERS.get(t).sender).active = active === undefined || !!active;
       needNegotiation(s);
       return t;
     },
@@ -1526,6 +1558,7 @@
       const sn = SENDERS.get(sender), ts = TRANSCEIVERS.get(t);
       if (!sn.track) return;
       sn.track = null;
+      bindNetworkTrack(ts);
       ts.direction = ts.direction === 'sendrecv' ? 'recvonly' : ts.direction === 'sendonly' ? 'inactive' : ts.direction;
       needNegotiation(s);
     },
@@ -1576,6 +1609,15 @@
   defineGlobal('webkitRTCPeerConnection', RTCPeerConnection);
 
   // ---------------------------------------------------------------- encoded transforms
+  // Never offer a no-op transform on a connection that can send media.
+  // Applications use these hooks for end-to-end encryption.
+  if (N.rtcOpenICE) {
+    for (const proto of [RTCRtpSender.prototype, RTCRtpReceiver.prototype]) {
+      delete proto.createEncodedStreams;
+      delete proto.transform;
+    }
+    return;
+  }
   // Encoded frames only exist inside a transform, which needs a connected
   // sender or receiver.
   for (const [name, keys] of [['RTCEncodedAudioFrame', ['timestamp', 'data']], ['RTCEncodedVideoFrame', ['type', 'timestamp', 'data']]]) {

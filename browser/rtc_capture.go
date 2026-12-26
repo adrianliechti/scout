@@ -27,7 +27,8 @@ type rtcMediaRef struct {
 	source  *rtcMediaSource
 	enabled atomic.Bool
 	stopped atomic.Bool
-	since   uint64 // first sample accessible to the enabled track, under source.mu
+	since   uint64      // first sample accessible to the enabled track, under source.mu
+	unwatch func() bool // unregister this track's notification of device loss
 }
 
 func newRTCMediaRef(source *rtcMediaSource) *rtcMediaRef {
@@ -52,6 +53,10 @@ func (r *rtcMediaRef) stop() {
 	s := r.source
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if r.unwatch != nil {
+		r.unwatch()
+		r.unwatch = nil
+	}
 	s.refs--
 	if s.refs == 0 && s.cancel != nil {
 		s.ended = true
@@ -94,6 +99,23 @@ func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMedi
 	_ = n.Set("rtcStop", newFn(realm, "rtcStop", func(call *js.Call) (js.Value, error) {
 		if ref := get(call.Arg(0)); ref != nil {
 			ref.stop()
+		}
+		return js.Undefined, nil
+	}))
+	_ = n.Set("rtcOnEnded", newFn(realm, "rtcOnEnded", func(call *js.Call) (js.Value, error) {
+		ref := get(call.Arg(0))
+		ended, ok := assertFunction(call.Arg(1))
+		if ref != nil && ref.source.capture != nil && ok {
+			ref.unwatch = context.AfterFunc(ref.source.capture, func() {
+				c.post(func() {
+					if c.disposed || ref.stopped.Load() {
+						return
+					}
+					if _, err := ended(js.Undefined); err != nil {
+						c.reportException(err)
+					}
+				})
+			})
 		}
 		return js.Undefined, nil
 	}))

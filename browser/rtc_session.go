@@ -45,7 +45,24 @@ type rtcMediaBinding struct {
 	nextStamp   uint32
 	sendBase    int64
 	sent        bool
+	out         rtcSenderStats
 	in          rtcIncoming
+}
+
+// RTP counters follow the sender across pauses and source changes. Count
+// headers separately from payload, before the transport adds its overhead.
+type rtcSenderStats struct {
+	packets, payload, headers  uint64
+	frames, encoded, keyFrames uint64
+}
+
+func (s *rtcMediaSession) senderStats(mid string) rtcSenderStats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if track := s.tracks[mid]; track != nil {
+		return track.out
+	}
+	return rtcSenderStats{}
 }
 
 type rtcIncoming struct {
@@ -81,8 +98,14 @@ func (s *rtcMediaSession) configure(config rtcMediaConfig, receive, send *rtcMed
 	track.version++
 	version := track.version
 	track.config = config
+	var source *rtcMediaSource
 	if receive != nil {
-		track.receive = receive.source
+		source = receive.source
+	}
+	if track.receive != source {
+		track.receive = source
+		track.receiveSSRC = 0
+		track.in = rtcIncoming{}
 	}
 	if send != nil && send.source.cancel != nil && (config.SendPayload >= 0 || config.SendPCMU >= 0) && config.SendSSRC != 0 {
 		track.stop = send.subscribe(func(format MediaTrack, sample MediaSample) {
@@ -438,6 +461,7 @@ func (s *rtcMediaSession) sendSample(track *rtcMediaBinding, format MediaTrack, 
 	}
 	timestamp := track.timestamp + uint32(sample.PTS-track.sendBase)
 	track.nextStamp = timestamp + sample.Duration
+	failed := false
 	send := func(payload []byte, marker bool) {
 		pt := byte(payloadType)
 		if marker {
@@ -465,8 +489,16 @@ func (s *rtcMediaSession) sendSample(track *rtcMediaBinding, format MediaTrack, 
 		}
 		packet = append(packet, payload...)
 		track.sequence++
-		if protected, err := s.send.ProtectRTP(packet); err == nil {
-			_ = s.ice.Write(protected)
+		protected, err := s.send.ProtectRTP(packet)
+		if err != nil || s.ice.Write(protected) != nil {
+			failed = true
+			return
+		}
+		track.out.packets++
+		track.out.headers += uint64(len(packet) - len(payload))
+		track.out.payload += uint64(len(payload))
+		if marker && !failed {
+			track.out.frames++
 		}
 	}
 	if !isVideo {
@@ -490,6 +522,10 @@ func (s *rtcMediaSession) sendSample(track *rtcMediaBinding, format MediaTrack, 
 			return
 		}
 		units, data = append(units, data[:length]), data[length:]
+	}
+	track.out.encoded++
+	if sample.Sync {
+		track.out.keyFrames++
 	}
 	for i, nal := range units {
 		last := i == len(units)-1

@@ -121,7 +121,15 @@
   });
   handlers(MediaStreamTrack.prototype, ['mute', 'unmute', 'ended', 'capturehandlechange']);
   iface(MediaStreamTrack, 'MediaStreamTrack');
-  const newTrack = (cls, s) => new cls(KEY, Object.assign({ enabled: true, muted: false, readyState: 'live', contentHint: '', constraints: {}, streams: new Set() }, s));
+  const newTrack = (cls, s) => {
+    const track = new cls(KEY, Object.assign({ enabled: true, muted: false, readyState: 'live', contentHint: '', constraints: {}, streams: new Set() }, s));
+    if (s.source && N.rtcOnEnded) N.rtcOnEnded(s.source, () => {
+      if (ts(track).readyState === 'ended') return;
+      endTrack(track);
+      fire(track, new Event('ended'));
+    });
+    return track;
+  };
   const endTrack = (t) => {
     const s = ts(t);
     if (s.readyState === 'ended') return;
@@ -390,9 +398,12 @@
   }
 
   // ---------------------------------------------------------------- MediaRecorder
-  // isTypeSupported answers as Chrome's: the containers it writes and the
-  // codecs it encodes into each.
-  const RECORDER_CODECS = {
+  // The native recorder packages one encoded audio track. Keep the
+  // simulated Chrome format list only in realms without a recorder.
+  const RECORDER_CODECS = N.rtcRecord ? {
+    'audio/webm': ['opus'],
+    'audio/mp4': ['opus', 'mp4a.40.2'],
+  } : {
     'video/webm': ['vp8', 'vp9', 'h264', 'avc1', 'av1', 'opus', 'pcm', 'vp8.0', 'vp9.0', 'av01'],
     'video/x-matroska': ['vp8', 'vp9', 'h264', 'avc1', 'av1', 'opus', 'pcm', 'vp8.0', 'vp9.0', 'av01'],
     'audio/webm': ['opus', 'pcm'],
@@ -407,6 +418,7 @@
     const container = m[1].toLowerCase();
     if (!RECORDER_CODECS[container]) return null;
     const codecs = m[2] === undefined ? [] : m[2].split(',').map((c) => c.trim().toLowerCase()).filter((c) => c);
+    if (N.rtcRecord && codecs.length > 1) return null;
     for (const c of codecs) {
       const base = c.split('.')[0];
       const ok = RECORDER_CODECS[container].includes(c) || ((base === 'avc1' || base === 'avc3') && RECORDER_CODECS[container].includes(base));
@@ -513,7 +525,7 @@
       const live = tracks.filter(t => ts(t).readyState === 'live');
       if (!live.length) throw domError(execMsg('start', 'MediaRecorder', 'The stream is inactive.'), 'NotSupportedError');
       const hasVideo = live.some(t => ts(t).kind === 'video'), hasAudio = live.some(t => ts(t).kind === 'audio');
-      if (N.rtcRecord && live.some(t => ts(t).source)) {
+      if (N.rtcRecord) {
         const { container, codecs } = s.requested;
         const recording = live.length === 1 && N.rtcRecord(ts(live[0]).source, container, codecs.join(','),
           () => finishRecorder(this, s, domError('Recording buffer full.', 'UnknownError')));

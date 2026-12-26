@@ -122,6 +122,28 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 			session.configure(config, get(call.Arg(1)), get(call.Arg(2)))
 			return js.Undefined, nil
 		}))
+		_ = object.Set("senderStats", newFn(realm, "senderStats", func(call *js.Call) (js.Value, error) {
+			stats := session.senderStats(call.String(0))
+			o := realm.NewObject()
+			_ = o.Set("packetsSent", js.Number(float64(stats.packets)))
+			_ = o.Set("bytesSent", js.Number(float64(stats.payload)))
+			_ = o.Set("headerBytesSent", js.Number(float64(stats.headers)))
+			if call.String(1) == "video" {
+				_ = o.Set("framesSent", js.Number(float64(stats.frames)))
+				_ = o.Set("framesEncoded", js.Number(float64(stats.encoded)))
+				_ = o.Set("keyFramesEncoded", js.Number(float64(stats.keyFrames)))
+			}
+			return o.Value(), nil
+		}))
+		_ = object.Set("transportStats", newFn(realm, "transportStats", func(*js.Call) (js.Value, error) {
+			stats := a.Stats()
+			o := realm.NewObject()
+			_ = o.Set("packetsSent", js.Number(float64(stats.PacketsSent)))
+			_ = o.Set("bytesSent", js.Number(float64(stats.BytesSent)))
+			_ = o.Set("packetsReceived", js.Number(float64(stats.PacketsReceived)))
+			_ = o.Set("bytesReceived", js.Number(float64(stats.BytesReceived)))
+			return o.Value(), nil
+		}))
 		_ = object.Set("close", newFn(realm, "close", func(*js.Call) (js.Value, error) {
 			delete(agents, a)
 			a.Close()

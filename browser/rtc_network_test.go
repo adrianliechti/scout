@@ -40,3 +40,47 @@ func TestWebRTCTransport(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+// A page must be able to detect whether it can transform media before
+// transmission. The native transport has no encoded-frame pipeline.
+func TestWebRTCEncodedTransforms(t *testing.T) {
+	p := fingerprintPage(t, Options{WebRTC: true})
+	// Test before any other access triggers the lazy WebRTC globals.
+	if got := eval(t, p, `'RTCRtpScriptTransform' in globalThis`); got != "false" {
+		t.Errorf("script transform exposed before WebRTC initialization")
+	}
+	got := eval(t, p, `(() => {
+		const pc = new RTCPeerConnection();
+		const tx = pc.addTransceiver('audio');
+		const exposed = [tx.sender, tx.receiver].some(o => 'transform' in o || 'createEncodedStreams' in o);
+		pc.close();
+		try {
+			new RTCPeerConnection({encodedInsertableStreams:true}).close();
+			return 'accepted';
+		} catch (e) {
+			return [exposed, typeof RTCRtpScriptTransform, e.name].join();
+		}
+	})()`)
+	if got != "false,undefined,NotSupportedError" {
+		t.Errorf("encoded streams = %q", got)
+	}
+}
+
+func TestNativeRecorderFormats(t *testing.T) {
+	p := fingerprintPage(t, Options{WebRTC: true})
+	expectEval(t, p, [][2]string{
+		{`['audio/webm;codecs=opus', 'audio/mp4;codecs=opus', 'audio/mp4;codecs=mp4a.40.2',
+			'video/webm', 'video/mp4', 'audio/webm;codecs=pcm', 'audio/mp4;codecs=opus,mp4a.40.2']
+			.map(t => MediaRecorder.isTypeSupported(t)).join()`, "true,true,true,false,false,false,false"},
+		{`(() => {
+			const stream = document.createElement('canvas').captureStream();
+			try {
+				const rec = new MediaRecorder(stream);
+				rec.start();
+				rec.stop();
+				return 'accepted';
+			} catch (e) { return e.name; }
+			finally { stream.getTracks().forEach(t => t.stop()); }
+		})()`, "NotSupportedError"},
+	})
+}

@@ -71,9 +71,15 @@ Windows. Pages can also request MP4 for Opus. The recorder buffers up to
 16 MiB between chunks. For longer recordings, pass a timeslice to
 `start()` or periodically call `requestData()`.
 
-WebRTC uses Scout's UDP ICE and DTLS-SRTP transport for H.264 video and
-Opus audio. When a peer offers G.711 PCMU, Windows can transmit microphone
-audio using that codec.
+WebRTC calling is experimental. Scout uses IPv4 UDP with ICE, STUN and
+DTLS-SRTP. It receives H.264 video and Opus audio. Both desktop platforms
+can send H.264 video. macOS sends Opus audio. Windows needs the peer to
+negotiate G.711 PCMU to send microphone audio.
+
+Calls that need a TURN relay or a TCP fallback cannot connect. Data
+channels, screen sharing, video recording, simulcast and encoded media
+transforms for application-level end-to-end encryption are unavailable.
+Closing the tab releases its capture devices.
 
 ## Viewing PDFs
 
