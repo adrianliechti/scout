@@ -178,6 +178,7 @@ type Browser struct {
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
+	mediaKey []byte             // per-browser key for origin-scoped capture device identifiers
 	shared   browserShared      // clipboard and permissions
 	blobs    blobStore          // blob_urls.go
 	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
@@ -268,6 +269,9 @@ func New(opts Options) *Browser {
 		pages:         map[string]*Page{},
 		contexts:      map[string]bool{},
 		hsts:          hsts,
+	}
+	if opts.MediaCapture != nil {
+		b.mediaKey = randomBytes(32)
 	}
 	if opts.Storage != nil {
 		b.profile = openProfile(b, opts.Storage)

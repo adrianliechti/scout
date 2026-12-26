@@ -5,6 +5,8 @@
 #import <VideoToolbox/VideoToolbox.h>
 #include <string.h>
 
+extern void scoutCaptureDevice(uintptr_t callback, const char *deviceID, const char *label);
+extern void scoutCapturePCM(uintptr_t callback, const void *data, int size);
 extern void scoutCaptureFrame(uintptr_t callback, void *data, int size, void *config, int configSize,
                               int width, int height, int64_t pts, uint32_t duration, bool sync);
 
@@ -64,6 +66,7 @@ static void AppendPCM(ScoutCapture *capture, const int16_t *input, UInt32 frames
         frames -= n;
         if (audio->filled != AudioFrames) continue;
 
+        scoutCapturePCM(capture->callback, audio->samples, sizeof(audio->samples));
         uint8_t encoded[4096];
         AudioBufferList output = {1, {{1, sizeof(encoded), encoded}}};
         AudioStreamPacketDescription packet = {0};
@@ -186,10 +189,42 @@ bool ScoutCaptureAuthorize(bool video) {
     }
 }
 
-void *ScoutCaptureStart(uintptr_t callback, bool video) {
+// Prefer the current system default and include external cameras, virtual
+// inputs and Continuity devices. Discovery never starts a capture session.
+static NSArray<AVCaptureDevice *> *CaptureDevices(bool video) {
+    AVMediaType type = video ? AVMediaTypeVideo : AVMediaTypeAudio;
+    NSArray *types = video ? @[AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureDeviceTypeExternal,
+                               AVCaptureDeviceTypeContinuityCamera, AVCaptureDeviceTypeDeskViewCamera]
+                           : @[AVCaptureDeviceTypeMicrophone, AVCaptureDeviceTypeExternal];
+    AVCaptureDeviceDiscoverySession *discovery = [AVCaptureDeviceDiscoverySession
+        discoverySessionWithDeviceTypes:types mediaType:type position:AVCaptureDevicePositionUnspecified];
+    NSMutableArray *devices = [NSMutableArray array];
+    AVCaptureDevice *preferred = [AVCaptureDevice defaultDeviceWithMediaType:type];
+    if (preferred) [devices addObject:preferred];
+    for (AVCaptureDevice *device in discovery.devices) {
+        if (![device.uniqueID isEqualToString:preferred.uniqueID]) [devices addObject:device];
+    }
+    return devices;
+}
+
+void ScoutCaptureDevices(uintptr_t callback, bool video) {
     @autoreleasepool {
-        AVMediaType type = video ? AVMediaTypeVideo : AVMediaTypeAudio;
-        AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:type];
+        for (AVCaptureDevice *device in CaptureDevices(video)) {
+            scoutCaptureDevice(callback, device.uniqueID.UTF8String, device.localizedName.UTF8String);
+        }
+    }
+}
+
+void *ScoutCaptureStart(uintptr_t callback, bool video, const char *deviceID) {
+    @autoreleasepool {
+        NSString *wanted = [NSString stringWithUTF8String:deviceID];
+        AVCaptureDevice *device = nil;
+        for (AVCaptureDevice *candidate in CaptureDevices(video)) {
+            if (!wanted.length || [candidate.uniqueID isEqualToString:wanted]) {
+                device = candidate;
+                break;
+            }
+        }
         if (!device) return NULL;
         NSError *error = nil;
         AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:device error:&error];

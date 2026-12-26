@@ -23,6 +23,7 @@ tasks:
       - cmd: |
           if [ "{{.TARGET}}" = darwin ]; then
             /usr/libexec/PlistBuddy -c 'Add :NSCameraUsageDescription string Allow websites you approve to use your camera.' build/Scout.app/Contents/Info.plist
+            /usr/libexec/PlistBuddy -c 'Add :NSCameraUseContinuityCameraDeviceType bool true' build/Scout.app/Contents/Info.plist
             /usr/bin/codesign --force --sign - --identifier com.adrianliechti.scout build/Scout.app
             ../../scripts/sign-macos.sh build/Scout.app {{.SIGNING_MODE | default "development"}}
           fi

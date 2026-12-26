@@ -3,10 +3,9 @@ package browser
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync/atomic"
-	"time"
 
-	"github.com/adrianliechti/scout/internal/codec/mp4"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -28,18 +27,36 @@ type rtcMediaRef struct {
 	source  *rtcMediaSource
 	enabled atomic.Bool
 	stopped atomic.Bool
+	since   uint64 // first sample accessible to the enabled track, under source.mu
 }
 
 func newRTCMediaRef(source *rtcMediaSource) *rtcMediaRef {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	if source.ended {
+		return nil
+	}
 	ref := &rtcMediaRef{source: source}
 	ref.enabled.Store(true)
-	source.refs.Add(1)
+	if source.wave != nil {
+		ref.since = source.wave.count
+	}
+	source.refs++
 	return ref
 }
 
 func (r *rtcMediaRef) stop() {
-	if !r.stopped.Swap(true) && r.source.refs.Add(-1) == 0 && r.source.cancel != nil {
-		r.source.cancel()
+	if r.stopped.Swap(true) {
+		return
+	}
+	s := r.source
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refs--
+	if s.refs == 0 && s.cancel != nil {
+		s.ended = true
+		s.wave = nil
+		s.cancel()
 	}
 }
 
@@ -48,11 +65,14 @@ func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMedi
 	realm := c.realm()
 	doc, shutdown := context.WithCancel(context.Background())
 	c.onDispose = append(c.onDispose, shutdown)
-	var audioAllowed, videoAllowed bool
+	inputs := &rtcInputs{ctx: doc, backend: backend, key: c.page.b.mediaKey, origin: c.origin(), active: make(map[string]*rtcMediaSource)}
 
-	register := func(source *rtcMediaSource) js.Value {
+	register := func(ref *rtcMediaRef) js.Value {
+		if ref == nil {
+			return js.Undefined
+		}
 		handle := realm.NewObject()
-		sources.Set(handle, newRTCMediaRef(source))
+		sources.Set(handle, ref)
 		return handle.Value()
 	}
 	get := func(v js.Value) *rtcMediaRef {
@@ -63,7 +83,11 @@ func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMedi
 	}
 	_ = n.Set("rtcClone", newFn(realm, "rtcClone", func(call *js.Call) (js.Value, error) {
 		if ref := get(call.Arg(0)); ref != nil && !ref.stopped.Load() {
-			return register(ref.source), nil
+			clone := newRTCMediaRef(ref.source)
+			if clone != nil {
+				clone.enabled.Store(ref.enabled.Load())
+			}
+			return register(clone), nil
 		}
 		return js.Undefined, nil
 	}))
@@ -75,113 +99,132 @@ func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMedi
 	}))
 	_ = n.Set("rtcEnable", newFn(realm, "rtcEnable", func(call *js.Call) (js.Value, error) {
 		if ref := get(call.Arg(0)); ref != nil {
-			ref.enabled.Store(call.Bool(1))
+			if enabled := call.Bool(1); ref.enabled.Swap(enabled) != enabled && enabled {
+				ref.source.mu.Lock()
+				if ref.source.wave != nil {
+					ref.since = ref.source.wave.count
+				}
+				ref.source.mu.Unlock()
+			}
 		}
 		return js.Undefined, nil
 	}))
-	_ = n.Set("rtcDevices", newFn(realm, "rtcDevices", func(*js.Call) (js.Value, error) {
-		var devices []js.Value
-		if c.isSecureContext() && c.origin() != "null" {
-			if c.capturePolicy("microphone") {
-				devices = append(devices, realm.NewArray(js.Str("audioinput"), js.Bool(audioAllowed)).Value())
-			}
-			if c.capturePolicy("camera") {
-				devices = append(devices, realm.NewArray(js.Str("videoinput"), js.Bool(videoAllowed)).Value())
+	_ = n.Set("rtcWaveform", newFn(realm, "rtcWaveform", func(call *js.Call) (js.Value, error) {
+		if ref := get(call.Arg(0)); ref != nil {
+			if array, ok := asObj(call.Arg(1)); ok {
+				if dest, ok := array.Bytes(); ok {
+					ref.waveform(dest, call.Bool(2), int(toInt(call.Arg(3))))
+				}
 			}
 		}
-		return realm.NewArray(devices...).Value(), nil
+		return js.Undefined, nil
 	}))
-	_ = n.Set("rtcCapture", newFn(realm, "rtcCapture", func(call *js.Call) (js.Value, error) {
-		audio, video := call.Bool(0), call.Bool(1)
-		if !c.isSecureContext() || c.origin() == "null" || audio && !c.capturePolicy("microphone") || video && !c.capturePolicy("camera") {
-			return c.rejectedPromise(c.domExceptionValue("NotAllowedError", "Media access is unavailable in this document.")), nil
+	permitted := func(name string) bool {
+		return c.isSecureContext() && c.origin() != "null" && c.capturePolicy(name) && c.page.b.PermissionState(name) != "denied"
+	}
+	_ = n.Set("rtcPermission", newFn(realm, "rtcPermission", func(call *js.Call) (js.Value, error) {
+		name := call.String(0)
+		if !permitted(name) {
+			return js.Str("denied"), nil
+		}
+		if name == "microphone" && inputs.audio.Load() || name == "camera" && inputs.video.Load() {
+			return js.Str("granted"), nil
+		}
+		return js.Str("prompt"), nil
+	}))
+	_ = n.Set("rtcDevices", newFn(realm, "rtcDevices", func(*js.Call) (js.Value, error) {
+		var kinds []string
+		if permitted("microphone") {
+			kinds = append(kinds, "audio")
+		}
+		if permitted("camera") {
+			kinds = append(kinds, "video")
 		}
 		promise, resolve, reject := realm.NewPromise()
-		origin := c.origin()
-		askAudio, askVideo := audio && !audioAllowed, video && !videoAllowed
 		go func() {
-			if (askAudio || askVideo) && !backend.Allow(doc, origin, askAudio, askVideo) {
-				c.post(func() {
-					if !c.disposed {
-						reject(c.domExceptionValue("NotAllowedError", "Permission denied"))
-					}
-				})
-				return
-			}
-			var captures []rtcCapture
-			if audio {
-				captures = append(captures, startRTCCapture(doc, backend, "audio", mp4.Audio, 48000))
-			}
-			if video {
-				captures = append(captures, startRTCCapture(doc, backend, "video", mp4.Video, 90000))
-			}
-			started := time.NewTimer(30 * time.Second)
-			defer started.Stop()
-			ok := true
-			for _, capture := range captures {
-				select {
-				case ready := <-capture.ready:
-					ok = ok && ready
-				case <-started.C:
-					ok = false
-				case <-doc.Done():
-					ok = false
+			var list []rtcDevice
+			var err error
+			for _, kind := range kinds {
+				if !inputs.allowed(kind) {
+					// Before permission, reveal neither labels nor device counts.
+					list = append(list, rtcDevice{kind: kind})
+					continue
 				}
-				if !ok {
+				var devices []rtcDevice
+				devices, err = inputs.list(kind)
+				if err != nil {
 					break
 				}
-			}
-			if !ok {
-				for _, capture := range captures {
-					capture.source.cancel()
-				}
+				// Sort only the public list. Automatic selection still uses the
+				// native default even when its name sorts after another input.
+				slices.SortStableFunc(devices, func(a, b rtcDevice) int {
+					return strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label))
+				})
+				list = append(list, devices...)
 			}
 			c.post(func() {
 				if c.disposed {
 					return
 				}
-				if !ok {
-					reject(c.domExceptionValue("NotReadableError", "Could not start the requested camera or microphone."))
+				if err != nil {
+					reject(c.domExceptionValue("NotReadableError", "Cannot enumerate capture devices."))
 					return
 				}
-				audioAllowed, videoAllowed = audioAllowed || audio, videoAllowed || video
+				var devices []js.Value
+				for _, dev := range list {
+					devices = append(devices, realm.NewArray(js.Str(dev.kind+"input"), js.Str(dev.publicID), js.Str(dev.Label)).Value())
+				}
+				resolve(realm.NewArray(devices...).Value())
+			})
+		}()
+		return promise.Value(), nil
+	}))
+	_ = n.Set("rtcCapture", newFn(realm, "rtcCapture", func(call *js.Call) (js.Value, error) {
+		var requests []rtcConstraint
+		for i, kind := range []string{"audio", "video"} {
+			arg, ok := asObj(call.Arg(i))
+			if !ok {
+				continue
+			}
+			if kind == "audio" && !permitted("microphone") || kind == "video" && !permitted("camera") {
+				return c.rejectedPromise(c.domExceptionValue("NotAllowedError", "Media access is unavailable in this document.")), nil
+			}
+			requests = append(requests, rtcConstraint{kind, exportStrings(jsGet(arg, "0")), exportStrings(jsGet(arg, "1"))})
+		}
+		promise, resolve, reject := realm.NewPromise()
+		go func() {
+			captures, err := inputs.capture(requests)
+			c.post(func() {
+				if c.disposed {
+					return
+				}
+				if err != "" {
+					message := "Could not start the requested camera or microphone."
+					if err == "NotAllowedError" {
+						message = "Permission denied"
+					}
+					if err == "NotFoundError" {
+						message = "Requested device not found"
+					}
+					reject(c.domExceptionValue(err, message))
+					return
+				}
 				var result []js.Value
 				for _, capture := range captures {
-					source := capture.source
+					source := capture.ref.source
 					source.mu.Lock()
 					format := source.format
 					source.mu.Unlock()
-					result = append(result, realm.NewArray(js.Str(capture.kind), register(source),
-						js.Int(int64(format.Width)), js.Int(int64(format.Height)), js.Int(int64(format.Channels))).Value())
+					dev := capture.device
+					result = append(result, realm.NewArray(js.Str(dev.kind), register(capture.ref),
+						js.Int(int64(format.Width)), js.Int(int64(format.Height)), js.Int(int64(format.Channels)),
+						js.Str(dev.publicID), js.Str(dev.Label)).Value())
 				}
 				resolve(realm.NewArray(result...).Value())
 			})
 		}()
 		return promise.Value(), nil
 	}))
-}
-
-type rtcCapture struct {
-	source *rtcMediaSource
-	kind   string
-	ready  <-chan bool
-}
-
-func startRTCCapture(doc context.Context, backend MediaCapture, kind string, typ mp4.Kind, clock uint32) rtcCapture {
-	ctx, cancel := context.WithCancel(doc)
-	source := &rtcMediaSource{kind: typ, timescale: clock, cancel: cancel}
-	ready := make(chan bool, 1)
-	go func() {
-		defer cancel()
-		_ = backend.Capture(ctx, kind, func(format MediaTrack, sample MediaSample) {
-			source.deliver(format, sample)
-			if format.Timescale == source.timescale {
-				source.started.Do(func() { ready <- true })
-			}
-		})
-		source.started.Do(func() { ready <- false })
-	}()
-	return rtcCapture{source: source, kind: kind, ready: ready}
 }
 
 func (c *Context) capturePolicy(feature string) bool {

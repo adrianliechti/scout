@@ -11,6 +11,8 @@ import (
 
 func captureAvailable() bool { return false }
 
-func captureNative(context.Context, string, func(browser.MediaTrack, browser.MediaSample)) error {
+func captureDevices(bool) ([]browser.CaptureDevice, error) { return nil, nil }
+
+func captureNative(context.Context, string, string, browser.CaptureSink) error {
 	return errors.New("native media capture is unavailable")
 }

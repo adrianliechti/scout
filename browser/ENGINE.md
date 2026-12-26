@@ -403,15 +403,18 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
   resolution, color-gamut), plugins and `window.chrome`.
 - `Options.MediaCapture` supplies encoded camera and microphone samples,
   and `Page.SetMediaHost` supplies decoding and presentation for HTML media
-  elements, including live tracks assigned through `srcObject`.
+  elements, including live tracks assigned through `srcObject`. A backend
+  implementing `DeviceCapture` also supports named input selection and
+  can provide PCM to a connected Web Audio analyser. Capture sessions
+  for the same device are shared within a document. `MediaRecorder`
+  packages a single Opus or AAC microphone track without transcoding.
 - `Options.WebRTC` enables Scout's IPv4 UDP ICE and DTLS-SRTP transport.
   With it disabled, descriptions and signaling remain available without
   an active network transport.
-- What scout cannot do is there as Chrome has it on a machine without
-  the hardware or service, rather than missing: recording without frames
-  (rtc.js), WebAuthn with no authenticator (credentials.js), push, sync
-  and background fetch with no push service or installed app
-  (swservices.js), no gamepad, no report, no paint timing.
+- For unavailable hardware or services, Scout models how Chrome behaves
+  without them. Examples include WebAuthn with no authenticator
+  (credentials.js), push, sync and background fetch with no push service
+  or installed app (swservices.js), no gamepad, no report, no paint timing.
 - The time zone (timezone.go) is per page: `Options.TimeZone`,
   `Page.SetTimeZone`, CDP `Emulation.setTimezoneOverride`, BiDi
   `emulation.setTimezoneOverride`.

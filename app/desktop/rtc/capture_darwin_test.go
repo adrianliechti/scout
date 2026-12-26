@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Exercise the native encoder with generated frames. No camera, microphone
+// Exercise the native encoders with generated inputs. No camera, microphone
 // or system authorization is required.
 func TestVideoToolboxCapture(t *testing.T) {
 	probe := filepath.Join(t.TempDir(), "encode")
@@ -20,6 +20,6 @@ func TestVideoToolboxCapture(t *testing.T) {
 		t.Fatalf("compile encoder test: %v\n%s", err, out)
 	}
 	if out, err := exec.CommandContext(t.Context(), probe).CombinedOutput(); err != nil {
-		t.Fatalf("encode camera frames: %v\n%s", err, out)
+		t.Fatalf("encode media: %v\n%s", err, out)
 	}
 }

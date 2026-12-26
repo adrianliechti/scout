@@ -5,6 +5,7 @@ package rtc
 /*
 #cgo CFLAGS: -fobjc-arc
 #cgo LDFLAGS: -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework CoreVideo -framework Foundation -framework VideoToolbox
+#include <stdlib.h>
 #include "capture_darwin.h"
 */
 import "C"
@@ -27,7 +28,33 @@ type darwinFrame struct {
 	config        []byte
 }
 
-func captureNative(ctx context.Context, kind string, emit func(browser.MediaTrack, browser.MediaSample)) error {
+func captureDevices(video bool) ([]browser.CaptureDevice, error) {
+	var devices []browser.CaptureDevice
+	handle := cgo.NewHandle(&devices)
+	defer handle.Delete()
+	C.ScoutCaptureDevices(C.uintptr_t(handle), C.bool(video))
+	return devices, nil
+}
+
+//export scoutCaptureDevice
+func scoutCaptureDevice(callback C.uintptr_t, id, label *C.char) {
+	devices := cgo.Handle(callback).Value().(*[]browser.CaptureDevice)
+	*devices = append(*devices, browser.CaptureDevice{ID: C.GoString(id), Label: C.GoString(label)})
+}
+
+type darwinInput struct {
+	frames chan darwinFrame
+	pcm    func([]byte)
+}
+
+//export scoutCapturePCM
+func scoutCapturePCM(callback C.uintptr_t, data unsafe.Pointer, size C.int) {
+	if pcm := cgo.Handle(callback).Value().(darwinInput).pcm; pcm != nil {
+		pcm(unsafe.Slice((*byte)(data), int(size)))
+	}
+}
+
+func captureNative(ctx context.Context, kind, id string, sink browser.CaptureSink) error {
 	video := kind == "video"
 	if !C.ScoutCaptureAuthorize(C.bool(video)) {
 		return errors.New("macOS denied media-device access")
@@ -36,9 +63,11 @@ func captureNative(ctx context.Context, kind string, emit func(browser.MediaTrac
 		return ctx.Err()
 	}
 	frames := make(chan darwinFrame, 8)
-	handle := cgo.NewHandle(frames)
+	handle := cgo.NewHandle(darwinInput{frames, sink.PCM})
 	defer handle.Delete()
-	capture := C.ScoutCaptureStart(C.uintptr_t(handle), C.bool(video))
+	deviceID := C.CString(id)
+	defer C.free(unsafe.Pointer(deviceID))
+	capture := C.ScoutCaptureStart(C.uintptr_t(handle), C.bool(video), deviceID)
 	if capture == nil {
 		return errors.New("macOS could not open the requested media device")
 	}
@@ -64,9 +93,9 @@ func captureNative(ctx context.Context, kind string, emit func(browser.MediaTrac
 			if video {
 				format := browser.MediaTrack{Kind: "video", Format: "avc1", Codec: "avc1", ConfigBox: "avcC",
 					Config: frame.config, Timescale: 90000, Width: frame.width, Height: frame.height}
-				emit(format, frame.sample)
+				sink.Frame(format, frame.sample)
 			} else {
-				emit(audio, frame.sample)
+				sink.Frame(audio, frame.sample)
 			}
 		}
 	}
@@ -75,7 +104,7 @@ func captureNative(ctx context.Context, kind string, emit func(browser.MediaTrac
 //export scoutCaptureFrame
 func scoutCaptureFrame(callback C.uintptr_t, data unsafe.Pointer, size C.int, config unsafe.Pointer,
 	configSize, width, height C.int, pts C.int64_t, duration C.uint32_t, sync C.bool) {
-	frames := cgo.Handle(callback).Value().(chan darwinFrame)
+	frames := cgo.Handle(callback).Value().(darwinInput).frames
 	if len(frames) == cap(frames) {
 		return
 	}

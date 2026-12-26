@@ -41,5 +41,16 @@ func (c *captureBackend) Allow(ctx context.Context, origin string, audio, video 
 }
 
 func (*captureBackend) Capture(ctx context.Context, kind string, emit func(browser.MediaTrack, browser.MediaSample)) error {
-	return captureNative(ctx, kind, emit)
+	return captureNative(ctx, kind, "", browser.CaptureSink{Frame: emit})
+}
+
+func (*captureBackend) Devices(ctx context.Context, kind string) ([]browser.CaptureDevice, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return captureDevices(kind == "video")
+}
+
+func (*captureBackend) CaptureDevice(ctx context.Context, kind, id string, sink browser.CaptureSink) error {
+	return captureNative(ctx, kind, id, sink)
 }

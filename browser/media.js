@@ -1248,13 +1248,22 @@
         if (out >= s.outputs) throw dom(`${what}: output index (${out}) exceeds number of outputs (${s.outputs}).`, 'IndexSizeError');
         const inp = param ? -1 : toULong(input);
         if (node && inp >= node.inputs) throw dom(`${what}: input index (${inp}) exceeds number of inputs (${node.inputs}).`, 'IndexSizeError');
-        if (!s.links.some((l) => l.to === destination && l.out === out && l.in === inp)) s.links.push({ to: destination, out, in: inp });
+        if (!s.links.some((l) => l.to === destination && l.out === out && l.in === inp)) {
+          s.links.push({ to: destination, out, in: inp });
+          if (node && node.kind.name === 'AnalyserNode' && s.inputTrack) node.inputsFrom.add(s);
+        }
         return param ? undefined : destination;
       }
       disconnect(destinationOrOutput = undefined, output = undefined, input = undefined) {
         const s = nodeSlot(this);
         const what = "Failed to execute 'disconnect' on 'AudioNode'";
-        if (arguments.length === 0) { s.links = []; return; }
+        const keepLinks = links => {
+          if (s.inputTrack) for (const link of s.links) {
+            if (!links.includes(link)) NODES.get(link.to)?.inputsFrom?.delete(s);
+          }
+          s.links = links;
+        };
+        if (arguments.length === 0) { keepLinks([]); return; }
         const outOf = (v) => {
           const out = toULong(v);
           if (out >= s.outputs) throw dom(`${what}: The output index provided (${out}) is outside the range [0, ${s.outputs - 1}].`, 'IndexSizeError');
@@ -1262,7 +1271,7 @@
         };
         if (!isObject(destinationOrOutput)) {
           const out = outOf(destinationOrOutput);
-          s.links = s.links.filter((l) => l.out !== out);
+          keepLinks(s.links.filter((l) => l.out !== out));
           return;
         }
         const target = destinationOrOutput;
@@ -1273,7 +1282,7 @@
         if (node && inp >= node.inputs) throw dom(`${what}: The input index provided (${inp}) is outside the range [0, ${node.inputs - 1}].`, 'IndexSizeError');
         const keep = s.links.filter((l) => !(l.to === target && (out < 0 || l.out === out) && (inp < 0 || l.in === inp)));
         if (keep.length === s.links.length) throw dom(`${what}: the given destination is not connected.`, 'InvalidAccessError');
-        s.links = keep;
+        keepLinks(keep);
       }
     }
     tag(AudioNode, 'AudioNode');
@@ -1546,9 +1555,25 @@
         normalize: attr('normalize', 'ConvolverNode', (v) => !!v),
       },
     });
+    const timeDomain = (node, array, floats) => {
+      const s = own(node, 'AnalyserNode');
+      const type = floats ? Float32Array : Uint8Array;
+      const method = floats ? 'getFloatTimeDomainData' : 'getByteTimeDomainData';
+      if (!(array instanceof type)) throw new TypeError(`Failed to execute '${method}' on 'AnalyserNode': parameter 1 is not of type '${type.name}'.`);
+      array.fill(floats ? 0 : 128, 0, s.fftSize);
+      if (!N.rtcWaveform || ctxSlot(s.ctx).state !== 'running') return;
+      for (const input of s.inputsFrom) {
+        const track = input.inputTrack;
+        if (track.source && track.enabled && track.readyState === 'live') {
+          N.rtcWaveform(track.source, array, floats, s.fftSize);
+          break;
+        }
+      }
+    };
     const AnalyserNode = makeNode('AnalyserNode', {
       inputs: 1, outputs: 1,
       init(node, s, o) {
+        s.inputsFrom = new Set();
         Object.assign(s, { fftSize: 2048, minDecibels: -100, maxDecibels: -30, smoothingTimeConstant: 0.8 });
         if (o.fftSize !== undefined) node.fftSize = o.fftSize;
         if (o.maxDecibels !== undefined) node.maxDecibels = o.maxDecibels;
@@ -1569,11 +1594,11 @@
         smoothingTimeConstant: attr('smoothingTimeConstant', 'AnalyserNode', toDouble, (v, s, what) => {
           if (v < 0 || v > 1) throw dom(`${what}: The value provided (${v}) is outside the range [0, 1].`, 'IndexSizeError');
         }),
-        // Nothing plays: silence.
+        // Frequency-domain analysis is not implemented.
         getFloatFrequencyData(array) { own(this, 'AnalyserNode'); fill(array, -Infinity, "Failed to execute 'getFloatFrequencyData' on 'AnalyserNode'"); },
         getByteFrequencyData(array) { own(this, 'AnalyserNode'); fill(array, 0, "Failed to execute 'getByteFrequencyData' on 'AnalyserNode'", Uint8Array); },
-        getFloatTimeDomainData(array) { own(this, 'AnalyserNode'); fill(array, 0, "Failed to execute 'getFloatTimeDomainData' on 'AnalyserNode'"); },
-        getByteTimeDomainData(array) { own(this, 'AnalyserNode'); fill(array, 128, "Failed to execute 'getByteTimeDomainData' on 'AnalyserNode'", Uint8Array); },
+        getFloatTimeDomainData(array) { timeDomain(this, array, true); },
+        getByteTimeDomainData(array) { timeDomain(this, array, false); },
       },
     });
     const PANNING = ['equalpower', 'HRTF'], DISTANCE = ['linear', 'inverse', 'exponential'];
@@ -1652,6 +1677,9 @@
         if (!media() || !media().isStream(ms)) throw new TypeError(`${what}: Failed to read the 'mediaStream' property from 'MediaStreamAudioSourceOptions': Failed to convert value to 'MediaStream'.`);
         if (!ms.getAudioTracks().length) throw dom(`${what}: MediaStream has no audio track`, 'InvalidStateError');
         s.mediaStream = ms;
+        const m = media();
+        const tracks = m.STREAMS.get(ms).tracks.map(t => m.TRACKS.get(t)).filter(t => t.kind === 'audio');
+        s.inputTrack = tracks.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)[0];
       },
       proto: { get mediaStream() { return own(this, 'MediaStreamAudioSourceNode').mediaStream; } },
     });

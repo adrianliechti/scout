@@ -57,7 +57,19 @@ remain subject to the [developer settings](#developer).
 
 Scout plays supported files and camera or microphone preview streams
 through `<audio>` and `<video>`. Capture uses AVFoundation on macOS and
-Media Foundation on Windows. Websites need permission to use the devices.
+Media Foundation on Windows. Scout asks for camera and microphone access
+for each document. After access is granted, the page can list the permitted
+inputs by name and select one with a `deviceId` constraint. Microphones and
+cameras are sorted by name within each group. With no device preference,
+Scout uses the system default. Each site gets its own device identifiers
+for the session. The default microphone uses the identifier `default`.
+
+A page can connect a microphone to a Web Audio analyser for a live level
+meter or record a single audio track with `MediaRecorder`. Scout packages
+the native audio packets as Opus in WebM on macOS and AAC in MP4 on
+Windows. Pages can also request MP4 for Opus. The recorder buffers up to
+16 MiB between chunks. For longer recordings, pass a timeslice to
+`start()` or periodically call `requestData()`.
 
 WebRTC uses Scout's UDP ICE and DTLS-SRTP transport for H.264 video and
 Opus audio. When a peer offers G.711 PCMU, Windows can transmit microphone

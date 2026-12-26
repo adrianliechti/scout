@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"sync/atomic"
 
 	"github.com/adrianliechti/scout/internal/codec/mp4"
 	"github.com/adrianliechti/scout/js"
@@ -17,7 +16,9 @@ import (
 type rtcMediaSource struct {
 	mu        sync.Mutex
 	started   sync.Once
-	refs      atomic.Int32
+	refs      int
+	ended     bool
+	wave      *rtcWaveform
 	cancel    context.CancelFunc
 	kind      mp4.Kind
 	timescale uint32

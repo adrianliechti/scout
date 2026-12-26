@@ -428,7 +428,9 @@
     // (e.g. a CDP grant); without one, a permission has Chrome's default.
     const stateOf = (name) => {
       const s = typeof N.permissionState === 'function' ? N.permissionState(name) : undefined;
-      return s === 'granted' || s === 'denied' ? s : TABLE[name] ? TABLE[name][1] : 'prompt';
+      if (s === 'granted' || s === 'denied') return s;
+      if (N.rtcPermission && (name === 'camera' || name === 'microphone')) return N.rtcPermission(name);
+      return TABLE[name] ? TABLE[name][1] : 'prompt';
     };
     N.stateOfPermission = stateOf;
     class Permissions {
@@ -630,11 +632,8 @@
   }
 
   // ---------------------------------------------------------------- MediaDevices
-  // The devices of a machine with no camera, microphone or speakers
-  // attached, as Chrome lists them on one: none. Capture finds no device,
-  // so the camera and microphone permissions stay "prompt". MediaDevices,
-  // MediaDeviceInfo and navigator.mediaDevices are secure-context only;
-  // InputDeviceInfo is exposed everywhere, as in Chrome.
+  // MediaDevices and MediaDeviceInfo are secure-context only.
+  // Without a capture backend, there are no devices to enumerate.
   {
     const secure = !!G.isSecureContext;
     const own = new WeakSet();
@@ -642,9 +641,9 @@
     const info = new WeakMap();
     const fields = (o) => info.get(o) || illegalInvocation();
     class MediaDeviceInfo {
-      constructor(k, kind, allowed) {
+      constructor(k, kind, deviceId, label) {
         if (k !== KEY) illegal();
-        info.set(this, { kind, deviceId: allowed ? 'default' : '', label: allowed ? (kind === 'videoinput' ? 'Default camera' : 'Default microphone') : '', groupId: '' });
+        info.set(this, { kind, deviceId, label, groupId: '' });
       }
     }
     attributes(MediaDeviceInfo.prototype, {
@@ -656,7 +655,7 @@
     });
     tag(MediaDeviceInfo, 'MediaDeviceInfo');
     class InputDeviceInfo extends MediaDeviceInfo {
-      constructor(k, kind, allowed) { if (k !== KEY) illegal(); super(k, kind, allowed); }
+      constructor(k, kind, deviceId, label) { if (k !== KEY) illegal(); super(k, kind, deviceId, label); }
     }
     attributes(InputDeviceInfo.prototype, {
       getCapabilities() { fields(this); return {}; },
@@ -675,7 +674,7 @@
     attributes(MediaDevices.prototype, {
       enumerateDevices() {
         if (!own.has(this)) return Promise.reject(new TypeError('Illegal invocation'));
-        if (N.rtcDevices) return Promise.resolve(N.rtcDevices().map(([kind, allowed]) => new InputDeviceInfo(KEY, kind, allowed)));
+        if (N.rtcDevices) return N.rtcDevices().then(list => list.map(([kind, id, label]) => new InputDeviceInfo(KEY, kind, id, label)));
         return Promise.resolve([]);
       },
       getSupportedConstraints() {

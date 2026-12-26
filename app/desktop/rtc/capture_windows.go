@@ -34,11 +34,16 @@ var (
 	coUninitialize     = ole.NewProc("CoUninitialize")
 	coCreateInstance   = ole.NewProc("CoCreateInstance")
 
-	sourceType   = captureGUID("c60ac5fe-252a-478f-a0ef-bc8fa5f7cad3")
-	audioDevice  = captureGUID("14dd9a1c-7cff-41be-b1b9-ba1ac6ecb571")
-	videoDevice  = captureGUID("8ac3587a-4ae7-42d8-99e0-0a6013eef90f")
-	mediaSource  = captureGUID("279a808d-aec7-40c8-9c6b-a6b492c78a66")
-	processVideo = captureGUID("0f81da2c-b537-4672-a8b2-a681b17307a3")
+	friendlyName  = captureGUID("60d0e559-52f8-4fa2-bbce-acdb34a8ec01")
+	audioEndpoint = captureGUID("30da9258-feb9-47a7-a453-763a7a8e1c5f")
+	videoLink     = captureGUID("58f0aad8-22bf-4f8a-bb3d-d2c4978c6e2f")
+	mmEnumerator  = captureGUID("bcde0395-e52f-467c-8e3d-c4579291692e")
+	immEnumerator = captureGUID("a95664d2-9614-4f35-a746-de8db63617e6")
+	sourceType    = captureGUID("c60ac5fe-252a-478f-a0ef-bc8fa5f7cad3")
+	audioDevice   = captureGUID("14dd9a1c-7cff-41be-b1b9-ba1ac6ecb571")
+	videoDevice   = captureGUID("8ac3587a-4ae7-42d8-99e0-0a6013eef90f")
+	mediaSource   = captureGUID("279a808d-aec7-40c8-9c6b-a6b492c78a66")
+	processVideo  = captureGUID("0f81da2c-b537-4672-a8b2-a681b17307a3")
 
 	majorType     = captureGUID("48eba18e-f8c9-4687-bf11-0a74c9f96a8f")
 	subType       = captureGUID("f7e34c9a-42e8-4714-b74b-cb29d72c35e5")
@@ -68,11 +73,12 @@ var (
 )
 
 const (
-	attrGetUINT64 = 8
-	attrGetBlob   = 15
-	attrSetUINT32 = 21
-	attrSetUINT64 = 22
-	attrSetGUID   = 24
+	attrGetUINT64          = 8
+	attrGetAllocatedString = 13
+	attrGetBlob            = 15
+	attrSetUINT32          = 21
+	attrSetUINT64          = 22
+	attrSetGUID            = 24
 
 	activateObject = 33
 	sourceShutdown = 12
@@ -181,7 +187,7 @@ var startMediaFoundation = sync.OnceValue(func() error {
 	return captureHR("MFStartup", uint32(result))
 })
 
-func captureNative(ctx context.Context, kind string, emit func(browser.MediaTrack, browser.MediaSample)) error {
+func withMediaFoundation(run func() error) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	result, _, _ := coInitialize.Call(0, 0)
@@ -192,8 +198,17 @@ func captureNative(ctx context.Context, kind string, emit func(browser.MediaTrac
 	if err := startMediaFoundation(); err != nil {
 		return err
 	}
-	video := kind == "video"
-	source, err := openWindowsCapture(video)
+	return run()
+}
+
+func captureNative(ctx context.Context, kind, id string, sink browser.CaptureSink) error {
+	return withMediaFoundation(func() error {
+		return captureWindows(ctx, kind == "video", id, sink)
+	})
+}
+
+func captureWindows(ctx context.Context, video bool, id string, sink browser.CaptureSink) error {
+	source, err := openWindowsCapture(video, id)
 	if err != nil {
 		return err
 	}
@@ -233,15 +248,97 @@ func captureNative(ctx context.Context, kind string, emit func(browser.MediaTrac
 	}
 	defer reader.release()
 	if video {
-		return captureWindowsVideo(ctx, reader, emit)
+		return captureWindowsVideo(ctx, reader, sink.Frame)
 	}
-	return captureWindowsAudio(ctx, reader, emit)
+	return captureWindowsAudio(ctx, reader, sink)
 }
 
-func openWindowsCapture(video bool) (*captureCOM, error) {
+func inputString(device *captureCOM, key windows.GUID) string {
+	var p *uint16
+	var length uint32
+	result := device.call(attrGetAllocatedString, uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&p)), uintptr(unsafe.Pointer(&length)))
+	if int32(result) < 0 || p == nil {
+		return ""
+	}
+	defer windows.CoTaskMemFree(unsafe.Pointer(p))
+	return windows.UTF16ToString(unsafe.Slice(p, length))
+}
+
+func inputID(device *captureCOM, video bool) string {
+	if video {
+		return inputString(device, videoLink)
+	}
+	return inputString(device, audioEndpoint)
+}
+
+// IMMDeviceEnumerator's default capture endpoint uses the same identifier
+// as MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_AUDCAP_ENDPOINT_ID.
+func preferredMicrophone() string {
+	enumerator, err := captureObject(coCreateInstance, uintptr(unsafe.Pointer(&mmEnumerator)), 0, 1, uintptr(unsafe.Pointer(&immEnumerator)))
+	if err != nil {
+		return ""
+	}
+	defer enumerator.release()
+	var endpoint *captureCOM
+	// GetDefaultAudioEndpoint(eCapture, eMultimedia)
+	if int32(enumerator.call(4, 1, 1, uintptr(unsafe.Pointer(&endpoint)))) < 0 || endpoint == nil {
+		return ""
+	}
+	defer endpoint.release()
+	var id *uint16
+	if int32(endpoint.call(5, uintptr(unsafe.Pointer(&id)))) < 0 || id == nil {
+		return ""
+	}
+	defer windows.CoTaskMemFree(unsafe.Pointer(id))
+	return windows.UTF16PtrToString(id)
+}
+
+func captureDevices(video bool) ([]browser.CaptureDevice, error) {
+	var list []browser.CaptureDevice
+	err := withMediaFoundation(func() error {
+		return windowsDevices(video, func(devices []*captureCOM) error {
+			var preferred string
+			if !video {
+				preferred = preferredMicrophone()
+			}
+			for _, device := range devices {
+				id := inputID(device, video)
+				if id == "" {
+					continue
+				}
+				list = append(list, browser.CaptureDevice{ID: id, Label: inputString(device, friendlyName)})
+				if id == preferred {
+					list[0], list[len(list)-1] = list[len(list)-1], list[0]
+				}
+			}
+			return nil
+		})
+	})
+	return list, err
+}
+
+func openWindowsCapture(video bool, id string) (*captureCOM, error) {
+	var source *captureCOM
+	err := windowsDevices(video, func(devices []*captureCOM) error {
+		err := errors.New("requested media capture device is unavailable")
+		for _, device := range devices {
+			if id != "" && inputID(device, video) != id {
+				continue
+			}
+			err = captureHR("ActivateObject", device.call(activateObject, uintptr(unsafe.Pointer(&mediaSource)), uintptr(unsafe.Pointer(&source))))
+			if err == nil {
+				return nil
+			}
+		}
+		return err
+	})
+	return source, err
+}
+
+func windowsDevices(video bool, visit func([]*captureCOM) error) error {
 	attributes, err := captureObject(mfCreateAttributes, 1)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer attributes.release()
 	device := audioDevice
@@ -249,19 +346,19 @@ func openWindowsCapture(video bool) (*captureCOM, error) {
 		device = videoDevice
 	}
 	if err := attrGUID(attributes, sourceType, device); err != nil {
-		return nil, err
+		return err
 	}
 	var list **captureCOM
 	var count uint32
 	result, _, _ := mfEnumDevices.Call(uintptr(unsafe.Pointer(attributes)), uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&count)))
 	if err := captureHR("MFEnumDeviceSources", uint32(result)); err != nil {
-		return nil, err
+		return err
 	}
 	if list != nil {
 		defer windows.CoTaskMemFree(unsafe.Pointer(list))
 	}
 	if count == 0 || list == nil {
-		return nil, errors.New("no media capture device is available")
+		return visit(nil)
 	}
 	devices := unsafe.Slice(list, count)
 	defer func() {
@@ -269,13 +366,7 @@ func openWindowsCapture(video bool) (*captureCOM, error) {
 			device.release()
 		}
 	}()
-	var source *captureCOM
-	for _, device := range devices {
-		if err = captureHR("ActivateObject", device.call(activateObject, uintptr(unsafe.Pointer(&mediaSource)), uintptr(unsafe.Pointer(&source)))); err == nil {
-			return source, nil
-		}
-	}
-	return nil, err
+	return visit(devices)
 }
 
 func readWindowsSample(reader *captureCOM, stream uintptr) (*captureCOM, int64, error) {
@@ -311,7 +402,8 @@ func captureSampleBytes(sample *captureCOM) ([]byte, error) {
 	return bytes.Clone(unsafe.Slice(ptr, size)), nil
 }
 
-func captureWindowsAudio(ctx context.Context, reader *captureCOM, emit func(browser.MediaTrack, browser.MediaSample)) error {
+func captureWindowsAudio(ctx context.Context, reader *captureCOM, sink browser.CaptureSink) error {
+	emit := sink.Frame
 	format, err := captureObject(mfCreateMediaType)
 	if err != nil {
 		return err
@@ -361,6 +453,9 @@ func captureWindowsAudio(ctx context.Context, reader *captureCOM, emit func(brow
 		if err != nil {
 			sample.release()
 			return err
+		}
+		if sink.PCM != nil {
+			sink.PCM(pcm)
 		}
 		telephony.push(pcm, emit)
 		result := encoder.call(mftInput, 0, uintptr(unsafe.Pointer(sample)), 0)

@@ -100,6 +100,10 @@
         const s = ts(this);
         const c = dictionary(constraints, 'MediaTrackConstraints', execMsg('applyConstraints', 'MediaStreamTrack', ''));
         if (s.readyState === 'ended') throw new OverconstrainedError('', 'The track is not connected to any source');
+        if (s.source && s.settings) {
+          const [required] = inputSelection(c);
+          if (required.length && !required.includes(s.settings().deviceId)) throw new OverconstrainedError('deviceId', 'The track uses a different device.');
+        }
         s.constraints = Object.assign({}, c);
       });
     },
@@ -612,22 +616,26 @@
     iface(cls, name);
   }
 
+  const constraintIDs = v => v == null ? [] : (Array.isArray(v) ? v.map(String) : [String(v)]);
+  const inputSelection = request => {
+    if (!request) return null;
+    const id = request.deviceId;
+    return isObject(id) && !Array.isArray(id)
+      ? [constraintIDs(id.exact), constraintIDs(id.ideal)]
+      : [[], constraintIDs(id)];
+  };
   const captureDevices = (constraints) => promise(async () => {
-    for (const kind of ['audio', 'video']) {
-      const requested = constraints[kind];
-      const exact = requested && requested.deviceId && requested.deviceId.exact;
-      if (exact !== undefined && exact !== null && exact !== false && exact !== 'default' &&
-          (!Array.isArray(exact) || !exact.includes('default'))) {
-        throw new OverconstrainedError('deviceId', 'The requested capture device is unavailable.');
-      }
-    }
-    const tracks = await N.rtcCapture(!!constraints.audio, !!constraints.video);
-    return newStream(tracks.map(([kind, source, width, height, channelCount]) => {
+    const tracks = await N.rtcCapture(inputSelection(constraints.audio), inputSelection(constraints.video)).catch(error => {
+      if (error.name === 'OverconstrainedError') throw new OverconstrainedError('deviceId', 'The requested capture device is unavailable.');
+      throw error;
+    });
+    return newStream(tracks.map(([kind, source, width, height, channelCount, deviceId, label]) => {
       const video = kind === 'video';
       return newTrack(MediaStreamTrack, {
-        kind, source, id: uuid(), label: video ? 'Default camera' : 'Default microphone',
+        kind, source, id: uuid(), label,
         constraints: typeof constraints[kind] === 'object' ? Object.assign({}, constraints[kind]) : {},
-        settings: () => video ? { deviceId: 'default', width, height, frameRate: 30 } : { deviceId: 'default', channelCount, sampleRate: 48000 },
+        capabilities: () => ({ deviceId }),
+        settings: () => video ? { deviceId, width, height, frameRate: 30 } : { deviceId, channelCount, sampleRate: 48000 },
       });
     }));
   });
