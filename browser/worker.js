@@ -331,7 +331,7 @@
   const windowOnlyInterfaces = new Set(('Window Navigator Location History Screen ScreenOrientation BarProp External ' +
     'Document XMLDocument DocumentFragment DocumentType DOMImplementation Node Element Attr CharacterData Text Comment ' +
     'CDATASection ProcessingInstruction ShadowRoot Range StaticRange AbstractRange Selection TreeWalker NodeIterator ' +
-    'NodeFilter NodeList NamedNodeMap DOMTokenList DOMStringMap RadioNodeList MutationObserver MutationRecord ' +
+    'NodeFilter NodeList NamedNodeMap DOMTokenList DOMStringMap RadioNodeList MutationObserver WebKitMutationObserver MutationRecord ' +
     'CustomElementRegistry DOMParser XMLSerializer XPathEvaluator XPathExpression XPathResult XSLTProcessor ' +
     'IntersectionObserver IntersectionObserverEntry ResizeObserver ResizeObserverEntry ResizeObserverSize Image Audio ' +
     'Option MediaQueryList MediaQueryListEvent VisualViewport Storage StorageEvent DataTransfer DataTransferItem ' +
