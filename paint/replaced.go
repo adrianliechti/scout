@@ -147,12 +147,11 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 			return
 		}
 		var im *image.RGBA
-		if !still && sv.Props != nil && sv.Raster == nil && p.opt.Cache == nil && p.opt.Parallel <= 1 && bounds.Dx() <= repaintLimit/bounds.Dy() {
+		if !still && sv.Props != nil && sv.Raster == nil && p.opt.Cache == nil && p.opt.Parallel <= 1 {
 			// A single painter in an embedded document draws an inline
 			// SVG once. It needs no image shared across tiles or frames.
-			im = layerImage(bounds.Dx(), bounds.Dy())
-			defer layerImages.Put(im)
-			im.Rect = bounds
+			im = takeLayer(bounds)
+			defer giveLayer(im)
 			iw, ih := sv.IntrinsicSize()
 			sv.renderInto(im, w, h, iw, ih)
 		} else {

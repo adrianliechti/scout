@@ -236,25 +236,50 @@ type rasterBuffers struct {
 	round [20]pathOp // outer and inner rounded rectangles
 }
 
-// A transformed layer lives only until it is drawn into the destination.
-// Reuse its pixels across layers and frames, keeping at most 4 MiB per
-// buffer. A nested layer or another tile takes its own buffer.
-var layerImages = sync.Pool{New: func() any { return new(image.RGBA) }}
+// A layer lives only until it is drawn into its destination. Its pixels are
+// used again across layers and frames, those of up to 4 MiB. A nested layer
+// or another tile takes its own.
+var (
+	layerImages = sync.Pool{New: func() any { return new(image.RGBA) }}
+	maskImages  = sync.Pool{New: func() any { return new(image.Alpha) }}
+)
 
-func layerImage(w, h int) *image.RGBA {
-	if w > repaintLimit/h {
-		return image.NewRGBA(image.Rect(0, 0, w, h))
-	}
+// takeLayer returns a transparent image of r.
+func takeLayer(r image.Rectangle) *image.RGBA {
 	img := layerImages.Get().(*image.RGBA)
-	img.Rect, img.Stride = image.Rect(0, 0, w, h), 4*w
-	n := 4 * w * h
-	if cap(img.Pix) < n {
-		img.Pix = make([]byte, n)
-	} else {
-		img.Pix = img.Pix[:n]
-		clear(img.Pix)
-	}
+	img.Rect, img.Stride, img.Pix = r, 4*r.Dx(), clearBytes(img.Pix, 4*r.Dx()*r.Dy())
 	return img
+}
+
+// giveLayer gives back an image of takeLayer that nothing uses any more.
+func giveLayer(img *image.RGBA) {
+	if cap(img.Pix) <= 4*repaintLimit {
+		layerImages.Put(img)
+	}
+}
+
+// takeMask returns a transparent mask of r.
+func takeMask(r image.Rectangle) *image.Alpha {
+	m := maskImages.Get().(*image.Alpha)
+	m.Rect, m.Stride, m.Pix = r, r.Dx(), clearBytes(m.Pix, r.Dx()*r.Dy())
+	return m
+}
+
+// giveMask gives back a mask that nothing uses any more (nil: none).
+func giveMask(m *image.Alpha) {
+	if m != nil && cap(m.Pix) <= 4*repaintLimit {
+		maskImages.Put(m)
+	}
+}
+
+// clearBytes returns n zeros, in b if they fit.
+func clearBytes(b []byte, n int) []byte {
+	if cap(b) < n {
+		return make([]byte, n)
+	}
+	b = b[:n]
+	clear(b)
+	return b
 }
 
 // normalize applies the defaults.
@@ -1062,10 +1087,8 @@ func (p *painter) layer(run []layout.DisplayItem) {
 		keepAlpha()
 		return
 	}
-	img := layerImage(lw, lh)
-	if lw <= repaintLimit/lh {
-		defer layerImages.Put(img)
-	}
+	img := takeLayer(image.Rect(0, 0, lw, lh))
+	defer giveLayer(img)
 	dst0, s0, ox0, oy0 := p.dst, p.s, p.ox, p.oy
 	p.dst, p.s, p.ox, p.oy = img, ls, lx0+sx, ly0+sy
 	for i := range run {

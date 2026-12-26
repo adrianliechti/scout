@@ -244,7 +244,8 @@ func (p *svgPainter) node(dst *image.RGBA, n *svgNode, m svgMatrix) {
 			return
 		}
 	} else {
-		l = image.NewRGBA(area)
+		l = takeLayer(area)
+		defer giveLayer(l)
 		p.content(l, n, m, 1)
 	}
 	var mask *image.Alpha
@@ -255,6 +256,7 @@ func (p *svgPainter) node(dst *image.RGBA, n *svgNode, m svgMatrix) {
 		mask = both(mask, p.mask(k, n, m, area))
 	}
 	composite(dst, area, l, fx.opacity, mask, fx.blend)
+	giveMask(mask)
 }
 
 func onPixel(v float64, i int) bool { return math.Abs(v-float64(i)) < 1e-3 }
@@ -271,7 +273,14 @@ func (n *svgNode) single() bool {
 	return len(n.kids) == 1 && n.kids[0].fx == nil && n.kids[0].single()
 }
 
-// both returns the product of two masks (nil: all).
+// plain tells whether the node, of a clip path, is just the inside of its
+// path.
+func (n *svgNode) plain() bool {
+	return n.path != nil && n.fx == nil && n.view == nil && n.base == nil && len(n.kids)+len(n.marks) == 0 &&
+		n.look.stroke.none() && n.look.fill == svgPaint{c: color.NRGBA{A: 255}}
+}
+
+// both returns the product of two masks (nil: all), which it takes.
 func both(a, b *image.Alpha) *image.Alpha {
 	if a == nil {
 		return b
@@ -282,6 +291,7 @@ func both(a, b *image.Alpha) *image.Alpha {
 	for i, v := range b.Pix {
 		a.Pix[i] = uint8(div255(uint32(a.Pix[i]) * uint32(v)))
 	}
+	giveMask(b)
 	return a
 }
 
@@ -307,11 +317,14 @@ func (p *svgPainter) content(dst *image.RGBA, n *svgNode, m svgMatrix, alpha flo
 				if area = area.Intersect(e.out()); area.Empty() {
 					return
 				}
-				l := image.NewRGBA(area)
+				l := takeLayer(area)
+				defer giveLayer(l)
 				p.inner(l, n, m, alpha)
 				var pa pen
 				pa.svgRect(n.view.x0, n.view.y0, n.view.w(), n.view.h(), 0, 0)
-				composite(dst, area, l, 1, p.maskOf(&pa.path, m, false, area), layout.BlendNormal)
+				mask := p.maskOf(&pa.path, m, false, area)
+				composite(dst, area, l, 1, mask, layout.BlendNormal)
+				giveMask(mask)
 				return
 			}
 		}
@@ -338,7 +351,7 @@ func (p *svgPainter) inner(dst *image.RGBA, n *svgNode, m svgMatrix, alpha float
 
 // maskOf returns the coverage of a path in area.
 func (p *svgPainter) maskOf(pa *path, m svgMatrix, evenOdd bool, area image.Rectangle) *image.Alpha {
-	out := image.NewAlpha(area)
+	out := takeMask(area)
 	p.z.reset(area)
 	p.z.add(pa.lines(m, svgTolerance, 0))
 	p.z.rows(evenOdd, func(x, y int, cov []uint8) { copy(out.Pix[out.PixOffset(x, y):], cov) })
@@ -907,15 +920,29 @@ func (p *svgPainter) clipMask(c *svgClip, n *svgNode, m svgMatrix, area image.Re
 		pa := shapePath(&g)
 		return p.maskOf(&pa, m.mul(svgMatrix{1 / z, 0, 0, 1 / z, 0, 0}), g.EvenOdd, area)
 	}
-	out := image.NewAlpha(area)
-	if cm, ok := c.matrix(n, m); ok {
-		l := image.NewRGBA(area)
+	out := takeMask(area)
+	if cm, ok := c.matrix(n, m); !ok {
+	} else if len(c.kids) == 1 && c.kids[0].plain() {
+		k := c.kids[0]
+		p.fillLines = k.path.flatten(p.fillLines, cm.mul(k.m), svgTolerance, 0)
+		if r, ok := p.fillLines.extent(); ok {
+			bounds := r.out()
+			p.z.fillRows(p.fillLines, bounds.Intersect(area), p.fillLines.pixelRect(r, bounds), k.look.evenOdd, func(x, y int, cov []uint8) {
+				if k.look.crisp {
+					sharpen(cov)
+				}
+				copy(out.Pix[out.PixOffset(x, y):], cov)
+			})
+		}
+	} else {
+		l := takeLayer(area)
 		for _, k := range c.kids {
 			p.node(l, k, cm)
 		}
 		for i := range out.Pix {
 			out.Pix[i] = l.Pix[4*i+3]
 		}
+		giveLayer(l)
 	}
 	if c.clip != nil {
 		out = both(out, p.clipMask(c.clip, n, m, area))
@@ -925,7 +952,7 @@ func (p *svgPainter) clipMask(c *svgClip, n *svgNode, m svgMatrix, area image.Re
 
 // mask returns the coverage of a mask of n in area.
 func (p *svgPainter) mask(k *svgMask, n *svgNode, m svgMatrix, area image.Rectangle) *image.Alpha {
-	out := image.NewAlpha(area)
+	out := takeMask(area)
 	box, ok := n.bounds()
 	if !ok && (k.inBox || k.contentInBox) {
 		return out
@@ -945,7 +972,8 @@ func (p *svgPainter) mask(k *svgMask, n *svgNode, m svgMatrix, area image.Rectan
 	if k.contentInBox {
 		cm = m.mul(ofBox(box))
 	}
-	l := image.NewRGBA(d)
+	l := takeLayer(d)
+	defer giveLayer(l)
 	c := svgNode{m: svgIdentity, view: &r, kids: []*svgNode{{m: svgIdentity, kids: k.kids}}}
 	if k.contentInBox {
 		c.kids[0].m = ofBox(box)
