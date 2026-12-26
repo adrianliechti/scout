@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const form = document.querySelector('form');
 const tabs = [...document.querySelectorAll('[role=tab]')];
 const included = ['ads', 'cookie_banners', 'social'];
+const lists = [...document.querySelectorAll('.choices input')].map(input => input.id);
 let saved, privacy, currentURL, busy;
 let vaults, vaultsOf = ''; // those of the password manager vaultsOf, once listed
 let sizing = Promise.resolve();
@@ -57,7 +58,6 @@ function filters() {
     $(key).disabled = implied;
     $(key).checked = checked || implied;
   }
-  const lists = Object.keys(privacy).filter(k => k !== 'cookie_consent');
   const changed = lists.some(k => privacy[k] !== saved.privacy[k]);
   $('update').disabled = changed || !lists.some(k => privacy[k]);
   for (const link of document.querySelectorAll('[data-source]')) {
@@ -65,7 +65,7 @@ function filters() {
     link.title = when ? 'Updated ' + new Date(when).toLocaleString() : '';
   }
   $('list-status').textContent = changed ? 'Save to apply filters, then reload open pages.'
-    : 'Filters update automatically. Reload open pages after changes.';
+    : 'Filters update automatically. Reload to apply changes.';
 }
 
 $('privacy-panel').onchange = e => {

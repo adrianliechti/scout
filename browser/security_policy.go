@@ -71,6 +71,7 @@ type responsePolicy struct {
 	csp          []*cspPolicy
 	frameOptions []string // X-Frame-Options, split at commas
 	fullscreen   []string // Permissions-Policy allowlist
+	capture      permissionsPolicy
 }
 
 func parseResponsePolicy(u *url.URL, h http.Header) *responsePolicy {
@@ -139,6 +140,7 @@ func (c *Context) setPolicy(res *responsePolicy, from *securityPolicy, embedder 
 	if res != nil {
 		s.csp = res.csp
 		c.fullscreen.allow = res.fullscreen
+		c.captureAllow = res.capture
 	}
 	if from != nil {
 		s.csp = append(slices.Clone(from.csp), s.csp...)

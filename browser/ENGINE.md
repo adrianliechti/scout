@@ -400,13 +400,27 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
 - The device profile (automation_profile.go) derives from the User-Agent
   the navigator, screen, client hints, media features (hover, pointer,
   resolution, color-gamut), plugins and `window.chrome`.
-- What scout cannot do is there as Chrome has it on a machine without
-  the hardware or service, rather than missing: WebRTC that negotiates
-  but gathers no ICE candidate (webrtc.js, with a real DTLS certificate
-  from rtc.go), media streams and recorders that carry no frames
-  (rtc.js), WebAuthn with no authenticator (credentials.js), push, sync
-  and background fetch with no push service or installed app
-  (swservices.js), no gamepad, no report, no paint timing.
+- `Options.MediaCapture` supplies encoded camera and microphone samples,
+  and `Page.SetMediaHost` supplies decoding and presentation for HTML media
+  elements, including live tracks assigned through `srcObject`. A backend
+  implementing `DeviceCapture` also supports named input selection and
+  can provide PCM to a connected Web Audio analyser. Capture sessions
+  for the same device are shared within a document. `MediaRecorder`
+  packages a single Opus or AAC microphone track without transcoding.
+- `Options.WebRTC` enables IPv4 and IPv6 ICE, STUN, TURN, and Scout's
+  DTLS-SRTP transport. ICE restarts can replace the candidate pair
+  while the existing media session stays in place.
+  With it disabled, descriptions and signaling remain available without
+  an active network transport.
+- `Options.MediaSettings` can further restrict these capabilities across
+  browsers. Scout's desktop app shares one instance across regular and
+  private windows. Enabling takes effect in new documents. Disabling
+  cancels the selected feature in open documents, including live streams
+  or connections. Neither setting controls ordinary media playback.
+- For unavailable hardware or services, Scout models how Chrome behaves
+  without them. Examples include WebAuthn with no authenticator
+  (credentials.js), push, sync and background fetch with no push service
+  or installed app (swservices.js), no gamepad, no report, no paint timing.
 - The time zone (timezone.go) is per page: `Options.TimeZone`,
   `Page.SetTimeZone`, CDP `Emulation.setTimezoneOverride`, BiDi
   `emulation.setTimezoneOverride`.

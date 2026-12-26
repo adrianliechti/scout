@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/go-shell"
+	"github.com/adrianliechti/scout/app/desktop/rtc"
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
 	"github.com/adrianliechti/scout/internal/engine"
@@ -89,11 +90,15 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 	hist := openHistoryWithAge(dir, prefs.general().HistoryAge())
 	prefs.history = hist
 	a := newApp(ctx, nil, hist, renderer)
+	// Both browsers can provide native media. The shared settings control
+	// access to each capability and start with both disabled.
+	capture := rtc.CaptureBackend()
 	options := func(private bool) browser.Options {
 		opts := browser.Options{FilePicker: pickFiles, Download: prefs.saveDownload,
 			ContentBlocker: &prefs.blocker, Developer: &prefs.developer, Autofill: prefs.passwords,
 			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
 			LoadImages: true, LoadFonts: true, SystemFonts: true,
+			WebRTC: true, MediaCapture: capture, MediaSettings: &prefs.media,
 			ScriptTimeout: 2 * time.Minute} // (the user can close the tab)
 		if renderer != nil { // (videos show in its surfaces)
 			opts.Video, opts.Audio = mediaPlayers()

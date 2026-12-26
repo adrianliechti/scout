@@ -428,7 +428,9 @@
     // (e.g. a CDP grant); without one, a permission has Chrome's default.
     const stateOf = (name) => {
       const s = typeof N.permissionState === 'function' ? N.permissionState(name) : undefined;
-      return s === 'granted' || s === 'denied' ? s : TABLE[name] ? TABLE[name][1] : 'prompt';
+      if (s === 'granted' || s === 'denied') return s;
+      if (N.rtcPermission && (name === 'camera' || name === 'microphone')) return N.rtcPermission(name);
+      return TABLE[name] ? TABLE[name][1] : 'prompt';
     };
     N.stateOfPermission = stateOf;
     class Permissions {
@@ -630,11 +632,8 @@
   }
 
   // ---------------------------------------------------------------- MediaDevices
-  // The devices of a machine with no camera, microphone or speakers
-  // attached, as Chrome lists them on one: none. Capture finds no device,
-  // so the camera and microphone permissions stay "prompt". MediaDevices,
-  // MediaDeviceInfo and navigator.mediaDevices are secure-context only;
-  // InputDeviceInfo is exposed everywhere, as in Chrome.
+  // MediaDevices and MediaDeviceInfo are secure-context only.
+  // Without a capture backend, there are no devices to enumerate.
   {
     const secure = !!G.isSecureContext;
     const own = new WeakSet();
@@ -642,18 +641,21 @@
     const info = new WeakMap();
     const fields = (o) => info.get(o) || illegalInvocation();
     class MediaDeviceInfo {
-      constructor(k, kind) { if (k !== KEY) illegal(); info.set(this, { kind }); }
+      constructor(k, kind, deviceId, label) {
+        if (k !== KEY) illegal();
+        info.set(this, { kind, deviceId, label, groupId: '' });
+      }
     }
     attributes(MediaDeviceInfo.prototype, {
-      get deviceId() { fields(this); return ''; },
+      get deviceId() { return fields(this).deviceId; },
       get kind() { return fields(this).kind; },
-      get label() { fields(this); return ''; },
+      get label() { return fields(this).label; },
       get groupId() { fields(this); return ''; },
-      toJSON() { const f = fields(this); return { deviceId: '', kind: f.kind, label: '', groupId: '' }; },
+      toJSON() { const f = fields(this); return { deviceId: f.deviceId, kind: f.kind, label: f.label, groupId: f.groupId }; },
     });
     tag(MediaDeviceInfo, 'MediaDeviceInfo');
     class InputDeviceInfo extends MediaDeviceInfo {
-      constructor(k, kind) { if (k !== KEY) illegal(); super(k, kind); }
+      constructor(k, kind, deviceId, label) { if (k !== KEY) illegal(); super(k, kind, deviceId, label); }
     }
     attributes(InputDeviceInfo.prototype, {
       getCapabilities() { fields(this); return {}; },
@@ -672,6 +674,7 @@
     attributes(MediaDevices.prototype, {
       enumerateDevices() {
         if (!own.has(this)) return Promise.reject(new TypeError('Illegal invocation'));
+        if (N.rtcDevices) return N.rtcDevices().then(list => list.map(([kind, id, label]) => new InputDeviceInfo(KEY, kind, id, label)));
         return Promise.resolve([]);
       },
       getSupportedConstraints() {
@@ -685,6 +688,9 @@
         const c = arguments[0];
         if (c === undefined || c === null || typeof c !== 'object' || (!c.audio && !c.video)) {
           return Promise.reject(new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested"));
+        }
+        if (N.rtcCapture && N.rtcMedia) {
+          return N.rtcMedia.capture(c);
         }
         return Promise.reject(new DOMException('Requested device not found', 'NotFoundError'));
       },

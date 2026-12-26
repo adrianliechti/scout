@@ -53,6 +53,8 @@ type Privacy struct {
 	Social        bool `json:"social"`
 	Annoyances    bool `json:"annoyances"`
 	CookieConsent bool `json:"cookie_consent"`
+	WebRTC        bool `json:"webrtc"`
+	MediaCapture  bool `json:"media_capture"`
 
 	// Older profiles include this key even when the list was off.
 	LegacyCookieRules bool `json:"cookie_rules,omitzero"`

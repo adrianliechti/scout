@@ -120,6 +120,14 @@ type Options struct {
 	// decodes nothing. ChromeVideo and ChromeAudio answer as Chrome does.
 	Video *VideoPlayer
 	Audio *AudioPlayer
+	// WebRTC enables Scout's native ICE and secure media transport.
+	WebRTC bool
+	// MediaCapture supplies camera and microphone input. A nil provider
+	// makes navigator.mediaDevices report no attached capture devices.
+	MediaCapture MediaCapture
+	// MediaSettings optionally restricts WebRTC and MediaCapture at run
+	// time. Browsers sharing these settings see the same user choices.
+	MediaSettings *MediaSettings
 	// WebMCP exposes document.modelContext and its interfaces, with which a
 	// page offers tools to an agent. Chrome keeps WebMCP behind a flag, so
 	// by default pages do not see it.
@@ -173,6 +181,7 @@ type Browser struct {
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
+	mediaKey []byte             // per-browser key for origin-scoped capture device identifiers
 	shared   browserShared      // clipboard and permissions
 	blobs    blobStore          // blob_urls.go
 	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
@@ -264,14 +273,27 @@ func New(opts Options) *Browser {
 		contexts:      map[string]bool{},
 		hsts:          hsts,
 	}
+	if opts.MediaCapture != nil {
+		b.mediaKey = randomBytes(32)
+	}
 	if opts.Storage != nil {
 		b.profile = openProfile(b, opts.Storage)
 	}
 	return b
 }
 
-// Options returns the browser's effective options.
-func (b *Browser) Options() Options { return b.opts }
+// Options returns the browser's effective options for a new document.
+func (b *Browser) Options() Options {
+	o := b.opts
+	if o.MediaSettings != nil {
+		network, capture := o.mediaAccess()
+		o.WebRTC = network != nil
+		if capture == nil {
+			o.MediaCapture = nil
+		}
+	}
+	return o
+}
 
 // Client returns the HTTP client used for all requests.
 func (b *Browser) Client() *http.Client { return b.client }

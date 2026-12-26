@@ -4,6 +4,7 @@ import (
 	"mime"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -375,7 +376,7 @@ func (s *originStorage) idbList() []any {
 }
 
 // ---------------------------------------------------------------------------
-// Cache API (cache.js keeps the matching; this keeps the entries)
+// Cache API (cache.js makes requests and responses from the entries)
 
 // cacheList is a named cache: its entries, stored values ({url, method,
 // headers, parts, bytes}) in insertion order.
@@ -425,21 +426,109 @@ func (s *originStorage) cacheDelete(name string) bool {
 	return false
 }
 
-// cacheGet is a cache's entries, nil when there is no such cache.
-func (s *originStorage) cacheGet(name string) []any {
+func (s *originStorage) cacheHas(name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.cache(name); c != nil {
-		return append([]any{}, c.entries...)
-	}
-	return nil
+	return s.cache(name) != nil
 }
 
-func (s *originStorage) cacheSet(name string, entries []any) {
+// A missing header differs from a present header with an empty value.
+// Fetch stores header names in lower case, sometimes on more than one line.
+func cacheHeader(headers []any, name string) (string, bool) {
+	var value strings.Builder
+	var present bool
+	for _, line := range headers {
+		pair := nlist(line)
+		if len(pair) != 2 || nstr(pair[0]) != name {
+			continue
+		}
+		if present {
+			value.WriteString(", ")
+		}
+		value.WriteString(nstr(pair[1]))
+		present = true
+	}
+	return value.String(), present
+}
+
+// https://w3c.github.io/ServiceWorker/#request-matches-cached-item-algorithm
+func cacheMatches(query, entry any) bool {
+	if query == nil {
+		return true
+	}
+	want, url := nstr(nget(query, "url")), nstr(nget(entry, "url"))
+	if nget(query, "ignoreSearch") == true {
+		want, _, _ = strings.Cut(want, "?")
+		url, _, _ = strings.Cut(url, "?")
+	}
+	if want != url {
+		return false
+	}
+	if nget(query, "ignoreVary") == true {
+		return true
+	}
+	vary, _ := cacheHeader(nlist(nget(nget(entry, "parts"), "headers")), "vary")
+	for field := range strings.SplitSeq(vary, ",") {
+		name := strings.ToLower(strings.TrimSpace(field))
+		if name == "" {
+			continue
+		}
+		a, hasA := cacheHeader(nlist(nget(query, "headers")), name)
+		b, hasB := cacheHeader(nlist(nget(entry, "headers")), name)
+		if name == "*" || hasA != hasB || a != b {
+			return false
+		}
+	}
+	return true
+}
+
+// Entries are immutable. Copy the matching references under the lock and
+// build the JS values after releasing it, even for matchAll.
+func (s *originStorage) cacheQuery(name string, query any, mode string) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.cache(name); c != nil {
-		c.entries = entries
+	c := s.cache(name)
+	if mode == "delete" {
+		if c == nil {
+			return false
+		}
+		n := len(c.entries)
+		c.entries = slices.DeleteFunc(c.entries, func(e any) bool { return cacheMatches(query, e) })
+		if len(c.entries) == n {
+			return false
+		}
+		s.edits[partCaches]++
+		return true
+	}
+	var results []any
+	if c == nil {
+		return results
+	}
+	for _, e := range c.entries {
+		if !cacheMatches(query, e) {
+			continue
+		}
+		if mode == "keys" {
+			e = nobj([]string{"url", "headers"}, nget(e, "url"), nget(e, "headers"))
+		}
+		results = append(results, e)
+		if mode == "first" {
+			break
+		}
+	}
+	return results
+}
+
+// Apply the whole put/addAll batch atomically with respect to other pages
+// and workers. Unrelated entries keep their original bodies and order.
+func (s *originStorage) cachePut(name string, items []any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.cache(name); c != nil && len(items) > 0 {
+		for _, item := range items {
+			c.entries = slices.DeleteFunc(c.entries, func(e any) bool { return cacheMatches(item, e) })
+			c.entries = append(c.entries, item)
+		}
 		s.edits[partCaches]++
 	}
 }

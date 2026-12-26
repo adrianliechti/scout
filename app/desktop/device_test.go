@@ -80,6 +80,13 @@ func checkDesktopProfile(t *testing.T, p *browser.Page) {
 		if err != nil || !v.Truthy() {
 			t.Errorf("desktop compatibility profile = %v, err = %v", v, err)
 		}
+		// Jitsi checks for the WebRTC APIs as well as the engine in the user agent.
+		v, err = c.Evaluate(`typeof RTCPeerConnection === "function" &&
+			typeof navigator.mediaDevices?.getUserMedia === "function" &&
+			typeof navigator.mediaDevices?.enumerateDevices === "function"`)
+		if err != nil || !v.Truthy() {
+			t.Errorf("desktop WebRTC detection = %v, err = %v", v, err)
+		}
 	}); err != nil {
 		t.Fatal(err)
 	}

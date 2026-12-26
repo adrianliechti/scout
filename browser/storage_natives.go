@@ -54,44 +54,36 @@ func (c *Context) installStorageNatives(n *js.Object) {
 		return loadValue(vm, s.idbList()), nil
 	})
 
-	// Cache API
-	set("cacheNames", func(*js.Call) (js.Value, error) {
-		s := backend()
-		if s == nil {
-			return js.Undefined, nil
+	// Cache API. An opaque origin has a private cache for this realm only.
+	var localCache *originStorage
+	cache := func() *originStorage {
+		if s := backend(); s != nil {
+			return s
 		}
-		return loadValue(vm, s.cacheNames()), nil
+		if localCache == nil {
+			localCache = newOriginStorage()
+		}
+		return localCache
+	}
+	set("cacheNames", func(*js.Call) (js.Value, error) {
+		return loadValue(vm, cache().cacheNames()), nil
 	})
 	set("cacheOpen", func(call *js.Call) (js.Value, error) {
-		if s := backend(); s != nil {
-			s.cacheOpen(call.String(0))
-		}
+		cache().cacheOpen(call.String(0))
 		return js.Undefined, nil
 	})
 	set("cacheHas", func(call *js.Call) (js.Value, error) {
-		s := backend()
-		return js.Bool(s != nil && s.cacheGet(call.String(0)) != nil), nil
+		return js.Bool(cache().cacheHas(call.String(0))), nil
 	})
 	set("cacheDelete", func(call *js.Call) (js.Value, error) {
-		s := backend()
-		return js.Bool(s != nil && s.cacheDelete(call.String(0))), nil
+		return js.Bool(cache().cacheDelete(call.String(0))), nil
 	})
-	set("cacheGet", func(call *js.Call) (js.Value, error) {
-		s := backend()
-		if s == nil {
-			return js.Null, nil
-		}
-		e := s.cacheGet(call.String(0))
-		if e == nil {
-			return js.Null, nil
-		}
-		return loadValue(vm, e), nil
+	set("cacheQuery", func(call *js.Call) (js.Value, error) {
+		result := cache().cacheQuery(call.String(0), storeValue(call.Arg(1)), call.String(2))
+		return loadValue(vm, result), nil
 	})
-	set("cacheSet", func(call *js.Call) (js.Value, error) {
-		if s := backend(); s != nil {
-			l, _ := storeValue(call.Arg(1)).([]any)
-			s.cacheSet(call.String(0), l)
-		}
+	set("cachePut", func(call *js.Call) (js.Value, error) {
+		cache().cachePut(call.String(0), nlist(storeValue(call.Arg(1))))
 		return js.Undefined, nil
 	})
 

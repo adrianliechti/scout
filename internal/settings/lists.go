@@ -19,10 +19,10 @@ import (
 	"github.com/adrianliechti/scout/browser"
 )
 
-// ListsOnly excludes the built-in handler, which requires no downloads.
+// ListsOnly keeps just the subscriptions that require downloads.
 func (p Privacy) ListsOnly() Privacy {
-	p.CookieConsent = false
-	return p
+	return Privacy{Ads: p.Ads, Trackers: p.Trackers, CookieBanners: p.CookieBanners,
+		Social: p.Social, Annoyances: p.Annoyances}
 }
 
 func (p Privacy) subscriptions() []string {

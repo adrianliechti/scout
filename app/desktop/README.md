@@ -53,6 +53,41 @@ first link replaces the start page. Opening a local HTML or XHTML file
 allows Scout to load that document for this session. Other local files
 remain subject to the [developer settings](#developer).
 
+## Audio and video
+
+WebRTC and device access are separate, opt-in [Privacy settings](#privacy).
+Ordinary audio and video playback works with both turned off.
+
+Scout plays supported files and camera or microphone preview streams
+through `<audio>` and `<video>`. Capture uses AVFoundation on macOS and
+Media Foundation on Windows. Scout asks for camera and microphone access
+for each document. After access is granted, the page can list the permitted
+inputs by name and select one with a `deviceId` constraint. Microphones and
+cameras are sorted by name within each group. With no device preference,
+Scout uses the system default. Each site gets its own device identifiers
+for the session. The default microphone uses the identifier `default`.
+
+A page can connect a microphone to a Web Audio analyser for a live level
+meter or record a single audio track with `MediaRecorder`. Scout packages
+the native audio packets as Opus in WebM on macOS and AAC in MP4 on
+Windows. Pages can also request MP4 for Opus. The recorder buffers up to
+16 MiB between chunks. For longer recordings, pass a timeslice to
+`start()` or periodically call `requestData()`.
+
+WebRTC calling is experimental. Scout uses IPv4 and IPv6 ICE, STUN, TURN
+and DTLS-SRTP. TURN supports UDP, TCP and TLS connections to the relay.
+An ICE restart gathers a new path for the existing call. Scout receives
+H.264 video and Opus audio. Both desktop platforms
+can send H.264 video. macOS sends Opus audio. Windows needs the peer to
+negotiate G.711 PCMU to send microphone audio.
+
+Scout can request and resend missing video packets when the peer negotiates
+NACK feedback. PCMU reception and adaptive congestion control remain
+unavailable. Data channels, screen sharing,
+video recording, simulcast and encoded media transforms for
+application-level end-to-end encryption are unavailable. Closing the
+tab releases its capture devices.
+
 ## Viewing PDFs
 
 PDF links open in the tab. To read a local PDF in a regular window,
@@ -83,6 +118,19 @@ clear them. For downloads, Scout can ask for a destination each time
 (the default) or save to your Downloads folder.
 
 ### Privacy
+
+Both calling options start off in regular and private windows.
+
+- **Allow WebRTC peer connections** (`webrtc`) lets sites connect to
+  peers over the network. It does not give sites access to your devices.
+- **Let sites request camera and microphone access** (`media_capture`)
+  lets Scout ask for permission before sharing a device. This also works
+  for local previews and audio recording with WebRTC off. When disabled,
+  sites see an empty device list and cannot start capture.
+
+For a two-way video call, turn on both options, save, and reload the
+calling page. Turning either option off stops the corresponding active
+connections or capture streams as soon as you save.
 
 All [content filters](../../README.md#content-blocking) and automatic
 cookie responses start off. Scout downloads only the selected lists.
@@ -213,7 +261,9 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
   },
   "privacy": {
     "cookie_banners": true,
-    "cookie_consent": false
+    "cookie_consent": false,
+    "webrtc": false,
+    "media_capture": false
   },
   "passwords": {
     "provider": "proton",
