@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -623,6 +624,8 @@ body { margin: 0; font: 12px sans-serif }
 section { width: 140px; height: 70px; border-bottom: 1px solid #888; overflow: hidden; background: linear-gradient(#fff, #dde) }
 .bar { position: sticky; bottom: 0; height: 20px; background: #234 }
 .glass { position: absolute; left: 60px; width: 100px; height: 90px; backdrop-filter: blur(6px) }
+main { background: rgba(0, 60, 200, .25); margin-top: 20px }
+section:nth-child(3n) { border: 0; background: #ffc; margin-left: 5px }
 .mark { position: absolute; left: 150px; width: 20px; height: 90px; background: rgba(200, 0, 0, .8) }
 .faded { opacity: .5 }
 </style><main>`)
@@ -638,13 +641,16 @@ const change = (op, i, j) => {
   switch (op) {
   case 0: e.textContent = 'Changed ' + k++; break
   case 1: e.style.background = ['#fc8', '#8cf', '#8f8', ''][j % 4]; break
-  case 2: e.style.height = 40 + j % 90 + 'px'; break
+  case 2: e.style.height = 40.25 + j % 90 * 1.1 + 'px'; break
   case 3: e.remove(); break
   case 4: e.before(Object.assign(document.createElement('section'), { textContent: 'New ' + k++ })); break
   case 5: at(j).before(e); break
   case 6: e.classList.toggle('faded'); break
   case 7: document.querySelector('.bar').textContent = 'Bar ' + k++; break
   case 8: document.querySelectorAll('.mark')[i % 3].style.top = j * 40 + 'px'; break
+  case 10: document.querySelector('main').style.width = 190 - j % 3 * 20.6 + 'px'; break
+  case 11: document.querySelector('main').style.overflow = ['', 'clip', 'hidden'][j % 3]; break
+  case 12: e.style.width = 90 + j + 'px'; break
   case 9: getSelection().setBaseAndExtent(at(i), 0, at(j), 0); break
   }
 }
@@ -669,7 +675,7 @@ const change = (op, i, j) => {
 		for step := range 60 {
 			if rnd.Intn(4) > 0 {
 				near := (y / 70) + rnd.Intn(12) - 4
-				eval(t, p, fmt.Sprintf(`change(%d, %d, %d)`, rnd.Intn(10), max(0, []int{near, rnd.Intn(90)}[rnd.Intn(2)]), rnd.Intn(90)))
+				eval(t, p, fmt.Sprintf(`change(%d, %d, %d)`, rnd.Intn(13), max(0, []int{near, rnd.Intn(90)}[rnd.Intn(2)]), rnd.Intn(90)))
 				if rnd.Intn(3) > 0 {
 					frames()
 				}
@@ -679,6 +685,10 @@ const change = (op, i, j) => {
 				y = rnd.Intn(6000)
 			default:
 				y = max(0, y+rnd.Intn(4*viewH)-2*viewH)
+			}
+			// (not to the end, which can be a fraction of a pixel)
+			if end, err := strconv.Atoi(eval(t, p, `document.documentElement.scrollHeight - innerHeight - 1`)); err == nil {
+				y = min(y, end)
 			}
 			scrollPage(t, p, 0, float64(y))
 			frames()

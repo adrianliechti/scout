@@ -575,6 +575,21 @@ func hasBackground(st *layout.Style) bool {
 	return st.BgColor.A > 0 || len(st.BgLayers) > 0
 }
 
+// HasBorder reports whether a box has borders of its own that show (those
+// of a table can be painted by themselves: layout.ItemTableBorders).
+func HasBorder(b *layout.Box) bool {
+	st := b.Style
+	if b.CollapsedBorders() {
+		return false
+	}
+	for i, w := range b.Border {
+		if w > 0 && st.BorderSt[i] > layout.BorderHidden && st.BorderCol[i].A > 0 {
+			return true
+		}
+	}
+	return st.BorderImage != nil
+}
+
 // item paints one display item.
 func (p *painter) item(it *layout.DisplayItem) {
 	switch it.Kind {
@@ -1276,7 +1291,7 @@ func (p *painter) plain(it *layout.DisplayItem) bool {
 	// A background on an empty box paints no pixels. Adding antialiasing
 	// margins to it can grow a fixed header to the whole viewport when
 	// a collapsed bar shares the layer at the bottom of the screen.
-	if background && (!b.BorderBox().Empty() || len(b.Pieces()) != 0) || b.Border != [4]float64{} || st.BorderImage != nil || len(st.BoxShadow) > 0 ||
+	if background && (!b.BorderBox().Empty() || len(b.Pieces()) != 0) || HasBorder(b) || len(st.BoxShadow) > 0 ||
 		st.NativeAppearance || st.ColumnRule.Width > 0 && st.ColumnRule.Style > layout.BorderHidden || b.BehindCell() != [4]*layout.Box{} {
 		return false
 	}

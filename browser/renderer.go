@@ -342,6 +342,77 @@ type itemSig struct {
 	// painted (canvasVersion)
 	canvas *html.Node
 	drawn  uint64
+	flat   *flatSig // what it paints, if that is a plain rectangle
+}
+
+// flatSig signs an item that fills a rectangle with one color: how, and
+// where. Where two of them that differ in their edges overlap, they paint
+// the same.
+type flatSig struct {
+	sig   uint64
+	edges [4][2]float64 // the box's, and those of what clips it (top, right, bottom, left)
+}
+
+// flatOf returns what an item of b paints if it is the plain background of
+// a box: nil else.
+func flatOf(b *layout.Box, it *layout.DisplayItem, a *paint.ItemArea) *flatSig {
+	st := b.Style
+	if it.Kind != layout.ItemBox || st.BgColor.A == 0 || st.BgClip != layout.AreaBorder || len(st.BgLayers) > 0 || len(a.Effects) > 0 ||
+		paint.HasBorder(b) || len(st.BoxShadow) > 0 || st.NativeAppearance || st.ColumnRule.Width > 0 ||
+		st.Radius != [4]layout.Corner{} || !it.Xform.IsIdentity() || it.Clips != nil && it.Clips.Shaped != nil ||
+		b.TablePart() || b.CollapsedBorders() || b.HiddenCell() || len(b.Pieces()) > 0 || b.BehindCell() != [4]*layout.Box{} {
+		return nil
+	}
+	if _, _, legend := b.LegendGap(); legend {
+		return nil
+	}
+	if _, caption := b.CaptionInset(); caption {
+		return nil
+	}
+	h := newSig()
+	h.color(st.BgColor)
+	h.f64(a.Alpha)
+	h.bool(b.Fixed())
+	r, c := b.BorderBox(), it.Clip
+	if !it.Clipped {
+		c = layout.Rect{}
+	}
+	return &flatSig{h.h, [4][2]float64{{r.Y, c.Y}, {r.X + r.W, c.X + c.W}, {r.Y + r.H, c.Y + c.H}, {r.X, c.X}}}
+}
+
+// resized returns where what an item paints changes when it takes the
+// place of another in the frame before, whose area is was: all it and the
+// other cover, but for what is inside of both where both are flat.
+func (it *itemSig) resized(old *itemSig, was image.Rectangle) []image.Rectangle {
+	if it.flat == nil || old.flat == nil || it.flat.sig != old.flat.sig {
+		return []image.Rectangle{was, it.area}
+	}
+	// (the areas are 2 px larger than what is painted, whose edges may
+	// have antialiasing)
+	const edge = 4
+	all, in := was.Union(it.area), was.Intersect(it.area)
+	a, b := &old.flat.edges, &it.flat.edges
+	if a[0] != b[0] {
+		in.Min.Y += edge
+	}
+	if a[1] != b[1] {
+		in.Max.X -= edge
+	}
+	if a[2] != b[2] {
+		in.Max.Y -= edge
+	}
+	if a[3] != b[3] {
+		in.Min.X += edge
+	}
+	if in.Empty() {
+		return []image.Rectangle{was, it.area}
+	}
+	return []image.Rectangle{
+		{Min: all.Min, Max: image.Pt(all.Max.X, in.Min.Y)},
+		{Min: image.Pt(all.Min.X, in.Max.Y), Max: all.Max},
+		{Min: image.Pt(all.Min.X, in.Min.Y), Max: image.Pt(in.Min.X, in.Max.Y)},
+		{Min: image.Pt(in.Max.X, in.Min.Y), Max: image.Pt(all.Max.X, in.Max.Y)},
+	}
 }
 
 // redrawn reports whether the item is a canvas whose bitmap changed since
@@ -614,6 +685,9 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && (isHTMLTag(b.Node, "canvas") || isFrameElement(b.Node)) {
 			out[k].canvas, out[k].drawn = b.Node, c.canvasVersion(b.Node)
 		}
+		if b != nil && b != canvas && out[k].sig == out[k].base { // (without a highlight)
+			out[k].flat = flatOf(b, it, &a)
+		}
 	}
 	return out
 }
@@ -754,7 +828,8 @@ func canvasSig(ly *lyState, t *layout.Tree) uint64 {
 
 // diffItems returns the areas of the items of a frame that are not in the
 // frame before, in the same order, and of the items of the frame before
-// that are not in it, moved by shift.
+// that are not in it, moved by shift. Items without a signature are passed
+// by.
 func diffItems(old, cur []itemSig, shift image.Point) []image.Rectangle {
 	// most frames change a few items: what is the same before and after
 	// them needs no index
@@ -778,9 +853,18 @@ func diffItems(old, cur []itemSig, shift image.Point) []image.Rectangle {
 		more  []int32
 	}
 	index := func(items []itemSig) positions {
-		p := positions{first: make(map[uint64]int32, len(items))}
+		n := 0
+		for i := range items {
+			if items[i].sig != noSig {
+				n++
+			}
+		}
+		p := positions{first: make(map[uint64]int32, n)}
 		for i := len(items) - 1; i >= 0; i-- {
 			sig := items[i].sig
+			if sig == noSig {
+				continue
+			}
 			if k := p.first[sig]; k != 0 {
 				if p.more == nil {
 					p.more = make([]int32, len(items))
@@ -810,8 +894,18 @@ func diffItems(old, cur []itemSig, shift image.Point) []image.Rectangle {
 	var out []image.Rectangle
 	gone := func(it itemSig) { out = append(out, it.area.Add(shift)) }
 	came := func(it itemSig) { out = append(out, it.area) }
+	signed := func(items []itemSig, i int) int {
+		for i < len(items) && items[i].sig == noSig {
+			i++
+		}
+		return i
+	}
 	i, j := 0, 0
-	for i < len(old) && j < len(cur) {
+	for {
+		i, j = signed(old, i), signed(cur, j)
+		if i >= len(old) || j >= len(cur) {
+			break
+		}
 		if old[i].sig == cur[j].sig {
 			if old[i].drawn != cur[j].drawn {
 				came(cur[j]) // a canvas whose bitmap changed
@@ -824,24 +918,27 @@ func diffItems(old, cur []itemSig, shift image.Point) []image.Rectangle {
 		l := next(curAt, old[i].sig, j) // old[i] further on in cur
 		switch {
 		case k >= 0 && (l < 0 || k-i <= l-j):
-			for ; i < k; i++ {
+			for ; i < k; i = signed(old, i+1) {
 				gone(old[i])
 			}
 		case l >= 0:
-			for ; j < l; j++ {
+			for ; j < l; j = signed(cur, j+1) {
 				came(cur[j])
 			}
 		default:
-			gone(old[i])
-			came(cur[j])
+			for _, r := range cur[j].resized(&old[i], old[i].area.Add(shift)) {
+				if !r.Empty() {
+					out = append(out, r)
+				}
+			}
 			i++
 			j++
 		}
 	}
-	for ; i < len(old); i++ {
+	for ; i < len(old); i = signed(old, i+1) {
 		gone(old[i])
 	}
-	for ; j < len(cur); j++ {
+	for ; j < len(cur); j = signed(cur, j+1) {
 		came(cur[j])
 	}
 	return out

@@ -111,17 +111,9 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, f i
 	if b.TablePart() {
 		bg = false // (partBackgrounds)
 	}
-	hasBorder := false
-	for i := 0; i < 4 && !b.CollapsedBorders(); i++ {
-		if b.Border[i] > 0 && st.BorderSt[i] > layout.BorderHidden && st.BorderCol[i].A > 0 {
-			hasBorder = true
-		}
-	}
-	if st.BorderImage != nil && !b.CollapsedBorders() {
-		hasBorder = true
-	}
+	border := HasBorder(b)
 	hasShadow := len(st.BoxShadow) > 0
-	if !hasBorder && (!bg || !hasBackground(st)) && !hasShadow {
+	if !border && (!bg || !hasBackground(st)) && !hasShadow {
 		return
 	}
 	native := nativeControl(b)
@@ -169,7 +161,7 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, f i
 	if hasShadow {
 		p.boxShadows(dst, b, o, rad, bw, true)
 	}
-	if hasBorder {
+	if border {
 		if lg := p.legend; lg != nil {
 			outside(dst, lg.gap, func(dst *image.RGBA) { p.borders(dst, b, o, rad, bw, native) })
 		} else {
