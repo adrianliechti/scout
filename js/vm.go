@@ -1970,8 +1970,7 @@ func (r *Runtime) superCall(parent, newTarget Value, args []Value) Value {
 // arguments objects (§10.4.4)
 
 type argumentsData struct {
-	cells  []*Cell // mapped parameter cells (nil entries are unmapped)
-	mapped bool
+	cells []*Cell // mapped parameter cells (nil entries are unmapped)
 }
 
 // mappedArguments is a mapped arguments object with what it refers to.
@@ -1980,11 +1979,10 @@ type mappedArguments struct {
 	x     objExt
 	data  argumentsData
 	slots [3]Value
+	small [2]*Cell
 }
 
 func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
-	vals := make([]Value, len(fr.args))
-	copy(vals, fr.args)
 	if mapped {
 		if r.argumentsShape == nil {
 			o := &Object{shape: r.rootShape}
@@ -1993,23 +1991,46 @@ func (r *Runtime) createArguments(fr *frame, mapped bool) *Object {
 			r.addProp(o, atomCallee, Undefined, propHidden)
 			r.argumentsShape = o.shape
 		}
-		m := &mappedArguments{slots: [3]Value{Number(float64(len(vals))), objVal(r.arrayProtoValues), objVal(fr.fnObj)}}
-		m.arr = vals
-		m.Object = Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray | objExotic,
-			slots: m.slots[:], ext: &m.x}
-		m.x = objExt{internal: &m.data, exotic: argumentsExotic{}}
-		m.data = argumentsData{mapped: true, cells: make([]*Cell, len(vals))}
 		var pc []int
 		if x := fr.code.extra; x != nil {
-			pc = x.paramCells
+			pc = x.paramCells[:min(len(fr.args), len(x.paramCells))]
 		}
-		for i := range min(len(vals), len(pc)) {
-			if pc[i] >= 0 {
-				m.data.cells[i] = fr.cells[pc[i]]
+		for len(pc) > 0 && pc[len(pc)-1] < 0 {
+			pc = pc[:len(pc)-1]
+		}
+		slots := [3]Value{Number(float64(len(fr.args))), objVal(r.arrayProtoValues), objVal(fr.fnObj)}
+		o := Object{shape: r.argumentsShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray}
+		if len(pc) == 0 {
+			// A forwarding function often declares no parameters. It has
+			// the ordinary callee property but no indices that can alias
+			// a parameter. Keep its slots and elements in one allocation.
+			a, buf := objectWith[arrayObject](len(slots) + len(fr.args))
+			a.Object = o
+			a.slots, a.arr = buf[:3:3], buf[3:]
+			copy(a.slots, slots[:])
+			copy(a.arr, fr.args)
+			return &a.Object
+		}
+		m, vals := objectWith[mappedArguments](len(fr.args))
+		m.Object, m.arr, m.slots = o, vals, slots
+		copy(vals, fr.args)
+		m.Object.flags |= objExotic
+		m.Object.slots, m.ext = m.slots[:], &m.x
+		m.x = objExt{internal: &m.data, exotic: argumentsExotic{}}
+		if len(pc) <= len(m.small) {
+			m.data.cells = m.small[:len(pc)]
+		} else {
+			m.data.cells = make([]*Cell, len(pc))
+		}
+		for i, cell := range pc {
+			if cell >= 0 {
+				m.data.cells[i] = fr.cells[cell]
 			}
 		}
 		return &m.Object
 	}
+	vals := make([]Value, len(fr.args))
+	copy(vals, fr.args)
 	a := &arrayObject{arr: vals}
 	o := &a.Object
 	*o = Object{shape: r.rootShape, proto: r.objectProto, class: classArguments, flags: objExtensible | objFastArray}
