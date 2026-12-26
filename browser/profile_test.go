@@ -1,12 +1,49 @@
 package browser
 
 import (
+	"bytes"
 	"io/fs"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestProfileConsecutiveIDBSnapshots(t *testing.T) {
+	fsys, err := DirCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fsys.(*dirCache).Close()
+	b := New(Options{})
+	defer b.Close()
+	// Drive the writer by hand, one tick at a time.
+	p := profile{fsys: fsys, b: b, saved: map[string][storeParts]int64{}}
+	write := func(key, name string) {
+		s := b.originStorage(key)
+		s.idbCommit(name, nobj([]string{"version"}, 1.0))
+		p.flush()
+	}
+	const a, z = "https://a.test", "https://z.test"
+	write(a, strings.Repeat("a", 8192))
+	first := p.idbBuf
+	write(z, "small")
+	if cap(first) == 0 || cap(p.idbBuf) == 0 || &first[:1][0] != &p.idbBuf[:1][0] {
+		t.Fatal("consecutive writes did not share scratch space")
+	}
+	for _, key := range []string{a, z} {
+		_, want, _ := b.originStorage(key).encodePart(key, partIDB, nil)
+		got, err := fs.ReadFile(fsys, storeName(key, partIDB))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("snapshot for %s: %v, got %d bytes, want %d", key, err, len(got), len(want))
+		}
+	}
+	p.flush()
+	if p.idbBuf != nil {
+		t.Fatal("idle writer retained snapshot buffer")
+	}
+}
 
 // TestProfileKeepsStorage checks that a browser with Options.Storage
 // finds what a page of an earlier browser on the same storage stored:

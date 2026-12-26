@@ -244,7 +244,7 @@ func TestOPFSMigrateInline(t *testing.T) {
 		t.Fatal(e)
 	}
 	legacy.opfsSyncClose(handle)
-	_, body, _ := legacy.encodePart(key, partOPFS)
+	_, body, _ := legacy.encodePart(key, partOPFS, nil)
 	if !bytes.HasPrefix(body, []byte(storeMagic)) || !bytes.Contains(body, []byte("old file")) {
 		t.Fatal("expected inline profile")
 	}
