@@ -18,6 +18,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"github.com/adrianliechti/scout/layout"
+	"github.com/adrianliechti/scout/paint"
 )
 
 // testWindow is a window that composites a Compositor's frames: it keeps
@@ -82,7 +83,19 @@ func (w *testWindow) apply(f CompositorFrame) (repainted, added int) {
 		draw.Draw(tile, u.Image.Bounds(), u.Image, u.Image.Bounds().Min, draw.Src)
 	}
 	for _, c := range f.Contents {
-		if c.W > 0 && c.Image != nil { // (a canvas's is the compositor's)
+		if c.Damage != nil {
+			retained := w.contents[c.Layer]
+			if retained.Image == nil || retained.Image.Rect != c.Image.Rect {
+				w.t.Fatalf("patch for missing or resized layer %d", c.Layer)
+			}
+			if patch := c.Patch(); patch != nil {
+				draw.Draw(retained.Image, patch.Rect, patch, patch.Rect.Min, draw.Src)
+			}
+			if !slices.Equal(retained.Image.Pix, c.Image.Pix) {
+				w.t.Fatalf("patch %v left stale pixels on layer %d", c.Damage, c.Layer)
+			}
+			c.Image = retained.Image
+		} else if c.Image != nil {
 			c.Image = &image.RGBA{Pix: slices.Clone(c.Image.Pix), Stride: c.Image.Stride, Rect: c.Image.Rect}
 		}
 		w.contents[c.Layer] = c
@@ -104,7 +117,7 @@ func (w *testWindow) compose(sx, sy float64) *image.RGBA {
 		case DocumentLayer:
 			for k, tile := range w.tiles {
 				if k.Layer == l.ID {
-					at := image.Pt(k.X, k.Y).Mul(f.TileSize).Sub(o)
+					at := image.Pt(k.X, k.Y).Mul(f.TileSize).Add(image.Pt(0, l.TileY)).Sub(o)
 					draw.Draw(img, tile.Bounds().Add(at), tile, image.Point{}, draw.Over)
 				}
 			}
@@ -129,7 +142,7 @@ func (w *testWindow) compose(sx, sy float64) *image.RGBA {
 				dx, dy := l.Sticky.Offset(sx, sy)
 				x, y = x+dx-sx, y+dy-sy
 			}
-			at := image.Pt(int(math.Round(x*s)), int(math.Round(y*s)))
+			at := image.Pt(paint.SnapPixel(x*s), paint.SnapPixel(y*s))
 			draw.Draw(img, c.Image.Bounds().Add(at), c.Image, image.Point{}, draw.Over)
 		}
 	}
@@ -316,6 +329,57 @@ func TestCompositorHiddenFixedItems(t *testing.T) {
 	frame("hidden again", true)
 }
 
+// Only the bottom of this header sees the page. Over a uniform
+// background even that strip can stay on the window's surface.
+func TestCompositorBackdropDamage(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(360, 240)
+	loadHTML(t, p, `<!doctype html><style>
+		body { margin: 0; height: 2000px; background: white }
+		main { position: absolute; top: 300px; width: 100%; height: 300px; background: blue }
+		header { position: fixed; top: 0; width: 100%; height: 80px; opacity: .95 }
+		nav { height: 56px; background: teal }
+		aside { height: 24px; backdrop-filter: blur(2px) }
+	</style><main></main><header id=bar><nav></nav><aside></aside></header>`)
+	cp, w := p.NewCompositor(nil), newTestWindow(t)
+	frame := func(y float64, want string) {
+		t.Helper()
+		scrollPage(t, p, 0, y)
+		f, err := cp.Frame(CompositeOptions{Budget: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cp.ReleaseFrame(f)
+		got := "none"
+		for _, c := range f.Contents {
+			got = "full"
+			if c.Damage != nil && c.Damage.Empty() {
+				got = "move"
+			} else if c.Damage != nil {
+				got = "strip"
+				if c.Damage.Min.Y < 48 || c.Damage.Dy() > 32 {
+					t.Errorf("unchanged upper header repainted at %g: %v", y, c.Damage)
+				}
+			}
+		}
+		if len(f.Contents) > 1 || got != want {
+			t.Errorf("at %g got %d updates (%s), want %s", y, len(f.Contents), got, want)
+		}
+		w.apply(f)
+		w.check(p, fmt.Sprintf("header at %g", y))
+	}
+	frame(0, "full")
+	frame(100, "none")
+	frame(230, "strip")
+	frame(260, "strip")
+	frame(300, "none")
+	eval(t, p, "bar.style.top = '10px'")
+	frame(300, "full") // no longer clipped at the top
+	eval(t, p, "bar.style.top = '20px'")
+	frame(300, "move")
+	frame(0, "strip")
+}
+
 // Before a sticky box sticks, its backdrop moves with it. Once it
 // sticks, the content behind the filter changes on every scroll.
 func TestCompositorStickyBackdrop(t *testing.T) {
@@ -394,6 +458,47 @@ func TestCompositorCoveredItems(t *testing.T) {
 	if f := frame("exposed edge"); len(f.Contents) == 0 {
 		t.Error("did not repaint the exposed edge of the menu")
 	}
+}
+
+// A narrow update invalidates just the strips it touches. Restoring
+// their old pixels has to reach the window, even if their hashes match
+// the last full repaint.
+func TestCompositorTileDamage(t *testing.T) {
+	cp := &Compositor{tiles: new(tileBuffers)}
+	l := &compLayer{tiles: map[image.Point]*compTile{}}
+	all := image.Rect(0, 0, 32, 27)
+	update := func(r image.Rectangle, value byte, want image.Rectangle) {
+		t.Helper()
+		im := cp.tiles.take(r)
+		for i := range im.Pix {
+			im.Pix[i] = value
+		}
+		var f CompositorFrame
+		cp.commit(&compJob{l: l, t: l.tiles[image.Point{}], rect: r, img: im}, &f)
+		defer cp.ReleaseFrame(f)
+		if want.Empty() && len(f.Tiles) == 0 {
+			return
+		}
+		if len(f.Tiles) != 1 || f.Tiles[0].Image.Rect != want || f.Tiles[0].Size != all.Size() {
+			t.Fatalf("painted %v, want patch %v, got %v", r, want, f.Tiles)
+		}
+		for _, b := range f.Tiles[0].Image.Pix {
+			if b != value {
+				t.Fatal("wrong pixels in tile patch")
+			}
+		}
+	}
+	update(all, 0, all)
+	update(all, 1, all)
+	update(all, 1, image.Rectangle{})
+	for _, r := range []image.Rectangle{image.Rect(3, 9, 5, 10), image.Rect(0, 9, 32, 12)} {
+		update(r, 2, r)
+		update(all, 1, image.Rect(0, 8, 32, 16))
+		update(all, 1, image.Rectangle{})
+	}
+	last := image.Rect(0, 24, 32, 27)
+	update(last, 2, last)
+	update(last, 2, image.Rectangle{})
 }
 
 func TestCompositorReleaseFrame(t *testing.T) {
@@ -723,7 +828,7 @@ body { margin: 0; height: 1500px; background: linear-gradient(#fff, #abc) }
 		check := func(what string) {
 			t.Helper()
 			for more := true; more; {
-				f, err := cp.Frame(CompositeOptions{Scale: 1, TileSize: 128})
+				f, err := cp.Frame(CompositeOptions{Scale: 1, TileSize: 128, MoveTiles: true})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -741,6 +846,18 @@ body { margin: 0; height: 1500px; background: linear-gradient(#fff, #abc) }
 			}
 		}
 		scroll(7, 30, 61, 100, 40, 0)
+		scroll(160) // past the absolutely positioned #low, so a glass box anchors
+		eval(t, p, `bar.style.height = '50px'`)
+		check("resize above a backdrop on a patterned canvas")
+		if w.f.ScrollShift != 20 || w.layers[0].TileY != 0 {
+			t.Errorf("patterned canvas: shift %g, grid %d", w.f.ScrollShift, w.layers[0].TileY)
+		}
+		eval(t, p, `document.body.style.background = '#eee'; bar.style.height = '30px'`)
+		check("resize above a backdrop on a solid canvas")
+		if w.layers[0].TileY != -20 {
+			t.Errorf("grid moved to %d, want -20", w.layers[0].TileY)
+		}
+		scroll(0)
 		for _, change := range []string{`low.style.background = "#fd0"`, `back.style.left = "60px"`, `bar.style.background = "#0dd"`, `bar.style.top = "50px"`,
 			`back.remove()`, `document.querySelector(".glass").before(back)`, `back.style.zIndex = -1`} {
 			eval(t, p, change)
@@ -1343,6 +1460,122 @@ func TestCompositorScrollAnchoring(t *testing.T) {
 		}
 		if cp.at != at || cp.dir != step.dir {
 			t.Errorf("height %g: anchoring counted as scrolling, direction = %g", step.height, cp.dir)
+		}
+	}
+}
+
+// When a sticky header resizes, the articles move with the viewport
+// anchor. Reuse their pixels, including across a reversal of direction,
+// but still paint real changes and the rows exposed at either end.
+func TestCompositorMoveTiles(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(320, 240)
+	loadHTML(t, p, `<!doctype html><style>
+		body { margin: 0 }
+		header { position: sticky; top: 0; height: 80px; background: navy }
+		p { margin: 0; height: 40px; background: #eee }
+		p:nth-child(odd) { background: #fce }
+	</style><header id=bar>News</header>`+strings.Repeat("<p>Article</p>", 100))
+	cp, w := p.NewCompositor(nil), newTestWindow(t)
+	o := CompositeOptions{MoveTiles: true, Scale: 2, TileSize: 128, Budget: time.Second}
+	frame := func(label string) CompositorFrame {
+		t.Helper()
+		f, err := cp.Frame(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		w.check(p, label)
+		return f
+	}
+	frame("initial")
+	for _, height := range []int{100, 40, 80} {
+		scrollPage(t, p, 0, 500)
+		frame("scroll")
+		eval(t, p, fmt.Sprintf(`bar.style.height = '%dpx'`, height))
+		f := frame("resize")
+		if want := (height - 80) * 2; !f.LayersChanged || w.layers[0].TileY != want {
+			t.Fatalf("height %d: grid moved to %d, want %d", height, w.layers[0].TileY, want)
+		}
+		view := image.Rect(0, int(f.ScrollY*2), 640, int(f.ScrollY*2)+480)
+		for _, u := range f.Tiles {
+			at := image.Pt(u.X*128, u.Y*128+w.layers[0].TileY)
+			if u.Image.Bounds().Add(at).Overlaps(view) {
+				t.Fatalf("repainted the visible articles at height %d", height)
+			}
+		}
+		eval(t, p, fmt.Sprintf(`document.querySelectorAll('p')[14].style.background = 'rgb(%d,100,100)'`, height))
+		if len(frame("article color").Tiles) == 0 {
+			t.Fatal("did not repaint a changed article")
+		}
+		scrollPage(t, p, 0, 0)
+		frame("top")
+		scrollPage(t, p, 0, 5000)
+		frame("bottom")
+	}
+	// Some headers only expand after reaching the top. The grid should
+	// follow the articles back without moving the viewport or drifting.
+	for range 2 {
+		scrollPage(t, p, 0, 500)
+		frame("down")
+		eval(t, p, `bar.style.height = '40px'`)
+		collapsed := frame("shrink")
+		scrollPage(t, p, 0, 0)
+		frame("return to top")
+		eval(t, p, `bar.style.height = '80px'`)
+		f := frame("expand at top")
+		if f.ScrollY != 0 || f.ScrollShift != collapsed.ScrollShift || w.layers[0].TileY != 0 {
+			t.Fatalf("expanded header at top: scroll %g, shift %g, grid %d", f.ScrollY, f.ScrollShift, w.layers[0].TileY)
+		}
+		for _, u := range f.Tiles {
+			if u.Y > 0 {
+				t.Errorf("repainted article below the header at row %d", u.Y)
+			}
+		}
+	}
+	scrollPage(t, p, 0, 500)
+	frame("back")
+	eval(t, p, `bar.style.height = '260px'`)
+	frame("more than one tile")
+	if w.layers[0].TileY != 0 {
+		t.Error("did not reset the grid after a large shift")
+	}
+}
+
+// At fractional scale, the same half-pixel edge or baseline can be on
+// opposite sides of the origin in two grids. It must snap the same way.
+func TestCompositorFractionalTiles(t *testing.T) {
+	for _, scale := range []float64{1.25, 1.5} {
+		_, p := newTestPage(t)
+		p.SetViewport(200, 150)
+		loadHTML(t, p, `<!doctype html><style>
+			body { margin: 0; font: 12px sans-serif }
+			section { height: 70px; border-bottom: 1px solid #888 }
+			footer { position: sticky; bottom: 0; height: 20px; background: navy; color: white }
+		</style><header id=bar style="height:20px"></header>`+
+			strings.Repeat("<section>Article</section>", 90)+`<footer>Footer</footer>`)
+		cp, w := p.NewCompositor(nil), newTestWindow(t)
+		render := func(full bool) {
+			t.Helper()
+			f, err := cp.Frame(CompositeOptions{Scale: scale, TileSize: 256, MoveTiles: true, Full: full, Budget: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.apply(f)
+			cp.ReleaseFrame(f)
+		}
+		render(false)
+		scrollPage(t, p, 0, 5147)
+		render(false)
+		eval(t, p, `bar.style.height = "92px"`)
+		render(false)
+		if w.layers[0].TileY != int(72*scale) {
+			t.Fatalf("scale %g: did not shift the tiles", scale)
+		}
+		got := w.compose(w.f.ScrollX, w.f.ScrollY)
+		render(true)
+		if n, worst := diffRGBA(w.compose(w.f.ScrollX, w.f.ScrollY), got, 0); n != 0 {
+			t.Errorf("scale %g: %d channels differ on a fresh grid (worst %d)", scale, n, worst)
 		}
 	}
 }

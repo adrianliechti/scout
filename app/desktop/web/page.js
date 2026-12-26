@@ -332,14 +332,20 @@ export class Page {
     }
     if (f.LayersChanged) {
       const next = new Map();
+      let reorder = f.Reset || f.Layers.length !== this.layers.size;
       for (const info of f.Layers) {
         const layer = this.layers.get(info.ID) ?? { node: document.createElement('div'), tiles: new Map() };
+        // Keep the canvases attached when only the geometry changed.
+        reorder ||= this.page.children[next.size] !== layer.node;
+        if (!layer.info) layer.node.className = 'layer';
         layer.info = info;
-        layer.node.className = 'layer';
+        if (info.Kind === 0) {
+          layer.node.style.transform = info.TileY ? 'translateY(' + info.TileY / f.Scale + 'px)' : '';
+        }
         next.set(info.ID, layer);
       }
       this.layers = next;
-      this.page.replaceChildren(...Array.from(next.values(), l => l.node), this.overlay);
+      if (reorder) this.page.replaceChildren(...Array.from(next.values(), l => l.node), this.overlay);
     }
     for (const d of f.Drops ?? []) this.drop(d);
     for (const u of f.Updates ?? []) {
@@ -365,6 +371,7 @@ export class Page {
       });
       const { Min, Max } = u.Area;
       const w = Max.X - Min.X, h = Max.Y - Min.Y;
+      if (!w || !h) continue; // A layer can move without new pixels.
       const rgba = new Uint8ClampedArray(buffer, offset, 4 * w * h);
       canvas.getContext('2d').putImageData(new ImageData(rgba, w, h), Min.X, Min.Y);
       offset += rgba.length;

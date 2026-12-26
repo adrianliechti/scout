@@ -49,6 +49,7 @@ type lyState struct {
 	// anchors are the scroll anchors of scrolled elements, and of the
 	// viewport (nil), until they scroll again (scroll.go)
 	anchors   map[*html.Node]*html.Node
+	anchorY   float64                // cumulative movement of viewport anchors before scroll rounding (CSS px)
 	images    map[string]image.Image // decoded images (screenshots)
 	pdf       *pdfView               // sheets still waiting for their contents
 	pdfPages  nodeMap[image.Image]   // page drawings of a PDF document

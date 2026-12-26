@@ -367,7 +367,7 @@ type flatSig struct {
 
 // flatOf returns what an item of b paints if it is the plain background of
 // a box: nil else.
-func flatOf(b *layout.Box, it *layout.DisplayItem, a *paint.ItemArea) *flatSig {
+func flatOf(b *layout.Box, it *layout.DisplayItem, a *paint.ItemArea, dy float64) *flatSig {
 	st := b.Style
 	if it.Kind != layout.ItemBox || st.BgColor.A == 0 || st.BgClip != layout.AreaBorder || len(st.BgLayers) > 0 || len(a.Effects) > 0 ||
 		paint.HasBorder(b) || len(st.BoxShadow) > 0 || st.NativeAppearance || st.ColumnRule.Width > 0 ||
@@ -386,7 +386,10 @@ func flatOf(b *layout.Box, it *layout.DisplayItem, a *paint.ItemArea) *flatSig {
 	h.f64(a.Alpha)
 	h.bool(b.Fixed())
 	r, c := b.BorderBox(), it.Clip
-	if !it.Clipped {
+	r.Y -= dy
+	if it.Clipped {
+		c.Y -= dy
+	} else {
 		c = layout.Rect{}
 	}
 	return &flatSig{h.h, [4][2]float64{{r.Y, c.Y}, {r.X + r.W, c.X + c.W}, {r.Y + r.H, c.Y + c.H}, {r.X, c.X}}}
@@ -479,8 +482,10 @@ func (r *Renderer) signatures(c *Context, t *layout.Tree, opt paint.Options) []i
 // paint order, and where they paint in the image opt renders. offset, if
 // not nil, returns an offset (CSS px) the geometry of a box's items is
 // signed without, if the compositor moves the box: it is the same item
-// wherever it moved. nonce counts the items that differ in every frame. The
-// items above and below near, if it is not empty, are not signed: they are
+// wherever it moved. For document tiles only the signature loses the
+// offset: damage is still tracked in document pixels. nonce counts the
+// items that differ in every frame. Items above and below near, if it
+// is not empty, are not signed: they are
 // far (but for the few that are more than their signature to the
 // compositor). The result is in buf's memory.
 func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, offset func(b *layout.Box) (dx, dy float64, moves bool), near image.Rectangle, buf *signBuf) []itemSig {
@@ -690,7 +695,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 			}
 		}
 		area := a.Area
-		if dx != 0 || dy != 0 {
+		if moves && (dx != 0 || dy != 0) {
 			area = area.Sub(image.Pt(int(math.Round(dx*opt.Scale)), int(math.Round(dy*opt.Scale))))
 		}
 		out[k] = itemSig{base: h.h, sig: highlightSig(h.h, opt.Highlight, it), area: area, index: a.Index, reach: a.Reach, fixed: fixed, refs: refd}
@@ -698,7 +703,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 			out[k].canvas, out[k].drawn = b.Node, c.canvasVersion(b.Node)
 		}
 		if b != nil && b != canvas && out[k].sig == out[k].base { // (without a highlight)
-			out[k].flat = flatOf(b, it, &a)
+			out[k].flat = flatOf(b, it, &a, dy)
 			if out[k].flat != nil && !it.Clipped && a.Alpha == 1 && b.Style.BgColor.A == 255 && len(b.Style.MaskLayers) == 0 {
 				// A fixed or sticky layer snaps the box to its own pixel
 				// grid. Don't rely on a fractional edge to cover a pixel.
@@ -1025,7 +1030,7 @@ func (s *sigHash) xform(x layout.Xform, dx, dy float64, sticky bool) {
 	// Like the rectangles, compare transforms in the sticky layer's
 	// coordinates. A rotated icon's origin moves with the layer: map
 	// (x+dx, y+dy) and subtract (dx, dy) from the result.
-	if sticky {
+	if dx != 0 || dy != 0 {
 		x.E += (x.A-1)*dx + x.C*dy
 		x.F += x.B*dx + (x.D-1)*dy
 	}

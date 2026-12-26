@@ -250,7 +250,11 @@ func (c *Context) scrollAnchors() []scrollAnchor {
 	if ly == nil || ly.last == nil || ly.last.tree == nil || ly.last.tree.Root == nil {
 		return nil
 	}
-	if _, y := c.windowScroll(); y <= 0 && len(ly.scrollers) == 0 {
+	// A header can finish expanding after the viewport reaches the top.
+	// Follow the content back to its old position for the tile grid, too.
+	x, y := c.windowScroll()
+	follow := y > 0 || ly.anchorY != 0
+	if !follow && len(ly.scrollers) == 0 {
 		return nil
 	}
 	if ly.last.scrolled != ly.scrolled {
@@ -293,7 +297,7 @@ func (c *Context) scrollAnchors() []scrollAnchor {
 		view := b.Xform().Rect(b.PaddingBox())
 		find(n, b, view, view.Y)
 	}
-	if x, y := c.windowScroll(); y > 0 {
+	if follow {
 		find(nil, tree.Root, layout.Rect{X: x, Y: y, W: tree.Viewport.W, H: tree.Viewport.H}, y)
 	}
 	return out
@@ -341,6 +345,13 @@ func (c *Context) anchorMoved(tree *layout.Tree, anchors []scrollAnchor, scrolle
 	if a.scroller != nil {
 		s := tree.Box(a.scroller).ScrollBox()
 		at = b.AnchorTop() - s.Xform().Rect(s.PaddingBox()).Y
+	} else {
+		// Keep the exact translation for the compositor. A transition can
+		// move all the content by less than one scroll step.
+		ly.anchorY += at - a.at
+		if y == 0 {
+			return 0 // the viewport itself must stay at the top
+		}
 	}
 	return math.Round(at) - math.Round(a.at)
 }
@@ -388,7 +399,7 @@ func (c *Context) keepScrolls(tree *layout.Tree, anchors []scrollAnchor) *layout
 		c.fullscreen.restore = nil
 		x, y = saved[0], saved[1]
 	}
-	if (x != 0 || y != 0 || x != ox || y != oy) && tree.Root != nil {
+	if (x != 0 || y != 0 || x != ox || y != oy || ly.anchorY != 0) && tree.Root != nil {
 		tree.UpdateScrollSizes()
 		vw, vh := c.viewport()
 		mx, my := math.Max(0, c.snapScroll(tree.Width)-vw), math.Max(0, c.snapScroll(tree.Height)-vh)

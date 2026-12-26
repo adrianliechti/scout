@@ -80,6 +80,41 @@ func TestNativeScrollAnchoringAtTop(t *testing.T) {
 	}
 }
 
+func TestNativeMoveTiles(t *testing.T) {
+	s := new(recordingSurface)
+	n := nativePage{surface: s}
+	n.viewport(input{Type: "open", Width: 320, Height: 200, Ratio: 1.5})
+	p := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	f := browser.CompositorFrame{LayersChanged: true, Scale: 2, TileSize: 512,
+		Layers: []browser.CompositorLayer{{ID: 1}},
+		Tiles:  []browser.TileUpdate{{TileRef: browser.TileRef{Layer: 1, Y: 1}, Size: p.Rect.Size(), Image: p}}}
+	n.apply(f, engine.ScrollState{})
+	if err := n.present(); err != nil {
+		t.Fatal(err)
+	}
+	first := s.layers[0]
+	f.Tiles, f.Layers[0].TileY = nil, -96
+	n.apply(f, engine.ScrollState{})
+	if n.ordered == nil {
+		t.Error("moving a layer discarded its tile groups")
+	}
+	if err := n.present(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.layers[0]; got.ID != first.ID || got.Bounds != first.Bounds.Sub(image.Pt(0, 72)) || len(got.Updates) != 0 {
+		t.Fatalf("did not move the retained tile: %+v", got)
+	}
+	// The tile straddles the top edge. Both ends now fall halfway
+	// between pixels, one negative and one positive.
+	n.viewport(input{Type: "scroll", Mouse: browser.MouseInit{Y: 209}, Seq: 1})
+	if err := n.present(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.layers[0].Bounds; got.Size() != first.Bounds.Size() {
+		t.Fatalf("scroll stretched a tile from %v to %v", first.Bounds, got)
+	}
+}
+
 func TestNativePresentation(t *testing.T) {
 	s := new(recordingSurface)
 	n := nativePage{surface: s}
@@ -110,6 +145,18 @@ func TestNativePresentation(t *testing.T) {
 		t.Fatalf("wrong viewport, order or scaling: %v %+v", s.bounds, s.layers)
 	}
 	old := s.layers
+	area := image.Rect(0, 8, 16, 16)
+	n.apply(browser.CompositorFrame{Scale: 2, Contents: []browser.LayerContent{{Layer: 2, X: 4, Y: 10, Image: p, Damage: &area}}}, engine.ScrollState{})
+	show(3)
+	if got := s.layers[2]; got.ID != old[2].ID || got.Size != p.Rect.Size() || got.Bounds != old[2].Bounds || len(got.Updates) != 1 || got.Updates[0].Rect != area {
+		t.Fatalf("wrong header patch: %+v", got)
+	}
+	n.apply(browser.CompositorFrame{Scale: 2, Contents: []browser.LayerContent{{Layer: 2, X: 4, Y: 30, Image: p, Damage: &image.Rectangle{}}}}, engine.ScrollState{})
+	show(3)
+	if got := s.layers[2]; got.ID != old[2].ID || got.Bounds != old[2].Bounds.Add(image.Pt(0, 30)) || len(got.Updates) != 0 {
+		t.Fatalf("did not move the retained header: %+v", got)
+	}
+	old = s.layers
 	// The omnibar clips the page in window coordinates. It must not
 	// move the content, including fixed layers, or reupload its pixels.
 	n.viewport(input{Type: "cover", Height: 60})
@@ -129,7 +176,7 @@ func TestNativePresentation(t *testing.T) {
 	}
 	n.viewport(input{Type: "scroll", Mouse: browser.MouseInit{Y: 100}, Seq: 2})
 	show(3)
-	for i, y := range []int{-150, 0, 15} {
+	for i, y := range []int{-150, 0, old[2].Bounds.Min.Y} {
 		if s.layers[i].Bounds.Min.Y != y || s.layers[i].ID != old[i].ID || len(s.layers[i].Updates) != 0 {
 			t.Fatalf("scroll moved or repainted layer %d incorrectly: %+v", i, s.layers[i])
 		}

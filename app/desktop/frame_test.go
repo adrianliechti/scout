@@ -20,6 +20,74 @@ func decodeFrame(t *testing.T, packet []byte) (engine.FrameHeader, []byte) {
 	return f, pixels
 }
 
+func TestDesktopMoveTiles(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	run := desktopInputs(t, b)
+	run(func(c *browser.Context) {
+		_, err := c.Evaluate(`(() => {
+			const p = window.testPage;
+			const frame = (y, reverse) => {
+				const layers = [{ID:1, Kind:0, TileY:y}, {ID:2, Kind:1}];
+				p.apply(new TextEncoder().encode(JSON.stringify({
+					LayersChanged:true, Layers:reverse ? layers.reverse() : layers,
+					UserSeq:0, X:0, Y:0, Shift:0, Scale:2, Width:240, Height:200,
+					Background:{R:255,G:255,B:255,A:255}
+				}) + '\n'));
+			};
+			frame(0);
+			const doc = p.page.firstElementChild;
+			const replace = p.page.replaceChildren.bind(p.page);
+			let replaced = 0;
+			p.page.replaceChildren = (...nodes) => { replaced++; replace(...nodes); };
+			frame(-96);
+			if (replaced || doc.style.transform !== 'translateY(-48px)')
+				throw Error('did not move the retained layer: ' + doc.style.transform);
+			frame(0, true);
+			if (doc.style.transform || p.page.children[1] !== doc || p.page.lastElementChild !== p.overlay)
+				throw Error('failed to restore geometry or layer order');
+		})()`)
+		if err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestDesktopLayerPatches(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	run := desktopInputs(t, b)
+	run(func(c *browser.Context) {
+		_, err := c.Evaluate(`(() => {
+			const p = window.testPage;
+			const frame = (top, y, pixels) => {
+				const line = new TextEncoder().encode(JSON.stringify({
+					LayersChanged:true, Layers:[{ID:1, Kind:1}],
+					Updates:[{Layer:1, X:0, Y:0, Left:0, Top:top, Size:{X:1,Y:2},
+						Area:{Min:{X:0,Y:y}, Max:{X:pixels.length ? 1 : 0,Y:y+pixels.length/4}}}],
+					UserSeq:0, X:0, Y:0, Shift:0, Scale:1, Width:240, Height:200,
+					Background:{R:255,G:255,B:255,A:255}
+				}) + '\n');
+				const packet = new Uint8Array(line.length + pixels.length);
+				packet.set(line);
+				packet.set(pixels, line.length);
+				p.apply(packet.buffer);
+			};
+			frame(0, 0, [255,0,0,255, 0,255,0,255]);
+			const canvas = p.page.querySelector('canvas');
+			frame(0, 1, [0,0,255,255]);
+			frame(20, 0, []);
+			const pixels = canvas.getContext('2d').getImageData(0,0,1,2).data;
+			if (p.page.querySelector('canvas') !== canvas || canvas.style.top !== '20px' ||
+				pixels.join() !== '255,0,0,255,0,0,255,255')
+				throw Error('lost header pixels after a patch or move: ' + pixels);
+		})()`)
+		if err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 // WebKit can discard pending wheel input when the window writes scrollTop
 // during a gesture. A sticky header like Blick's changes height on several
 // successive frames, some already behind the window's scrolling.

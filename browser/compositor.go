@@ -2,6 +2,7 @@ package browser
 
 import (
 	"errors"
+	"hash/maphash"
 	"image"
 	"image/color"
 	"math"
@@ -58,7 +59,8 @@ type Compositor struct {
 	tree              *layout.Tree
 	scale             float64
 	tile              int
-	pw, ph            int // the document's size in device pixels
+	anchor, gridY     float64 // anchorY at the grid's origin and its current offset (CSS px)
+	pw, ph            int     // the document's size in device pixels
 	sx, sy            float64
 	dir               float64   // where the viewport scrolled last: 1 down, -1 up
 	vel               float64   // how fast it scrolls down (CSS px a second; up: < 0)
@@ -115,6 +117,9 @@ type CompositeOptions struct {
 	// TileSize is the size of the tiles of document layers in device
 	// pixels (default 512).
 	TileSize int
+	// MoveTiles: the window applies CompositorLayer.TileY to document
+	// tiles. This keeps the tiles of content moved by scroll anchoring.
+	MoveTiles bool
 	// Prefetch is how far beyond the viewport tiles are painted, in
 	// viewport heights in the direction of the scrolling (half that in the
 	// other; default 1), and further while the viewport scrolls fast: as
@@ -180,6 +185,9 @@ type CompositorLayer struct {
 	// layer, which paints the canvas). The others are transparent where
 	// they paint nothing.
 	Opaque bool
+	// TileY offsets the grid of a DocumentLayer in device pixels when
+	// MoveTiles is enabled. The first row can then have a negative index.
+	TileY int
 	// Sticky is a StickyLayer's constraint: its content is drawn moved by
 	// Sticky.Offset at the viewport's scroll position. (Also a
 	// VideoLayer's, whose video is in a sticky box: Video.Stuck.)
@@ -211,7 +219,7 @@ type VideoPlacement struct {
 }
 
 // TileRef names a tile of a document layer: its column and row, so that
-// its top left pixel is (X*TileSize, Y*TileSize) of the document at the
+// its top left pixel is (X*TileSize, Y*TileSize + TileY) of the document at the
 // frame's scale.
 type TileRef struct{ Layer, X, Y int }
 
@@ -242,6 +250,21 @@ type LayerContent struct {
 	// Image is the content, its Bounds() at (0, 0); nil when the layer
 	// paints nothing. A canvas layer's is valid until the next frame.
 	Image *image.RGBA
+	// Damage, when non-nil, is the only part of Image that changed.
+	// An empty rectangle means only the layer's position changed.
+	Damage *image.Rectangle
+}
+
+// Patch returns the pixels to upload at their place in the layer, or
+// nil when the window can keep the image or the layer paints nothing.
+func (c LayerContent) Patch() *image.RGBA {
+	if c.Damage == nil || c.Image == nil {
+		return c.Image
+	}
+	if c.Damage.Empty() {
+		return nil
+	}
+	return c.Image.SubImage(*c.Damage).(*image.RGBA)
 }
 
 // Scroller is an element that scrolls its content: a scroll container
@@ -375,6 +398,8 @@ type compLayer struct {
 	origin [2]float64
 	size   image.Point
 	stale  bool
+	bands  imageBands
+	placed [2]float64 // where the window has that image
 	// where that or a canvas layer's was in the document when the layers
 	// above it last looked (device px)
 	seen image.Rectangle
@@ -390,6 +415,7 @@ type compTile struct {
 	size  image.Point
 	empty bool              // a transparent layer paints nothing there: the window has no tile
 	dirty []image.Rectangle // what to repaint, in tile pixels
+	bands imageBands        // only for tiles painted more than once
 }
 
 // layerKey identifies a layer from frame to frame.
@@ -658,7 +684,9 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	opt.Progress = c.lyState().busy.phase
 	frames := c.framesRevision(0)
 	busy := o.Live && o.Canvases && cp.busyCanvases(c, now)
-	layoutChanged := f.Reset || tree != cp.tree || frames != cp.frames || merged || cp.selection != selection
+	prevGrid := cp.gridY
+	cp.moveGrid(c, tree, o.MoveTiles && !f.Reset, scale, ts)
+	layoutChanged := f.Reset || tree != cp.tree || frames != cp.frames || merged || cp.selection != selection || cp.gridY != prevGrid
 	relayered := layoutChanged || cp.images != images || busy
 	if !relayered && cp.highlight != highlight && !cp.rehighlight(tree, opt, ts) {
 		relayered = true
@@ -675,7 +703,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 			f.ScrollersChanged, f.Scrollers, cp.scroll = true, sc, sc
 		}
 	}
-	if pw != cp.pw || ph != cp.ph {
+	if pw != cp.pw || ph != cp.ph || cp.gridY != prevGrid {
 		cp.resize(pw, ph, ts, &f)
 	}
 	scrolled := sx != cp.sx || sy != cp.sy
@@ -697,7 +725,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 			l.stale = true
 		}
 		if !relayered {
-			repaint(cp.layers, nil, tree, opt, ts, false)
+			repaint(cp.layers, nil, tree, opt, ts, false, false)
 		}
 	}
 	cp.ctx, cp.tree, cp.scale, cp.tile, cp.pw, cp.ph, cp.sx, cp.sy = c, tree, scale, ts, pw, ph, sx, sy
@@ -837,6 +865,29 @@ func canvasBackground(t *layout.Tree) color.NRGBA {
 	return c
 }
 
+// moveGrid follows the viewport anchor. Compare and paint document items
+// in that grid's coordinates, like a sticky layer. During a transition
+// keep even the fraction of a pixel so that a resizing header doesn't
+// invalidate every line at every frame. Snap back to the device grid
+// when the transition ends. A patterned canvas has its own origin.
+func (cp *Compositor) moveGrid(c *Context, tree *layout.Tree, enabled bool, scale float64, ts int) {
+	at := c.lyState().anchorY
+	y := at - cp.anchor
+	if enabled && y != 0 {
+		if b := paint.CanvasSource(tree); b != nil && len(b.Style.BgLayers) > 0 {
+			enabled = false
+		}
+	}
+	if !enabled || math.Abs(y*scale) > float64(ts) {
+		cp.anchor, cp.gridY = at, 0
+		return
+	}
+	if c.css == nil || c.css.anim == nil || len(c.css.anim.trans) == 0 {
+		y = math.Round(y*scale) / scale
+	}
+	cp.gridY = y
+}
+
 // relayer cuts the display list of a new layout (or of one whose images
 // loaded) into layers, and finds what changed in each since the frame
 // before: the layers' tiles get the areas to repaint. busy says that
@@ -871,11 +922,14 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		walk(tree.Root, nil)
 	}
 	var offset func(b *layout.Box) (dx, dy float64, moves bool)
-	if len(offsets) > 0 {
+	if len(offsets) > 0 || cp.gridY != 0 {
 		offset = func(b *layout.Box) (float64, float64, bool) {
 			if r := stuck[b]; r != nil {
 				o := offsets[r]
 				return o[0], o[1], true
+			}
+			if !b.Fixed() {
+				return 0, cp.gridY, false
 			}
 			return 0, 0, false
 		}
@@ -906,6 +960,9 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	}
 	add := func(key layerKey) *compLayer {
 		l := &compLayer{CompositorLayer: CompositorLayer{Kind: key.kind}, key: key}
+		if key.kind == DocumentLayer {
+			l.TileY = int(math.Round(cp.gridY * s))
+		}
 		if p := old[key]; p != nil {
 			// (most frames have about the items of the one before: they
 			// take the memory of the one before that)
@@ -1073,6 +1130,11 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	// changed in them
 	same := len(layers) == len(cp.layers)
 	cp.moved = !same
+	reordered := !same
+	var shift image.Point
+	if len(cp.layers) > 0 {
+		shift.Y = layers[0].TileY - cp.layers[0].TileY
+	}
 	damaged := map[*compLayer][]image.Rectangle{}
 	for i, l := range layers {
 		if l.Opaque || l.Kind == FixedLayer || l.Kind == StickyLayer {
@@ -1092,11 +1154,14 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			cp.nextID++
 			l.tiles = map[image.Point]*compTile{}
 			l.stale = true
-			same, cp.moved = false, true
+			same, cp.moved, reordered = false, true, true
 			continue
 		}
 		delete(old, l.key)
 		l.ID = p.ID
+		if !reordered && p != cp.layers[i] {
+			reordered = true
+		}
 		if !cp.moved {
 			was := &cp.layers[i].CompositorLayer
 			same = same && sameLayer(was, &l.CompositorLayer)
@@ -1111,11 +1176,20 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 					sg.sig = 0
 				}
 			}
-			diffs := diffItems(before, after, image.Point{})
+			diffs := diffItems(before, after, shift)
+			if shift.Y > 0 {
+				// Pixels previously above the document are now visible.
+				diffs = append(diffs, image.Rect(0, 0, pw, shift.Y))
+			}
 			damaged[l] = diffs
 			continue
 		}
-		l.bitmap, l.seen = p.bitmap, p.seen
+		// The tiles above this layer moved with the grid, including
+		// any pixels that sampled its old position.
+		l.bitmap, l.seen = p.bitmap, p.seen.Add(shift)
+		if l.size == p.size {
+			l.bands, l.placed = p.bands, p.placed
+		}
 		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || l.canvas != p.canvas || !slices.EqualFunc(before, after, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
 	}
 	// The canvas background fills the first layer, including the pixels
@@ -1129,7 +1203,7 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		d := image.Rect(0, 0, pw, ph)
 		damaged[layers[0]] = []image.Rectangle{d}
 	}
-	repaint(layers, damaged, tree, opt, ts, cp.moved)
+	repaint(layers, damaged, tree, opt, ts, cp.moved, reordered)
 	was := cp.layers
 	cp.layers = layers
 	cp.keepCanvases()
@@ -1166,8 +1240,8 @@ func (cp *Compositor) near(t *layout.Tree, opt paint.Options, ts int, f *Composi
 	r := image.Rect(0, int(y0), 1, int(y1))
 	for _, l := range cp.layers {
 		for p, t := range l.tiles {
-			r.Min.Y = min(r.Min.Y, p.Y*ts)
-			r.Max.Y = max(r.Max.Y, p.Y*ts+t.size.Y)
+			r.Min.Y = min(r.Min.Y, p.Y*ts+l.TileY)
+			r.Max.Y = max(r.Max.Y, p.Y*ts+l.TileY+t.size.Y)
 		}
 	}
 	// what a backdrop-filter in a tile sees around it
@@ -1204,23 +1278,24 @@ func (cp *Compositor) rehighlight(tree *layout.Tree, opt paint.Options, ts int) 
 			same = same && l.Kind != StickyLayer && !slices.ContainsFunc(areas, func(a image.Rectangle) bool { return !a.In(l.rect) })
 		}
 	}
-	repaint(cp.layers, damaged, tree, opt, ts, false)
+	repaint(cp.layers, damaged, tree, opt, ts, false, false)
 	return same
 }
 
 // repaint has the damaged areas of document layers painted again, and what
 // filters or blends with something below it where that changed: there, in the
 // layers that are painted again, and where those that move with the viewport
-// are now and were before. After other changes to the layers (moved), all of
-// it is: one that is gone, or elsewhere in their order, doesn't tell.
-func repaint(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, tree *layout.Tree, opt paint.Options, ts int, moved bool) {
+// are now and were before. Only a change in the stack itself (reordered)
+// invalidates every backdrop in the tiles. A moving header can only
+// affect the filters it crosses.
+func repaint(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, tree *layout.Tree, opt paint.Options, ts int, moved, reordered bool) {
 	var changed []image.Rectangle // in the document, device px
 	for i, l := range layers {
 		if l.Kind == DocumentLayer {
 			ds := damaged[l]
-			if l.backdrop && (moved || len(ds)+len(changed) > 0) {
+			if l.backdrop && (reordered || len(ds)+len(changed) > 0) {
 				areas := paint.BackdropAreas(l.items, tree, opt)
-				if moved && i > 0 {
+				if reordered && i > 0 {
 					for _, a := range areas {
 						ds = append(ds, a.Rectangle)
 					}
@@ -1237,7 +1312,7 @@ func repaint(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, tree
 		if l.backdrop && !l.stale {
 			l.stale = moved || overlapsAny(changed, at)
 		}
-		if l.stale || at != l.seen {
+		if moved || l.stale || at != l.seen {
 			changed = append(changed, at, l.seen)
 		}
 		l.seen = at
@@ -1389,7 +1464,7 @@ func (l *compLayer) place(s float64) {
 // sameLayer reports whether the window has a layer as it is (NaN insets
 // are equal).
 func sameLayer(a, b *CompositorLayer) bool {
-	if a.ID != b.ID || a.Kind != b.Kind || a.Opaque != b.Opaque || a.Video != b.Video || a.Fixed != b.Fixed {
+	if a.ID != b.ID || a.Kind != b.Kind || a.Opaque != b.Opaque || a.TileY != b.TileY || a.Video != b.Video || a.Fixed != b.Fixed {
 		return false
 	}
 	if a.Kind != StickyLayer && !a.Video.Stuck {
@@ -1419,6 +1494,15 @@ func sameShown(a, b *CompositorLayer, sx, sy float64) bool {
 	return sameLayer(a, &c)
 }
 
+// tileRow returns the first row to consider at y, relative to the grid.
+// When the grid moves down, row -1 covers the top of the document.
+func tileRow(y, ts int) int {
+	if y < 0 {
+		return -1
+	}
+	return y / ts
+}
+
 // damage marks an area of the document (device px) to repaint in the
 // tiles the window has. A tile the window doesn't have because it was
 // empty is painted whole when it is wanted.
@@ -1426,7 +1510,8 @@ func (l *compLayer) damage(d image.Rectangle, ts int) {
 	if d.Empty() {
 		return
 	}
-	x0, y0 := max(d.Min.X, 0)/ts, max(d.Min.Y, 0)/ts
+	d = d.Sub(image.Pt(0, l.TileY))
+	x0, y0 := max(d.Min.X, 0)/ts, tileRow(d.Min.Y, ts)
 	x1, y1 := (d.Max.X+ts-1)/ts, (d.Max.Y+ts-1)/ts
 	if (x1-x0)*(y1-y0) > len(l.tiles) {
 		for p, t := range l.tiles {
@@ -1465,7 +1550,7 @@ func (cp *Compositor) resize(pw, ph, ts int, f *CompositorFrame) {
 			continue
 		}
 		for p, t := range l.tiles {
-			if tileSize(p, ts, pw, ph) != t.size {
+			if tileSize(p, ts, pw, ph-l.TileY) != t.size {
 				delete(l.tiles, p)
 				if !t.empty {
 					f.Drops = append(f.Drops, TileRef{l.ID, p.X, p.Y})
@@ -1544,9 +1629,11 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f
 			}
 			continue
 		}
+		// The grid can start up to a tile above or below the document.
+		offset := image.Pt(0, l.TileY)
 		// the tiles the window has
 		for p, t := range l.tiles {
-			tr := image.Rectangle{Min: p.Mul(ts), Max: p.Mul(ts).Add(t.size)}
+			tr := image.Rectangle{Max: t.size}.Add(p.Mul(ts)).Add(offset)
 			switch {
 			case !tr.Overlaps(kept):
 				delete(l.tiles, p)
@@ -1576,14 +1663,14 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f
 				reach = reach.Union(sg.area)
 			}
 		}
-		for ty := want.Min.Y / ts; ty*ts < want.Max.Y; ty++ {
+		for ty := tileRow(want.Min.Y-l.TileY, ts); ty*ts+l.TileY < want.Max.Y; ty++ {
 			for tx := want.Min.X / ts; tx*ts < want.Max.X; tx++ {
 				p := image.Pt(tx, ty)
 				if l.tiles[p] != nil {
 					continue
 				}
-				size := tileSize(p, ts, cp.pw, cp.ph)
-				tr := image.Rectangle{Min: p.Mul(ts), Max: p.Mul(ts).Add(size)}
+				size := tileSize(p, ts, cp.pw, cp.ph-l.TileY)
+				tr := image.Rectangle{Max: size}.Add(p.Mul(ts)).Add(offset)
 				if overlapsAny(loopOnly, tr) {
 					continue
 				}
@@ -1736,7 +1823,8 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 		switch j.l.Kind {
 		case DocumentLayer:
 			p := j.tile.Mul(ts)
-			o.Clip = layout.Rect{X: float64(p.X) / s, Y: float64(p.Y) / s, W: float64(ts) / s, H: float64(ts) / s}
+			p.Y += j.l.TileY
+			o.Clip = layout.Rect{X: float64(p.X) / s, Y: float64(j.tile.Y*ts)/s + cp.gridY, W: float64(ts) / s, H: float64(ts) / s}
 			o.Whole = image.Rect(0, 0, cp.pw, cp.ph).Sub(p)
 			j.img = cp.tiles.take(j.rect)
 			paint.PaintInto(j.img, j.rect, tree, o)
@@ -1787,25 +1875,96 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 	return painted
 }
 
+// imageBands stores hashes of eight-row strips the window has. Scrolling
+// can change only the translucent strip of a header. Loading an image
+// can invalidate several tiles without changing their pixels at all.
+type imageBands []uint64
+
+// damage returns nil for a full update and an empty rectangle for
+// unchanged pixels. A partial strip always goes to the window. Forget
+// its old hash so a later repaint can't match obsolete pixels.
+func (bands *imageBands) damage(im *image.RGBA, size image.Point) *image.Rectangle {
+	if im == nil {
+		*bands = nil
+		return nil
+	}
+	const rows = 8
+	r := im.Rect
+	start, stop := r.Min.Y/rows, (r.Max.Y+rows-1)/rows
+	if r.Min.X != 0 || r.Max.X != size.X {
+		if *bands != nil {
+			clear((*bands)[start:stop])
+		}
+		return nil
+	}
+	if *bands == nil {
+		*bands = make(imageBands, (size.Y+rows-1)/rows)
+	}
+	var damage image.Rectangle
+	for i := start; i < stop; i++ {
+		y, end := i*rows, min((i+1)*rows, size.Y)
+		old := (*bands)[i]
+		var h uint64
+		if y >= r.Min.Y && end <= r.Max.Y {
+			h = maphash.Bytes(sigSeed, im.Pix[(y-r.Min.Y)*im.Stride:(end-r.Min.Y)*im.Stride])
+		}
+		if h == 0 || h != old {
+			(*bands)[i] = h
+			damage = damage.Union(image.Rect(0, max(y, r.Min.Y), size.X, min(end, r.Max.Y)))
+		}
+	}
+	if damage == r {
+		return nil
+	}
+	return &damage
+}
+
+func (b *tileBuffers) recycle(im *image.RGBA) {
+	b.mu.Lock()
+	b.put(im)
+	b.expire()
+	b.mu.Unlock()
+}
+
 // commit adds a job painted to the frame and records what the window has.
 func (cp *Compositor) commit(j *compJob, f *CompositorFrame) {
 	l := j.l
 	if l.Kind != DocumentLayer {
-		f.Contents = append(f.Contents, LayerContent{Layer: l.ID, X: l.origin[0] / f.Scale, Y: l.origin[1] / f.Scale, Image: j.img})
 		l.stale = false
+		damage := l.bands.damage(j.img, l.size)
+		if damage != nil && damage.Empty() && l.placed == l.origin {
+			cp.tiles.recycle(j.img)
+			return
+		}
+		l.placed = l.origin
+		f.Contents = append(f.Contents, LayerContent{Layer: l.ID, X: l.origin[0] / f.Scale, Y: l.origin[1] / f.Scale, Image: j.img, Damage: damage})
 		return
 	}
-	switch {
-	case j.t == nil:
-		size := j.rect.Size()
-		l.tiles[j.tile] = &compTile{size: size, empty: j.empty}
-		if !j.empty {
-			f.Tiles = append(f.Tiles, TileUpdate{TileRef: TileRef{l.ID, j.tile.X, j.tile.Y}, Size: size, Image: j.img})
+	t := j.t
+	if t == nil {
+		t = &compTile{size: j.rect.Size(), empty: j.empty}
+		l.tiles[j.tile] = t
+		if j.empty {
+			return
 		}
-	default:
-		j.t.dirty = slices.DeleteFunc(j.t.dirty, func(r image.Rectangle) bool { return r == j.rect })
-		f.Tiles = append(f.Tiles, TileUpdate{TileRef: TileRef{l.ID, j.tile.X, j.tile.Y}, Size: j.t.size, Image: j.img})
+	} else {
+		t.dirty = slices.DeleteFunc(t.dirty, func(r image.Rectangle) bool { return r == j.rect })
+		// Most tiles are only drawn once. Start comparing strips on
+		// the first repaint, keeping new tiles cheap while scrolling.
+		if d := t.bands.damage(j.img, t.size); d != nil {
+			if d.Empty() {
+				cp.tiles.recycle(j.img)
+				return
+			}
+			// Keep the whole allocation available to the buffer pool.
+			start := j.img.PixOffset(d.Min.X, d.Min.Y)
+			n := d.Dy() * j.img.Stride
+			copy(j.img.Pix[:n], j.img.Pix[start:start+n])
+			clear(j.img.Pix[n:])
+			j.img.Pix, j.img.Rect = j.img.Pix[:n], *d
+		}
 	}
+	f.Tiles = append(f.Tiles, TileUpdate{TileRef: TileRef{l.ID, j.tile.X, j.tile.Y}, Size: t.size, Image: j.img})
 }
 
 // redraw marks the canvases to repaint whose bitmaps changed since the
@@ -1831,7 +1990,7 @@ func (cp *Compositor) redraw(c *Context, tree *layout.Tree, opt paint.Options, t
 		}
 	}
 	if some {
-		repaint(cp.layers, damaged, tree, opt, ts, false)
+		repaint(cp.layers, damaged, tree, opt, ts, false, false)
 	}
 }
 

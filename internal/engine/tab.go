@@ -1021,7 +1021,7 @@ func (t *Tab) paint() {
 		scale, visual := max(t.size.scale, t.render), t.visual
 		t.mu.Unlock()
 		full := t.full.Swap(false)
-		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Canvases: true, Full: full, Before: before, Window: t.window, Visual: visual})
+		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Canvases: true, MoveTiles: true, Full: full, Before: before, Window: t.window, Visual: visual})
 		if errors.Is(err, browser.ErrCompositorFailed) {
 			log.Printf("scout: tab %s: %v", t.page.ID, err)
 			t.Close()
