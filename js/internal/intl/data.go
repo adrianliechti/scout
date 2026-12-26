@@ -228,16 +228,6 @@ func (l *Locale) lookupPrimary(c cat, key string) (string, bool) {
 	return "", false
 }
 
-// own looks a key up in l itself, not its ancestors.
-func (l *Locale) own(c cat, key string) (string, bool) {
-	l.ensure(c)
-	v, ok := l.data[c][key]
-	if v == noValue {
-		return "", false
-	}
-	return v, ok
-}
-
 // keysWithPrefix lists the keys below prefix that l or its ancestors
 // have, with the prefix removed.
 func (l *Locale) keysWithPrefix(c cat, prefix string) []string {

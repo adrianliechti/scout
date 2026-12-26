@@ -810,15 +810,3 @@ func parseSVGStyles(root *html.Node) []svgRule {
 	walk(root)
 	return rules
 }
-
-// styleDecl returns the value of a property in a declaration list.
-func styleDecl(decls, name string) string {
-	val := ""
-	for _, d := range strings.Split(decls, ";") {
-		k, v, ok := strings.Cut(d, ":")
-		if ok && strings.EqualFold(strings.TrimSpace(k), name) {
-			val = strings.TrimSpace(v)
-		}
-	}
-	return val
-}

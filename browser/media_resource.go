@@ -280,17 +280,6 @@ func (r *mediaResource) ReadAt(p []byte, off int64) (int, error) {
 	return n, nil
 }
 
-// buffered returns how much of the resource has been read: the end of the
-// furthest range.
-func (r *mediaResource) buffered() int64 {
-	if r.whole != nil {
-		return r.size
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.read
-}
-
 // head returns the resource's first bytes (for sniffing).
 func (r *mediaResource) head(n int) []byte {
 	// A range response can already contain the entire resource (in

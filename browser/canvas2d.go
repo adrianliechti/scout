@@ -244,26 +244,6 @@ func (s *cvSurface) pix() cvPix {
 	return cvPix{w: s.w, h: s.h, img: s.img, cs: s.cs, glow: s.glow, tainted: s.tainted}
 }
 
-// u8 returns the surface's pixels as 8-bit values in its color space.
-func (s *cvSurface) u8() *image.RGBA {
-	if s.gpu != nil {
-		s.gpu.show()
-	}
-	if s.gl != nil {
-		return s.gl.read()
-	}
-	if !s.float {
-		return s.img
-	}
-	if s.f == nil {
-		return nil
-	}
-	if s.img == nil || s.stale {
-		s.img, s.stale = floatTo8(s.f, s.w, s.h), false
-	}
-	return s.img
-}
-
 // displayLater is display for the painter of a window that waits for the GPU
 // itself, or nil.
 func (s *cvSurface) displayLater() *canvasReading {

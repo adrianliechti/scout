@@ -2,7 +2,6 @@ package browser
 
 import (
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
@@ -22,32 +21,6 @@ func (c *Context) clickFromScript(n *html.Node) {
 	// activation and canceled-activation steps) of the activation target
 	// on the event's path (js_events.go, events_activation.go).
 	c.simulatedClick(n, nil, false)
-}
-
-func (c *Context) activationTarget(n *html.Node) *html.Node {
-	for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
-		switch {
-		case isTag(p, "a", "area") && hasAttr(p, "href"):
-			return p
-		case isTag(p, "button"):
-			if c.isDisabled(p) {
-				return nil
-			}
-			return p
-		case isTag(p, "input"):
-			if c.isDisabled(p) {
-				return nil
-			}
-			return p
-		case isTag(p, "label"):
-			return p
-		case isTag(p, "summary"):
-			if d := p.Parent; d != nil && isTag(d, "details") && firstChildTag(d, "summary") == p {
-				return p
-			}
-		}
-	}
-	return nil
 }
 
 func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
@@ -473,12 +446,6 @@ func (c *Context) commitChange(n *html.Node) {
 
 // ---------------------------------------------------------------------------
 // Same-document navigation
-
-// fragmentNavigate navigates c's document to the fragment of u (a URL
-// equal to the document's but for the fragment); see navigateFragment.
-func (c *Context) fragmentNavigate(u *url.URL) {
-	c.navigateFragment(&navRequest{url: u, method: http.MethodGet, histIndex: -1})
-}
 
 // href is the document's URL as Location.href shows it (an empty fragment
 // keeps its "#").

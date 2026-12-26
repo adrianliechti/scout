@@ -111,7 +111,6 @@ func findType(ch byte, n int) *dtType {
 type skeleton struct {
 	typ   [numFields]int
 	orig  [numFields]string // the field as written ("MMM")
-	base  [numFields]string // the base form (one char, two for numeric MM...)
 	valid bool
 }
 
@@ -216,12 +215,11 @@ func (req *skeleton) distance(other *skeleton, include int) (int, int, int) {
 type generator struct {
 	loc *Locale
 	calendarData
-	skels       []skeleton
-	keys        []string
-	pats        []string
-	hourChar    byte // the locale's preferred hour ('h', 'H', 'K', 'k')
-	decimal     string
-	appendItems map[int]string
+	skels    []skeleton
+	keys     []string
+	pats     []string
+	hourChar byte // the locale's preferred hour ('h', 'H', 'K', 'k')
+	decimal  string
 }
 
 func bootIndex(c byte) int {
@@ -385,15 +383,6 @@ func (g *generator) calValue(k string) string {
 		}
 	}
 	return g.loc.get(catDate, k)
-}
-
-func (g *generator) availableFormat(k string) string {
-	if g.calPrefix != "" {
-		if v, ok := g.loc.lookup(g.calCat, g.calPrefix+"dateTimeFormats/availableFormats/"+k); ok {
-			return v
-		}
-	}
-	return g.loc.get(catDate, "dateTimeFormats/availableFormats/"+k)
 }
 
 // mapMeta replaces the hour metacharacters j, J and C (ICU's

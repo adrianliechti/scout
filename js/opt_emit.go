@@ -149,7 +149,9 @@ func (a *allocator) constOf(v *value) int32 {
 	return v.regs.slot - 1
 }
 
-// An optRecord is in the machine code for where it leaves (jitStubs.giveUp).
+// An optRecord is in the machine code for where it leaves (jitStubs.giveUp),
+// which has all its fields: those that nothing here reads give the others
+// their place.
 type optRecord struct {
 	ptrs   uint32 // as in optExit
 	reason int32

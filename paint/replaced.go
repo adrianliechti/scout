@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"strconv"
 	"strings"
 
 	"golang.org/x/image/draw"
@@ -710,19 +709,6 @@ func (p *painter) disclosure(dst *image.RGBA, r frect, mk *layout.Marker, c colo
 	}
 	pa.close()
 	p.fillPath(dst, &pa, c)
-}
-
-// parseHex parses #rrggbb (the value of a color input).
-func parseHex(s string) color.NRGBA {
-	s = strings.TrimPrefix(strings.TrimSpace(s), "#")
-	if len(s) != 6 {
-		return color.NRGBA{A: 0xff}
-	}
-	v, err := strconv.ParseUint(s, 16, 32)
-	if err != nil {
-		return color.NRGBA{A: 0xff}
-	}
-	return color.NRGBA{uint8(v >> 16), uint8(v >> 8), uint8(v), 0xff}
 }
 
 // dateField draws a date or time input as Chrome does: its fields, the one

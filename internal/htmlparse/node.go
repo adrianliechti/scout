@@ -35,18 +35,6 @@ const (
 // template, td, th, and caption elements".
 var scopeMarker = Node{Type: scopeMarkerNode}
 
-// reparentChildren reparents all of src's child nodes to dst.
-func reparentChildren(dst, src *Node) {
-	for {
-		child := src.FirstChild
-		if child == nil {
-			break
-		}
-		src.RemoveChild(child)
-		dst.AppendChild(child)
-	}
-}
-
 // cloneNode returns a new node with the same type, data and attributes.
 // The clone has no parent, no siblings and no children.
 func cloneNode(n *Node) *Node {

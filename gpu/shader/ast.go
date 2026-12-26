@@ -236,7 +236,6 @@ type Func struct {
 	Body   *BlockStmt
 	Line   int
 	calls  []*Func
-	used   bool
 	refs   []*Var
 }
 

@@ -42,7 +42,6 @@ type ProgramObject struct {
 	conflict bool     // two kinds of samplers read one unit
 	byName   map[string]int
 	outputs  [maxDrawBuffers]glsl.Basic
-	current  int // the contexts it is current in
 }
 
 // UniformLocation is a WebGLUniformLocation.

@@ -1291,15 +1291,14 @@ func (l *lower) loop(s *shader.LoopStmt) {
 
 // loopFacts are what a loop's code does.
 type loopFacts struct {
-	assigns          map[*shader.Var]bool
-	order            []*shader.Var // of assigns
-	declares         map[*shader.Var]bool
-	discards         bool
-	returns          bool
-	breaks           bool // out of the loop itself
-	size             int
-	samplers         bool // indexes an array of samplers
-	texturesOrDerivs bool
+	assigns  map[*shader.Var]bool
+	order    []*shader.Var // of assigns
+	declares map[*shader.Var]bool
+	discards bool
+	returns  bool
+	breaks   bool // out of the loop itself
+	size     int
+	samplers bool // indexes an array of samplers
 }
 
 func (l *lower) loopInfo(s *shader.LoopStmt) *loopFacts {
@@ -1958,7 +1957,7 @@ func (l *lower) inverse(n int, m []val) []val {
 	out := make([]val, n*n)
 	for c := range n {
 		for r := range n {
-			v := l.f(1)
+			var v val
 			if n == 2 {
 				v = at(1-r, 1-c)
 			} else {

@@ -66,7 +66,6 @@ type cssSheet struct {
 	constructed  bool
 	ua           bool
 	quirks       bool // owned by a quirks mode document
-	alternate    bool
 	// A sheet parsed before attachment records what its document must track.
 	animRules, transRules bool
 	// adopters are the documents/shadow roots whose adoptedStyleSheets hold it

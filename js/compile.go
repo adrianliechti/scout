@@ -406,8 +406,6 @@ func (fs *funcState) isDerivedCtor() bool {
 	return false
 }
 
-func (fs *funcState) needsArgumentsForParams() bool { return false }
-
 type compileError struct{ err *parser.SyntaxError }
 
 type compiler struct {
@@ -419,7 +417,6 @@ type compiler struct {
 	classInit  map[*parser.ClassDef][2]*parser.Func
 	defCtors   map[*parser.ClassDef]*parser.Func
 	ctorClass  map[*parser.Func]*parser.ClassDef // of the constructors
-	lines      parser.LineIndex
 	evalOuter  *evalScope
 	module     *moduleInfo
 	handler    bool // the function of sourceInfo.handler was seen

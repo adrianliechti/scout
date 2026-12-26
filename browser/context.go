@@ -66,12 +66,10 @@ type Context struct {
 	timingMarks     []timingMark             // perf_nav.go
 	isolated        bool                     // cross-origin isolated: SharedArrayBuffer (window_surface.go)
 	thrower         callable
-	docBuiltins     map[string]bool     // names on HTMLDocument.prototype's chain (doc_named.go)
-	importsInFlight map[string]js.Value // module URL -> pending import() promise
+	docBuiltins     map[string]bool // names on HTMLDocument.prototype's chain (doc_named.go)
 	validityObjs    nodeMap[*js.Object]
 	attrNodes       nodeMap[map[string]*js.Object] // Attr objects by qualified name
 	tokenLists      nodeMap[*js.Object]
-	styleObjs       nodeMap[*js.Object]
 	datasets        nodeMap[*js.Object]
 	nnms            nodeMap[*js.Object]
 	docCollections  nodeMap[map[string]js.Value]
@@ -86,7 +84,6 @@ type Context struct {
 	performance     *js.Object
 	depth           int
 	idle            idleCallbacks // idle.go
-	interrupt       *time.Timer
 
 	// wrappers maps nodes to their wrapper objects; a wrapper carries its
 	// node in the host slot (nodeOfObj). The map is shared by the realms of
@@ -244,7 +241,6 @@ type docState struct {
 		ok    bool
 	}
 	designMode         string
-	mediaProps         js.ObjectMap[map[string]js.Value]
 	nonAsync           nodeMap[bool]
 	dialogReturn       nodeMap[string]
 	dialogAsked        *html.Node // the dialog requestClose() asks to close,
@@ -281,7 +277,6 @@ type docState struct {
 	target             *html.Node
 	scrollRestoration  string
 	reloadScroll       *[2]float64 // viewport to restore once the reloaded document has layout
-	cloneDepth         int
 	storages           js.ObjectMap[*storageMap]
 	sel                selectorState // selector.go
 	fullscreen         fullscreenState
@@ -367,9 +362,7 @@ type docState struct {
 type jsHelpers struct {
 	queueMicrotask  callable
 	structuredClone callable
-	newEvent        callable
 	domException    callable
-	newUint8Array   callable
 }
 
 func newContext(p *Page, u *url.URL, body []byte, mimeType, loaderID string) *Context {
@@ -1090,13 +1083,6 @@ func (a *attribute) MakeAccessor() (g, s js.Func) {
 	return g, s
 }
 
-// defineAccessor defines an accessor property on obj (enumerable,
-// configurable) from Go functions.
-func defineAccessor(vm *js.Realm, obj *js.Object, name string, get getterFunc, set setterFunc) {
-	g, s := accessorFuncs(vm, get, set)
-	obj.DefineGetter(name, g, s, js.Enumerable|js.Configurable)
-}
-
 func accessorFuncs(vm *js.Realm, get getterFunc, set setterFunc) (g, s js.Func) {
 	if get != nil {
 		g = func(call *js.Call) (v js.Value, err error) {
@@ -1136,8 +1122,6 @@ func (c *Context) throwDOM(name, msg string) {
 	throwErr(js.DOMException(name, msg))
 }
 
-func (c *Context) str(s string) js.Value { return js.Str(s) }
-
 func (c *Context) strOrNull(s string, ok bool) js.Value {
 	if !ok {
 		return js.Null
@@ -1151,11 +1135,6 @@ func (c *Context) array(items []js.Value) *js.Object {
 
 // nodeList returns a static NodeList of node wrappers.
 func (c *Context) nodeList(nodes []*html.Node) js.Value { return c.staticNodeList(nodes) }
-
-// htmlCollection returns a static HTMLCollection.
-func (c *Context) htmlCollection(nodes []*html.Node) js.Value {
-	return c.newList("HTMLCollection", false, true, func() []*html.Node { return nodes })
-}
 
 func (c *Context) callable(v js.Value) (callable, bool) {
 	if isNullish(v) {
@@ -1260,31 +1239,6 @@ func (c *Context) CallFunction(functionDeclaration string, this js.Value, args .
 func (c *Context) freeEval() (end func()) {
 	c.evalFree++
 	return func() { c.evalFree-- }
-}
-
-// reportValue reports a thrown JS value (e.g. a rejected module evaluation).
-func (c *Context) reportValue(val js.Value) {
-	var thrown error // a throwing getter on the reported value
-	defer catchThrow(&thrown)
-	if c.disposed {
-		return
-	}
-	msg := c.FormatValue(val, 0)
-	stack := ""
-	if o, ok := asObj(val); ok {
-		if m := jsGet(o, "message"); !m.IsUndefined() {
-			name := "Error"
-			if n := jsGet(o, "name"); !n.IsUndefined() {
-				name = toStr(n)
-			}
-			msg = name + ": " + toStr(m)
-		}
-		if s := jsGet(o, "stack"); !s.IsUndefined() {
-			stack = toStr(s)
-		}
-	}
-	c.page.emit(ExceptionEvent{Context: c, Message: msg, Stack: stack, URL: c.url.String(), Value: val})
-	c.dispatchErrorEvent(msg, val)
 }
 
 // adoptForeign returns v as seen from c: realms share objects, so only

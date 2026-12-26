@@ -22,8 +22,7 @@ func (st *cssState) styleQueried(names []string) bool {
 // cssParseStyleQuery parses style(...), adding the custom properties it
 // reads to names.
 func cssParseStyleQuery(v *cssValue, names *[]string) (*cssMCond, bool) {
-	var g cssCondGrammar
-	g = cssCondGrammar{fn: cssEnclosed, parens: func(children []cssValue) (*cssMCond, bool) {
+	g := cssCondGrammar{fn: cssEnclosed, parens: func(children []cssValue) (*cssMCond, bool) {
 		return cssParseStyleFeature(children, names)
 	}}
 	var toks []cssValue

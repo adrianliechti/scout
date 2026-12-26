@@ -76,24 +76,6 @@ func ThrowErr(err error) { panic(&HostThrow{err}) }
 // ThrowValue throws a JavaScript value.
 func ThrowValue(v js.Value) { panic(&HostThrow{js.Throw(v)}) }
 
-// ThrowPanic throws what a goja-era binding passed to panic(): a value, an
-// error or a message.
-func ThrowPanic(x any) {
-	switch t := x.(type) {
-	case *HostThrow:
-		panic(t)
-	case js.Value:
-		ThrowValue(t)
-	case *js.Object:
-		ThrowValue(t.Value())
-	case error:
-		ThrowErr(t)
-	case string:
-		ThrowErr(js.Errorf("%s", t))
-	}
-	ThrowErr(fmt.Errorf("%v", x))
-}
-
 // CatchThrow is deferred by binding boundaries: it converts a *HostThrow
 // panic into the error result. Other panics (the engine's exceptions, Go
 // bugs) continue unchanged.
@@ -321,9 +303,6 @@ func DefineDataAtom(o *js.Object, key js.Atom, v js.Value, writable, configurabl
 func DefineAccessorProp(o *js.Object, name string, getter, setter js.Value, configurable, enumerable bool) error {
 	return o.DefineAccessor(o.Runtime().Atom(name), getter.Object(), setter.Object(), PropFlags(false, configurable, enumerable))
 }
-
-// SameObj reports whether v is the object o.
-func SameObj(v js.Value, o *js.Object) bool { return o != nil && v.Object() == o }
 
 // IsNullish reports undefined or null.
 func IsNullish(v js.Value) bool { return v.IsNullish() }

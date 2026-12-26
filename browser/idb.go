@@ -43,12 +43,3 @@ func (c *Context) installEventParents() {
 		return js.Undefined, nil
 	}))
 }
-
-// scriptEventPath extends path (holding a non-node target) with the target's
-// event parents.
-func (c *Context) scriptEventPath(path []*js.Object) []*js.Object {
-	for p := c.eventParents.Get(path[0]); p != nil && len(path) < 32; p = c.eventParents.Get(p) {
-		path = append(path, p)
-	}
-	return path
-}

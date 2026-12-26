@@ -21,7 +21,6 @@ type builder struct {
 	s       Styler
 	ft      FlatTree
 	ps      PseudoStyler
-	buf     []*html.Node
 	counter map[*html.Node]int
 
 	// Relayout: the previous layout, whose boxes of unchanged elements
@@ -761,14 +760,6 @@ func containsBlock(b *Box) bool {
 		}
 	}
 	return false
-}
-
-func (b *Box) isTablePart() bool {
-	switch b.kind {
-	case kRowGroup, kRow, kCell, kColumn:
-		return true
-	}
-	return b.Style.Display == DisplayTableCaption && b.Parent != nil && b.Parent.kind == kTable
 }
 
 func (bd *builder) fixupBlock(b *Box) {

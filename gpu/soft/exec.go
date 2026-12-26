@@ -2,7 +2,6 @@ package soft
 
 import (
 	"encoding/binary"
-	"math"
 
 	"github.com/adrianliechti/scout/gpu"
 	"github.com/adrianliechti/scout/gpu/shader"
@@ -509,8 +508,6 @@ func (w *worker) gather(list []operand, d *reg, n int) {
 	}
 }
 
-func isNaN32(f float32) bool { return f != f }
-
 func clampLane(x, lo, hi float32) float32 {
 	if !(x > lo) { // (NaN too)
 		return lo
@@ -520,5 +517,3 @@ func clampLane(x, lo, hi float32) float32 {
 	}
 	return x
 }
-
-var inf32 = float32(math.Inf(1))

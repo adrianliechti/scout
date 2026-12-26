@@ -376,8 +376,8 @@ func measure(o options, url string) (result, error) {
 	b := browser.New(browser.Options{Transport: tr, LoadImages: o.images, LoadFonts: o.fonts, SystemFonts: o.systemFonts})
 	defer b.Close()
 	v := &view{tick: make(chan struct{}, 1), loaded: make(chan struct{})}
+	var cpu0 time.Duration
 	start := time.Now()
-	cpu0 := cpuTime()
 	tab := engine.NewTab(b, v, browser.Window{}, float64(o.w), float64(o.h), o.scale, false, "about:blank")
 	defer tab.Close()
 	var mu sync.Mutex

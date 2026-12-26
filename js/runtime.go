@@ -478,10 +478,6 @@ func (r *Runtime) safeToString(v Value) (s string) {
 // ---------------------------------------------------------------------------
 // errors
 
-func (r *Runtime) throwValue(v Value) {
-	panic(&Exception{r: r, val: v})
-}
-
 func (r *Runtime) exception(v Value) *Exception { return &Exception{r: r, val: v} }
 
 func sprintf(format string, args []any) string {
@@ -522,14 +518,6 @@ func (r *Runtime) newSyntaxError(format string, args ...any) *Exception {
 	return r.newErrorException(errSyntax, format, args)
 }
 
-func (r *Runtime) throwTypeError(format string, args ...any) {
-	panic(r.newErrorException(errType, format, args))
-}
-
-func (r *Runtime) throwRangeError(format string, args ...any) {
-	panic(r.newErrorException(errRange, format, args))
-}
-
 // ---------------------------------------------------------------------------
 // stack traces
 
@@ -561,13 +549,6 @@ func (cs *callSiteInfo) funcName(r *Runtime) string {
 	}
 	if cs.fn != nil {
 		return r.functionNameOf(cs.fn)
-	}
-	return ""
-}
-
-func (cs *callSiteInfo) fileName() string {
-	if cs.code != nil && cs.code.source != nil {
-		return cs.code.source.name()
 	}
 	return ""
 }
@@ -1453,14 +1434,6 @@ func (r *Runtime) functionNameOrDesc(f *Object) string {
 		return n
 	}
 	return "function"
-}
-
-// constructValue checks that f is a constructor and constructs.
-func (r *Runtime) constructValue(f Value, args []Value, newTarget *Object) Value {
-	if !f.IsObject() || f.obj().flags&objConstructor == 0 {
-		panic(r.newTypeError("%s is not a constructor", r.valueDesc(f)))
-	}
-	return r.construct(f.obj(), args, newTarget)
 }
 
 // ordinaryCreateFromConstructor implements §10.1.13: the prototype is taken

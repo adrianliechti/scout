@@ -1334,7 +1334,7 @@ func (b *svgBuild) transform(out *svgNode, n *html.Node, d *svgDecls) svgMatrix 
 	if n.Data == "linearGradient" || n.Data == "radialGradient" {
 		name = "gradientTransform"
 	}
-	m := svgIdentity
+	var m svgMatrix
 	if s := d.get("transform"); b.s.Look == nil && s != "" {
 		m = cssTransform(s)
 	} else {

@@ -519,10 +519,6 @@ func (r *Runtime) newArrayFrom(vals []Value) *Object {
 	return new(arrayObject).init(r.rootShape, r.arrayProto, vals)
 }
 
-func (r *Runtime) newArray(n int) *Object {
-	return r.newArrayFrom(make([]Value, 0, n))
-}
-
 // ---------------------------------------------------------------------------
 // raw own-property manipulation (no checks)
 
