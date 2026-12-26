@@ -347,8 +347,8 @@ type compLayer struct {
 	first int                  // the display list index of its first item
 	// backdrop: an item filters or blends with what is painted below it
 	// (backdrop-filter, mix-blend-mode): the layer paints that below it,
-	// from the display items before first (paint.Options.Below), and a
-	// fixed or sticky one again when the viewport scrolled
+	// from the display items before first (paint.Options.Below), again
+	// where that changes or moves (repaint)
 	backdrop bool
 	sigs     []itemSig // its items' (areas: of the document, the viewport, or without the sticky offset)
 	live     []int     // its canvases' items (indexes in sigs)
@@ -373,6 +373,9 @@ type compLayer struct {
 	origin [2]float64
 	size   image.Point
 	stale  bool
+	// where that or a canvas layer's was in the document when the layers
+	// above it last looked (device px)
+	seen image.Rectangle
 
 	// a canvas layer's content: where it shows (CSS px), its opacity, and
 	// its bitmap at that
@@ -675,12 +678,14 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	}
 	scrolled := sx != cp.sx || sy != cp.sy
 	if scrolled {
-		// what is below a fixed or sticky layer moved: what it filters or
-		// blends with is painted again
+		// the document moved below fixed layers, and those did above it
 		for _, l := range cp.layers {
 			if l.backdrop && l.Kind != DocumentLayer {
 				l.stale = true
 			}
+		}
+		if !relayered {
+			repaint(cp.layers, nil, tree, opt, ts, false)
 		}
 	}
 	cp.ctx, cp.tree, cp.scale, cp.tile, cp.pw, cp.ph, cp.sx, cp.sy = c, tree, scale, ts, pw, ph, sx, sy
@@ -1087,14 +1092,10 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 				}
 			}
 			diffs := diffItems(p.sigs, l.sigs, image.Point{})
-			diffs = withBackdrops(diffs, tree, opt)
-			for _, d := range diffs {
-				l.damage(d, ts)
-			}
 			damaged[l] = diffs
 			continue
 		}
-		l.bitmap = p.bitmap
+		l.bitmap, l.seen = p.bitmap, p.seen
 		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || l.canvas != p.canvas || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
 	}
 	// The canvas background fills the first layer, including the pixels
@@ -1102,19 +1103,9 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	if sig := canvasSig(c.lyState(), tree); sig != cp.canvasSig {
 		cp.canvasSig = sig
 		d := image.Rect(0, 0, pw, ph)
-		layers[0].damage(d, ts)
 		damaged[layers[0]] = []image.Rectangle{d}
 	}
-	if !same {
-		// A layer that disappeared or changed order can no longer
-		// report the damage to the layers that sampled it.
-		for _, l := range layers {
-			if l.backdrop && l.Kind != DocumentLayer {
-				l.stale = true
-			}
-		}
-	}
-	staleBackdrops(layers, damaged, opt)
+	repaint(layers, damaged, tree, opt, ts, cp.moved)
 	was := cp.layers
 	cp.layers = layers
 	cp.keepCanvases()
@@ -1157,7 +1148,7 @@ func (cp *Compositor) near(t *layout.Tree, opt paint.Options, ts int, f *Composi
 	}
 	// what a backdrop-filter in a tile sees around it
 	reach := 0
-	for _, a := range paint.BackdropAreas(t, opt) {
+	for _, a := range paint.BackdropAreas(t.DisplayList(), t, opt) {
 		reach = max(reach, a.Reach)
 	}
 	r = r.Inset(-reach)
@@ -1171,6 +1162,7 @@ func (cp *Compositor) near(t *layout.Tree, opt paint.Options, ts int, f *Composi
 func (cp *Compositor) rehighlight(tree *layout.Tree, opt paint.Options, ts int) bool {
 	damaged := map[*compLayer][]image.Rectangle{}
 	view := image.Pt(int(math.Round(opt.ScrollX*opt.Scale)), int(math.Round(opt.ScrollY*opt.Scale)))
+	same := true
 	for _, l := range cp.layers {
 		areas := rehighlight(l.sigs, tree, opt, cp.highlight, func(it *itemSig, a image.Rectangle) image.Rectangle {
 			if it.fixed {
@@ -1181,64 +1173,76 @@ func (cp *Compositor) rehighlight(tree *layout.Tree, opt paint.Options, ts int) 
 		switch {
 		case len(areas) == 0:
 		case l.Kind == DocumentLayer:
-			areas = withBackdrops(areas, tree, opt)
-			for _, d := range areas {
-				l.damage(d, ts)
-			}
 			damaged[l] = areas
 		default:
 			l.stale = true
-			if l.Kind == StickyLayer {
-				return false // (its areas are where the box is, not where it sticks)
-			}
-			for _, a := range areas {
-				if !a.In(l.rect) {
-					return false
-				}
-			}
+			// (a sticky one's areas are where the box is, not where it sticks)
+			same = same && l.Kind != StickyLayer && !slices.ContainsFunc(areas, func(a image.Rectangle) bool { return !a.In(l.rect) })
 		}
 	}
-	staleBackdrops(cp.layers, damaged, opt)
-	return true
+	repaint(cp.layers, damaged, tree, opt, ts, false)
+	return same
 }
 
-// staleBackdrops has the fixed and sticky layers painted again that filter
-// or blend with what changed below them: in the damaged areas of the
-// document layers, and in the layers that are painted again.
-func staleBackdrops(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, opt paint.Options) {
-	s := opt.Scale
-	var changed []image.Rectangle // in the viewport, device px
-	canvasChanged := false
-	for _, l := range layers {
-		if l.Kind == CanvasLayer {
-			// A canvas can move or fade as well as change its bitmap.
-			// Its new bounds alone needn't cover the affected backdrops.
-			canvasChanged = canvasChanged || l.stale
-			continue
-		}
+// repaint has the damaged areas of document layers painted again, and what
+// filters or blends with something below it where that changed: there, in the
+// layers that are painted again, and where those that move with the viewport
+// are now and were before. After other changes to the layers (moved), all of
+// it is: one that is gone, or elsewhere in their order, doesn't tell.
+func repaint(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, tree *layout.Tree, opt paint.Options, ts int, moved bool) {
+	var changed []image.Rectangle // in the document, device px
+	for i, l := range layers {
 		if l.Kind == DocumentLayer {
-			view := image.Pt(int(math.Floor(opt.ScrollX*s)), int(math.Floor(opt.ScrollY*s)))
-			for _, d := range damaged[l] {
-				changed = append(changed, d.Sub(view))
+			ds := damaged[l]
+			if l.backdrop && (moved || len(ds)+len(changed) > 0) {
+				areas := paint.BackdropAreas(l.items, tree, opt)
+				if moved && i > 0 {
+					for _, a := range areas {
+						ds = append(ds, a.Rectangle)
+					}
+				}
+				ds = withBackdrops(ds, changed, areas)
 			}
+			for _, d := range ds {
+				l.damage(d, ts)
+			}
+			changed = append(changed, ds...)
 			continue
 		}
-		r := l.rect
-		if l.Kind == StickyLayer {
-			dx, dy := l.Sticky.Offset(opt.ScrollX, opt.ScrollY)
-			r = r.Add(image.Pt(int(math.Floor((dx-opt.ScrollX)*s)), int(math.Floor((dy-opt.ScrollY)*s))))
-		}
-		if r.Empty() {
-			continue
-		}
-		r = r.Inset(-2) // (rounded)
+		at := l.inDocument(opt)
 		if l.backdrop && !l.stale {
-			l.stale = canvasChanged || overlapsAny(changed, r)
+			l.stale = moved || overlapsAny(changed, at)
 		}
-		if l.stale {
-			changed = append(changed, r)
+		if l.stale || at != l.seen {
+			changed = append(changed, at, l.seen)
 		}
+		l.seen = at
 	}
+}
+
+// inDocument returns where in the document a layer is that is not part of
+// it, with the pixels its edges may touch.
+func (l *compLayer) inDocument(opt paint.Options) image.Rectangle {
+	s := opt.Scale
+	view := image.Pt(int(math.Floor(opt.ScrollX*s)), int(math.Floor(opt.ScrollY*s)))
+	r := l.rect
+	switch l.Kind {
+	case CanvasLayer:
+		c := l.canvas
+		r = image.Rect(int(math.Floor(c.X*s)), int(math.Floor(c.Y*s)), int(math.Ceil((c.X+c.W)*s)), int(math.Ceil((c.Y+c.H)*s)))
+		if l.Fixed {
+			r = r.Add(view)
+		}
+	case FixedLayer:
+		r = r.Add(view)
+	case StickyLayer:
+		dx, dy := l.Sticky.Offset(opt.ScrollX, opt.ScrollY)
+		r = r.Add(image.Pt(int(math.Floor(dx*s)), int(math.Floor(dy*s))))
+	}
+	if r.Empty() {
+		return image.Rectangle{}
+	}
+	return r.Inset(-2) // (rounded)
 }
 
 func (l *compLayer) splitBackdrop(list []layout.DisplayItem, open []int) bool {
@@ -1696,6 +1700,12 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 			}
 			size := j.l.size
 			o.Clip = layout.Rect{X: x, Y: y, W: float64(size.X) / s, H: float64(size.Y) / s}
+			// (what is below is not cut where the layer is)
+			if j.l.Kind == FixedLayer {
+				o.Whole = image.Rect(0, 0, int(math.Round(tree.Viewport.W*s)), int(math.Round(tree.Viewport.H*s))).Sub(j.l.rect.Min)
+			} else {
+				o.Whole = image.Rect(0, 0, cp.pw, cp.ph).Sub(image.Pt(int(math.Round(x*s)), int(math.Round(y*s))))
+			}
 			j.img = cp.tiles.take(image.Rectangle{Max: size})
 			paint.PaintInto(j.img, j.img.Bounds(), tree, o)
 		}
@@ -1764,15 +1774,11 @@ func (cp *Compositor) redraw(c *Context, tree *layout.Tree, opt paint.Options, t
 		case l.Kind != DocumentLayer:
 			l.stale, some = true, true
 		default:
-			areas, some = withBackdrops(areas, tree, opt), true
-			for _, d := range areas {
-				l.damage(d, ts)
-			}
-			damaged[l] = areas
+			damaged[l], some = areas, true
 		}
 	}
 	if some {
-		staleBackdrops(cp.layers, damaged, opt)
+		repaint(cp.layers, damaged, tree, opt, ts, false)
 	}
 }
 

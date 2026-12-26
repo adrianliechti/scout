@@ -608,6 +608,54 @@ p { margin: 0; padding: 8px; height: 40px; border-bottom: 1px solid #ccc }
 	}
 }
 
+// TestCompositorDocumentBackdrop checks that what filters or blends with
+// what is below it, in the document above fixed and sticky boxes and other
+// layers of the document, follows those as they change and as it scrolls.
+func TestCompositorDocumentBackdrop(t *testing.T) {
+	for _, look := range []string{"backdrop-filter: invert(1)", "backdrop-filter: blur(6px)", "mix-blend-mode: difference; background: #fc8"} {
+		_, p := newTestPage(t)
+		p.SetViewport(300, 200)
+		loadHTML(t, p, `<!doctype html><style>
+body { margin: 0; height: 1500px; background: linear-gradient(#fff, #abc) }
+#back { position: fixed; left: 40px; top: 60px; width: 150px; height: 70px; background: repeating-linear-gradient(90deg, #06c 0 10px, #fff 10px 20px) }
+#bar { position: sticky; top: 10px; width: 90px; height: 30px; background: #c33 }
+#low { position: absolute; left: 200px; top: 90px; width: 60px; height: 60px; background: #393 }
+.glass { position: relative; z-index: 1; margin: 30px 20px; height: 90px; border: 2px solid #000; `+look+` }
+.glass i { position: absolute; left: 100px; top: 80px; width: 30px; height: 40px; background: #840 }
+#top { position: fixed; z-index: 2; left: 100px; top: 100px; width: 40px; height: 60px; `+look+` }
+</style><div id=low></div><div id=bar></div><div id=back></div><div class=glass><i></i></div><div class=glass><i></i></div><div class=glass></div><div id=top></div>`)
+		cp := p.NewCompositor(nil)
+		w := newTestWindow(t)
+		check := func(what string) {
+			t.Helper()
+			for more := true; more; {
+				f, err := cp.Frame(CompositeOptions{Scale: 1, TileSize: 128})
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.apply(f)
+				more = f.More
+			}
+			w.check(p, look+": "+what)
+		}
+		check("first frame")
+		scroll := func(ys ...float64) {
+			t.Helper()
+			for _, y := range ys {
+				scrollPage(t, p, 0, y)
+				check(fmt.Sprintf("scrolled to %v", y))
+			}
+		}
+		scroll(7, 30, 61, 100, 40, 0)
+		for _, change := range []string{`low.style.background = "#fd0"`, `back.style.left = "60px"`, `bar.style.background = "#0dd"`, `bar.style.top = "50px"`,
+			`back.remove()`, `document.querySelector(".glass").before(back)`, `back.style.zIndex = -1`} {
+			eval(t, p, change)
+			check(change)
+			scroll(20, 0)
+		}
+	}
+}
+
 // TestCompositorFarChanges changes a long document at random places, most of
 // them far from the viewport, where items are not signed, and scrolls: what
 // comes into view is up to date, also where there were tiles before.
@@ -632,7 +680,7 @@ section:nth-child(3n) { border: 0; background: #ffc; margin-left: 5px }
 		for i := range 90 {
 			fmt.Fprintf(&b, "<section>Section %d</section>", i)
 		}
-		b.WriteString(`<div class=glass style="top: 900px"></div><div class=glass style="top: 4000px"></div><div class=mark style="top: 200px"></div><div class=mark style="top: 1500px"></div><div class=mark style="top: 3500px"></div><div class=bar></div></main>
+		b.WriteString(`<div class=glass style="top: 900px"></div><div class=glass style="top: 4000px"></div><div class=glass style="top: 2400px; height: 700px; backdrop-filter: invert(1); z-index: 1"></div><div class=mark style="top: 200px"></div><div class=mark style="top: 1500px"></div><div class=mark style="top: 3500px"></div><div class=bar></div></main>
 <script>
 let k = 0
 const at = (i) => document.querySelectorAll('section')[i % document.querySelectorAll('section').length]

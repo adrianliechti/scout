@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/adrianliechti/scout/html"
@@ -236,7 +237,9 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 			// (items moved along keep the versions they were signed with)
 			damage = append(damage, redrawn(c, items)...)
 		}
-		damage = withBackdrops(damage, tree, opt)
+		if len(damage) > 0 {
+			damage = withBackdrops(damage, nil, paint.BackdropAreas(tree.DisplayList(), tree, opt))
+		}
 		damage = coalesce(damage, bounds)
 		area := 0
 		for _, d := range damage {
@@ -274,16 +277,20 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	return f, nil
 }
 
-// withBackdrops adds to damage what the backdrop-filters above it make of it
-// (paint.BackdropAreas), and those above them.
-func withBackdrops(damage []image.Rectangle, t *layout.Tree, opt paint.Options) []image.Rectangle {
-	if len(damage) == 0 {
-		return damage
-	}
-	for _, a := range paint.BackdropAreas(t, opt) {
+// withBackdrops adds to damage what the areas above it that filter what is
+// below them (paint.BackdropAreas) make of it, and those above them, and what
+// they make of below, which is painted somewhere else.
+func withBackdrops(damage, below []image.Rectangle, areas []paint.BackdropArea) []image.Rectangle {
+	n := len(damage)
+	for _, a := range areas {
 		var rs []image.Rectangle
-		for _, d := range damage {
+		for _, d := range below {
 			if r := a.Changed(d); !r.Empty() {
+				rs = append(rs, r)
+			}
+		}
+		for _, d := range damage {
+			if r := a.Changed(d); !r.In(d) {
 				rs = append(rs, r)
 			}
 		}
@@ -293,7 +300,11 @@ func withBackdrops(damage []image.Rectangle, t *layout.Tree, opt paint.Options) 
 			}
 			rs = rs[:1]
 		}
-		damage = append(damage, rs...)
+		for _, r := range rs {
+			if !slices.ContainsFunc(damage[n:], r.In) {
+				damage = append(damage, r)
+			}
+		}
 	}
 	return damage
 }
@@ -305,7 +316,7 @@ func (r *Renderer) repaintLive(c *Context, tree *layout.Tree, opt paint.Options)
 	if len(areas) == 0 {
 		return nil
 	}
-	areas = coalesce(withBackdrops(areas, tree, opt), r.img.Bounds())
+	areas = coalesce(withBackdrops(areas, nil, paint.BackdropAreas(tree.DisplayList(), tree, opt)), r.img.Bounds())
 	for _, a := range areas {
 		paint.PaintInto(r.img, a, tree, opt)
 	}

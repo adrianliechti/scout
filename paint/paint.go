@@ -1313,10 +1313,11 @@ func (a BackdropArea) Changed(d image.Rectangle) image.Rectangle {
 	return d.Inset(-a.Reach).Intersect(a.Rectangle)
 }
 
-// BackdropAreas returns the areas (device pixels) where a backdrop-filter
-// filters what is painted below it, in paint order: what is painted there
-// depends on what is painted below it within Reach.
-func BackdropAreas(t *layout.Tree, opt Options) []BackdropArea {
+// BackdropAreas returns the areas (device pixels) where some of items, which
+// are of t, filter what is painted below them (backdrop-filter) or blend with
+// it (mix-blend-mode), in paint order: what is painted there depends on what
+// is painted below it within Reach.
+func BackdropAreas(items []layout.DisplayItem, t *layout.Tree, opt Options) []BackdropArea {
 	if t == nil {
 		return nil
 	}
@@ -1324,17 +1325,24 @@ func BackdropAreas(t *layout.Tree, opt Options) []BackdropArea {
 	clip := opt.area(t)
 	p := &painter{opt: opt, s: opt.Scale, ox: clip.X, oy: clip.Y, tree: t, alpha: 1}
 	var out []BackdropArea
-	for i := range t.DisplayList() {
-		it := &t.DisplayList()[i]
-		if it.Kind != layout.ItemPushOpacity || !it.Effects || !hasSpatial(it.Box.Style.BackdropFilter) {
+	for i := range items {
+		it := &items[i]
+		if it.Kind != layout.ItemPushOpacity || !it.Effects {
 			continue
 		}
-		_, r := p.borderShape(it)
+		st := it.Box.Style
+		var r image.Rectangle
+		switch {
+		case st.Blend != layout.BlendNormal: // (what overflows the box does too)
+			r = image.Rect(-1<<30, -1<<30, 1<<30, 1<<30)
+		case len(st.BackdropFilter) > 0:
+			_, r = p.borderShape(it)
+		}
 		if it.Clipped {
 			r = r.Intersect(p.boxRect(it.Box, it.Clip).Inset(-1))
 		}
 		if !r.Empty() {
-			out = append(out, BackdropArea{r, p.filterReach(it, it.Box.Style.BackdropFilter)})
+			out = append(out, BackdropArea{r, p.filterReach(it, st.BackdropFilter)})
 		}
 	}
 	return out
