@@ -1427,6 +1427,25 @@ func TestScrollSpeedBetweenPaints(t *testing.T) {
 	}
 }
 
+func TestScrollSpeedUnevenSamples(t *testing.T) {
+	// Two 32 px wheel steps every 32 ms. Every other sample arrives
+	// just in time for the next one, e.g. after a busy layout.
+	start := time.Now()
+	cp := Compositor{at: start}
+	for i := range 6 {
+		at := start.Add(time.Duration(i+1) * 32 * time.Millisecond)
+		cp.track(float64(i*64+32), at.Add(-time.Millisecond))
+		cp.track(float64(i*64+64), at)
+		if cp.vel < 1500 || cp.vel > 3000 {
+			t.Errorf("pair %d: speed = %g px/s, want about 2000", i, cp.vel)
+		}
+	}
+	cp.track(352, cp.at.Add(time.Millisecond))
+	if cp.dir != -1 || cp.vel >= 0 || cp.vel < -3000 {
+		t.Errorf("on reversal: direction %g, speed %g", cp.dir, cp.vel)
+	}
+}
+
 // A sticky header shrinks while scrolling down and grows while scrolling
 // up. The viewport moves with the articles, so neither change should turn
 // the compositor around and have it paint ahead in the opposite direction.

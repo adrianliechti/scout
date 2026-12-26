@@ -608,7 +608,7 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 
 // frame renders the next frame on the event loop, and starts fetching the
 // images it lacks.
-func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, error) {
+func (cp *Compositor) frame(c *Context, o CompositeOptions, sampled time.Time) (CompositorFrame, error) {
 	c.page.paintingFrames, c.page.liveFrame = true, o.Live
 	defer func() { c.page.paintingFrames = false }()
 	// A live window would take an intermediate frame at (0, 0) for a
@@ -654,9 +654,9 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		cp.layers, cp.tree, cp.scroll, cp.canvases, cp.looks = nil, nil, nil, nil, nil
 		cp.cache.Clear()
 		f.Reset = true
-		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy-f.ScrollShift, now
+		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy-f.ScrollShift, sampled
 	} else {
-		cp.track(sy-f.ScrollShift, now)
+		cp.track(sy-f.ScrollShift, sampled)
 	}
 	f.Generation = cp.gen
 
@@ -826,17 +826,24 @@ func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options
 // scroll anchoring on and off the loop: a collapsing header can otherwise
 // reverse the direction between two scroll samples.
 func (cp *Compositor) track(y float64, now time.Time) {
+	// While the page was laying out, a frame off the loop may have
+	// already seen a newer position from the window.
+	if now.Before(cp.at) {
+		return
+	}
 	// Frames for images or animations between two scroll samples don't
 	// shorten the interval over which the viewport moved. Counting from
 	// the last paint can make a slow scroll prefetch several screens.
 	if y != cp.ty {
-		cp.dir = math.Copysign(1, y-cp.ty)
-		if dt := now.Sub(cp.at).Seconds(); dt > 0 {
-			v := (y - cp.ty) / dt
-			if v*cp.vel > 0 {
-				v = (v + cp.vel) / 2 // (frames come unevenly)
-			}
-			cp.vel = v
+		dy, dt := y-cp.ty, now.Sub(cp.at).Seconds()
+		cp.dir = math.Copysign(1, dy)
+		// Two wheel steps can arrive almost together. Average distance
+		// over time, giving the previous speed two frames at 60 Hz.
+		const frame = 1.0 / 60
+		if dy*cp.vel > 0 {
+			cp.vel += (dy - dt*cp.vel) / (dt + 2*frame)
+		} else {
+			cp.vel = dy / max(dt, frame)
 		}
 		cp.ty, cp.at = y, now
 	} else if now.Sub(cp.at) > scrollStill {

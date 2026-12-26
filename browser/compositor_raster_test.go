@@ -54,6 +54,46 @@ func (w *rasterWindow) options(o CompositeOptions) CompositeOptions {
 	return o
 }
 
+// Layout can finish after a frame off the loop has already seen the next
+// scroll. The older position is still the page's, but it must not turn
+// prefetch around.
+func TestCompositorScrollDuringLayout(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(320, 240)
+	loadHTML(t, p, `<!doctype html><body style="margin:0;height:6000px;background:gold">`)
+	cp := p.NewCompositor(nil)
+	win := &rasterWindow{}
+	o := win.options(CompositeOptions{TileSize: 128, Budget: time.Minute})
+	if _, err := cp.Frame(o); err != nil {
+		t.Fatal(err)
+	}
+	win.scroll(0, 100)
+	sampled, resume := make(chan struct{}), make(chan struct{})
+	before := o.Before
+	o.Before = func(c *Context) {
+		before(c)
+		close(sampled)
+		<-resume
+	}
+	q := cp.queue(o)
+	select {
+	case <-sampled:
+	case <-q.done:
+		t.Fatalf("frame finished before layout: %v", q.err)
+	}
+	win.scroll(0, 700)
+	_, painted := cp.raster(o, q)
+	close(resume)
+	<-q.done
+	f, err := cp.take(q)
+	if err != nil || !painted || f.ScrollY != 100 {
+		t.Fatalf("off-loop paint: %t, page at %g: %v", painted, f.ScrollY, err)
+	}
+	if cp.ty != 700 || cp.dir != 1 {
+		t.Errorf("prefetch follows y=%g, direction %g, want 700 down", cp.ty, cp.dir)
+	}
+}
+
 // rasterPage is rendererPage with form controls, whose attributes
 // painting reads.
 func rasterPage() string {
