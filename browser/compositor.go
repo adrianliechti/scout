@@ -608,7 +608,7 @@ func (cp *Compositor) Frame(o CompositeOptions) (CompositorFrame, error) {
 
 // frame renders the next frame on the event loop, and starts fetching the
 // images it lacks.
-func (cp *Compositor) frame(c *Context, o CompositeOptions, sampled time.Time) (CompositorFrame, error) {
+func (cp *Compositor) frame(c *Context, o CompositeOptions, newerScroll bool) (CompositorFrame, error) {
 	c.page.paintingFrames, c.page.liveFrame = true, o.Live
 	defer func() { c.page.paintingFrames = false }()
 	// A live window would take an intermediate frame at (0, 0) for a
@@ -654,9 +654,9 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions, sampled time.Time) (
 		cp.layers, cp.tree, cp.scroll, cp.canvases, cp.looks = nil, nil, nil, nil, nil
 		cp.cache.Clear()
 		f.Reset = true
-		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy-f.ScrollShift, sampled
-	} else {
-		cp.track(sy-f.ScrollShift, sampled)
+		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy-f.ScrollShift, now
+	} else if !newerScroll {
+		cp.track(sy-f.ScrollShift, now)
 	}
 	f.Generation = cp.gen
 
@@ -826,11 +826,6 @@ func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options
 // scroll anchoring on and off the loop: a collapsing header can otherwise
 // reverse the direction between two scroll samples.
 func (cp *Compositor) track(y float64, now time.Time) {
-	// While the page was laying out, a frame off the loop may have
-	// already seen a newer position from the window.
-	if now.Before(cp.at) {
-		return
-	}
 	// Frames for images or animations between two scroll samples don't
 	// shorten the interval over which the viewport moved. Counting from
 	// the last paint can make a slow scroll prefetch several screens.

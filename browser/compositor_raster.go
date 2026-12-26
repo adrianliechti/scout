@@ -47,6 +47,10 @@ type loopFrame struct {
 	// (nil: there are none). The loop stops it: whoever waits for the frame
 	// needn't wake up before it is done.
 	late *time.Ticker
+	// Before takes the window's scroll position before layout. Frames off
+	// the loop can see newer input during layout, even in the same clock tick.
+	reading  atomic.Bool // the loop has started Before
+	advanced bool        // raster saw a later position (under the Compositor's mu)
 	// set on the loop, with the Compositor's mu held: ran, the frame ran
 	// (a frame off the loop then gives way to it)
 	ran atomic.Bool
@@ -70,10 +74,10 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 		q.late = time.NewTicker(rasterWait)
 	}
 	cp.page.queueFirst(func(c *Context) {
-		sampled := time.Now()
 		if c != nil && !(o.Live && c.renderBlocked()) {
 			// the window's scroll position and the layout, before the
 			// frames off the loop give way (they paint meanwhile)
+			q.reading.Store(true)
 			if o.Before != nil {
 				o.Before(c)
 			}
@@ -90,7 +94,7 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 			q.err = errors.New("composite: no document")
 			return
 		}
-		q.f, q.err = cp.frame(c, o, sampled)
+		q.f, q.err = cp.frame(c, o, q.advanced)
 	}, func(panicked any) {
 		if panicked != nil {
 			cp.mu.Lock()
@@ -474,7 +478,7 @@ func copyNode(n *html.Node, deep bool) *html.Node {
 // meanwhile (its frame comes first), or there is no snapshot of the
 // layers as they are.
 func (cp *Compositor) raster(o CompositeOptions, q *loopFrame) (f CompositorFrame, ok bool) {
-	sampled := time.Now()
+	duringLayout := q.reading.Load()
 	x, y, scrolled := o.Window()
 	if !scrolled || q.ran.Load() {
 		return f, false // (without waiting for q's frame, which holds mu)
@@ -490,7 +494,8 @@ func (cp *Compositor) raster(o CompositeOptions, q *loopFrame) (f CompositorFram
 	vw, vh := f.ViewportWidth, f.ViewportHeight
 	x = min(max(x, 0), max(f.Width-vw, 0))
 	y = min(max(y, 0), max(f.Height-vh, 0))
-	cp.track(y-f.ScrollShift, sampled)
+	q.advanced = q.advanced || duringLayout
+	cp.track(y-f.ScrollShift, time.Now())
 	jobs := cp.jobs(o, f.TileSize, x, y, vw, vh, &f, s)
 	if len(jobs) == 0 && len(f.Drops) == 0 {
 		if cp.more {

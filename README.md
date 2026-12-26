@@ -123,7 +123,7 @@ That removes a class of bugs, not every bug:
 | **[Desktop app](#desktop-app)** | macOS 26+ on Apple silicon | `brew install --cask adrianliechti/tap/scout-app` |
 | | Windows 11 | `scoop install scout-app` |
 | **[Command line](#command-line)** | macOS | `brew install --cask adrianliechti/tap/scout-cli` |
-| | Windows | `scoop install scout` |
+| | Windows | `scoop install scout-cli` |
 | | Linux | [Download](https://github.com/adrianliechti/scout/releases/latest) |
 | **[iPhone and iPad](#iphone-and-ipad)** | iOS and iPadOS 17+ | Upcoming |
 
@@ -664,8 +664,7 @@ To publish, check out a clean `vX.Y.Z` tag and set `GITHUB_TOKEN` with
 write access to `adrianliechti/scout`, `adrianliechti/homebrew-tap` and
 `adrianliechti/scoop-bucket`. Run `task release` for both packages on the
 same GitHub release, or use `task release:cli` and `task release:app`
-individually. Homebrew gets `scout-cli` and `scout-app`. Scoop gets
-`scout` and `scout-app`.
+individually. Homebrew and Scoop both use `scout-cli` and `scout-app`.
 
 The macOS app and CLI use the **Scout** certificate pinned in
 `scripts/macos-release-identity`. The release Mac needs that certificate and
