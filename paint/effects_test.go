@@ -10,6 +10,47 @@ import (
 	"github.com/adrianliechti/scout/layout/layouttest"
 )
 
+// A layer taken for another tile can have a different origin and stride.
+// The whole layer, including pixels that the next group skips, must start
+// transparent.
+func TestEffectBufferReuse(t *testing.T) {
+	var buf effectBuffers
+	buf.reset(image.Rect(10, 11, 66, 43))
+	base := &buf.layer.Pix[0]
+	for i := range buf.layer.Pix {
+		buf.layer.Pix[i] = 255
+	}
+	for _, r := range []image.Rectangle{
+		image.Rect(70, 80, 90, 94),
+		image.Rect(-14, -29, 14, 35),
+		image.Rect(0, 0, 100, 110),
+	} {
+		buf.reset(r)
+		if r.Dx()*r.Dy() <= 56*32 && base != &buf.layer.Pix[0] {
+			t.Error("reallocated a large enough buffer")
+		}
+		want := image.NewRGBA(r)
+		if buf.layer.Rect != r || buf.layer.Stride != want.Stride || !bytes.Equal(buf.layer.Pix, want.Pix) {
+			t.Errorf("reused layer differs from a new layer for %v", r)
+		}
+	}
+}
+
+func BenchmarkPaintClippedLayers(b *testing.B) {
+	root, s := layouttest.Parse(`<!doctype html><style>
+	body{margin:0;background-color:#fefefe}
+	div{position:absolute;width:510px;height:502px;left:9px;top:12px;background-color:rgba(87,63,136,.75);clip-path:circle(48%)}
+	div>div{left:240px;top:10px;width:220px;height:172px;background-color:#f84;clip-path:polygon(3% 5%,77% 66%,33% 94%)}
+	section{position:absolute;top:33px;left:2px;width:207px;height:451px;clip-path:inset(2% 3% 2% 3% round 35px);background-color:#91f}
+	</style><body><div><div></div></div><section></section></body>`)
+	tree := layout.Layout(root, s, layout.Options{ViewportWidth: 600, ViewportHeight: 540})
+	dst := Paint(tree, Options{})
+	b.ReportAllocs()
+	for b.Loop() {
+		PaintInto(dst, dst.Bounds(), tree, Options{})
+	}
+}
+
 // effectsTestPage has filters, blend modes, backdrop-filters and clip-path
 // shapes; TestEffects checks pixels of it against Chromium's (a screenshot
 // of the same page, 600x400 at scale 1, Chromium 158).

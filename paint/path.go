@@ -190,7 +190,12 @@ func (p *painter) fillPath(dst *image.RGBA, pa *path, c color.NRGBA) {
 
 // maskPath rasterizes a path into an alpha mask with the given bounds.
 func (p *painter) maskPath(bounds image.Rectangle, pa *path) *image.Alpha {
-	m := image.NewAlpha(bounds)
+	return p.maskPathInto(image.NewAlpha(bounds), pa)
+}
+
+// maskPathInto fills a cleared mask.
+func (p *painter) maskPathInto(m *image.Alpha, pa *path) *image.Alpha {
+	bounds := m.Bounds()
 	if bounds.Empty() || !pa.started {
 		return m
 	}

@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"math"
 	"runtime"
+	"sync"
 	"sync/atomic"
 
 	"github.com/adrianliechti/scout/internal/parallel"
@@ -45,7 +46,34 @@ type fxGroup struct {
 	dst   *image.RGBA      // the target it is drawn into at its end
 	alpha float64          // the opacity of the groups it is in
 	outer *layout.Clipping // the clips outside the group it is in
-	layer *image.RGBA      // what it paints; nil: nothing in the area painted
+	buf   *effectBuffers   // nil when nothing in the group paints here
+}
+
+// A group owns its layer until it is composited, including while painting
+// nested groups. Keep tile-sized buffers for the next frame, without
+// retaining large full-page images.
+type effectBuffers struct {
+	layer *image.RGBA
+	clip  *image.Alpha
+}
+
+var effectPool = sync.Pool{New: func() any { return new(effectBuffers) }}
+
+func (buf *effectBuffers) reset(r image.Rectangle) {
+	im := buf.layer
+	if im == nil || r.Dx() > cap(im.Pix)/4/r.Dy() {
+		buf.layer = image.NewRGBA(r)
+		return
+	}
+	im.Rect, im.Stride = r, 4*r.Dx()
+	im.Pix = im.Pix[:im.Stride*r.Dy()]
+	clear(im.Pix)
+}
+
+func (buf *effectBuffers) release() {
+	if cap(buf.layer.Pix) <= 4<<20 && (buf.clip == nil || cap(buf.clip.Pix) <= 1<<20) {
+		effectPool.Put(buf)
+	}
 }
 
 // effectInfo finds the extent of each effect group in items, and the
@@ -260,8 +288,9 @@ func (p *painter) pushEffect(it *layout.DisplayItem) {
 	if len(b.Style.BackdropFilter) > 0 && b.Style.Visibility == layout.Visible {
 		p.backdrop(it, info, opacity)
 	}
-	g.layer = image.NewRGBA(area)
-	p.dst, p.alpha = g.layer, 1
+	g.buf = effectPool.Get().(*effectBuffers)
+	g.buf.reset(area)
+	p.dst, p.alpha = g.buf.layer, 1
 	p.enter(it)
 	p.depth++
 	if b == p.tree.Root && p.rootCanvas {
@@ -273,21 +302,23 @@ func (p *painter) pushEffect(it *layout.DisplayItem) {
 // drawn into the target below.
 func (p *painter) popEffect(g *fxGroup) {
 	p.dst, p.alpha, p.outside = g.dst, g.alpha, g.outer
-	if g.layer == nil {
+	if g.buf == nil {
 		p.dead--
 		return
 	}
+	defer g.buf.release()
 	p.depth--
 	it := g.it
 	b := it.Box
 	st := b.Style
-	layer := g.layer
+	layer := g.buf.layer
 	if len(st.Filter) > 0 {
 		layer = p.filters(it, layer, st.Filter, false)
 	}
 	if st.ClipShape != nil {
-		if m := p.shapeMask(it, layer.Bounds()); m != nil {
+		if m := p.shapeMask(it, layer.Bounds(), g.buf.clip); m != nil {
 			mulAlpha(layer, m)
+			g.buf.clip = m
 		}
 	}
 	if st.ClipRef != "" {
@@ -373,7 +404,7 @@ func (p *painter) backdrop(it *layout.DisplayItem, info *fxInfo, opacity float64
 		}
 	}
 	if b.Style.ClipShape != nil {
-		if s := p.shapeMask(it, out); s != nil {
+		if s := p.shapeMask(it, out, nil); s != nil {
 			mulMask(m, s)
 		}
 	}
@@ -553,7 +584,7 @@ func mulAlpha(img *image.RGBA, m *image.Alpha) {
 
 // shapeMask rasterizes an item's clip-path shape (layout.Box.ClipPath)
 // over bounds; nil when it has none.
-func (p *painter) shapeMask(it *layout.DisplayItem, bounds image.Rectangle) *image.Alpha {
+func (p *painter) shapeMask(it *layout.DisplayItem, bounds image.Rectangle, spare *image.Alpha) *image.Alpha {
 	b := it.Box
 	g, ok := b.ClipPath()
 	if !ok {
@@ -568,6 +599,12 @@ func (p *painter) shapeMask(it *layout.DisplayItem, bounds image.Rectangle) *ima
 	all := pa.mapped(dev).flattened(0.02)
 	if g.EvenOdd {
 		return evenOddMask(bounds, &all)
+	}
+	if spare != nil && !bounds.Empty() && bounds.Dx() <= cap(spare.Pix)/bounds.Dy() {
+		spare.Rect, spare.Stride = bounds, bounds.Dx()
+		spare.Pix = spare.Pix[:spare.Stride*bounds.Dy()]
+		clear(spare.Pix)
+		return p.maskPathInto(spare, &all)
 	}
 	return p.maskPath(bounds, &all) // (nonzero)
 }
