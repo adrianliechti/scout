@@ -23,7 +23,7 @@ func newTestPage(t *testing.T) (*Browser, *Page) {
 	return b, b.NewPage()
 }
 
-func eval(t *testing.T, p *Page, src string) string {
+func eval(t testing.TB, p *Page, src string) string {
 	t.Helper()
 	var out string
 	err := p.Do(func(c *Context) {

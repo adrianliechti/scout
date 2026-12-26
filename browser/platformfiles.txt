@@ -44,7 +44,7 @@ reads AbortSignal Array ArrayBuffer DOMException HTMLFormElement Math Navigator 
 window Credential:wc! PasswordCredential:wc! FederatedCredential:wc! AuthenticatorResponse:wc! AuthenticatorAttestationResponse:wc! AuthenticatorAssertionResponse:wc! PublicKeyCredential:wc! IdentityCredentialError:wc! IdentityCredential:wc! IdentityProvider:wc! CredentialsContainer:wc!
 Navigator.prototype credentials:aec!
 lazy cache.js
-reads Array Boolean Map Object Promise Request Response String Symbol TypeError Uint8Array WeakMap fetch
+reads Array Map Object Promise Request Response String Symbol TypeError Uint8Array WeakMap fetch
 window Cache:wc CacheStorage:wc caches:aec
 lazy media.js
 reads Array ArrayBuffer Boolean DOMException DataView Date Element Event EventTarget Float32Array HTMLMediaElement HTMLTrackElement HTMLVideoElement Map Math MessageChannel Number Object Promise Proxy RangeError Reflect Set String Symbol TypeError URL Uint8Array WeakMap WeakSet clearTimeout fetch parseFloat parseInt reportError setTimeout

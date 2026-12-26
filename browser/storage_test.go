@@ -21,7 +21,7 @@ func (storageSite) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
 
-func storagePage(t *testing.T, b *Browser, u string) *Page {
+func storagePage(t testing.TB, b *Browser, u string) *Page {
 	t.Helper()
 	p := b.NewPage()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -33,7 +33,7 @@ func storagePage(t *testing.T, b *Browser, u string) *Page {
 }
 
 // await evaluates an async expression and returns its result as a string.
-func await(t *testing.T, p *Page, src string) string {
+func await(t testing.TB, p *Page, src string) string {
 	t.Helper()
 	eval(t, p, `globalThis.__r = undefined; Promise.resolve().then(async () => String(await (`+src+`))).then(v => { __r = v; }, e => { __r = 'ERR ' + e.name + ': ' + e.message; }), ''`)
 	for i := 0; i < 200; i++ {

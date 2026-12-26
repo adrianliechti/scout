@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io/fs"
 	"math"
+	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -62,9 +64,14 @@ func TestProfileKeepsStorage(t *testing.T) {
 
 	b := open()
 	p := storagePage(t, b, "https://a.test/")
+	u, _ := url.Parse("https://a.test/")
+	future := time.Now().Add(24 * time.Hour).UTC().Format(http.TimeFormat)
+	b.Jar().SetCookieString(u, "login=1; Secure; HttpOnly; Expires="+future, true)
+	b.Jar().SetCookieString(u, "deleted=1; Max-Age=0; Expires="+future, true)
 	if got := await(t, p, `(async () => {`+idbHelpers+`
 		document.cookie = 'kept=1; max-age=3600';
 		document.cookie = 'session=1';
+		sessionStorage.setItem('session', '1');
 		localStorage.setItem('k', 'vé🙂');
 		localStorage.setItem('n', '2');
 		const db = await open('d');
@@ -87,6 +94,9 @@ func TestProfileKeepsStorage(t *testing.T) {
 	b = open()
 	defer b.Close()
 	p = storagePage(t, b, "https://a.test/again")
+	if got := b.Jar().CookieHeader(u); got != "login=1; kept=1" {
+		t.Errorf("after reopening cookie header = %q", got)
+	}
 	got := await(t, p, `(async () => {`+idbHelpers+`
 		const db = await open('d');
 		const one = await req(db.transaction('s').objectStore('s').get(1));
@@ -94,14 +104,14 @@ func TestProfileKeepsStorage(t *testing.T) {
 		const root = await navigator.storage.getDirectory();
 		const file = await (await (await root.getDirectoryHandle('docs')).getFileHandle('a.txt')).getFile();
 		return [
-			document.cookie,
+			document.cookie, sessionStorage.length,
 			localStorage.length, localStorage.key(0), localStorage.getItem('k') === 'vé🙂',
 			one.tag, one.when.getTime(), one.bytes.join('+'), await one.file.text(),
 			await res.text(), res.headers.get('X-A'),
 			await file.text(),
 		].join(' ');
 	})()`)
-	if want := "kept=1 2 k true x 5 7+8 hi cached b file text"; got != want {
+	if want := "kept=1 0 2 k true x 5 7+8 hi cached b file text"; got != want {
 		t.Errorf("after reopening: %s, want %s", got, want)
 	}
 	// another origin's storage stays empty
