@@ -2829,9 +2829,26 @@ func (c *Context) cssTransformCompose(es *cssElemStyle, spec string, bw, bh floa
 			case v.isToken(tkPercentage):
 				return v.tok.num / 100, true
 			case v.fn:
-				if cl, ok := cssParseCalc(v); ok && cl.opaque == "" && cl.isNum {
-					return cl.terms[""], true
+				// Ratios of lengths can be numbers that still depend on
+				// the viewport or font, e.g. scale(calc(25vh / 200px)).
+				cl, ok := cssParseCalc(v)
+				if !ok {
+					return 0, false
 				}
+				kind := cl.kind()
+				if kind != "number" && kind != "percentage" {
+					return 0, false
+				}
+				n, ok := cl.eval(func(x float64, u string) (float64, bool) {
+					if u == "%" {
+						return x, true
+					}
+					return c.cssLengthPx(es, &cssValue{tok: cssTk{typ: tkDimension, num: x, value: u}}, fs, -1)
+				})
+				if kind == "percentage" {
+					n /= 100
+				}
+				return n, ok && !math.IsNaN(n) && !math.IsInf(n, 0)
 			}
 			return 0, false
 		}

@@ -7,6 +7,24 @@ import (
 	"time"
 )
 
+func TestCSSTransformRelativeScale(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(800, 600)
+	if err := p.SetContent(t.Context(), `<!doctype html>
+		<div id="box" style="--target:25vh; --base:200px; width:var(--base);
+			transform:scale(calc(var(--target) / var(--base)))"></div>`); err != nil {
+		t.Fatal(err)
+	}
+	const measure = `[getComputedStyle(box).transform, box.getBoundingClientRect().width].join('|')`
+	if got := eval(t, p, measure); got != "matrix(0.75, 0, 0, 0.75, 0, 0)|150" {
+		t.Errorf("initial scale = %s", got)
+	}
+	p.SetViewport(800, 1000)
+	if got := eval(t, p, measure); got != "matrix(1.25, 0, 0, 1.25, 0, 0)|250" {
+		t.Errorf("resized scale = %s", got)
+	}
+}
+
 // TestCSSMathSerialization checks the specified and computed values of math
 // functions against Chrome's (font-size 20px, containing block 500px).
 func TestCSSMathSerialization(t *testing.T) {
