@@ -11,6 +11,45 @@ import (
 	"github.com/adrianliechti/scout/layout/layouttest"
 )
 
+func TestSameLayout(t *testing.T) {
+	a, b := layout.NewStyle(), layout.NewStyle()
+	check := func(what string, want bool) {
+		t.Helper()
+		if a.SameLayout(b) != want || b.SameLayout(a) != want {
+			t.Errorf("%s: want SameLayout = %t in both directions", what, want)
+		}
+	}
+	a.Transform = &layout.Transform{A: 1, D: 1}
+	check("new containing block", false)
+	b.Transform = &layout.Transform{A: 1, D: 1, E: 10}
+	b.Opacity = 0.25
+	b.Color = color.NRGBA{R: 255, A: 255}
+	b.BorderSt[0] = layout.BorderSolid
+	check("paint changes", true)
+	if a.Equal(b) {
+		t.Fatal("paint changes ignored by Equal")
+	}
+	a.BorderCollapse, b.BorderCollapse = true, true
+	check("collapsed border style", false)
+	a.BorderSt = b.BorderSt
+	a.Control.Parts = &layout.ControlParts{Track: layout.NewStyle()}
+	check("new slider track", false)
+	b.Control.Parts = &layout.ControlParts{Track: layout.NewStyle()}
+	b.Control.Parts.Track.Color = b.Color
+	check("track color", true)
+	b.Control.Parts.Track.Height = layout.Px(30)
+	check("track height", false)
+	a.Control.Parts.Track.Height = layout.Px(30)
+	b.Control.Parts.NativeThumb = true
+	check("native thumb", false)
+	a.Control.Parts.NativeThumb = true
+	a.Width.Calc = &layout.Calc{Text: "min(50%, 10px)"}
+	b.Width.Calc = &layout.Calc{Text: a.Width.Calc.Text}
+	check("equal calc expressions", true)
+	b.Width.Calc.Text = "min(50%, 11px)"
+	check("different calc expressions", false)
+}
+
 // overStyler gives some elements other styles than its base styler.
 type overStyler struct {
 	base interface {

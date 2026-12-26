@@ -666,20 +666,6 @@ func (s *originStorage) opfsMove(p []string, to []string, name string) string {
 	return ""
 }
 
-// opfsResolve is the path from the directory at dir to the entry at p,
-// nil if it is not inside it.
-func opfsResolve(dir, p []string) []string {
-	if len(p) < len(dir) {
-		return nil
-	}
-	for i := range dir {
-		if dir[i] != p[i] {
-			return nil
-		}
-	}
-	return append([]string{}, p[len(dir):]...)
-}
-
 // Disk snapshots retain only the identity and modification time. A File
 // must not silently return bytes from a later version of the file.
 type opfsSnapshot struct {
@@ -862,12 +848,6 @@ func (s *originStorage) opfsOpenSync(p []string) (int64, string) {
 	s.syncs[id] = &opfsSyncHandle{node: n}
 	s.syncIDs[n]++
 	return id, ""
-}
-
-func (s *originStorage) syncHandle(id int64) *opfsSyncHandle {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.syncs[id]
 }
 
 // opfsSyncRead reads up to n bytes at at.

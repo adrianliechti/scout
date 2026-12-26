@@ -21,14 +21,12 @@ type builder struct {
 	s       Styler
 	ft      FlatTree
 	ps      PseudoStyler
-	buf     []*html.Node
 	counter map[*html.Node]int
 
 	// Relayout: the previous layout, whose boxes of unchanged elements
 	// are reused (reuse), and what changed since
 	prev    *Tree
 	dirty   func(*html.Node) bool
-	reused  map[*Box]bool
 	pending map[*html.Node]markerSrc // marker sources a reuse check computed
 	// the previous boxes of the nodes whose entries the build replaced
 	// (the map of boxes is the previous layout's)
@@ -373,7 +371,7 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 	}
 	old := bd.oldBox(c)
 	if old == nil || old.Node != c || old.Pseudo != "" || old.kind == kInline || old.cont != nil ||
-		old.made != madeIn(parent) || bd.reused[old] {
+		old.made != madeIn(parent) || bd.reused(old) {
 		return nil
 	}
 	if parent.kind == kInline && old.isBlockLevelInFlow() {
@@ -415,9 +413,12 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 			return nil
 		}
 	}
-	bd.reused[old] = true
+	old.pass = bd.t.pass
 	return old
 }
+
+// reused reports whether this layout has b from the previous one.
+func (bd *builder) reused(b *Box) bool { return bd.prev != nil && b.pass == bd.t.pass }
 
 // kidsReusable reports whether the boxes of b's children may be the
 // previous layout's: b's style is the one its previous box had (laying
@@ -450,7 +451,7 @@ func (bd *builder) cleanup(old *Box) {
 		}
 	}
 	for _, ch := range old.Children {
-		if bd.reused[ch] {
+		if bd.reused(ch) {
 			continue
 		}
 		if ch.Node != nil && bd.t.boxes[ch.Node] == ch {
@@ -761,14 +762,6 @@ func containsBlock(b *Box) bool {
 		}
 	}
 	return false
-}
-
-func (b *Box) isTablePart() bool {
-	switch b.kind {
-	case kRowGroup, kRow, kCell, kColumn:
-		return true
-	}
-	return b.Style.Display == DisplayTableCaption && b.Parent != nil && b.Parent.kind == kTable
 }
 
 func (bd *builder) fixupBlock(b *Box) {

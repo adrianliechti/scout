@@ -9,7 +9,6 @@ import (
 	"cmp"
 	"fmt"
 	"net/url"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -34,7 +33,6 @@ type cssState struct {
 	links        map[*html.Node]*cssLinkState
 	moduleSheets map[*scriptFetch]*cssSheet
 	// document or shadow root -> adopted sheets
-	adopted    nodeMap[[]*cssSheet]
 	adoptedArr nodeMap[*js.Object]
 
 	sheetObjs  js.ObjectMap[*cssSheet]
@@ -92,16 +90,15 @@ type cssState struct {
 	hintBlocks  map[string]*cssDeclBlock         // hint blocks by text
 	quirkBlocks map[string]*cssDeclBlock
 	// style invalidation (css_invalidate.go)
-	accounted  int  // the mutationVersion the cached styles reflect
-	dropAll    bool // a mutation dropped every style
-	stale      bool // the sheets of a scope may have changed (cssScope.stale)
-	looked     int  // what the walks for changed rules looked at since the last validation (css_invalidate_rules.go)
-	resets     int  // changes that no compiled rule or computed value outlives (cssChanged)
-	validMut   int  // mutationVersion at the last validation
-	formState  bool // a compiled selector reads form state (formStateChanged)
-	fontUnits  bool // font metrics changed since styles were last read
-	layoutSize int  // elements in the last layout (layout.go)
-	pinned     bool // validated for a layout pass (layout.go)
+	accounted int  // the mutationVersion the cached styles reflect
+	dropAll   bool // a mutation dropped every style
+	stale     bool // the sheets of a scope may have changed (cssScope.stale)
+	looked    int  // what the walks for changed rules looked at since the last validation (css_invalidate_rules.go)
+	resets    int  // changes that no compiled rule or computed value outlives (cssChanged)
+	validMut  int  // mutationVersion at the last validation
+	formState bool // a compiled selector reads form state (formStateChanged)
+	fontUnits bool // font metrics changed since styles were last read
+	pinned    bool // validated for a layout pass (layout.go)
 	// while pinned: the elements that match the start of an @scope, of an
 	// element and its ancestors, the nearest first (cssStartRoots)
 	startRoots map[cssScopeRootsKey][]*html.Node
@@ -122,7 +119,6 @@ type cssState struct {
 	definedChanged []*html.Node
 	definitions    uint64
 
-	ruleSeq    int
 	registered map[string]*cssRegProp
 	delays     int      // load-event delays held by style sheet loads
 	inflight   int      // style sheet downloads not applied yet (css_link.go)
@@ -437,11 +433,6 @@ func cssUserAgentSheet() *cssSheet {
 // ---------------------------------------------------------------------------
 // Sheets of a tree scope
 
-// cssTreeRoot returns the document or shadow root n is in.
-func (c *Context) cssTreeRoot(n *html.Node) *html.Node {
-	return rootOf(n)
-}
-
 // isCSSStyleElement reports whether n is a <style> that has a style sheet.
 func cssStyleTypeOK(n *html.Node) bool {
 	t, ok := getAttr(n, "type")
@@ -651,7 +642,6 @@ type cssScope struct {
 	partStates   bool  // one has a state after it (::part(p):hover)
 	layers       *cssLayer
 	hasState     bool
-	hasForm      bool
 	fontFaces    []*cssRule
 	keyframes    []*cssRule
 	properties   []*cssRule
@@ -821,15 +811,6 @@ func (c *Context) cssFormFingerprint() uint64 {
 	return c.formChanges
 }
 
-// cssNodeHash mixes a node's address (state fingerprints).
-func cssNodeHash(n *html.Node) uint64 {
-	x := uint64(reflect.ValueOf(n).Pointer())
-	x ^= x >> 33
-	x *= 0xff51afd7ed558ccd
-	x ^= x >> 33
-	return x
-}
-
 var cssUAScope struct {
 	once  sync.Once
 	scope *cssScope
@@ -994,10 +975,9 @@ type cssCompiler struct {
 	bases map[*cssSheet]*url.URL
 	// layer statements in non-matching conditions must not register: the
 	// first pass collects the layer tree from active rules only
-	collectOnly bool
-	cq          *cssContainerCond // the @container rules around the rules added
-	entries     []cssEntry        // unused storage local to this compilation
-	added       int
+	cq      *cssContainerCond // the @container rules around the rules added
+	entries []cssEntry        // unused storage local to this compilation
+	added   int
 }
 
 func cssCompileScope(c *Context, root *html.Node, sheets []*cssSheet, ua bool) *cssScope {
@@ -1851,10 +1831,19 @@ func cssSameLayers(a, b []cssMatched) bool {
 // those of b that a does not have: all of both when those they share are in
 // another order.
 func cssMatchedDiff(a, b []cssMatched) []*cssMatched {
-	var out []*cssMatched
-	var as, bs []cssMatched // the shared ones
+	// Updating element.style usually changes just the final declaration
+	// block. Borrow the common prefix, with no capacity for append to
+	// overwrite the inputs if more matches follow a difference.
 	j := 0
-	for i := range a {
+	for j < len(a) && j < len(b) && a[j].same(&b[j]) {
+		j++
+	}
+	as, bs := a[:j:j], b[:j:j]
+	var out []*cssMatched
+	if j != len(a) || j != len(b) {
+		out = make([]*cssMatched, 0, 2)
+	}
+	for i := j; i < len(a); i++ {
 		k := j
 		for k < len(b) && !a[i].same(&b[k]) {
 			k++
@@ -2635,15 +2624,6 @@ func (c *Context) cssInlineBlock(n *html.Node) *cssDeclBlock {
 
 // ---------------------------------------------------------------------------
 // The cascade
-
-type cssWinner struct {
-	value     string
-	important bool
-	m         *cssMatched
-	found     bool
-	shorthand string
-	raw       string
-}
 
 // cssKey orders declarations: a greater key wins.
 type cssKey struct {

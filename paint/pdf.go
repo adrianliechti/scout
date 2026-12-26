@@ -314,7 +314,7 @@ func (p *painter) pdfText(dst *image.RGBA, sp *svgPainter, it *pdf.Item, m svgMa
 			continue
 		}
 		if plain {
-			p.drawGlyph(dst, font.Glyph{Font: g.Face, ID: g.ID}, x, y, m[3], false, ink, it.Fill, dst.Rect)
+			p.drawGlyph(dst, font.Glyph{Font: g.Face, ID: g.ID}, x, y, m[3], false, it.Fill, dst.Rect)
 			continue
 		}
 		u := g.Face.UnitsPerEm()

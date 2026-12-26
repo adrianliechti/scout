@@ -667,11 +667,8 @@ func (h *hostExotic) namedVisible(r *Runtime, o *Object, key Atom) (Value, bool)
 		return Undefined, false
 	}
 	if !h.x.OverrideBuiltins {
-		for p := o.proto; p != nil; p = p.proto {
-			if r.hasProperty(p, key) {
-				return Undefined, false
-			}
-			break // hasProperty walks the rest of the chain
+		if p := o.proto; p != nil && r.hasProperty(p, key) {
+			return Undefined, false
 		}
 	}
 	return v, true

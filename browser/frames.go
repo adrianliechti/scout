@@ -634,12 +634,6 @@ func (c *Context) findFrame(name string) *frame {
 	return found
 }
 
-// openPopup creates an auxiliary browsing context (window.open, target
-// _blank or an unknown name) and navigates it to req.
-func (c *Context) openPopup(req *navRequest, name string) *frame {
-	return c.openAuxiliary(req, name, false)
-}
-
 // openAuxiliary creates a popup; with noopener it has no opener and starts
 // its own browsing context group (its name isn't visible to ours).
 func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *frame {
@@ -695,10 +689,6 @@ func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *fr
 	}
 	return f
 }
-
-// frameFragmentNavigate is a same-document navigation inside a frame
-// (navigation.go).
-func (c *Context) frameFragmentNavigate(u *url.URL) { c.fragmentNavigate(u) }
 
 // isChildBrowsingContext reports whether c is shown in an iframe or popup
 // (its history and navigations don't touch the page's session history).

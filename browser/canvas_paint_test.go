@@ -8,8 +8,102 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/paint"
 )
+
+// Measure one frame from JavaScript through the canvas backing store.
+// Repaint changes the paint only, moving changes every path as well.
+func BenchmarkCanvasAnimation(b *testing.B) {
+	const page = `<!doctype html><canvas width="768" height="512"></canvas><script>
+		const g = document.querySelector("canvas").getContext("2d");
+		g.fillRect(0, 0, 128, 128);
+		let frame = 0;
+		function curves(dy) {
+			g.clearRect(0, 0, 768, 512);
+			g.strokeStyle = ++frame % 2 ? "#267890" : "#5a307e";
+			for (let i = 0; i < 256; i++) {
+				const x = i % 16 * 48, y = Math.floor(i / 16) * 32 + 16;
+				g.beginPath();
+				g.moveTo(x, y);
+				g.bezierCurveTo(x + 8, y - dy, x + 40, y + dy, x + 48, y);
+				g.stroke();
+			}
+		}
+		function repaint() { curves(12); }
+		function moving() { curves(12 + 8 * Math.sin(frame / 10)); }
+		function pixels() {
+			const im = g.getImageData(0, 0, 128, 128);
+			for (let i = 0; i < im.data.length; i += 4)
+				im.data[i] = 255 - im.data[i];
+			g.putImageData(im, 0, 0);
+		}
+	</script>`
+	for _, name := range []string{"repaint", "moving", "pixels"} {
+		b.Run(name, func(b *testing.B) {
+			br := New(Options{})
+			defer br.Close()
+			p := br.NewPage()
+			if err := p.SetContent(b.Context(), page); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			if err := p.Do(func(c *Context) {
+				fn, err := c.Evaluate(name)
+				if err != nil {
+					b.Error(err)
+					return
+				}
+				draw := fn.Object().Call
+				// Warm up the JS function and repeated stroke cache.
+				for range 3 {
+					if _, err := c.Call(draw, js.Undefined); err != nil {
+						b.Error(err)
+						return
+					}
+				}
+				for b.Loop() {
+					if _, err := c.Call(draw, js.Undefined); err != nil {
+						b.Error(err)
+						return
+					}
+				}
+			}); err != nil {
+				b.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCanvasImageDataPixels(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><canvas id="c" width="3" height="2"></canvas>`)
+	for _, tc := range []struct{ src, want string }{
+		{`const g=c.getContext('2d'), data=new Uint8ClampedArray([
+			1,2,3,255, 255,0,0,255, 0,255,0,128, 5,6,7,0]);
+		 const im=new ImageData(data,4,1);
+		 g.putImageData(im,-1,1);
+		 const snap=g.getImageData(-1,1,4,1);
+		 [im.data===data,snap.width,snap.height,snap.data.join()].join('|')`,
+			"true|4|1|0,0,0,0,255,0,0,255,0,255,0,128,0,0,0,0"},
+		{`const copied=structuredClone(snap);
+		 snap.data.fill(0);
+		 [copied.data[4],g.getImageData(0,1,1,1).data[0],copied.colorSpace,copied.pixelFormat].join()`,
+			"255,255,srgb,rgba-unorm8"},
+		{`g.putImageData(im,0,0,3,1,-2,-1);
+		 g.getImageData(0,0,3,1).data.join()`, "0,0,0,0,255,0,0,255,0,255,0,128"},
+		{`const opaque=document.createElement('canvas').getContext('2d',{alpha:false});
+		 opaque.putImageData(im,0,0); opaque.getImageData(2,0,2,1).data.join()`, "0,255,0,255,5,6,7,255"},
+		{`const log=[], number=n=>({valueOf(){log.push(n);return n}});
+		 try {g.putImageData(im,NaN,number(1),number(2),number(3),number(4),number(5))} catch(e){log.push(e.name)}
+		 log.join()`, "1,2,3,4,5,TypeError"},
+		{`try {Object.getOwnPropertyDescriptor(ImageData.prototype,'data').get.call({})} catch(e){e.name}`, "TypeError"},
+	} {
+		if got := eval(t, p, tc.src); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
 
 func TestCanvasDrawsBlobImage(t *testing.T) {
 	_, p := newTestPage(t)

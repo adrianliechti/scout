@@ -21,6 +21,7 @@ typedef struct {
 
 typedef struct {
     int id, fixed, sticky;
+    double tileY;
     ScoutAxis horizontal, vertical;
     ScoutVideo video;
 } ScoutGroup;

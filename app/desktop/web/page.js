@@ -17,8 +17,8 @@ const maxPinch = 5;
 // At most maxScale device px per CSS px of the page, and maxPixels device
 // px for a viewport of the page (see input.validSize in tab.go).
 const maxScale = 16, maxPixels = 32e6;
-// A pinch reported as wheel events ends this long (ms) after the last.
-const pinchEnd = 200;
+// Allow this long (ms) between events of a scroll or wheel pinch.
+const scrollEnd = 150, pinchEnd = 200;
 
 export class Page {
   constructor(panel, send) {
@@ -27,6 +27,7 @@ export class Page {
     this.send = send;
     this.seq = 0;
     this.shift = 0; // the last frame's Shift (engine.ScrollState)
+    this.pendingShift = 0; // part of Shift carried by the page's margin until scrolling stops
     this.layers = new Map();
     this.scrollers = [];
     this.overlay = document.createElement('div');
@@ -174,6 +175,7 @@ export class Page {
   // reset forgets the pinch, for a new page in the tab.
   reset() {
     this.setFullscreen(false);
+    this.carryShift(0);
     this.seq = this.shift = 0;
     this.pinch = this.rendered = 1;
     this.visual = { x: 0, y: 0 };
@@ -225,6 +227,7 @@ export class Page {
   // place shows the visual viewport from (x, y) of the document, as far as
   // the page lets it.
   place(x, y) {
+    this.carryShift(0);
     const { width, height } = this.viewport(), p = this.pinch, k = this.zoom * p;
     const h = along(x, this.scroll.x, width, width / p, this.doc.width, this.doc.x);
     const v = along(y, this.scroll.y, height, height / p, this.doc.height, this.doc.y);
@@ -235,9 +238,46 @@ export class Page {
     this.position();
   }
 
+  // Writing scrollTop during a wheel gesture can discard wheel deltas in
+  // WebKit. Carry scroll anchoring in the document's position instead,
+  // then transfer it to the scrollbar once the gesture has settled.
+  carryShift(y = this.pendingShift) {
+    if (y !== this.pendingShift) {
+      this.pendingShift = y;
+      this.page.style.marginTop = y ? -y + 'px' : '';
+    }
+    if (this.shiftFrame) cancelAnimationFrame(this.shiftFrame);
+    if (!y) return;
+    // A long paint can hold up the next wheel event past a timer's
+    // deadline. Give the window at least four frames to deliver input.
+    let idle = 0, last;
+    const settle = now => {
+      if (last !== undefined) idle += Math.min(now - last, scrollEnd / 4);
+      last = now;
+      if (idle >= scrollEnd) this.commitShift();
+      else this.shiftFrame = requestAnimationFrame(settle);
+    };
+    this.shiftFrame = requestAnimationFrame(settle);
+  }
+
+  commitShift() {
+    if (!this.pendingShift) return;
+    const top = this.view.scrollTop + this.pendingShift * this.zoom * this.pinch;
+    this.carryShift(0);
+    this.view.scrollTo({ top, behavior: 'instant' });
+  }
+
   // follow takes the window's scroll position, where the user scrolled.
   follow() {
-    const k = this.zoom * this.pinch, x = this.view.scrollLeft / k, y = this.view.scrollTop / k;
+    const k = this.zoom * this.pinch;
+    if (this.pendingShift) {
+      // At the start, neither the page nor the scrollbar can move up
+      // any further without transferring the shift.
+      const top = this.view.scrollTop;
+      if (top <= 0 || top + this.pendingShift * k <= 0) this.commitShift();
+      else this.carryShift();
+    }
+    const x = this.view.scrollLeft / k, y = this.view.scrollTop / k + this.pendingShift;
     if (this.pinch === 1) {
       this.scroll = { x, y };
       this.visual = { x: 0, y: 0 };
@@ -249,7 +289,7 @@ export class Page {
     this.scroll = { x: h.scroll, y: v.scroll };
     this.visual = { x: h.visual, y: v.visual };
     // (the page does not scroll that far on an axis)
-    const left = (h.scroll + h.visual) * k, top = (v.scroll + v.visual) * k;
+    const left = (h.scroll + h.visual) * k, top = (v.scroll + v.visual - this.pendingShift) * k;
     if (Math.abs(left - this.view.scrollLeft) > 1 || Math.abs(top - this.view.scrollTop) > 1) {
       this.view.scrollTo({ left, top, behavior: 'instant' });
     }
@@ -284,6 +324,7 @@ export class Page {
     this.setFullscreen(!!f.Fullscreen && !this.view.closest('[inert]') && !document.hidden);
     let offset = end + 1;
     if (f.Reset) {
+      this.commitShift();
       this.layers.clear();
       this.page.replaceChildren();
       this.handlesWheel = false;
@@ -291,14 +332,20 @@ export class Page {
     }
     if (f.LayersChanged) {
       const next = new Map();
+      let reorder = f.Reset || f.Layers.length !== this.layers.size;
       for (const info of f.Layers) {
         const layer = this.layers.get(info.ID) ?? { node: document.createElement('div'), tiles: new Map() };
+        // Keep the canvases attached when only the geometry changed.
+        reorder ||= this.page.children[next.size] !== layer.node;
+        if (!layer.info) layer.node.className = 'layer';
         layer.info = info;
-        layer.node.className = 'layer';
+        if (info.Kind === 0) {
+          layer.node.style.transform = info.TileY ? 'translateY(' + info.TileY / f.Scale + 'px)' : '';
+        }
         next.set(info.ID, layer);
       }
       this.layers = next;
-      this.page.replaceChildren(...Array.from(next.values(), l => l.node), this.overlay);
+      if (reorder) this.page.replaceChildren(...Array.from(next.values(), l => l.node), this.overlay);
     }
     for (const d of f.Drops ?? []) this.drop(d);
     for (const u of f.Updates ?? []) {
@@ -324,6 +371,7 @@ export class Page {
       });
       const { Min, Max } = u.Area;
       const w = Max.X - Min.X, h = Max.Y - Min.Y;
+      if (!w || !h) continue; // A layer can move without new pixels.
       const rgba = new Uint8ClampedArray(buffer, offset, 4 * w * h);
       canvas.getContext('2d').putImageData(new ImageData(rgba, w, h), Min.X, Min.Y);
       offset += rgba.length;
@@ -345,12 +393,21 @@ export class Page {
     // moves along when the page kept what the user sees in place.
     const k = this.zoom * this.pinch, moved = f.Shift - this.shift;
     this.shift = f.Shift;
-    if (f.UserSeq !== this.seq) {
-      if (moved) {
-        this.scroll.y += moved;
-        this.view.scrollTo({ top: this.view.scrollTop + moved * k, behavior: 'instant' });
+    const current = f.UserSeq === this.seq;
+    // A current frame can also include a script or key scroll. Scout
+    // rounds the position it receives to the nearest device pixel.
+    const scale = Math.min(f.Scale, devicePixelRatio * this.zoom);
+    const anchored = !f.Smooth && Math.abs(f.X - this.scroll.x) * scale < 1 &&
+                     Math.abs(f.Y - this.scroll.y - moved) * scale < 1;
+    if (moved && (!current || anchored)) {
+      this.scroll.y += moved;
+      this.carryShift(this.pendingShift + moved);
+      if (this.scroll.y < 0) { // the window already scrolled back to the start
+        this.scroll.y = 0;
+        this.commitShift();
       }
-    } else if (f.PageScrolled) {
+    } else if (current && f.PageScrolled) {
+      this.carryShift(0);
       this.scroll = { x: f.X, y: f.Y };
       this.view.scrollTo({
         left: (f.X + this.visual.x) * k, top: (f.Y + this.visual.y) * k,
@@ -385,6 +442,7 @@ export class Page {
   // The web view scrolls the document. Scout handles nested scroll
   // containers and pages which cancel the default wheel action.
   wheel(e) {
+    if (this.pendingShift) this.carryShift();
     // Chromium reports a pinch on the touchpad as wheel events with the
     // Control key, and so a mouse wheel turned with it.
     if (e.ctrlKey && !mac) return this.zoomWheel(e);

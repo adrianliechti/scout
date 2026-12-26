@@ -46,7 +46,8 @@ func (w window) draw(f browser.CompositorFrame, scroll engine.ScrollState) {
 		red: C.uchar(bg.R), green: C.uchar(bg.G), blue: C.uchar(bg.B), alpha: C.uchar(bg.A),
 	})
 	for _, l := range f.Layers {
-		group := C.ScoutGroup{id: C.int(l.ID), fixed: flag(l.Kind == browser.FixedLayer || l.Fixed || l.Video.Fixed)}
+		group := C.ScoutGroup{id: C.int(l.ID), fixed: flag(l.Kind == browser.FixedLayer || l.Fixed || l.Video.Fixed),
+			tileY: C.double(float64(l.TileY) / f.Scale)}
 		if l.Kind == browser.VideoLayer {
 			v := l.Video
 			group.video = C.ScoutVideo{

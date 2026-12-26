@@ -224,7 +224,6 @@ type builder struct {
 	notes  map[loopKey]*loopNotes
 	pures  map[pureKey][]*value
 	again  bool // the notes were not complete
-	failed string
 	size   int
 	first  *block
 	base   *value

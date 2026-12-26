@@ -62,7 +62,7 @@ type cssTkz struct {
 // cssPreprocess applies the input preprocessing of CSS Syntax §3.3. Most
 // input can be tokenized in place, with names and numbers slicing it.
 func cssPreprocess(s string) string {
-	if strings.IndexAny(s, "\r\f\x00") < 0 && utf8.ValidString(s) {
+	if !strings.ContainsAny(s, "\r\f\x00") && utf8.ValidString(s) {
 		return s
 	}
 	var out strings.Builder

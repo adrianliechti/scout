@@ -42,13 +42,14 @@ func desktop(args []string) shell.Options {
 	handler, shutdown := application(strings.Join(args, " "), renderer)
 	prepareSettingsMenu()
 	return shell.Options{
-		Title:      "Scout",
-		Handler:    handler,
-		Renderer:   renderer,
-		OnOpenURLs: func(urls []string) { handler.openURLs("", urls) },
-		OnClose:    func() { handler.forget("") },
-		OnShutdown: shutdown,
-		Width:      1280, Height: 800, MinWidth: 480, MinHeight: 320,
+		BackgroundColor: browserBackground(shell.DarkMode()),
+		Title:           "Scout",
+		Handler:         handler,
+		Renderer:        renderer,
+		OnOpenURLs:      func(urls []string) { handler.openURLs("", urls) },
+		OnClose:         func() { handler.forget("") },
+		OnShutdown:      shutdown,
+		Width:           1280, Height: 800, MinWidth: 480, MinHeight: 320,
 		// The page zooms, not the window's interface.
 		ZoomCommands: true,
 		// macOS centers the traffic lights on the strip, as on a toolbar

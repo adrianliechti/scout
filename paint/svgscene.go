@@ -184,6 +184,10 @@ func svgInitial() svgState {
 // svgBuild makes the scene of a document.
 type svgBuild struct {
 	s *SVG
+	// Every referenced gradient, clip and pattern inherits from its
+	// own ancestors. The root's declarations are common to all of them.
+	rootDecls *svgDecls
+	paths     map[string]*path
 	// vw and vh are the size of the nearest viewport in user units, for
 	// percentages and for the default size of a used <symbol>.
 	vw, vh float64
@@ -327,6 +331,7 @@ func (s *SVG) scene(w, h float64) *svgNode {
 	}
 	b.hits = s.hits
 	d := b.decls(s.Root)
+	b.rootDecls = d
 	// The root's own paint properties (fill on the <svg>, inherited by its
 	// content); its effects are the compositor's (CSS opacity of the box).
 	b.style(s.Root, d, &st)
@@ -705,7 +710,7 @@ func (b *svgBuild) lookup(href string) (*html.Node, *svgBuild) {
 	}
 	doc.prepare()
 	o := b.child()
-	o.s = doc
+	o.s, o.rootDecls = doc, nil
 	return n, o
 }
 
@@ -782,7 +787,8 @@ func (b *svgBuild) at(n *html.Node) (in *svgBuild, st svgState, done func(), ok 
 	b.refs[n] = true
 	in = b.child()
 	in.used, in.clipping = 0, false
-	var chain []*html.Node
+	var few [8]*html.Node
+	chain := few[:0]
 	for p := n; p != nil && p.Type == html.ElementNode && p.Namespace == n.Namespace; p = p.Parent {
 		chain = append(chain, p)
 		if p == b.s.Root {
@@ -794,7 +800,12 @@ func (b *svgBuild) at(n *html.Node) (in *svgBuild, st svgState, done func(), ok 
 		st.color = b.s.Color(chain[len(chain)-1])
 	}
 	for i := len(chain) - 1; i >= 0; i-- {
-		in.style(chain[i], in.decls(chain[i]), &st)
+		e := chain[i]
+		d := b.rootDecls
+		if e != b.s.Root || d == nil {
+			d = in.decls(e)
+		}
+		in.style(e, d, &st)
 	}
 	return in, st, func() { delete(b.refs, n) }, true
 }
@@ -812,9 +823,21 @@ func (b *svgBuild) shape(n *html.Node, d *svgDecls, st *svgState) *path {
 		} else if v != "none" {
 			v = svgAttr(n, "d")
 		}
+		// Identical path data can share geometry within a scene. Paint,
+		// clipping and transforms belong to each individual node.
+		if pa := b.paths[v]; pa != nil {
+			return pa
+		}
 		pa := parsePathData(v)
 		if len(pa.ops) == 0 {
 			return nil
+		}
+		// Single-path icons don't need a table.
+		if *b.n > 1 && len(b.paths) < 128 {
+			if b.paths == nil {
+				b.paths = make(map[string]*path)
+			}
+			b.paths[v] = &pa
 		}
 		return &pa
 	case "rect":
@@ -1311,7 +1334,7 @@ func (b *svgBuild) transform(out *svgNode, n *html.Node, d *svgDecls) svgMatrix 
 	if n.Data == "linearGradient" || n.Data == "radialGradient" {
 		name = "gradientTransform"
 	}
-	m := svgIdentity
+	var m svgMatrix
 	if s := d.get("transform"); b.s.Look == nil && s != "" {
 		m = cssTransform(s)
 	} else {

@@ -98,9 +98,10 @@ type SVG struct {
 	partsW, partsH float64
 	hits           bool // built is for hit tests
 
-	slices []*SVG // (Slice)
-	of     *SVG   // the SVG it is a slice of
-	slice  int
+	slices   []*SVG // (Slice)
+	of       *SVG   // the SVG it is a slice of
+	measured *SVG   // source of the scene used to measure visible overflow
+	slice    int
 }
 
 // Locked returns an SVG of the same document whose callbacks hold mu, for
@@ -108,6 +109,9 @@ type SVG struct {
 // callbacks read the page's styles.
 func (s *SVG) Locked(mu sync.Locker) *SVG {
 	l := &SVG{Root: s.Root, W: s.W, H: s.H, view: s.view, ParseColor: s.ParseColor, Foreign: s.Foreign, Over: s.Over, Overflow: s.Overflow, Raster: s.Raster, Sig: s.Sig, SigOf: s.SigOf}
+	if s.of == nil && s.Props != nil && s.Overflow != (layout.Rect{}) {
+		l.measured = s
+	}
 	if f := s.Props; f != nil {
 		l.Props = func(n *html.Node, g func(name, value string)) {
 			mu.Lock()
@@ -384,24 +388,51 @@ func (s *SVG) RenderAt(w, h int, cssW, cssH float64) *image.RGBA {
 		return s.Raster(s.slice, w, h)
 	}
 	img := image.NewRGBA(s.RasterBounds(w, h))
+	s.renderInto(img, w, h, cssW, cssH)
+	return img
+}
+
+// renderInto draws a w×h viewport into a cleared raster. Visible overflow
+// can extend the raster in any direction without changing the scale.
+func (s *SVG) renderInto(img *image.RGBA, w, h int, cssW, cssH float64) {
 	if s.Root == nil || !(cssW > 0) || !(cssH > 0) {
-		return img
+		return
 	}
-	n := s.scene(cssW, cssH)
-	of := s
-	if s.of != nil {
-		of = s.of
+	// A scene already built for overflow needs no callbacks. Paint
+	// it under its owner's lock since painting records bounding boxes.
+	var n *svgNode
+	if m := s.measured; m != nil {
+		m.mu.Lock()
+		if m.built != nil && m.builtW == cssW && m.builtH == cssH && !m.hits {
+			n = m.built
+			defer m.mu.Unlock()
+		} else {
+			m.mu.Unlock()
+		}
 	}
-	of.mu.Lock() // (the scene notes boxes as it paints)
-	defer of.mu.Unlock()
+	if n == nil {
+		n = s.scene(cssW, cssH)
+		of := s
+		if s.of != nil {
+			of = s.of
+		}
+		of.mu.Lock()
+		defer of.mu.Unlock()
+	}
 	if s.back.A > 0 {
 		draw.Draw(img, img.Rect, image.NewUniform(s.back), image.Point{}, draw.Src)
 	}
 	kx, ky := float64(w)/cssW, float64(h)/cssH
-	p := svgPainter{px: math.Sqrt(kx * ky)}
+	p := svgPainters.Get().(*svgPainter)
+	p.px = math.Sqrt(kx * ky)
 	p.node(img, n, svgMatrix{kx, 0, 0, ky, 0, 0})
-	return img
+	if cap(p.z.acc) <= repaintLimit {
+		svgPainters.Put(p) // (not after a panic: its buffers are to be clear)
+	}
 }
+
+// svgPainters are those that are done, for their buffers.
+var svgPainters = sync.Pool{New: func() any { return new(svgPainter) }}
 
 // svgMatrix is an affine transform [a c e; b d f].
 type svgMatrix [6]float64
@@ -785,16 +816,4 @@ func parseSVGStyles(root *html.Node) []svgRule {
 	}
 	walk(root)
 	return rules
-}
-
-// styleDecl returns the value of a property in a declaration list.
-func styleDecl(decls, name string) string {
-	val := ""
-	for _, d := range strings.Split(decls, ";") {
-		k, v, ok := strings.Cut(d, ":")
-		if ok && strings.EqualFold(strings.TrimSpace(k), name) {
-			val = strings.TrimSpace(v)
-		}
-	}
-	return val
 }

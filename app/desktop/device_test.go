@@ -60,27 +60,30 @@ func TestDesktopUserAgent(t *testing.T) {
 					t.Errorf("navigator.userAgent = %q, want %q", got, tt.want)
 				}
 				if tt.env == "" {
-					checkDesktopWebRTC(t, p)
+					checkDesktopProfile(t, p)
 				}
 			}
 		})
 	}
 }
 
-// Jitsi checks both the APIs and the engine in the user agent. Exercise
-// the actual desktop profile here, since headless Scout defaults to Chrome.
-func checkDesktopWebRTC(t *testing.T, p *browser.Page) {
+// Check the desktop profile separately from headless Scout's default profile.
+func checkDesktopProfile(t *testing.T, p *browser.Page) {
 	t.Helper()
 	if profile := p.Profile(); profile.Engine != "scout" || profile.Chromium {
 		t.Fatalf("desktop engine = %q, want Scout", profile.Engine)
 	}
 	if err := p.Do(func(c *browser.Context) {
-		v, err := c.Evaluate(`typeof RTCPeerConnection === "function" &&
-			typeof navigator.mediaDevices?.getUserMedia === "function" &&
-			typeof navigator.mediaDevices?.enumerateDevices === "function" &&
-			typeof navigator.userAgentData === "undefined" && typeof window.chrome === "undefined" &&
+		v, err := c.Evaluate(`typeof navigator.userAgentData === "undefined" && typeof window.chrome === "undefined" &&
 			/Chrome\/[0-9]+\./.test(navigator.userAgent) &&
 			/WebKit\/[\d.]+/i.test(navigator.userAgent)`)
+		if err != nil || !v.Truthy() {
+			t.Errorf("desktop compatibility profile = %v, err = %v", v, err)
+		}
+		// Jitsi checks for the WebRTC APIs as well as the engine in the user agent.
+		v, err = c.Evaluate(`typeof RTCPeerConnection === "function" &&
+			typeof navigator.mediaDevices?.getUserMedia === "function" &&
+			typeof navigator.mediaDevices?.enumerateDevices === "function"`)
 		if err != nil || !v.Truthy() {
 			t.Errorf("desktop WebRTC detection = %v, err = %v", v, err)
 		}

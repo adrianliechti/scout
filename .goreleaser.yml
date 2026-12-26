@@ -50,7 +50,7 @@ homebrew_casks:
     description: Headless browser for AI agents
 
 scoops:
-  - name: scout
+  - name: scout-cli
     repository:
       owner: adrianliechti
       name: scoop-bucket

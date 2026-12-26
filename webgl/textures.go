@@ -639,7 +639,7 @@ func (c *Context) TexImage(u *Upload) {
 		data = c.convertImage(f, l, src, stride, slice, w, h, d, u)
 	}
 	if u.Sub {
-		if data != nil && len(data) > 0 {
+		if len(data) > 0 {
 			t.write(m, face, level, Box{X: int(u.X), Y: int(u.Y), Z: int(u.Z), W: w, H: h, D: d}, data)
 		}
 		return

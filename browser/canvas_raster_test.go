@@ -184,7 +184,7 @@ func randomPolys(r *rand.Rand) [][]vec {
 	for range 2 + r.IntN(40) {
 		l.pts = append(l.pts, at())
 	}
-	return strokeOutline([]polyline{l}, cvStrokeStyle{width: r.Float64() * 5, cap: []string{"butt", "round", "square"}[r.IntN(3)],
+	return new(cvGeometry).strokeOutline([]polyline{l}, cvStrokeStyle{width: r.Float64() * 5, cap: []string{"butt", "round", "square"}[r.IntN(3)],
 		join: []string{"miter", "round", "bevel"}[r.IntN(3)], miterLimit: 10}, 0.05)
 }
 
@@ -193,9 +193,10 @@ func TestRasterize(t *testing.T) {
 		r := rand.New(rand.NewPCG(seed, 3))
 		polys, evenOdd := randomPolys(r), r.IntN(3) == 0
 		in := polysBounds(polys).Intersect(image.Rect(r.IntN(10)-5, r.IntN(10)-5, 20+r.IntN(40), 10+r.IntN(40)))
-		want, got := rasterizeSlow(polys, evenOdd, in), rasterize(polys, evenOdd, in)
+		want, got := rasterizeSlow(polys, evenOdd, in), cvShape{polys: polys}.rasterize(evenOdd, in)
 		if exact, ok := rasterizeExact(polys, in); ok { // (TestRasterizeExact)
 			exact.release()
+			got.release()
 			continue
 		}
 		if len(want) != len(got.a) {
@@ -210,6 +211,318 @@ func TestRasterize(t *testing.T) {
 			}
 		}
 		got.release()
+	}
+}
+
+func TestStrokeStrip(t *testing.T) {
+	st := cvStrokeStyle{width: 2, cap: "square", join: "bevel", miterLimit: 10}
+	for _, pts := range [][]vec{
+		{{50, 27}, {60, 17}, {59, 18}},   // nearly zero 1+dot at a reversal
+		{{0, 2}, {10, 2}, {10.2, 2.06}},  // inside corner past the end cap
+		{{0, 0}, {5, 0}, {5, 1}, {3, 1}}, // overlapping joins
+	} {
+		if new(cvGeometry).strokeStrip(pts, st) {
+			t.Fatalf("need separate joins for %v", pts)
+		}
+	}
+	// Compare the continuous outline with the union of the original
+	// rectangles and joins, including square caps and clipped strokes.
+	rnd := rand.New(rand.NewPCG(12, 49))
+	in := image.Rect(0, 0, 56, 48)
+	strips := 0
+	for i := range 800 {
+		pts := []vec{{rnd.Float64() * 48, rnd.Float64() * 48}}
+		dir := rnd.Float64() * 2 * math.Pi
+		for range 1 + i%8 {
+			dir += rnd.Float64()*2 - 1
+			sn, cs := math.Sincos(dir)
+			pts = append(pts, pts[len(pts)-1].add(vec{cs, sn}.mul(1+rnd.Float64()*14)))
+		}
+		st.width = 0.2 + rnd.Float64()*9
+		st.cap = []string{"square", "butt"}[i%2]
+		st.join = []string{"miter", "bevel"}[(i/2)%2]
+		st.miterLimit = 1 + rnd.Float64()
+		g := new(cvGeometry)
+		if !g.strokeStrip(pts, st) {
+			continue
+		}
+		strips++
+		var pieces cvGeometry
+		pieces.strokePieces([]polyline{{pts: pts}}, st, cvTol)
+		want, got := pieces.rasterize(false, in), g.rasterize(false, in)
+		for k, v := range want.a {
+			if d := math.Abs(float64(v - got.a[k])); d > 1e-5 {
+				t.Fatalf("case %d pixel %d: strip coverage %v, parts %v", i, k, got.a[k], v)
+			}
+		}
+		want.release()
+		got.release()
+	}
+	if strips < 200 {
+		t.Fatalf("only %d continuous strokes", strips)
+	}
+}
+
+// A full-canvas clip leaves every pixel unchanged but goes through
+// coverage and compositing even for pixel-aligned rectangles.
+func TestCanvasPixelRect(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<!doctype html><body>")
+	got := eval(t, p, `(() => {
+		function draw(opaque, clip) {
+			const c = document.createElement("canvas");
+			c.width = 22; c.height = 18;
+			const ctx = c.getContext("2d", {alpha: !opaque});
+			if (clip) { ctx.rect(-.5,-.5,23,19); ctx.clip(); }
+			ctx.fillStyle = "#e4723a"; ctx.fillRect(-4,0,30,18);
+			ctx.clearRect(0,3,22,2);
+			ctx.clearRect(12,11,-7,-4);
+			ctx.setTransform(0,1,-2,0,20,3);
+			ctx.fillStyle = "#176bce"; ctx.fillRect(1,1,3,5);
+			ctx.clearRect(2,1,1,4);
+			ctx.setTransform(1,0,0,1,.3,.5);
+			ctx.fillRect(1,13,8,7);
+			ctx.clearRect(4,14,10,2);
+			return ctx.getImageData(0,0,22,18).data.join();
+		}
+		return [true,false].every(opaque => draw(opaque,false) === draw(opaque,true));
+	})()`)
+	if got != "true" {
+		t.Fatalf("rectangle pixels with and without a full clip: %s", got)
+	}
+}
+
+// A clip keeps no more than its bounds, which also limit what is drawn: it
+// does the same as one whose bounds are the whole canvas.
+func TestCanvasClipBounds(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<!doctype html><body>")
+	got := eval(t, p, `(() => {
+		let seed = 1;
+		const rnd = n => (seed = seed * 48271 % 2147483647) % n;
+		const im = document.createElement("canvas");
+		im.width = im.height = 16;
+		const ix = im.getContext("2d");
+		ix.fillStyle = "#2a8"; ix.fillRect(0, 0, 16, 9); ix.fillStyle = "#d4309080"; ix.fillRect(5, 4, 11, 12);
+		const ops = ["source-over", "source-over", "source-over", "copy", "source-in", "destination-atop", "destination-out", "multiply", "lighter"];
+		const bad = [];
+		for (let i = 0; i < 400; i++) {
+			const at = seed, wide = [];
+			for (const whole of [false, true]) {
+				seed = at;
+				const c = document.createElement("canvas");
+				c.width = 60; c.height = 50;
+				const x = c.getContext("2d", {alpha: rnd(4) > 0, colorType: rnd(5) ? "unorm8" : "float16"});
+				x.fillStyle = "#ddd8"; x.fillRect(3, 3, 50, 44);
+				const line = new Path2D("M5 7L55 41L20 45");
+				for (let k = 0; k < 14; k++) {
+					switch (rnd(12)) {
+					case 0: x.save(); break;
+					case 1: x.restore(); break;
+					case 2: case 3: {
+						const part = rnd(2) ? 0 : rnd(10) / 10, w = 10 + rnd(50), h = 10 + rnd(40);
+						x.beginPath();
+						const round = !rnd(4);
+						if (round) x.arc(30, 25, 8 + rnd(20), 0, 7); else x.rect(rnd(30) - 5 + part, rnd(25) - 5, w, h);
+						// (a line covers nothing; two polygons are sampled, one isn't)
+						if (whole) { x.moveTo(0, 0); x.lineTo(60, 50); x.closePath(); }
+						else if (round || part) { x.moveTo(30, 25); x.lineTo(31, 26); x.closePath(); }
+						x.clip(rnd(2) ? "evenodd" : "nonzero");
+						break;
+					}
+					case 4: x.globalCompositeOperation = ops[rnd(ops.length)]; break;
+					case 5: x.shadowColor = rnd(2) ? "#0008" : "transparent"; x.shadowBlur = rnd(7); x.shadowOffsetX = rnd(30) - 15; break;
+					case 6: x.fillStyle = ["#e41", "#17c", "#1a37"][rnd(3)]; x.fillRect(rnd(40) - 4, rnd(30) - 4, rnd(60), rnd(40)); break;
+					case 7: x.clearRect(rnd(30), rnd(30) + rnd(2) / 2, rnd(40), 9); break;
+					case 8: x.drawImage(im, rnd(30), rnd(30), 25, 20); break;
+					case 9: x.lineWidth = 4; for (let j = rnd(4); j >= 0; j--) x.stroke(line); break;
+					case 10: x.globalAlpha = rnd(2) ? 1 : .5; x.font = "20px sans-serif"; x.fillText("clip", rnd(30), 10 + rnd(40)); break;
+					case 11: x.beginPath(); x.ellipse(rnd(60), rnd(50), 20, 12, 1, 0, 7); x.fill(); break;
+					}
+				}
+				wide.push(x.getImageData(0, 0, 60, 50).data);
+			}
+			const ink = (d, k) => k % 4 == 3 ? d[k] : d[k] * d[k | 3] / 255;
+			const n = wide[0].reduce((n, v, k) => n + (Math.abs(ink(wide[0], k) - ink(wide[1], k)) > 2), 0);
+			if (n) bad.push(i + ": " + n);
+		}
+		return bad.join();
+	})()`)
+	if got != "" {
+		t.Fatalf("clips differ from those over the whole canvas: %s", got)
+	}
+}
+
+// What is off the canvas or the clip casts its shadow into it, and an
+// operator that clears what a source doesn't cover does so for a shadow
+// that is elsewhere (all as in Chrome).
+func TestCanvasShadowOutside(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><script>
+		function draw(f, at) {
+			const x = document.createElement("canvas").getContext("2d");
+			x.shadowColor = "#000";
+			f(x);
+			return at.map(at => x.getImageData(at, 20, 1, 1).data.join("/")).join(" ");
+		}
+		const alphas = s => s.split(" ").map(s => +s.split("/")[3]);
+		const falls = (a, from) => Math.abs(a[0] - from) < 4 && a.every((v, i) => !i || v < a[i - 1]) && a.at(-1) > 0;
+	</script>`)
+	for _, test := range []struct{ expr, want string }{
+		{`falls(alphas(draw(x => { x.shadowBlur = 12; x.fillRect(-30, 5, 28, 30) }, [0, 2, 4, 8])), 85)`, "true"},
+		{`falls(alphas(draw(x => { x.rect(10, 0, 30, 40); x.clip(); x.shadowBlur = 12; x.fillRect(-20, 5, 28, 30) }, [10, 12, 14, 18])), 85)`, "true"},
+		{`["copy", "destination-atop", "source-in", "destination-in", "source-out"].map(op => draw(x => {
+			x.fillStyle = "#00f8"; x.fillRect(0, 0, 40, 40);
+			x.globalCompositeOperation = op; x.shadowOffsetX = -500;
+			x.fillStyle = "#f008"; x.fillRect(10, 10, 20, 20);
+		}, [5, 20])).join()`, "0/0/0/0 255/0/0/136,0/0/0/0 255/0/0/136,0/0/0/0 0/0/0/0,0/0/0/0 0/0/0/0,0/0/0/0 255/0/0/136"},
+	} {
+		if got := eval(t, p, test.expr); got != test.want {
+			t.Errorf("%s = %s, want %s", test.expr, got, test.want)
+		}
+	}
+}
+
+// The regions of most clips keep a few rows.
+func TestCanvasClipRows(t *testing.T) {
+	rect := func(x0, y0, x1, y1 float64) cvShape {
+		return cvShape{polys: [][]vec{{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}}}
+	}
+	a := newClip(100, 80, rect(10.5, 5, 90, 70.25), false, nil)
+	b := newClip(100, 80, rect(20, 0, 200, 60.5), false, a)
+	c := newClip(100, 80, rect(20, 10, 80, 50), false, b)
+	for i, test := range []struct {
+		cl   *cvClip
+		r    image.Rectangle
+		kept int
+	}{
+		{a, image.Rect(10, 5, 90, 71), 2},
+		{b, image.Rect(20, 5, 90, 61), 1},
+		{c, image.Rect(20, 10, 80, 50), 0},
+		{newClip(100, 80, rect(200, 0, 300, 50), false, a), image.Rectangle{}, 0},
+	} {
+		if test.cl.r != test.r || len(test.cl.a) != test.kept*test.r.Dx() || test.cl.whole() != (test.kept == 0) {
+			t.Errorf("region %d is in %v, with %d values", i, test.cl.r, len(test.cl.a))
+		}
+	}
+	if v := a.row(10, 5)[0]; v != .5 {
+		t.Errorf("coverage at the left edge = %v", v)
+	}
+	if v := a.row(10, 70); v[0] != .125 || v[1] != .25 {
+		t.Errorf("coverage at the bottom edge = %v, %v", v[0], v[1])
+	}
+	if v := b.row(30, 60)[0]; v != .5 || b.row(30, 59) != nil {
+		t.Errorf("coverage of the region they share = %v", v)
+	}
+}
+
+// A stroke drawn again and again within a clip is whole without it.
+func TestCanvasStrokeCacheClip(t *testing.T) {
+	c := &Context{docState: new(docState)}
+	p := cvPaint{col: [4]float32{0, 0, 0, 1}}
+	draw := func(s *cvSurface, clip *cvClip) {
+		g := newGeometry()
+		defer g.release()
+		g.commands = append(g.commands[:0], cvMove, 1, 4, cvLine, 59, 12)
+		st := cvState{m: identity6, alpha: 1, stroke: cvStrokeStyle{width: 3, cap: "square", join: "bevel", miterLimit: 10}, clip: clip}
+		c.strokePath(s, g, identity6, &p, &st)
+	}
+	want, got := &cvSurface{w: 60, h: 20}, &cvSurface{w: 60, h: 20}
+	draw(want, nil)
+	c = &Context{docState: new(docState)}
+	for range 3 {
+		draw(&cvSurface{w: 60, h: 20}, &cvClip{w: 60, h: 20, r: image.Rect(10, 0, 20, 20)})
+	}
+	draw(got, nil)
+	if !slices.Equal(got.display().Pix, want.display().Pix) {
+		t.Fatal("a stroke cached within a clip lacks what was outside")
+	}
+}
+
+func TestCanvasStrokeCache(t *testing.T) {
+	c := &Context{docState: new(docState)}
+	path := []float64{cvMove, 1, 4, cvCubic, 3, 27, 28, 17, 39, 42, cvLine, 59, 12}
+	for i := range 12 {
+		st := cvState{m: identity6, alpha: 1, stroke: cvStrokeStyle{width: 3, cap: "square", join: "bevel", miterLimit: 10}}
+		m, d := identity6, slices.Clone(path)
+		w, h := 52, 48
+		switch i {
+		case 2:
+			st.clip = &cvClip{w: w, h: h, r: image.Rect(0, 0, w, h), rows: make([]int32, h), a: make([]float32, w*h)}
+			for y := range st.clip.rows {
+				st.clip.rows[y] = int32(y * w)
+			}
+			for j := range st.clip.a {
+				st.clip.a[j] = float32(j%4) / 3
+			}
+			st.alpha = .7
+		case 3:
+			st.stroke.width = 7
+		case 4:
+			st.m[3] = 1.7
+		case 5:
+			m[4] = 5
+		case 6:
+			d[4] += 7
+		case 7:
+			st.stroke.dash = []float64{3, 4}
+		case 8:
+			st.shadow, st.shadowX = [4]float64{0, 0, 0, 1}, -8
+		case 9:
+			w = 64
+		case 10:
+			st.op = cvOps["copy"]
+		}
+		p := cvPaint{col: [4]float32{float32(i) / 12, .4, .9, 1}}
+		want, got := &cvSurface{w: w, h: h, float: i == 11}, &cvSurface{w: w, h: h, float: i == 11}
+		g := newGeometry()
+		g.commands = append(g.commands[:0], d...)
+		c.strokePath(got, g, m, &p, &st)
+		if i == 2 && len(g.subs) != 0 {
+			t.Fatal("a paint or clip change missed the cached stroke")
+		}
+		g.release()
+		g = newGeometry()
+		want.fillPolys(g.strokePolys(g.parse(d), m, &st), false, &p, &st)
+		g.release()
+		if !slices.Equal(got.display().Pix, want.display().Pix) || !slices.Equal(got.f, want.f) {
+			t.Fatalf("case %d: cached and fresh stroke differ", i)
+		}
+	}
+}
+
+func TestCanvasStrokeCacheBudget(t *testing.T) {
+	cache := new(cvStrokeCache)
+	key := cvStrokeKey{w: 256, h: 256}
+	d := []float64{cvMove, 0, 0, cvLine, 256, 256}
+	cov := newCover(image.Rect(0, 0, 256, 256))
+	defer cov.release()
+	for y := range 256 {
+		cov.span[2*y+1] = 256
+	}
+	cache.keep(0, key, d, cov)
+	if cache.bytes != 0 {
+		t.Fatal("cached an oversized stroke")
+	}
+	for y := range 256 {
+		cov.span[2*y+1] = 128
+	}
+	for i := range 64 {
+		cache.keep(uint64(i), key, d, cov)
+	}
+	if cache.bytes > cvStrokeBytes || cache.slots[0].stroke == nil || cache.slots[63].stroke != nil {
+		t.Fatal("cache exceeded its budget or evicted a recent stroke")
+	}
+	// Once the old strokes are cold a new path can take their place.
+	cache.draws += uint64(len(cache.slots)) + 1
+	for range cache.slots {
+		cache.keep(64, key, d, cov)
+		if cache.slots[64].stroke != nil {
+			break
+		}
+	}
+	if cache.bytes > cvStrokeBytes || cache.slots[64].stroke == nil {
+		t.Fatal("cache did not reclaim a cold entry")
 	}
 }
 
@@ -243,9 +556,12 @@ func TestDrawCover(t *testing.T) {
 			a := []float32{1, 1, 0.5}[r.IntN(3)]
 			p := &cvPaint{kind: 0, col: [4]float32{r.Float32() * a, r.Float32() * a, r.Float32() * a, a}}
 			polys := randomPolys(r)
-			cov := rasterize(polys, false, polysBounds(polys).Intersect(surfaces[0].bounds()))
-			surfaces[0].drawCover(&cov, p, st)
-			surfaces[1].draw(paintLayer(&cov, p), st)
+			cov := cvShape{polys: polys}.rasterize(false, polysBounds(polys).Intersect(surfaces[0].bounds()))
+			surfaces[0].drawCover(cov, p, st)
+			l := paintLayer(cov, p)
+			surfaces[1].draw(l, st)
+			l.release()
+			cov.release()
 			if !slices.Equal(surfaces[0].img.Pix, surfaces[1].img.Pix) {
 				t.Fatalf("seed %d: operator %d, alpha %v, paint %v: other pixels", seed, st.op, st.alpha, p.col)
 			}
@@ -271,8 +587,12 @@ func BenchmarkCanvasPoint(b *testing.B) { // a point of a scatter chart: a disc 
 	b.ReportAllocs()
 	for i := range b.N {
 		subs := disc(20+float64(i%700)+0.3, 20+float64(i%350)+0.7, 3)
-		s.fillPolys(devicePolys(subs, identity6), false, fill, st)
-		s.fillPolys(strokePolys(subs, identity6, st), false, line, st)
+		g := newGeometry()
+		s.fillPolys(g.devicePolys(subs, identity6), false, fill, st)
+		g.release()
+		g = newGeometry()
+		s.fillPolys(g.strokePolys(subs, identity6, st), false, line, st)
+		g.release()
 	}
 }
 
@@ -288,7 +608,9 @@ func BenchmarkCanvasPolyline(b *testing.B) { // the line of a time series
 	line := &cvPaint{col: [4]float32{0, 0, 1, 1}}
 	b.ReportAllocs()
 	for range b.N {
-		s.fillPolys(strokePolys([]cvSub{sub}, identity6, st), false, line, st)
+		g := newGeometry()
+		s.fillPolys(g.strokePolys([]cvSub{sub}, identity6, st), false, line, st)
+		g.release()
 	}
 }
 
@@ -327,14 +649,14 @@ func TestRasterizeExact(t *testing.T) {
 			polys = [][]vec{p}
 		} else {
 			st := cvStrokeStyle{width: r.Float64() * 4, cap: "butt", join: "miter", miterLimit: 10}
-			polys = strokeOutline([]polyline{{pts: p, closed: true}}, st, 0.05)
+			polys = new(cvGeometry).strokeOutline([]polyline{{pts: slices.Clone(p), closed: true}}, st, 0.05)
 			if len(polys) == 2 {
 				rings++
 				// as the segments and joins that it is made of
 				var parts [][]vec
 				for i := range p {
 					l := []vec{p[i], p[(i+1)%len(p)], p[(i+2)%len(p)]}
-					parts = append(parts, strokeOutline([]polyline{{pts: l}}, st, 0.05)...)
+					parts = append(parts, new(cvGeometry).strokeOutline([]polyline{{pts: l}}, st, 0.05)...)
 				}
 				in := polysBounds(polys).Intersect(image.Rect(0, 0, 40, 30))
 				want, got := rasterizeScaled(parts, in), rasterizeScaled(polys, in)

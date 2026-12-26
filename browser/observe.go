@@ -40,7 +40,6 @@ type layoutInputs struct {
 	mut, epoch, styled, scrolled, fonts, css int
 	elems                                    uint64
 	focused, hovered, pressed, target        *html.Node
-	designMode                               bool
 	shown                                    focusLook
 	sx, sy                                   float64
 	vw, vh                                   int

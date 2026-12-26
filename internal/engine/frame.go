@@ -29,6 +29,7 @@ type FrameHeader struct {
 type layer struct {
 	ID     int
 	Kind   browser.LayerKind
+	TileY  int     `json:",omitempty"` // offset of the document grid in device pixels
 	Sticky *sticky `json:",omitempty"`
 }
 
@@ -64,7 +65,7 @@ func EncodeFrame(f browser.CompositorFrame, s ScrollState, native bool) ([]byte,
 	}
 	header.Drops = f.Drops
 	for _, l := range f.Layers {
-		node := layer{ID: l.ID, Kind: l.Kind}
+		node := layer{ID: l.ID, Kind: l.Kind, TileY: l.TileY}
 		if l.Kind == browser.CanvasLayer { // (it moves like one of these)
 			node.Kind = browser.DocumentLayer
 			if l.Fixed {
@@ -99,7 +100,7 @@ func EncodeFrame(f browser.CompositorFrame, s ScrollState, native bool) ([]byte,
 		if c.Image != nil {
 			u.Size = c.Image.Bounds().Size()
 		}
-		add(u, c.Image)
+		add(u, c.Patch())
 	}
 
 	line, err := json.Marshal(header)
@@ -112,8 +113,8 @@ func EncodeFrame(f browser.CompositorFrame, s ScrollState, native bool) ([]byte,
 		packet = appendPixels(packet, t.Image)
 	}
 	for _, c := range f.Contents {
-		if c.Image != nil {
-			packet = appendPixels(packet, c.Image)
+		if patch := c.Patch(); patch != nil {
+			packet = appendPixels(packet, patch)
 		}
 	}
 	return packet, nil

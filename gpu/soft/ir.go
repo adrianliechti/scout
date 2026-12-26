@@ -182,7 +182,6 @@ type builder struct {
 	code   []val // the lanes' operations, in order
 	known  []map[nodeKey]val
 	labels int
-	loops  int
 }
 
 type complexityLimit struct{}

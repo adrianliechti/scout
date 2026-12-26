@@ -20,7 +20,7 @@ and Chrome.
 | [`pagecompare`](pagecompare) | pages rendered in scout and in Chrome, and where they differ ([README](pagecompare/README.md)) |
 | [`pageperf`](pageperf) | recorded pages, and the time, CPU and memory they take ([README](pageperf/README.md)) |
 | [`webgpu`](webgpu) | Three.js WebGPU rendering, compute and readback on software and Metal ([README](webgpu/README.md)) |
-| [`browserbench`](browserbench) | Speedometer 3.1 and JetStream 3, and how two builds compare ([README](browserbench/README.md)) |
+| [`browserbench`](browserbench) | Speedometer 3.1, JetStream 3 and MotionMark 1.3.2, and how two builds compare ([README](browserbench/README.md)) |
 
 ```sh
 go run ./test/test262 -dir /path/to/test262  # ECMAScript conformance

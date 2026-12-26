@@ -201,6 +201,33 @@ func TestCSSScrollAnimationInvalidation(t *testing.T) {
 	}
 }
 
+// A style change that starts no effect can leave the last sample several
+// frames behind. A later transition starts on the frame of the change.
+func TestCSSTransitionAfterIdle(t *testing.T) {
+	_, p := newTestPage(t)
+	if err := p.SetContent(t.Context(), `<!doctype html><style>
+	header { height: 80px; transition: height 10s linear }
+	</style><header id="bar"></header>`); err != nil {
+		t.Fatal(err)
+	}
+	advance := func(d time.Duration) {
+		t.Helper()
+		if err := p.Do(func(c *Context) { c.timeOrigin = c.timeOrigin.Add(-d) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	advance(time.Second)
+	if got := eval(t, p, `getComputedStyle(bar).height; bar.style.color = "red"; getComputedStyle(bar).height`); got != "80px" {
+		t.Fatalf("initial height = %s", got)
+	}
+	advance(time.Minute)
+	eval(t, p, `bar.style.height = "64px"; getComputedStyle(bar).height`)
+	advance(time.Second)
+	if got := eval(t, p, `const h = parseFloat(getComputedStyle(bar).height); h > 64 && h < 80 ? 'running' : h`); got != "running" {
+		t.Fatalf("expected a running transition after idle, height = %s", got)
+	}
+}
+
 // Transitions run without anything reading styles, fire their events once,
 // and an infinite animation does not keep the page busy.
 func TestCSSTransitionEvents(t *testing.T) {

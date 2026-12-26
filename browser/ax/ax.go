@@ -12,6 +12,7 @@ import (
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/jsport"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -640,7 +641,7 @@ func (b *Builder) selectedLabels(sel *html.Node) string {
 	if err != nil {
 		return ""
 	}
-	return collapse(toStr(v))
+	return collapse(jsport.ToStr(v))
 }
 
 // Options returns the option labels of a select element (for summaries).
@@ -651,13 +652,13 @@ func (b *Builder) Options(sel *html.Node, max int) []string {
 		return nil
 	}
 	var out []string
-	if o, ok := asObj(v); ok {
+	if o, ok := jsport.AsObj(v); ok {
 		for i := 0; ; i++ {
-			x := jsGet(o, strconv.Itoa(i))
+			x := jsport.Get(o, strconv.Itoa(i))
 			if x.IsUndefined() {
 				break
 			}
-			out = append(out, toStr(x))
+			out = append(out, jsport.ToStr(x))
 		}
 	}
 	return out

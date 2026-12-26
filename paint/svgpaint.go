@@ -13,11 +13,13 @@ import (
 
 // svgPainter paints the scenes of SVGs.
 type svgPainter struct {
-	z    coverage
-	span []uint8
-	px   float64 // device pixels per CSS px, for strokes that don't scale
-	buf  sfnt.Buffer
-	deep int
+	z         coverage
+	span      []uint8
+	fillLines lines
+	gradient  gradientShader
+	px        float64 // device pixels per CSS px, for strokes that don't scale
+	buf       sfnt.Buffer
+	deep      int
 }
 
 // svgTolerance is how far the lines drawn for a curve stray from it, in
@@ -242,7 +244,8 @@ func (p *svgPainter) node(dst *image.RGBA, n *svgNode, m svgMatrix) {
 			return
 		}
 	} else {
-		l = image.NewRGBA(area)
+		l = takeLayer(area)
+		defer giveLayer(l)
 		p.content(l, n, m, 1)
 	}
 	var mask *image.Alpha
@@ -253,6 +256,7 @@ func (p *svgPainter) node(dst *image.RGBA, n *svgNode, m svgMatrix) {
 		mask = both(mask, p.mask(k, n, m, area))
 	}
 	composite(dst, area, l, fx.opacity, mask, fx.blend)
+	giveMask(mask)
 }
 
 func onPixel(v float64, i int) bool { return math.Abs(v-float64(i)) < 1e-3 }
@@ -269,7 +273,14 @@ func (n *svgNode) single() bool {
 	return len(n.kids) == 1 && n.kids[0].fx == nil && n.kids[0].single()
 }
 
-// both returns the product of two masks (nil: all).
+// plain tells whether the node, of a clip path, is just the inside of its
+// path.
+func (n *svgNode) plain() bool {
+	return n.path != nil && n.fx == nil && n.view == nil && n.base == nil && len(n.kids)+len(n.marks) == 0 &&
+		n.look.stroke.none() && n.look.fill == svgPaint{c: color.NRGBA{A: 255}}
+}
+
+// both returns the product of two masks (nil: all), which it takes.
 func both(a, b *image.Alpha) *image.Alpha {
 	if a == nil {
 		return b
@@ -280,6 +291,7 @@ func both(a, b *image.Alpha) *image.Alpha {
 	for i, v := range b.Pix {
 		a.Pix[i] = uint8(div255(uint32(a.Pix[i]) * uint32(v)))
 	}
+	giveMask(b)
 	return a
 }
 
@@ -305,11 +317,14 @@ func (p *svgPainter) content(dst *image.RGBA, n *svgNode, m svgMatrix, alpha flo
 				if area = area.Intersect(e.out()); area.Empty() {
 					return
 				}
-				l := image.NewRGBA(area)
+				l := takeLayer(area)
+				defer giveLayer(l)
 				p.inner(l, n, m, alpha)
 				var pa pen
 				pa.svgRect(n.view.x0, n.view.y0, n.view.w(), n.view.h(), 0, 0)
-				composite(dst, area, l, 1, p.maskOf(&pa.path, m, false, area), layout.BlendNormal)
+				mask := p.maskOf(&pa.path, m, false, area)
+				composite(dst, area, l, 1, mask, layout.BlendNormal)
+				giveMask(mask)
 				return
 			}
 		}
@@ -336,7 +351,7 @@ func (p *svgPainter) inner(dst *image.RGBA, n *svgNode, m svgMatrix, alpha float
 
 // maskOf returns the coverage of a path in area.
 func (p *svgPainter) maskOf(pa *path, m svgMatrix, evenOdd bool, area image.Rectangle) *image.Alpha {
-	out := image.NewAlpha(area)
+	out := takeMask(area)
 	p.z.reset(area)
 	p.z.add(pa.lines(m, svgTolerance, 0))
 	p.z.rows(evenOdd, func(x, y int, cov []uint8) { copy(out.Pix[out.PixOffset(x, y):], cov) })
@@ -358,7 +373,8 @@ func (p *svgPainter) shape(dst *image.RGBA, n *svgNode, m svgMatrix, alpha float
 		switch what {
 		case 'f':
 			if !l.fill.none() {
-				p.fill(dst, n.path.lines(m, svgTolerance, 0), l.evenOdd, l.fill, n, m, alpha)
+				p.fillLines = n.path.flatten(p.fillLines, m, svgTolerance, 0)
+				p.fill(dst, p.fillLines, l.evenOdd, l.fill, n, m, alpha)
 			}
 		case 's':
 			if !l.stroke.none() && l.line.width > 0 {
@@ -447,7 +463,7 @@ func (p *svgPainter) fill(dst *image.RGBA, ls lines, evenOdd bool, paint svgPain
 			box, ok = n.bounds()
 		}
 		if paint.grad != nil {
-			sh = paint.grad.shader(box, ok, m)
+			sh = paint.grad.shader(&p.gradient, box, ok, m)
 		} else {
 			sh = p.tiles(paint.tile, box, ok, m)
 		}
@@ -584,7 +600,7 @@ type gradientShader struct {
 	last                      int
 }
 
-func (g *svgGradient) shader(box frect, has bool, m svgMatrix) svgShader {
+func (g *svgGradient) shader(s *gradientShader, box frect, has bool, m svgMatrix) svgShader {
 	if g.inBox {
 		if !has || box.w() <= 0 || box.h() <= 0 {
 			return nil
@@ -595,7 +611,7 @@ func (g *svgGradient) shader(box frect, has bool, m svgMatrix) svgShader {
 	if !ok {
 		return nil
 	}
-	s := &gradientShader{inv: inv, spread: g.spread, radial: g.radial, opaque: true}
+	*s = gradientShader{inv: inv, spread: g.spread, radial: g.radial, opaque: true, pos: s.pos[:0], c: s.c[:0]}
 	for _, st := range g.stops {
 		s.pos = append(s.pos, st.Pos)
 		s.c = append(s.c, [4]float64{float64(st.Color.R), float64(st.Color.G), float64(st.Color.B), float64(st.Color.A) / 255})
@@ -660,6 +676,21 @@ func (s *gradientShader) vertical() bool {
 
 func (s *gradientShader) colors(px, py int, out []uint8) {
 	x, y := s.inv.apply(float64(px)+.5, float64(py)+.5)
+	// An opaque linear gradient with just its two endpoint colors
+	// needs neither a stop search nor alpha interpolation. Step x and y
+	// as in the general case to preserve rounding at pixel centers.
+	if !s.radial && s.opaque && s.spread == spreadPad && len(s.pos) == 2 && s.pos[0] == 0 && s.pos[1] == 1 {
+		a, b := s.c[0], s.c[1]
+		dr, dg, db := b[0]-a[0], b[1]-a[1], b[2]-a[2]
+		for i := 0; i < len(out); i += 4 {
+			t := (x-s.x0)*s.dx + (y-s.y0)*s.dy
+			t = max(0, min(1, t))
+			x, y = x+s.inv[0], y+s.inv[1]
+			q := out[i : i+4]
+			q[0], q[1], q[2], q[3] = uint8(a[0]+dr*t+.5), uint8(a[1]+dg*t+.5), uint8(a[2]+db*t+.5), 255
+		}
+		return
+	}
 	for i := 0; i < len(out); i += 4 {
 		t, ok := s.at(x, y)
 		x, y = x+s.inv[0], y+s.inv[1]
@@ -781,12 +812,12 @@ func (p *svgPainter) tiles(t *svgPattern, box frect, has bool, m svgMatrix) svgS
 		cm = cm.mul(svgMatrix{box.w(), 0, 0, box.h(), 0, 0})
 	}
 	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
-	z, span := p.z, p.span // (in use by the shape that has the pattern)
-	p.z, p.span = coverage{}, nil
+	z, span, outer := p.z, p.span, p.fillLines // in use by the shape that has the pattern
+	p.z, p.span, p.fillLines = coverage{}, nil, lines{}
 	for _, k := range t.kids {
 		p.node(img, k, cm)
 	}
-	p.z, p.span = z, span
+	p.z, p.span, p.fillLines = z, span, outer
 	return &imageShader{img: img, inv: inv, repeat: true}
 }
 
@@ -889,15 +920,29 @@ func (p *svgPainter) clipMask(c *svgClip, n *svgNode, m svgMatrix, area image.Re
 		pa := shapePath(&g)
 		return p.maskOf(&pa, m.mul(svgMatrix{1 / z, 0, 0, 1 / z, 0, 0}), g.EvenOdd, area)
 	}
-	out := image.NewAlpha(area)
-	if cm, ok := c.matrix(n, m); ok {
-		l := image.NewRGBA(area)
+	out := takeMask(area)
+	if cm, ok := c.matrix(n, m); !ok {
+	} else if len(c.kids) == 1 && c.kids[0].plain() {
+		k := c.kids[0]
+		p.fillLines = k.path.flatten(p.fillLines, cm.mul(k.m), svgTolerance, 0)
+		if r, ok := p.fillLines.extent(); ok {
+			bounds := r.out()
+			p.z.fillRows(p.fillLines, bounds.Intersect(area), p.fillLines.pixelRect(r, bounds), k.look.evenOdd, func(x, y int, cov []uint8) {
+				if k.look.crisp {
+					sharpen(cov)
+				}
+				copy(out.Pix[out.PixOffset(x, y):], cov)
+			})
+		}
+	} else {
+		l := takeLayer(area)
 		for _, k := range c.kids {
 			p.node(l, k, cm)
 		}
 		for i := range out.Pix {
 			out.Pix[i] = l.Pix[4*i+3]
 		}
+		giveLayer(l)
 	}
 	if c.clip != nil {
 		out = both(out, p.clipMask(c.clip, n, m, area))
@@ -907,7 +952,7 @@ func (p *svgPainter) clipMask(c *svgClip, n *svgNode, m svgMatrix, area image.Re
 
 // mask returns the coverage of a mask of n in area.
 func (p *svgPainter) mask(k *svgMask, n *svgNode, m svgMatrix, area image.Rectangle) *image.Alpha {
-	out := image.NewAlpha(area)
+	out := takeMask(area)
 	box, ok := n.bounds()
 	if !ok && (k.inBox || k.contentInBox) {
 		return out
@@ -927,7 +972,8 @@ func (p *svgPainter) mask(k *svgMask, n *svgNode, m svgMatrix, area image.Rectan
 	if k.contentInBox {
 		cm = m.mul(ofBox(box))
 	}
-	l := image.NewRGBA(d)
+	l := takeLayer(d)
+	defer giveLayer(l)
 	c := svgNode{m: svgIdentity, view: &r, kids: []*svgNode{{m: svgIdentity, kids: k.kids}}}
 	if k.contentInBox {
 		c.kids[0].m = ofBox(box)

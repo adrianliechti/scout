@@ -187,6 +187,7 @@ func (p *Page) run() {
 			}
 		}
 		p.timer.Reset(wait)
+		p.busy = false
 		select {
 		case fn := <-p.first:
 			p.runFirstTask(fn)

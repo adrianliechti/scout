@@ -25,15 +25,13 @@ type job struct {
 	buffers []*buffer
 	// early: depth and stencil can be tested before the shader runs
 	early      bool
-	covers     bool // the shader runs even where nothing is written
-	x0, y0     int  // the pixels that may be drawn
+	x0, y0     int // the pixels that may be drawn
 	x1, y1     int
 	depth      bool // tested or written
 	bias       bool
 	blend      [8]blendKind
 	counter    *gpu.Counter
 	passed     atomic.Int64
-	flat       []bool
 	sampleMask uint32
 }
 

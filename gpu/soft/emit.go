@@ -61,14 +61,12 @@ type ins struct {
 }
 
 type texIns struct {
-	op           *texOp
-	slot         operand
-	coord        [4]int32
-	ref, lod     int32
-	dx, dy       [3]int32
-	dst          [4]int32
-	size         bool
-	coords, dims int
+	op       *texOp
+	slot     operand
+	coord    [4]int32
+	ref, lod int32
+	dx, dy   [3]int32
+	dst      [4]int32
 }
 
 func (n *node) uses(f func(v val)) {

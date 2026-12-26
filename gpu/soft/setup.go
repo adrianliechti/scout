@@ -49,7 +49,6 @@ type viewport struct {
 	sx, sy, ox, oy float64
 	sz, oz         float64
 	gx, gy         float32 // how far beyond the viewport needs no clipping
-	bias           [2]float32
 	unit           float64
 }
 

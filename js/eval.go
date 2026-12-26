@@ -7,11 +7,6 @@ import (
 	"github.com/adrianliechti/scout/js/parser"
 )
 
-// compile compiles a parsed program for this runtime.
-func (r *Runtime) compile(prog *parser.Program, src *sourceInfo, kind int, ev *evalContext) (*funcCode, error) {
-	return r.compiled(newCompiler(r, prog, src), kind, ev)
-}
-
 // compiled runs c.
 func (r *Runtime) compiled(c *compiler, kind int, ev *evalContext) (*funcCode, error) {
 	fc, err := c.compileProgram(kind, ev)

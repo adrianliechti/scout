@@ -1401,14 +1401,6 @@ func cssNormalizeDashArray(vals []cssValue) (string, bool) {
 // ---------------------------------------------------------------------------
 // Display
 
-type cssDisplay struct {
-	outer, inner string
-	listItem     bool
-	box          string // none, contents, or "" for a box
-	internal     string // table-row, ruby-text...
-	legacy       string // -webkit-box...
-}
-
 // cssParseDisplay validates a display value and returns its short form.
 func cssParseDisplay(vals []cssValue) (string, bool) {
 	var kws []string

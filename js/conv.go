@@ -841,17 +841,6 @@ func (r *Runtime) getMethod(v Value, key Atom) Value {
 	return f
 }
 
-// toStringForConcat is ToString used by template literals.
-func (r *Runtime) valueToGoString(v Value) string {
-	switch v.Kind() {
-	case KindSymbol:
-		return r.symbolDescriptiveString(v.sym())
-	case KindObject:
-		defer func() { recover() }()
-	}
-	return r.toString(v).String()
-}
-
 func (r *Runtime) symbolDescriptiveString(s *Symbol) string {
 	if s.desc == nil {
 		return "Symbol()"

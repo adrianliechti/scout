@@ -1,6 +1,6 @@
-// Command browserbench runs Speedometer 3.1 and JetStream 3 in scout, as the
-// desktop app runs pages (internal/engine), from a local copy of the
-// benchmarks, and compares results. See README.md.
+// Command browserbench runs Speedometer 3.1, JetStream 3 and MotionMark 1.3.2
+// through Scout's desktop engine, from a local copy of the benchmarks, and
+// compares results. See README.md.
 package main
 
 import (
@@ -29,13 +29,13 @@ import (
 
 const host = "browserbench.org"
 
-// result is one test (JetStream) or suite (Speedometer).
+// result is one test (JetStream, MotionMark) or suite (Speedometer).
 type result struct {
 	Name  string  `json:"name"`
 	Score float64 `json:"score"`
 	// JetStream: the scores of the first, the worst and the average
 	// iteration, or whatever else the test reports. Speedometer: the ms
-	// that each test took.
+	// that each test took. MotionMark: the score bounds and target frame rate.
 	Parts map[string]float64 `json:"parts,omitempty"`
 	Order []string           `json:"order,omitempty"`
 	// Wall is how long all of it took, in seconds.
@@ -44,13 +44,16 @@ type result struct {
 }
 
 type options struct {
-	dir        string
-	record     bool
-	iterations int
-	timeout    time.Duration
-	cpu, mem   string
-	verbose    bool
-	params     string
+	dir           string
+	width, height int
+	scale         float64
+	together      bool
+	record        bool
+	iterations    int
+	timeout       time.Duration
+	cpu, mem      string
+	verbose       bool
+	params        string
 }
 
 func main() {
@@ -58,6 +61,10 @@ func main() {
 	log.SetPrefix("browserbench: ")
 	var o options
 	flag.StringVar(&o.dir, "dir", "browserbench-mirror", "directory with the copy of the benchmarks")
+	flag.IntVar(&o.width, "width", 1440, "viewport width in CSS pixels")
+	flag.IntVar(&o.height, "height", 900, "viewport height in CSS pixels")
+	flag.Float64Var(&o.scale, "scale", 1, "device pixels per CSS pixel")
+	flag.BoolVar(&o.together, "together", false, "run the selected MotionMark tests in one page, in benchmark order")
 	flag.BoolVar(&o.record, "record", false, "fetch what the copy lacks, and keep it")
 	flag.IntVar(&o.iterations, "iterations", 0, "iterations of each test (0: as many as the benchmark says)")
 	flag.DurationVar(&o.timeout, "timeout", 5*time.Minute, "how long a test may take")
@@ -71,10 +78,13 @@ func main() {
 	base := flag.String("base", "", "compare with the results of an earlier -json")
 	child := flag.Bool("child", false, "run one test in this process (internal)")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: browserbench [flags] speedometer|jetstream [test ...]\n")
+		fmt.Fprintf(os.Stderr, "usage: browserbench [flags] speedometer|jetstream|motionmark [test ...]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if o.width <= 0 || o.height <= 0 || !(o.scale > 0) || math.IsInf(o.scale, 0) {
+		log.Fatal("the viewport dimensions and device scale must be positive and finite")
+	}
 	if flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(2)
@@ -82,7 +92,10 @@ func main() {
 	bench, tests := flag.Arg(0), flag.Args()[1:]
 	b, ok := benchmarks[bench]
 	if !ok {
-		log.Fatalf("no benchmark %q: speedometer or jetstream", bench)
+		log.Fatalf("no benchmark %q: speedometer, jetstream or motionmark", bench)
+	}
+	if o.together && bench != "motionmark" {
+		log.Fatal("-together applies only to MotionMark")
 	}
 	if *child {
 		_ = json.MarshalWrite(os.Stdout, b.run(o, tests[0]))
@@ -94,6 +107,10 @@ func main() {
 		if tests, err = b.list(o); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if o.together {
+		// MotionMark names have no commas (see listMotionMark).
+		tests = []string{strings.Join(tests, ", ")}
 	}
 	if (o.cpu != "" || o.mem != "") && len(tests) != 1 {
 		log.Fatal("-cpuprofile and -memprofile want one test")
@@ -222,7 +239,7 @@ func show(r result, before map[string]result) {
 	fmt.Printf("%-34s %9.3f %9s %6.1fs %s\n", r.Name, r.Score, was, r.Wall, parts.String())
 }
 
-// total shows the geometric mean, which both benchmarks have for a score,
+// total shows the geometric mean, which the benchmarks use for a score,
 // and that of the tests which also have a result before.
 func total(results []result, before map[string]result) {
 	var logs, change float64
@@ -280,7 +297,7 @@ func page(o options, address string) (*browser.Page, func()) {
 		LoadImages: true, LoadFonts: true, ScriptTimeout: o.timeout, NavigationTimeout: o.timeout,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})),
 	})
-	tab := engine.NewTab(b, view{}, browser.Window{}, 1440, 900, 1, false, "about:blank")
+	tab := engine.NewTab(b, view{}, browser.Window{}, float64(o.width), float64(o.height), o.scale, false, "about:blank")
 	p := b.Pages()[0]
 	if o.verbose {
 		p.Subscribe(func(ev browser.Event) {
@@ -358,6 +375,7 @@ type benchmark struct {
 
 var benchmarks = map[string]benchmark{
 	"jetstream":   {listJetStream, runJetStream},
+	"motionmark":  {listMotionMark, runMotionMark},
 	"speedometer": {listSpeedometer, runSpeedometer},
 }
 

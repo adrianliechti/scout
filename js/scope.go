@@ -96,13 +96,8 @@ type scope struct {
 	varObj *variable
 	// funcDecls are function declarations hoisted to this scope.
 	funcDecls []*parser.FuncDecl
-	// for eval-outer scopes
-	evalWith   bool // entry is a with scope
-	evalVarObj bool // entry is a var object scope
 	// isSwitch: lexical scope of a switch statement (TDZ checks required)
 	isSwitch bool
-	// entered: codegen bookkeeping
-	cellsInit bool
 	// using declarations
 	hasUsing   bool
 	awaitUsing bool

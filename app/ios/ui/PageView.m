@@ -166,7 +166,7 @@ static bool canScroll(double delta, double pos, double max) {
         group.info = info;
         if (info.video.player) [group placeVideo:info.video];
         if (info.fixed || info.sticky) [attached addObject:group];
-        else group.position = CGPointZero;
+        else group.position = CGPointMake(0, info.tileY);
         next[@(info.id)] = group;
         [ordered addObject:group];
     }

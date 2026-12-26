@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -499,7 +500,7 @@ func (p *painter) borderShape(it *layout.DisplayItem) (*path, image.Rectangle) {
 // painted (and Options.Below) in r, for a backdrop.
 func (p *painter) paintBelow(i int, r image.Rectangle) *image.RGBA {
 	img := image.NewRGBA(r)
-	sub := &painter{dst: img, full: p.full, opt: p.opt, s: p.s, ox: p.ox, oy: p.oy, tree: p.tree, alpha: 1, sh: p.sh, rz: p.rz, roundOps: p.roundOps,
+	sub := &painter{dst: img, full: p.full, opt: p.opt, s: p.s, ox: p.ox, oy: p.oy, tree: p.tree, alpha: 1, sh: p.sh, rz: p.rz, roundOps: p.roundOps, curves: p.curves,
 		canvasBox: p.canvasBox}
 	sub.opt.NoCanvas = p.opt.NoCanvas && len(p.opt.Below) == 0
 	sub.opt.Below = nil
@@ -849,26 +850,21 @@ func evenOddMask(bounds image.Rectangle, pa *path) *image.Alpha {
 // which mapping the control points maps the curves).
 func (pa *path) mapped(f func(x, y float64) (float64, float64)) path {
 	var out path
-	for _, op := range pa.ops {
-		var q [3][2]float64
-		n := [5]int{1, 1, 2, 3, 0}[op.kind]
-		for i := 0; i < n; i++ {
-			q[i][0], q[i][1] = f(op.p[i][0], op.p[i][1])
-		}
-		switch op.kind {
-		case 0:
-			out.moveTo(q[0][0], q[0][1])
-		case 1:
-			out.lineTo(q[0][0], q[0][1])
-		case 2:
-			out.quadTo(q[0][0], q[0][1], q[1][0], q[1][1])
-		case 3:
-			out.cubeTo(q[0][0], q[0][1], q[1][0], q[1][1], q[2][0], q[2][1])
-		case 4:
-			out.close()
-		}
-	}
+	out.addMapped(pa, f)
 	return out
+}
+
+// addMapped adds o, mapped by f.
+func (pa *path) addMapped(o *path, f func(x, y float64) (float64, float64)) {
+	pa.ops = slices.Grow(pa.ops, len(o.ops))
+	for _, op := range o.ops {
+		for i := range [5]int{1, 1, 2, 3, 0}[op.kind] {
+			x, y := f(op.p[i][0], op.p[i][1])
+			pa.ext(x, y)
+			op.p[i] = [2]float64{x, y}
+		}
+		pa.ops = append(pa.ops, op)
+	}
 }
 
 // flattened returns the path with its curves cut into lines that stray
@@ -1396,42 +1392,38 @@ func blurColumns(pix []uint8, stride, w, h, ch int, sigma float64, mirror bool) 
 	}
 }
 
-// boxStrip is boxPasses for a strip of columns. Walk the fixed-size
-// sums once for both edges of the window, preserving the order of the
-// floating point additions and subtractions. Each pass stops at the
-// last sample needed by the next. The padding covers the extra row
-// read by the last slide.
+// boxStrip is boxPasses for a strip of columns. Work backwards from
+// the rows to paint to find the range each pass needs from the one
+// before it. The padding covers the extra row read by the last slide.
 func boxStrip(buf, tmp []float32, size, off [3]int, pad, h int) []float32 {
 	const sc = blurStrip
 	type strip = [sc]float32
 	in, out := buf, tmp
-	var zero strip
-	end := h + pad
-	var ends [3]int
+	start, end := pad, h+pad
+	var starts, ends [3]int
 	for i := 2; i >= 0; i-- {
-		ends[i] = end
+		starts[i], ends[i] = start, end
+		start -= off[i]
 		end += size[i] - 1 - off[i]
 	}
 	for pass, d := range size {
 		o := off[pass]
-		inv := 1 / float32(d)
-		var sums strip
-		for j := range d - o {
+		inv := 1 / float64(d)
+		var sums [sc]float64
+		lo := starts[pass] - o
+		for j := lo; j < lo+d; j++ {
 			row := (*strip)(in[j*sc:])
 			for c, v := range row {
-				sums[c] += v
+				sums[c] += float64(v)
 			}
 		}
-		for i := range ends[pass] {
+		for i := starts[pass]; i < ends[pass]; i++ {
 			dst := (*strip)(out[i*sc:])
 			add := (*strip)(in[(i-o+d)*sc:])
-			sub := &zero
-			if i >= o {
-				sub = (*strip)(in[(i-o)*sc:])
-			}
+			sub := (*strip)(in[(i-o)*sc:])
 			for c, v := range &sums {
-				dst[c] = v * inv
-				sums[c] = v + add[c] - sub[c]
+				dst[c] = float32(v * inv)
+				sums[c] = v + float64(add[c]) - float64(sub[c])
 			}
 		}
 		in, out = out, in
@@ -1476,7 +1468,9 @@ func fixPremul(row []uint8) {
 // boxPasses runs three box blurs over a signal of interleaved channels
 // (zero beyond it), alternating between buf and tmp, and returns the
 // result. It slides a window of sums along the signal, a sample (all its
-// channels) at a time.
+// channels) at a time. Accumulate the float32 samples in float64 here
+// and in boxStrip. Otherwise the rounding errors from earlier samples
+// change the result when a partial repaint starts elsewhere.
 func boxPasses(buf, tmp []float32, ch int, size, off [3]int) []float32 {
 	switch ch {
 	case 1:
@@ -1486,34 +1480,34 @@ func boxPasses(buf, tmp []float32, ch int, size, off [3]int) []float32 {
 	}
 	in, out := buf, tmp
 	n := len(buf) / ch
-	sums := make([]float32, ch)
+	sums := make([]float64, ch)
 	for pass := 0; pass < 3; pass++ {
 		d, o := size[pass], off[pass]
-		inv := 1 / float32(d)
+		inv := 1 / float64(d)
 		clear(sums)
 		// out[i] = Σ in[i-o .. i-o+d-1] / d
 		for j := max(0, -o); j < min(n, d-o); j++ {
 			row := in[j*ch : (j+1)*ch]
 			for c, v := range row {
-				sums[c] += v
+				sums[c] += float64(v)
 			}
 		}
 		for i := 0; i < n; i++ {
 			dst := out[i*ch : (i+1)*ch]
 			sums := sums[:len(dst)]
 			for c := range dst {
-				dst[c] = sums[c] * inv
+				dst[c] = float32(sums[c] * inv)
 			}
 			if j := i - o + d; j < n {
 				row := in[j*ch : (j+1)*ch]
 				for c, v := range row {
-					sums[c] += v
+					sums[c] += float64(v)
 				}
 			}
 			if j := i - o; j >= 0 {
 				row := in[j*ch : (j+1)*ch]
 				for c, v := range row {
-					sums[c] -= v
+					sums[c] -= float64(v)
 				}
 			}
 		}
@@ -1528,18 +1522,18 @@ func boxPasses1(buf, tmp []float32, size, off [3]int) []float32 {
 	n := len(buf)
 	for pass := 0; pass < 3; pass++ {
 		d, o := size[pass], off[pass]
-		inv := 1 / float32(d)
-		var sum float32
+		inv := 1 / float64(d)
+		var sum float64
 		for j := max(0, -o); j < min(n, d-o); j++ {
-			sum += in[j]
+			sum += float64(in[j])
 		}
 		for i := range out[:n] {
-			out[i] = sum * inv
+			out[i] = float32(sum * inv)
 			if j := i - o + d; j < n {
-				sum += in[j]
+				sum += float64(in[j])
 			}
 			if j := i - o; j >= 0 {
-				sum -= in[j]
+				sum -= float64(in[j])
 			}
 		}
 		in, out = out, in
@@ -1553,22 +1547,22 @@ func boxPasses4(buf, tmp []float32, size, off [3]int) []float32 {
 	n := len(buf) / 4
 	for pass := 0; pass < 3; pass++ {
 		d, o := size[pass], off[pass]
-		inv := 1 / float32(d)
-		var s0, s1, s2, s3 float32
+		inv := 1 / float64(d)
+		var s0, s1, s2, s3 float64
 		for j := max(0, -o); j < min(n, d-o); j++ {
 			p := in[4*j : 4*j+4 : 4*j+4]
-			s0, s1, s2, s3 = s0+p[0], s1+p[1], s2+p[2], s3+p[3]
+			s0, s1, s2, s3 = s0+float64(p[0]), s1+float64(p[1]), s2+float64(p[2]), s3+float64(p[3])
 		}
 		for i := 0; i < n; i++ {
 			q := out[4*i : 4*i+4 : 4*i+4]
-			q[0], q[1], q[2], q[3] = s0*inv, s1*inv, s2*inv, s3*inv
+			q[0], q[1], q[2], q[3] = float32(s0*inv), float32(s1*inv), float32(s2*inv), float32(s3*inv)
 			if j := i - o + d; j < n {
 				p := in[4*j : 4*j+4 : 4*j+4]
-				s0, s1, s2, s3 = s0+p[0], s1+p[1], s2+p[2], s3+p[3]
+				s0, s1, s2, s3 = s0+float64(p[0]), s1+float64(p[1]), s2+float64(p[2]), s3+float64(p[3])
 			}
 			if j := i - o; j >= 0 {
 				p := in[4*j : 4*j+4 : 4*j+4]
-				s0, s1, s2, s3 = s0-p[0], s1-p[1], s2-p[2], s3-p[3]
+				s0, s1, s2, s3 = s0-float64(p[0]), s1-float64(p[1]), s2-float64(p[2]), s3-float64(p[3])
 			}
 		}
 		in, out = out, in

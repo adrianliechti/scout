@@ -34,8 +34,6 @@ func (m *nodeMap[V]) set(n *html.Node, v V) { m.m.Set(&n.Side, v) }
 
 func (m *nodeMap[V]) del(n *html.Node) bool { return n != nil && m.m.Delete(&n.Side) }
 
-func (m *nodeMap[V]) clear() { m.m.Clear() }
-
 // some reports whether there may be a value: one was set and not deleted.
 func (m *nodeMap[V]) some() bool { return m.m.Some() }
 

@@ -18,7 +18,6 @@ type rasterScratch struct {
 	mask   [groups]uint32 // for each pixel its samples: 4 or 16 bits
 	b1     reg            // the weights of the triangles' vertices
 	b2     reg
-	zs     reg
 	iw     reg
 	color  [4]reg
 	other  reg

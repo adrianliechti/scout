@@ -23,8 +23,6 @@ const (
 var weekDayNames = [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
 var monthNames = [12]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 
-func floorDiv(a, b float64) float64 { return math.Floor(a / b) }
-
 // posMod is a modulo b, for an integer b.
 func posMod(a, b float64) float64 {
 	if n := int64(a); float64(n) == a && n > -1<<62 && n < 1<<62 {

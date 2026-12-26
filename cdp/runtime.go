@@ -13,6 +13,7 @@ import (
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/jsport"
 	"github.com/adrianliechti/scout/internal/wire"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/js/parser"
@@ -100,9 +101,9 @@ func (ec *execContext) remote(v js.Value, byValue bool, group string) (map[strin
 		}
 		return ro, nil
 	}
-	o, isObj := asObj(v)
+	o, isObj := jsport.AsObj(v)
 	if !isObj {
-		switch x := exportValue(v).(type) {
+		switch x := jsport.ExportValue(v).(type) {
 		case string:
 			return map[string]any{"type": "string", "value": x}, nil
 		case bool:
@@ -123,7 +124,7 @@ func (ec *execContext) remote(v js.Value, byValue bool, group string) (map[strin
 			return nil, err
 		}
 		typ := "object"
-		if _, fn := assertFunction(o.Value()); fn {
+		if _, fn := jsport.AssertFunction(o.Value()); fn {
 			typ = "function"
 		}
 		ro := map[string]any{"type": typ}
@@ -218,7 +219,7 @@ func (ec *execContext) funcSource(o *js.Object) string {
 	h := ec.t.helpersFor(ec.ctx)
 	if h.funcStr != nil {
 		if v, err := h.funcStr(o.Value()); err == nil {
-			return toStr(v)
+			return jsport.ToStr(v)
 		}
 	}
 	return "function () { [native code] }"
@@ -258,7 +259,7 @@ func nodeDescription(n *html.Node) string {
 func (ec *execContext) jsonValue(v js.Value) (any, error) {
 	h := ec.t.helpersFor(ec.ctx)
 	if h.stringify == nil {
-		return exportValue(v), nil
+		return jsport.ExportValue(v), nil
 	}
 	s, err := h.stringify(js.Undefined, v)
 	if err != nil {
@@ -267,7 +268,7 @@ func (ec *execContext) jsonValue(v js.Value) (any, error) {
 	if s.IsUndefined() {
 		return nil, nil
 	}
-	return jsontext.Value(toStr(s)), nil
+	return jsontext.Value(jsport.ToStr(s)), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -290,7 +291,7 @@ func (ec *execContext) exceptionDetails(err error) map[string]any {
 	case errors.As(err, &ex):
 		thrown = ex.Value()
 	case errors.As(err, &syn):
-		if v, e2 := jsConstruct(jsGet(vm.Global(), "SyntaxError"), js.Str(syn.Msg)); e2 == nil {
+		if v, e2 := jsport.Construct(jsport.Get(vm.Global(), "SyntaxError"), js.Str(syn.Msg)); e2 == nil {
 			thrown = v.Value()
 		}
 		d["lineNumber"] = syn.Line - 1
@@ -298,14 +299,14 @@ func (ec *execContext) exceptionDetails(err error) map[string]any {
 	case errors.As(err, &intr):
 		d["text"] = "Execution was terminated"
 	default:
-		if v, e2 := jsConstruct(jsGet(vm.Global(), "Error"), js.Str(err.Error())); e2 == nil {
+		if v, e2 := jsport.Construct(jsport.Get(vm.Global(), "Error"), js.Str(err.Error())); e2 == nil {
 			thrown = v.Value()
 		}
 	}
 	if !thrown.IsUndefined() {
 		ro, _ := ec.remote(thrown, false, "")
 		d["exception"] = ro
-		if o, ok := asObj(thrown); !ok || o.ClassName() != "Error" {
+		if o, ok := jsport.AsObj(thrown); !ok || o.ClassName() != "Error" {
 			d["text"] = "Uncaught"
 		}
 	}
@@ -334,7 +335,7 @@ func (ec *execContext) finishEval(r *request, v js.Value, err error, o evalOpts)
 		return
 	}
 	if o.awaitPromise {
-		if po, ok := asObj(v); ok {
+		if po, ok := jsport.AsObj(v); ok {
 			if po.IsPromise() {
 				ec.awaitPromise(r, po, po, o)
 				return
@@ -356,7 +357,7 @@ func (ec *execContext) awaitPromise(r *request, po *js.Object, p *js.Object, o e
 			d := ec.exceptionDetails(&js.Exception{})
 			d["exception"] = ro
 			d["text"] = "Uncaught (in promise)"
-			if obj, ok := asObj(val); ok && obj.ClassName() == "Error" {
+			if obj, ok := jsport.AsObj(val); ok && obj.ClassName() == "Error" {
 				d["text"] = "Uncaught (in promise) " + errorDescription(obj)
 			}
 			r.reply(map[string]any{"result": ro, "exceptionDetails": d}, nil)
@@ -369,18 +370,18 @@ func (ec *execContext) awaitPromise(r *request, po *js.Object, p *js.Object, o e
 		}
 		r.reply(map[string]any{"result": ro}, nil)
 	}
-	switch promiseState(p) {
+	switch jsport.PromiseState(p) {
 	case js.PromiseFulfilled:
-		settle(promiseResult(p), false)
+		settle(jsport.PromiseResult(p), false)
 		return
 	case js.PromiseRejected:
 		// Mark as handled, then report.
 		h := ec.t.helpersFor(ec.ctx)
 		if h.then != nil {
-			noop := newFn(ec.ctx.VM(), "", func(*js.Call) (js.Value, error) { return js.Undefined, nil })
+			noop := jsport.NewFn(ec.ctx.VM(), "", func(*js.Call) (js.Value, error) { return js.Undefined, nil })
 			_, _ = h.then(po.Value(), noop, noop)
 		}
-		settle(promiseResult(p), true)
+		settle(jsport.PromiseResult(p), true)
 		return
 	}
 	t := ec.t
@@ -396,12 +397,12 @@ func (ec *execContext) awaitPromise(r *request, po *js.Object, p *js.Object, o e
 		t.mu.Unlock()
 	}
 	vm := ec.ctx.VM()
-	onFul := newFn(vm, "", func(call *js.Call) (js.Value, error) {
+	onFul := jsport.NewFn(vm, "", func(call *js.Call) (js.Value, error) {
 		done()
 		settle(call.Arg(0), false)
 		return js.Undefined, nil
 	})
-	onRej := newFn(vm, "", func(call *js.Call) (js.Value, error) {
+	onRej := jsport.NewFn(vm, "", func(call *js.Call) (js.Value, error) {
 		done()
 		settle(call.Arg(0), true)
 		return js.Undefined, nil
@@ -409,7 +410,7 @@ func (ec *execContext) awaitPromise(r *request, po *js.Object, p *js.Object, o e
 	h := t.helpersFor(ec.ctx)
 	if h.then != nil {
 		_, _ = h.then(po.Value(), onFul, onRej)
-	} else if then, ok := assertFunction(jsGet(po, "then")); ok {
+	} else if then, ok := jsport.AssertFunction(jsport.Get(po, "then")); ok {
 		_, _ = then(po.Value(), onFul, onRej)
 	}
 }
@@ -526,7 +527,7 @@ func (ec *execContext) argValue(a callArgument) (js.Value, error) {
 		}
 		var x any
 		_ = json.Unmarshal(a.Value, &x, wire.Decode)
-		return toValue(vm, x), nil
+		return jsport.ToValue(vm, x), nil
 	}
 	return js.Undefined, nil
 }
@@ -612,7 +613,7 @@ func runtimeGetProperties(r *request) (any, error) {
 	var out []any
 	var ferr error
 	err := ec.onLoop(func(c *browser.Context) {
-		o, ok := asObj(ref.v)
+		o, ok := jsport.AsObj(ref.v)
 		if !ok {
 			return
 		}
@@ -626,28 +627,28 @@ func runtimeGetProperties(r *request) (any, error) {
 			return
 		}
 		arr := res.Object()
-		n := int(toInt(jsGet(arr, "length")))
+		n := int(jsport.ToInt(jsport.Get(arr, "length")))
 		for i := 0; i < n; i++ {
-			e := jsGet(arr, strconv.Itoa(i)).Object()
-			name := toStr(jsGet(e, "0"))
-			d := jsGet(e, "1").Object()
-			own := jsGet(e, "2").Truthy()
+			e := jsport.Get(arr, strconv.Itoa(i)).Object()
+			name := jsport.ToStr(jsport.Get(e, "0"))
+			d := jsport.Get(e, "1").Object()
+			own := jsport.Get(e, "2").Truthy()
 			prop := map[string]any{
 				"name":         name,
-				"configurable": jsGet(d, "configurable").Truthy(),
-				"enumerable":   jsGet(d, "enumerable").Truthy(),
+				"configurable": jsport.Get(d, "configurable").Truthy(),
+				"enumerable":   jsport.Get(d, "enumerable").Truthy(),
 				"isOwn":        own,
 			}
-			if g := jsGet(d, "get"); !g.IsUndefined() {
+			if g := jsport.Get(d, "get"); !g.IsUndefined() {
 				prop["get"], _ = ec.remote(g, false, ref.group)
 			}
-			if s := jsGet(d, "set"); !s.IsUndefined() {
+			if s := jsport.Get(d, "set"); !s.IsUndefined() {
 				prop["set"], _ = ec.remote(s, false, ref.group)
 			}
 			if _, isAcc := prop["get"]; !isAcc {
 				if _, isSet := prop["set"]; !isSet {
-					prop["value"], _ = ec.remote(jsGet(d, "value"), false, ref.group)
-					prop["writable"] = jsGet(d, "writable").Truthy()
+					prop["value"], _ = ec.remote(jsport.Get(d, "value"), false, ref.group)
+					prop["writable"] = jsport.Get(d, "writable").Truthy()
 				}
 			}
 			out = append(out, prop)

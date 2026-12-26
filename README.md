@@ -76,16 +76,18 @@ Scout is measured against the suites that browser vendors use:
 | Suite | Passed | Score |
 |---|---:|---:|
 | [Test262](https://github.com/tc39/test262), the JavaScript language | 53,688 of 54,111 files | **99.22%** |
-| [web-platform-tests](https://web-platform-tests.org), the web platform | 2,074,954 of 2,286,370 subtests | **90.75%** |
+| [web-platform-tests](https://web-platform-tests.org), the web platform | 2,096,990 of 2,286,370 subtests | **91.72%** |
 
 - **Test262** includes proposals that are not in the language yet, and
   counts the 35 skipped files as not passed. Of the 388 failures, only four
   are outside proposals. The score is the same with the JIT compilers off.
   [Details](js/README.md#conformance)
-- **web-platform-tests** counts strict passes in the last completed full run
-  of the `testharness.js` tests, in December 2026. A full run with the JIT
-  compilers off passed 2,081,354 subtests (91.03%). The two runs used
-  different commits, so the gap doesn't measure the compilers.
+- **web-platform-tests** includes `testharness.js` and WebDriver tests.
+  We count each passing subtest once if its URL and name match the
+  [December 2026 reference run](https://wpt.fyi/results/?run_id=5177600264372224)
+  and its harness succeeded. The table shows Scout at `bc1d650`. With the
+  JIT compilers off, Scout at `02e12d1` passed 2,081,354 subtests (91.03%).
+  The two runs used different commits, so the gap doesn't measure the compilers.
 
 You can [run both suites yourself](#tests). [Limitations](#limitations)
 lists what is missing.
@@ -121,7 +123,7 @@ That removes a class of bugs, not every bug:
 | **[Desktop app](#desktop-app)** | macOS 26+ on Apple silicon | `brew install --cask adrianliechti/tap/scout-app` |
 | | Windows 11 | `scoop install scout-app` |
 | **[Command line](#command-line)** | macOS | `brew install --cask adrianliechti/tap/scout-cli` |
-| | Windows | `scoop install scout` |
+| | Windows | `scoop install scout-cli` |
 | | Linux | [Download](https://github.com/adrianliechti/scout/releases/latest) |
 | **[iPhone and iPad](#iphone-and-ipad)** | iOS and iPadOS 17+ | Upcoming |
 
@@ -662,8 +664,7 @@ To publish, check out a clean `vX.Y.Z` tag and set `GITHUB_TOKEN` with
 write access to `adrianliechti/scout`, `adrianliechti/homebrew-tap` and
 `adrianliechti/scoop-bucket`. Run `task release` for both packages on the
 same GitHub release, or use `task release:cli` and `task release:app`
-individually. Homebrew gets `scout-cli` and `scout-app`. Scoop gets
-`scout` and `scout-app`.
+individually. Homebrew and Scoop both use `scout-cli` and `scout-app`.
 
 The macOS app and CLI use the **Scout** certificate pinned in
 `scripts/macos-release-identity`. The release Mac needs that certificate and

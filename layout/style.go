@@ -1222,19 +1222,18 @@ type Style struct {
 	NaturalRatio       float64
 	// ContentImage is a content: url() image. It replaces an element's
 	// content or supplies the image inside a ::before or ::after box.
-	ContentImage          string
-	ContentDensity        float64 // (as BackgroundLayer.Density)
-	ObjectFit             ObjectFit
-	ObjectPosition        [2]Length   // object-position x, y
-	ControlText           string      // the text shown in a form control (its value or placeholder), an img's (AltImage)
-	AltImage              AltImage    // an <img> without its image
-	Date                  *DateText   // of a date or time input
-	FieldSizingContent    bool        // size a control to its text (field-sizing)
-	ControlPlaceholder    bool        // ControlText is a placeholder
-	PlaceholderColor      color.NRGBA // of ::placeholder, when ControlPlaceholder
-	CaretColor            color.NRGBA
-	Transform             *Transform
-	transformOriginIgnore bool
+	ContentImage       string
+	ContentDensity     float64 // (as BackgroundLayer.Density)
+	ObjectFit          ObjectFit
+	ObjectPosition     [2]Length   // object-position x, y
+	ControlText        string      // the text shown in a form control (its value or placeholder), an img's (AltImage)
+	AltImage           AltImage    // an <img> without its image
+	Date               *DateText   // of a date or time input
+	FieldSizingContent bool        // size a control to its text (field-sizing)
+	ControlPlaceholder bool        // ControlText is a placeholder
+	PlaceholderColor   color.NRGBA // of ::placeholder, when ControlPlaceholder
+	CaretColor         color.NRGBA
+	Transform          *Transform
 	// ClipKind and ClipBox are the clip property (rect(top, right,
 	// bottom, left), on absolutely positioned boxes) or a clip-path
 	// inset(top right bottom left).

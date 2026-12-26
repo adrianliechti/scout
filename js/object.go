@@ -519,10 +519,6 @@ func (r *Runtime) newArrayFrom(vals []Value) *Object {
 	return new(arrayObject).init(r.rootShape, r.arrayProto, vals)
 }
 
-func (r *Runtime) newArray(n int) *Object {
-	return r.newArrayFrom(make([]Value, 0, n))
-}
-
 // ---------------------------------------------------------------------------
 // raw own-property manipulation (no checks)
 
@@ -1104,6 +1100,14 @@ func (r *Runtime) arrayDefineOwnProperty(o *Object, key Atom, d *PropertyDescrip
 func (r *Runtime) setArrayLengthProp(o *Object, v, receiver Value) bool {
 	r.lengthSets++
 	defer func() { r.lengthSets-- }()
+	// Arrays always own length. For a direct assignment its descriptor
+	// can stay on the stack.
+	if o.class == classArray && r.filling == nil {
+		if o.flags&objLengthReadonly != 0 {
+			return false
+		}
+		return r.arraySetLength(o, &PropertyDescriptor{Value: v, HasValue: true})
+	}
 	return r.ordinarySet(o, atomLength, v, receiver)
 }
 
@@ -1358,6 +1362,9 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 	}
 	if receiver.IsObject() && receiver.obj() == o && !o.isExotic() {
 		// own data property fast path
+		if o.class == classArray && key == atomLength {
+			return r.setArrayLengthProp(o, v, receiver)
+		}
 		if a := o.dense(); a != nil && key.isIndex() {
 			i := int(key.index())
 			if i < len(a.arr) && !a.arr[i].isEmpty() {
@@ -1410,15 +1417,9 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 		}
 		// add a new own property
 		if o.flags&objExtensible == 0 {
-			if o.class == classArray && key == atomLength {
-				return r.setArrayLengthProp(o, v, receiver)
-			}
 			return false
 		}
 		if o.class == classArray {
-			if key == atomLength {
-				return r.setArrayLengthProp(o, v, receiver)
-			}
 			if a := o.dense(); a != nil && key.isIndex() {
 				i := int(key.index())
 				if o.flags&objLengthReadonly != 0 && i >= len(a.arr) {

@@ -49,6 +49,7 @@ type lyState struct {
 	// anchors are the scroll anchors of scrolled elements, and of the
 	// viewport (nil), until they scroll again (scroll.go)
 	anchors   map[*html.Node]*html.Node
+	anchorY   float64                // cumulative movement of viewport anchors before scroll rounding (CSS px)
 	images    map[string]image.Image // decoded images (screenshots)
 	pdf       *pdfView               // sheets still waiting for their contents
 	pdfPages  nodeMap[image.Image]   // page drawings of a PDF document
@@ -597,10 +598,6 @@ func firstChildTag(n *html.Node, tag string) *html.Node {
 		}
 	}
 	return nil
-}
-
-func (c *Context) hiddenByAttr(n *html.Node) bool {
-	return c.hiddenBy(n, c.isConnected(n), nil)
 }
 
 func (c *Context) hiddenBy(n *html.Node, connected bool, st *cssState) bool {

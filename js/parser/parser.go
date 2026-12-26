@@ -292,13 +292,6 @@ func (p *Parser) isPlainIdent(t Token) bool {
 	return !strictReserved(t.Value)
 }
 
-func (p *Parser) tokText(t Token) string {
-	if t.End > t.Pos && t.End <= len(p.lex.src) {
-		return p.lex.src[t.Pos:t.End]
-	}
-	return t.Type.String()
-}
-
 func (p *Parser) next() {
 	p.prevEnd = p.tok.End
 	p.prev.Type, p.prev.Pos = p.tok.Type, p.tok.Pos

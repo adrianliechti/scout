@@ -2,8 +2,7 @@
 
 The browser runs JavaScript on scout's own engine, `scout/js`. Before that it
 ran on goja, with esbuild lowering modern syntax and converting ES modules to
-CommonJS. This file describes how the bindings sit on the engine, and how to
-port code that was written for goja. `tools/gojaport` does most of that work.
+CommonJS. This file describes how the bindings sit on the engine.
 
 ## Event loop
 
@@ -13,7 +12,9 @@ frames and its workers all run on it.
 - Timers and queued tasks run one at a time, in the order they became due:
   a timer when it is due, a task when it was queued. `Context.post` queues a
   task of a document's, `Page.post` one of the page's. `Page.DoFirst` goes
-  ahead of both, for a window's frames and input.
+  ahead of both, for a window's frames and input. After a frame the page's
+  own tasks have a turn of up to 100 ms (`firstTurn`): a busy page still
+  shows how far it is, and isn't slowed down by more frames than that takes.
 - Chrome runs other sites' frames in processes and workers on threads of
   their own. Here both are in a second lane, which gets a quarter of the
   time while the page has work waiting (`asideShare`) and all of it
@@ -185,7 +186,7 @@ methods. They back exotic host objects:
 
 ## Helpers (internal/jsport)
 
-The code that `tools/gojaport` emits calls short unexported helpers:
+The bindings call short unexported helpers:
 
 - conversions: `toStr`, `toNum`, `toInt`, `toObj`, `exportValue`, `toValue`,
   `exportTo`;
@@ -194,11 +195,9 @@ The code that `tools/gojaport` emits calls short unexported helpers:
 - functions: `newFn`, `assertFunction`, `jsConstruct`;
 - errors: `must`, `throwErr`, and the others.
 
-They are implemented once in `internal/jsport`. Each package that uses them
-has a wrapper file: `browser/jsbind.go`, `cdp/jsport.go`, `agent/jsport.go`
-and `ax/jsport.go`. A wrapper file is identical in every package except for
-its package clause. `catchThrow` has to call `recover` itself, so each
-package defines its own copy.
+They are implemented in `internal/jsport`, which the other packages use
+directly; `browser/jsbind.go` has the short names. `catchThrow` has to call
+`recover` itself, so it is a copy of `jsport.CatchThrow`.
 
 Conversions that run user code (`toStr` of an object, `jsGet` of a getter)
 throw through `*hostThrow`. Use them only inside bindings, or defer
@@ -543,99 +542,3 @@ Automation clients are not visible either:
 `world_test.go`, `input_mouse_test.go`, `cdp/serialize_test.go`,
 `webdriver/bidi_serialize_test.go`, `TestCDPFlow`, `TestHelpersInvisible`
 and `TestAgentInputTrusted` check this.
-
-## tools/gojaport
-
-The codemod type-checks goja-era sources with go/types and rewrites the
-patterns that repeat. Run it from a goja-era tree:
-
-    go build -o gojaport tools/gojaport/main.go   # //go:build ignore: not part of ./...
-    ./gojaport -src <goja-era root> -dst <out root> [-stats] browser cdp agent ax
-
-It handles the following patterns:
-
-- **Types:** `goja.Value` and `*goja.Object` become `js.Value` and
-  `*js.Object`, and similarly for the other types.
-- **Function signatures:**
-  - natives: `func(goja.FunctionCall) goja.Value` becomes
-    `func(*js.Call) (js.Value, error)`;
-  - getters and setters, detected from their call sites or from a first
-    parameter named `this`;
-  - constructors: `this` becomes a parameter;
-  - function types in parameters, fields and variables.
-- **Returns:** return statements gain the error result. Natives, getters
-  and setters that panic with `vm.NewTypeError` or `NewGoError`, or that
-  call `c.throwType` or `c.throwDOM`, return the error instead. Return
-  statements made unreachable by that are dropped.
-- **Arguments:** `call.Argument(i)` becomes `call.Arg(i)`, and the typed
-  argument accessors are rewritten too.
-- **Method calls:**
-  - Value methods: `String`, `ToInteger`, `Export`, `SameAs` and so on;
-  - Object methods: `Get`, `Set`, `Keys`, `DefineDataProperty` and so on;
-  - Runtime methods: `ToValue` by static type, `NewArray`, `NewTypeError`,
-    `RunString`, `New` and so on.
-- **Assertions and comparisons:**
-  - `x.(*goja.Object)` assertions;
-  - `v == nil` checks;
-  - Value-to-Object comparisons.
-- **Field and map access:**
-  - `c.nodes[o]` becomes `c.nodeOfObj(o)` or `o.SetHost(n)`;
-  - `c.vm` becomes `c.realm`.
-- **Promises and conversions:**
-  - promise resolve calls;
-  - implicit `*Object`-to-Value conversions;
-  - calls to converted natives are wrapped in `must`.
-
-### Merging new goja-era code
-
-`tools/gojaport/remerge.sh BASE NEW pkg...` merges a new codemod output
-into the working tree file by file, as a three-way merge:
-
-- **base**: the codemod output that the port started from. That is
-  commit `3bb5ece`, "raw codemod output". You can also regenerate it with
-  the codemod that was current then.
-- **theirs**: the codemod output of the new goja-era sources.
-- **mine**: the hand-fixed port in the working tree.
-
-Edits that were made by hand show up as conflicts only where the new code
-touched the same lines.
-
-The merge of main 54362f6 (commit 3487ffe) used it this way: base = the
-codemod output of 33c1b08, theirs = the codemod output of 54362f6, both
-completed with the unchanged (goja-free) files of their trees; 104 browser
-files merged, 8 with conflicts.
-
-### Hand-fix patterns (not automated)
-
-1. `goja.DynamicObject` implementations: add `dynLen()` if the type is
-   indexed, and create the object with `c.newDynamic(kind, d, proto)`.
-2. Helpers called from constructors that used `call.This`: add a
-   `this *js.Object` parameter. The codemod leaves `GOJAPORT_CTOR_THIS`
-   placeholders, for example in `htmlConstruct` and `constructEvent`.
-3. `Export().(goja.ArrayBuffer)` and views: use `o.Bytes()` or
-   `arrayBufferBytes`.
-4. `vm.ExportTo(v, &dst)`: use `exportTo`, which supports `*[]string` and
-   `*[][]string`.
-5. Type checks on values:
-   - `.(*goja.Symbol)` becomes `v.IsSymbol()`;
-   - `ExportType()` checks become `v.IsString()` and the like;
-   - `Export().(*goja.Promise)` becomes `v.Object().IsPromise()`;
-   - `o.GetSymbol(sym)` becomes `o.GetAtom(js.SymbolX)`.
-6. Building a call object: `goja.FunctionCall{Arguments: ...}` becomes
-   "pass the `*js.Call` through".
-7. Promise resolvers stored in fields or maps: `func(interface{}) error`
-   becomes `func(js.Value)`.
-8. `switch o := v.(type) { case *goja.Object: ... }` becomes
-   `switch o := v.Object(); { case o != nil: ... }`.
-9. `js.Value(nil)` becomes `js.Undefined`.
-10. `*goja.CompilerSyntaxError`: use `*parser.SyntaxError` from
-    `js.Compile`. `RunScript` throws a SyntaxError `*js.Exception` instead.
-11. One native function object installed on two prototypes: share the Go
-    closure instead.
-12. Files that use goja values without importing goja are not rewritten.
-    Examples are callers of the browser API in agent/ and cmd/ that call
-    `ToBoolean` or `ToInteger`. Fix them by hand.
-13. The goja-era membrane, the `requireNew` wrappers, esbuild lowering and
-    the CommonJS module emulation are gone. Code that relied on them needs
-    the engine-native equivalent: shared objects, `ClassSpec.Call`, native
-    syntax, and `LoadModule` or `import()`.

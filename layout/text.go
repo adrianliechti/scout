@@ -646,16 +646,6 @@ func graphemes(s string) int {
 	return n
 }
 
-// shapes reports whether text in style st may have ligatures or kerning.
-func (lc *lctx) shapes(st *Style) bool {
-	if st.IconFont {
-		return false
-	}
-	m := lc.metrics(st)
-	run := st.NewRun(m.f, m.size)
-	return run.Ligating() || run.Contextual() || run.Kerns()
-}
-
 // breakMode returns how the style has text broken into lines.
 func (s *Style) breakMode() linebreak.Mode {
 	var m linebreak.Mode

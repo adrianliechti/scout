@@ -335,10 +335,12 @@ func (b *svgBuild) glyphs(out *svgNode, t *svgTextLayout, i, j int, buf *sfnt.Bu
 				slant = -obliqueSlant * k
 			}
 			m = m.mul(svgMatrix{k, 0, slant, k, 0, 0})
-			q := o.mapped(m.apply)
-			pa.ops = append(pa.ops, q.ops...)
+			if pa.ops == nil {
+				pa.ops = make([]pathOp, 0, min(j-i, 16)*len(o.ops))
+			}
+			pa.addMapped(o, m.apply)
 			if g.Bold {
-				bold.ops = append(bold.ops, q.ops...)
+				bold.addMapped(o, m.apply)
 				thick = fakeBold(size)
 			}
 		}
@@ -460,8 +462,7 @@ func (b *svgBuild) textLine(out *svgNode, t *svgTextLayout, i, j int, kind strin
 		m := svgMatrix{cos, sin, -sin, cos, c.x, c.y}
 		var q pen
 		q.svgRect(x0, y, x1-x0, thick, 0, 0)
-		r := q.path.mapped(m.apply)
-		p.ops = append(p.ops, r.ops...)
+		p.addMapped(&q.path, m.apply)
 	}
 	if len(p.ops) == 0 {
 		return

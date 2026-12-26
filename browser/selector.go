@@ -1268,12 +1268,6 @@ func compileSelector(sel string) (*selectorList, error) {
 	return l, err
 }
 
-// validSelector reports whether sel parses as a selector list.
-func validSelector(sel string) bool {
-	_, err := compileSelector(sel)
-	return err == nil
-}
-
 // ---------------------------------------------------------------------------
 // Matching
 
@@ -2657,62 +2651,6 @@ func (m *selMatcher) queryAll(l *selectorList, root *html.Node, first bool) []*h
 		n = n.NextSibling
 	}
 	return out
-}
-
-// matchesSelector reports whether n matches the selector list sel as a
-// style rule of n's document would (:scope is the root element).
-func (c *Context) matchesSelector(n *html.Node, sel string) (bool, error) {
-	l, err := compileSelector(sel)
-	if err != nil {
-		return false, err
-	}
-	return c.newSelMatcher(n, c.ownerDocument(n)).matchList(l, n), nil
-}
-
-// matchStyleSelector is the cascade entry point. host is the shadow host
-// when the rule comes from a shadow tree's style sheet (:host matches it,
-// and it is featureless there), nil for document style sheets. pseudo
-// selects rules targeting that pseudo-element of n ("before", "after",
-// "marker", "placeholder"...; "" for n itself). It returns whether a
-// selector of the list matches and the highest specificity among those that
-// do (a<<16 | b<<8 | c).
-func (c *Context) matchStyleSelector(n *html.Node, sel string, host *html.Node, pseudo string) (bool, uint32, error) {
-	l, err := compileSelector(sel)
-	if err != nil {
-		return false, 0, err
-	}
-	matched, spec := c.newStyleMatcher(n, host).matchRule(l, n, pseudo)
-	return matched, spec, nil
-}
-
-// newStyleMatcher returns a matcher for style rules of ref's document (or
-// of host's shadow tree when host is set). Reusing one matcher for many
-// elements shares the :has() and nth-index caches; it must not outlive a
-// DOM mutation or a state change.
-func (c *Context) newStyleMatcher(ref, host *html.Node) *selMatcher {
-	m := c.newSelMatcher(ref, c.ownerDocument(ref))
-	if host != nil {
-		m.host, m.hostRoot = host, c.shadowRoots.get(host)
-	}
-	return m
-}
-
-// matchRule matches n (or its pseudo-element) against a compiled selector
-// list, returning the highest specificity among the matching selectors.
-func (m *selMatcher) matchRule(l *selectorList, n *html.Node, pseudo string) (bool, uint32) {
-	matched, spec := false, uint32(0)
-	for _, cs := range l.sels {
-		if cs.pseudo != pseudo {
-			continue
-		}
-		if m.matchFrom(cs, len(cs.comps)-1, n) == mrMatch {
-			matched = true
-			if cs.spec > spec {
-				spec = cs.spec
-			}
-		}
-	}
-	return matched, spec
 }
 
 // headingLevel returns the heading level (1 to 9) of an h1-h6 element, or

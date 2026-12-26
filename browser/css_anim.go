@@ -624,7 +624,13 @@ func (c *Context) cssHasEffects(k cssStyleKey) bool {
 // other values at the current frame.
 func (c *Context) cssAnimTick(st *cssState) {
 	a := st.anim
-	if a == nil || len(a.elems) == 0 {
+	if a == nil {
+		return
+	}
+	if len(a.elems) == 0 {
+		// Stop sampling while idle. The next style change must start a
+		// transition at its own frame time, even if the last sample is old.
+		a.sampled = 0
 		return
 	}
 	now := c.cssAnimFrame()
@@ -1534,22 +1540,6 @@ func (c *Context) cssAnimEvent(k cssStyleKey, typ, name string, elapsed float64)
 	if t, ok := asObj(c.wrap(k.n)); ok {
 		c.dispatch(t, ev)
 	}
-}
-
-// cssKeyframeNames lists the @keyframes names usable in a tree.
-func (c *Context) cssKeyframeNames(root *html.Node) map[string]bool {
-	out := map[string]bool{}
-	for r := root; r != nil; {
-		for _, k := range c.cssScopeFor(r).keyframes {
-			out[k.name] = true
-		}
-		h := c.shadowHosts.get(r)
-		if h == nil {
-			break
-		}
-		r = rootOf(h)
-	}
-	return out
 }
 
 func cssAnimList(s string) []string {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/adrianliechti/scout/layout"
@@ -227,6 +228,38 @@ func TestBlurBoxes(t *testing.T) {
 		n, size, off := blurBoxes(tc.sigma)
 		if n != tc.n || size != tc.size || off != tc.offs {
 			t.Errorf("sigma %v: %d boxes %v at %v, want %d %v at %v", tc.sigma, n, size, off, tc.n, tc.size, tc.offs)
+		}
+	}
+}
+
+// Cutting a repaint short must not change the blur of pixels that
+// still have all their neighbours in the cropped image.
+func TestBlurCrop(t *testing.T) {
+	const n, start, end = 4096, 768, 3072
+	for _, ch := range []int{1, 4} {
+		rng := rand.New(rand.NewPCG(1, 2))
+		src := make([]byte, n*ch)
+		for i := range src {
+			src[i] = byte(rng.Uint32())
+		}
+		for _, sigma := range []float64{6, 10, 20, 72} {
+			pad := blurReach(sigma)
+			for _, vertical := range []bool{false, true} {
+				blur := func(line []byte) []byte {
+					p := bytes.Clone(line)
+					if vertical {
+						blurColumns(p, ch, 1, len(p)/ch, ch, sigma, false)
+					} else {
+						blurRows(p, len(p), len(p)/ch, 1, ch, sigma, false)
+					}
+					return p[pad*ch : len(p)-pad*ch]
+				}
+				full := blur(src)
+				crop := blur(src[start*ch : end*ch])
+				if !bytes.Equal(full[start*ch:start*ch+len(crop)], crop) {
+					t.Errorf("crop changed blur: channels %d, sigma %g, vertical %t", ch, sigma, vertical)
+				}
+			}
 		}
 	}
 }

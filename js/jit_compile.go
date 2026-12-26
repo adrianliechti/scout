@@ -940,7 +940,7 @@ func (c *jitCompiler) reserve(p, f int) {
 				usedP |= 1 << e.reg
 			}
 		}
-		full := func(e *entry) bool { return false }
+		var full func(e *entry) bool
 		switch {
 		case np+p > masm.NumP:
 			full = (*entry).usesP

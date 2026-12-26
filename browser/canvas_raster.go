@@ -31,6 +31,25 @@ func (m mat6) apply(p vec) vec {
 	return vec{m[0]*p.x + m[2]*p.y + m[4], m[1]*p.x + m[3]*p.y + m[5]}
 }
 
+func (m mat6) rect(x, y, w, h float64) [4]vec {
+	return [4]vec{m.apply(vec{x, y}), m.apply(vec{x + w, y}), m.apply(vec{x + w, y + h}), m.apply(vec{x, y + h})}
+}
+
+// pixelRect reports whether the four edges lie on pixel boundaries, so
+// that every pixel inside the bounds is fully covered.
+func pixelRect(p []vec) bool {
+	if len(p) != 4 {
+		return false
+	}
+	a, b, c, d := p[0], p[1], p[2], p[3]
+	if !(a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y ||
+		a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) {
+		return false
+	}
+	whole := func(v float64) bool { return math.Abs(v) <= 1<<24 && v == math.Trunc(v) }
+	return whole(a.x) && whole(a.y) && whole(c.x) && whole(c.y)
+}
+
 // mul returns m·n: n applies first.
 func (m mat6) mul(n mat6) mat6 {
 	return mat6{
@@ -79,6 +98,48 @@ type cvSub struct {
 	closed bool
 }
 
+// cvShape holds the device polygons for one draw. A stroke simplified
+// from several overlapping polygons keeps their sample-line coverage,
+// even if the result happens to be convex.
+type cvShape struct {
+	polys   [][]vec
+	sampled bool
+}
+
+// cvGeometry owns the scratch space for one path, up to and including
+// rasterization or hit testing. The subs, lines and polygons are views
+// into the point and segment buffers and must not outlive the draw.
+type cvGeometry struct {
+	cvShape
+	commands []float64
+	subs     []cvSub
+	segs     []cvSeg
+	lines    []polyline
+	points   []vec
+	outline  []vec
+	round    []vec
+}
+
+var cvGeometries = sync.Pool{New: func() any { return new(cvGeometry) }}
+
+func newGeometry() *cvGeometry { return cvGeometries.Get().(*cvGeometry) }
+
+func (g *cvGeometry) release() {
+	// Don't retain unusually large paths or older arrays from before a grow.
+	if cap(g.commands) > 1<<16 || cap(g.segs) > 1<<14 || cap(g.subs) > 1<<14 ||
+		cap(g.lines) > 1<<14 || cap(g.polys) > 1<<15 || cap(g.points) > 1<<16 || cap(g.outline) > 1<<16 {
+		return
+	}
+	clear(g.subs)
+	clear(g.lines)
+	clear(g.polys)
+	g.sampled = false
+	g.subs, g.segs = g.subs[:0], g.segs[:0]
+	g.lines, g.points = g.lines[:0], g.points[:0]
+	g.polys, g.outline = g.polys[:0], g.outline[:0]
+	cvGeometries.Put(g)
+}
+
 // Path commands as canvas.js encodes them in an array of numbers.
 const (
 	cvMove  = 0 // x y
@@ -87,62 +148,49 @@ const (
 	cvClose = 3
 )
 
-// parseCvPath decodes the commands.
-func parseCvPath(d []float64) []cvSub {
+// parse decodes the commands.
+func (g *cvGeometry) parse(d []float64) []cvSub {
 	n := len(d)
 	f := func(i int) float64 { return d[i] }
-	var subs []cvSub
-	cur := -1
+	var cur *cvSub
+	start := 0
 	for i := 0; i < n; {
 		switch int(f(i)) {
 		case cvMove:
 			if i+2 >= n {
-				return subs
+				return g.subs
 			}
-			subs = append(subs, cvSub{start: vec{f(i + 1), f(i + 2)}})
-			cur = len(subs) - 1
+			g.subs = append(g.subs, cvSub{start: vec{f(i + 1), f(i + 2)}})
+			cur, start = &g.subs[len(g.subs)-1], len(g.segs)
 			i += 3
 		case cvLine:
 			if i+2 >= n {
-				return subs
+				return g.subs
 			}
-			if cur >= 0 {
-				subs[cur].segs = append(subs[cur].segs, cvSeg{p: [3]vec{{f(i + 1), f(i + 2)}}})
+			if cur != nil {
+				g.segs = append(g.segs, cvSeg{p: [3]vec{{f(i + 1), f(i + 2)}}})
+				cur.segs = g.segs[start:]
 			}
 			i += 3
 		case cvCubic:
 			if i+6 >= n {
-				return subs
+				return g.subs
 			}
-			if cur >= 0 {
-				subs[cur].segs = append(subs[cur].segs, cvSeg{cubic: true, p: [3]vec{{f(i + 1), f(i + 2)}, {f(i + 3), f(i + 4)}, {f(i + 5), f(i + 6)}}})
+			if cur != nil {
+				g.segs = append(g.segs, cvSeg{cubic: true, p: [3]vec{{f(i + 1), f(i + 2)}, {f(i + 3), f(i + 4)}, {f(i + 5), f(i + 6)}}})
+				cur.segs = g.segs[start:]
 			}
 			i += 7
 		case cvClose:
-			if cur >= 0 {
-				subs[cur].closed = true
+			if cur != nil {
+				cur.closed = true
 			}
 			i++
 		default:
-			return subs
+			return g.subs
 		}
 	}
-	return subs
-}
-
-func transformSubs(subs []cvSub, m mat6) []cvSub {
-	if m == identity6 {
-		return subs
-	}
-	out := make([]cvSub, len(subs))
-	for i, s := range subs {
-		t := cvSub{start: m.apply(s.start), closed: s.closed, segs: make([]cvSeg, len(s.segs))}
-		for j, sg := range s.segs {
-			t.segs[j] = cvSeg{cubic: sg.cubic, p: [3]vec{m.apply(sg.p[0]), m.apply(sg.p[1]), m.apply(sg.p[2])}}
-		}
-		out[i] = t
-	}
-	return out
+	return g.subs
 }
 
 // polyline is a flattened subpath.
@@ -152,12 +200,23 @@ type polyline struct {
 }
 
 // flatten turns curves into lines no further than tol from them.
-func flatten(subs []cvSub, tol float64) []polyline {
-	out := make([]polyline, 0, len(subs))
+func (g *cvGeometry) flatten(subs []cvSub, m mat6, tol float64) []polyline {
+	transform := m != identity6
+	pts := g.points
 	for _, s := range subs {
-		pts := []vec{s.start}
+		start := len(pts)
 		cur := s.start
+		if transform {
+			cur = m.apply(cur)
+		}
+		pts = append(pts, cur)
 		for _, sg := range s.segs {
+			if transform {
+				sg.p[0] = m.apply(sg.p[0])
+				if sg.cubic {
+					sg.p[1], sg.p[2] = m.apply(sg.p[1]), m.apply(sg.p[2])
+				}
+			}
 			if !sg.cubic {
 				pts = append(pts, sg.p[0])
 				cur = sg.p[0]
@@ -180,9 +239,10 @@ func flatten(subs []cvSub, tol float64) []polyline {
 			}
 			cur = p3
 		}
-		out = append(out, polyline{pts: pts, closed: s.closed})
+		g.lines = append(g.lines, polyline{pts: pts[start:len(pts):len(pts)], closed: s.closed})
 	}
-	return out
+	g.points = pts
+	return g.lines
 }
 
 // ---------------------------------------------------------------------------
@@ -197,48 +257,130 @@ type cvStrokeStyle struct {
 	dashOffset float64
 }
 
-// strokeOutline returns polygons whose nonzero union is the stroke of the
-// polylines (all in the same space; tol is the flattening tolerance).
-func strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
+// reserveOutline allocates n consecutive points in this draw's outline.
+func (g *cvGeometry) reserveOutline(n int) []vec {
+	start := len(g.outline)
+	g.outline = slices.Grow(g.outline, n)[:start+n]
+	return g.outline[start : start+n : start+n]
+}
+
+// strokeStrip traces both sides of a continuous stroke. At each bend
+// the inner edges meet at the intersection of the two offset lines.
+// If adjacent bends would use up a segment, keep the separate segment
+// and join polygons instead: the inner edge could otherwise turn back.
+func (g *cvGeometry) strokeStrip(pts []vec, st cvStrokeStyle) bool {
+	if len(pts) == 2 {
+		if st.cap != "square" {
+			return false
+		}
+	} else if st.cap == "round" || st.join == "round" {
+		return false
+	}
+	hw := st.width / 2
+	d := pts[1].sub(pts[0])
+	length := d.len()
+	if !(length > 0) || math.IsInf(length, 0) {
+		return false
+	}
+	d = d.mul(1 / length)
+	normal := func(d vec) vec { return vec{d.y, -d.x}.mul(hw) }
+	n := normal(d)
+	a := pts[0]
+	if st.cap == "square" {
+		a = a.sub(d.mul(hw))
+	}
+	// Build the two sides from opposite ends, allowing for bevels.
+	size := len(g.outline)
+	p := g.reserveOutline(3*len(pts) - 2)
+	lo, hi := 1, len(p)-1
+	p[0], p[hi] = a.add(n), a.sub(n)
+	used := 0.0
+	for i := 1; i < len(pts)-1; i++ {
+		v := pts[i]
+		next := pts[i+1].sub(v)
+		l := next.len()
+		next = next.mul(1 / l)
+		cross, denom := d.cross(next), 1+d.dot(next)
+		// The old inside corner must also fit in the adjoining segment,
+		// even when it projects past the intersection at a shallow bend.
+		run := hw * math.Abs(cross) / min(1, denom)
+		// At a reversal even a zero cross product can have a nonzero
+		// denominator from rounding the two unit vectors.
+		if !(denom > 1e-6 && used+run < length && run < l) {
+			g.outline = g.outline[:size]
+			return false
+		}
+		n1 := normal(next)
+		off := n.add(n1).mul(1 / denom)
+		bevel := st.join != "miter" || 1/math.Sqrt(denom/2) > st.miterLimit
+		if bevel && cross > 0 {
+			p[lo], p[lo+1] = v.add(n), v.add(n1)
+			lo += 2
+		} else {
+			p[lo] = v.add(off)
+			lo++
+		}
+		if bevel && cross < 0 {
+			p[hi-1], p[hi-2] = v.sub(n), v.sub(n1)
+			hi -= 2
+		} else {
+			hi--
+			p[hi] = v.sub(off)
+		}
+		d, n, used, length = next, n1, run, l
+	}
+	b := pts[len(pts)-1]
+	if st.cap == "square" {
+		b = b.add(d.mul(hw))
+	}
+	p[lo], p[lo+1] = b.add(n), b.sub(n)
+	end := lo + 2 + copy(p[lo+2:], p[hi:])
+	g.outline = g.outline[:size+end]
+	g.polys = append(g.polys, p[:end:end])
+	g.sampled = true
+	return true
+}
+
+// strokeOutline consumes the flattened lines and returns polygons whose
+// nonzero union is the stroke. tol is the flattening tolerance.
+func (g *cvGeometry) strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
 	subs := pruneLines(lines)
 	if len(st.dash) > 0 {
 		subs = pruneLines(dashLines(subs, st.dash, st.dashOffset))
+	} else if len(subs) == 1 && !subs[0].closed && g.strokeStrip(subs[0].pts, st) {
+		return g.polys
 	}
+	return g.strokePieces(subs, st, tol)
+}
+
+// strokePieces builds the stroke from the union of its segments, joins
+// and end caps. Adjacent segments may overlap arbitrarily.
+func (g *cvGeometry) strokePieces(subs []polyline, st cvStrokeStyle, tol float64) [][]vec {
 	hw := st.width / 2
-	var out [][]vec
-	var arena []vec // the points of the polygons
 	add := func(pts ...vec) {
 		area := 0.0
-		for i := range pts {
-			j := (i + 1) % len(pts)
-			area += pts[i].cross(pts[j])
+		for i := 1; i < len(pts); i++ {
+			area += pts[i-1].cross(pts[i])
 		}
+		area += pts[len(pts)-1].cross(pts[0])
 		if area == 0 || math.IsNaN(area) {
 			return
 		}
 		if area < 0 {
-			for i, j := 0, len(pts)-1; i < j; i, j = i+1, j-1 {
-				pts[i], pts[j] = pts[j], pts[i]
-			}
+			slices.Reverse(pts)
 		}
-		if len(arena)+len(pts) > cap(arena) {
-			arena = make([]vec, 0, max(2*cap(arena), 32, len(pts)))
-		}
-		k := len(arena)
-		arena = append(arena, pts...)
-		out = append(out, arena[k:len(arena):len(arena)])
+		p := g.reserveOutline(len(pts))
+		copy(p, pts)
+		g.polys = append(g.polys, p)
 	}
-	var round []vec
 	disc := func(c vec) {
 		n := 8
 		if hw > tol {
 			n = int(math.Ceil(math.Pi / math.Acos(1-tol/hw)))
 		}
 		n = max(8, min(n, 360))
-		if cap(round) < n {
-			round = make([]vec, n)
-		}
-		pts := round[:n]
+		g.round = slices.Grow(g.round[:0], n)[:n]
+		pts := g.round
 		for i := range pts {
 			a := 2 * math.Pi * float64(i) / float64(n)
 			pts[i] = vec{c.x + hw*math.Cos(a), c.y + hw*math.Sin(a)}
@@ -294,45 +436,44 @@ func strokeOutline(lines []polyline, st cvStrokeStyle, tol float64) [][]vec {
 		if s.closed {
 			nseg = k
 			if st.join == "miter" {
-				if ring := strokeRing(pts, hw, st.miterLimit); ring != nil {
-					out = append(out, ring...)
+				if g.strokeRing(pts, hw, st.miterLimit) {
 					continue
 				}
 			}
 		}
-		dir := func(i int) vec { // direction of segment i
-			a, b := pts[i], pts[(i+1)%k]
-			d := b.sub(a)
-			return d.mul(1 / d.len())
-		}
+		var first, prev vec
 		for i := 0; i < nseg; i++ {
-			a, b := pts[i], pts[(i+1)%k]
-			n := normal(dir(i))
+			j := i + 1
+			if j == k {
+				j = 0
+			}
+			a, b := pts[i], pts[j]
+			d := b.sub(a)
+			d = d.mul(1 / d.len())
+			n := normal(d)
 			add(a.add(n), b.add(n), b.sub(n), a.sub(n))
-		}
-		for i := 1; i < nseg; i++ {
-			join(pts[i], dir(i-1), dir(i))
+			if i == 0 {
+				first = d
+			} else {
+				join(a, prev, d)
+			}
+			prev = d
 		}
 		if s.closed {
-			join(pts[0], dir(nseg-1), dir(0))
+			join(pts[0], prev, first)
 		} else {
-			capAt(pts[0], dir(0).mul(-1))
-			capAt(pts[k-1], dir(nseg-1))
+			capAt(pts[0], first.mul(-1))
+			capAt(pts[k-1], prev)
 		}
 	}
-	return out
+	return g.polys
 }
 
-// pruneLines drops zero-length segments and subpaths without lines.
+// pruneLines drops zero-length segments and subpaths without lines in place.
 func pruneLines(lines []polyline) []polyline {
-	var subs []polyline
+	subs := lines[:0]
 	for _, l := range lines {
-		pts := make([]vec, 0, len(l.pts))
-		for _, p := range l.pts {
-			if len(pts) == 0 || p != pts[len(pts)-1] {
-				pts = append(pts, p)
-			}
-		}
+		pts := slices.Compact(l.pts)
 		if l.closed && len(pts) > 1 && pts[len(pts)-1] == pts[0] {
 			pts = pts[:len(pts)-1]
 		}
@@ -418,36 +559,53 @@ func polysBounds(polys [][]vec) image.Rectangle {
 	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 	for _, p := range polys {
 		for _, v := range p {
-			minX, minY = math.Min(minX, v.x), math.Min(minY, v.y)
-			maxX, maxY = math.Max(maxX, v.x), math.Max(maxY, v.y)
+			minX, minY = min(minX, v.x), min(minY, v.y)
+			maxX, maxY = max(maxX, v.x), max(maxY, v.y)
 		}
 	}
 	if minX > maxX || minY > maxY {
 		return image.Rectangle{}
 	}
-	clamp := func(v float64) int { return int(math.Max(-1<<30, math.Min(1<<30, v))) }
+	clamp := func(v float64) int { return int(max(-1<<30, min(1<<30, v))) }
 	return image.Rect(clamp(math.Floor(minX)), clamp(math.Floor(minY)), clamp(math.Ceil(maxX)), clamp(math.Ceil(maxY)))
 }
 
 // cvCover is the antialiased coverage (0-1) of a shape in r, row by row.
 // What isn't 0 in the row y from the top is in [span[2y], span[2y+1]).
 type cvCover struct {
-	r    image.Rectangle
-	a    []float32
-	span []int32
+	r      image.Rectangle
+	a      []float32
+	span   []int32
+	offset []int32 // start of each span in a when packed for the cache
+}
+
+var cvCovers = sync.Pool{New: func() any { return new(cvCover) }}
+
+func newCover(r image.Rectangle) *cvCover {
+	c := cvCovers.Get().(*cvCover)
+	c.r = r
+	c.a = zeroFloats(c.a, r.Dx()*r.Dy())
+	c.span = slices.Grow(c.span[:0], 2*r.Dy())[:2*r.Dy()]
+	clear(c.span)
+	return c
 }
 
 // release returns the coverage to the pool; it is unusable then.
 func (c *cvCover) release() {
-	putF32(c.a)
-	c.a = nil
+	if cap(c.a) <= cvMaxFloats && cap(c.span) <= 1<<17 {
+		cvCovers.Put(c)
+	}
 }
 
-// row returns the row y and where its first and last covered pixels are.
+// row returns the covered span of row y and its bounds relative to r.
 func (c *cvCover) row(y int) (row []float32, lo, hi int) {
 	y -= c.r.Min.Y
-	w := c.r.Dx()
-	return c.a[y*w : (y+1)*w], int(c.span[2*y]), int(c.span[2*y+1])
+	lo, hi = int(c.span[2*y]), int(c.span[2*y+1])
+	start := y*c.r.Dx() + lo
+	if c.offset != nil {
+		start = int(c.offset[y])
+	}
+	return c.a[start : start+hi-lo], lo, hi
 }
 
 // union adds the coverage of a shape whose rectangle is in c's: the larger
@@ -459,14 +617,16 @@ func (c *cvCover) union(o *cvCover) {
 		if lo >= hi {
 			continue
 		}
-		to, a, b := c.row(y)
-		for i := lo; i < hi; i++ {
-			to[i+dx] = max(to[i+dx], from[i])
+		at := 2 * (y - c.r.Min.Y)
+		a, b := int(c.span[at]), int(c.span[at+1])
+		start := (y-c.r.Min.Y)*c.r.Dx() + dx + lo
+		to := c.a[start : start+len(from)]
+		for i, v := range from {
+			to[i] = max(to[i], v)
 		}
 		if a < b {
 			lo, hi = min(lo, a-dx), max(hi, b-dx)
 		}
-		at := 2 * (y - c.r.Min.Y)
 		c.span[at], c.span[at+1] = int32(lo+dx), int32(hi+dx)
 	}
 }
@@ -474,44 +634,89 @@ func (c *cvCover) union(o *cvCover) {
 // cvEdge is an edge of a polygon on the sample lines it crosses.
 type cvEdge struct {
 	x0, y0, slope float64
-	x             float64 // on the current line
-	end           int32   // the first line past it
+	end           int32 // the first line past it
 	dir           int32
 	next          int32 // the next edge that starts on the same line
 }
 
+func (e *cvEdge) at(y float64) float64 {
+	return e.x0 + (y-e.y0)*e.slope
+}
+
+// cvCrossing is the sortable part of an active edge. The edge geometry stays
+// in place as crossings move past one another.
+type cvCrossing struct {
+	x         float64
+	edge, dir int32
+}
+
 // cvRaster is the working memory of rasterize.
 type cvRaster struct {
-	edges, active []cvEdge
-	starts        []int32 // the first edge that starts on each line, -1 none
-	acc, diff     []float32
+	edges  []cvEdge
+	active []cvCrossing
+	pairs  [][2]int32 // the two edges of each visible span
+	starts []int32    // first edge index + 1 on each line, 0 if none
+	diff   []float32
 }
 
 var cvRasters = sync.Pool{New: func() any { return new(cvRaster) }}
 
+func (z *cvRaster) release() {
+	if cap(z.edges) <= 1<<16 && cap(z.starts) <= 1<<20 && cap(z.diff) <= 1<<17 {
+		cvRasters.Put(z)
+	}
+}
+
+// orderedUntil finds a run of sample lines with the same crossings in
+// the same order. Two straight edges ordered at both ends stay ordered
+// in between, so the winding and span boundaries can be reused.
+func (z *cvRaster) orderedUntil(active []cvCrossing, l, end int, oy float64) int {
+	stop := l + 1
+	for stop < end && z.starts[stop] == 0 {
+		stop++
+	}
+	if stop <= l+2 {
+		return l + 1
+	}
+	for _, hit := range active {
+		stop = min(stop, int(z.edges[hit.edge].end))
+	}
+	last := oy + (float64(stop)-0.5)/cvSubsamples
+	prev := math.Inf(-1)
+	for _, hit := range active {
+		x := z.edges[hit.edge].at(last)
+		if x < prev {
+			return l + 1
+		}
+		prev = x
+	}
+	return stop
+}
+
 // rasterize returns the coverage of the polygons in r. Each polygon is
 // implicitly closed. The coverage of simple shapes is exact; of others, a row
 // is sampled on cvSubsamples lines, on each of which it is exact.
-func rasterize(polys [][]vec, evenOdd bool, r image.Rectangle) cvCover {
+func (shape cvShape) rasterize(evenOdd bool, r image.Rectangle) *cvCover {
+	polys := shape.polys
 	w, h := r.Dx(), r.Dy()
 	if w <= 0 || h <= 0 {
-		return cvCover{r: r}
+		return newCover(image.Rectangle{})
 	}
-	if cov, ok := rasterizeExact(polys, r); ok {
-		return cov
+	if !shape.sampled {
+		if cov, ok := rasterizeExact(polys, r); ok {
+			return cov
+		}
 	}
-	cov := cvCover{r: r, a: getF32(w * h), span: make([]int32, 2*h)}
+	cov := newCover(r)
 	z := cvRasters.Get().(*cvRaster)
-	defer cvRasters.Put(z)
+	defer z.release()
 
 	// The edges, by the line they start on.
 	const lim = 1 << 24 // keeps far-away coordinates finite and exact enough
 	clampc := func(v float64) float64 { return max(-lim, min(lim, v)) }
 	z.edges, z.active = z.edges[:0], z.active[:0]
 	z.starts = slices.Grow(z.starts[:0], h*cvSubsamples)[:h*cvSubsamples]
-	for i := range z.starts {
-		z.starts[i] = -1
-	}
+	clear(z.starts)
 	ox, oy := float64(r.Min.X), float64(r.Min.Y)
 	lines := float64(len(z.starts))
 	// the first line at or below y
@@ -538,95 +743,123 @@ func rasterize(polys [][]vec, evenOdd bool, r image.Rectangle) cvCover {
 			}
 			l := int(from)
 			first, last = min(first, l), max(last, int(to))
-			z.edges = append(z.edges, cvEdge{x0: x0 - ox, y0: y0, slope: (x1 - x0) / (y1 - y0), end: int32(to), dir: dir, next: z.starts[l]})
-			z.starts[l] = int32(len(z.edges) - 1)
+			z.edges = append(z.edges, cvEdge{x0: x0 - ox, y0: y0, slope: (x1 - x0) / (y1 - y0), end: int32(to), dir: dir, next: z.starts[l] - 1})
+			z.starts[l] = int32(len(z.edges))
 		}
 	}
 	if len(z.edges) == 0 {
 		return cov
 	}
 
-	z.acc = slices.Grow(z.acc[:0], w+1)[:w+1]
 	z.diff = slices.Grow(z.diff[:0], w+1)[:w+1]
-	acc, diff := z.acc, z.diff
-	clear(acc)
+	diff := z.diff
+	var acc []float32 // accumulate partial pixels directly in the output row
 	clear(diff)
 	active := z.active
-	const inv = float32(1.0 / cvSubsamples)
-	fw := float64(w)
+	rowSpan := func(from, to float64, lo, hi int) (int, int) {
+		const inv = float32(1.0 / cvSubsamples)
+		xa, xb := max(from, 0), min(to, float64(w))
+		if xb <= xa {
+			return lo, hi
+		}
+		ia, ib := int(xa), int(xb)
+		if ia == ib {
+			acc[ia] += float32(xb-xa) * inv
+		} else {
+			acc[ia] += float32(float64(ia+1)-xa) * inv
+			diff[ia+1] += inv
+			diff[ib] -= inv
+			if ib < w {
+				acc[ib] += float32(xb-float64(ib)) * inv
+			}
+		}
+		return min(lo, ia), max(hi, ib+1)
+	}
+	windingMask := int32(-1)
+	if evenOdd {
+		windingMask = 1
+	}
 	for row := first / cvSubsamples; row*cvSubsamples < last; row++ {
 		lo, hi := w, 0
-		for s := 0; s < cvSubsamples; s++ {
-			l := row*cvSubsamples + s
-			for i := z.starts[l]; i >= 0; i = z.edges[i].next {
-				active = append(active, z.edges[i])
+		acc = cov.a[row*w : row*w+w]
+		end := (row + 1) * cvSubsamples
+		for l := row * cvSubsamples; l < end; {
+			for i := z.starts[l] - 1; i >= 0; i = z.edges[i].next {
+				active = append(active, cvCrossing{edge: i, dir: z.edges[i].dir})
+			}
+			// Two opposite edges enclose a single span. Stay on them
+			// until either ends or another edge starts.
+			if len(active) == 2 && (evenOdd || active[0].dir != active[1].dir) {
+				a, b := &z.edges[active[0].edge], &z.edges[active[1].edge]
+				stop := min(end, int(a.end), int(b.end))
+				if l < stop {
+					for {
+						sy := oy + (float64(l)+0.5)/cvSubsamples
+						x1, x2 := a.at(sy), b.at(sy)
+						lo, hi = rowSpan(min(x1, x2), max(x1, x2), lo, hi)
+						l++
+						if l >= stop || z.starts[l] != 0 {
+							break
+						}
+					}
+					continue
+				}
 			}
 			// Where the edges cross the line, from left to right: they are
 			// mostly in the order they had on the line before.
-			sy := float64(r.Min.Y+row) + (float64(s)+0.5)/cvSubsamples
+			sy := oy + (float64(l)+0.5)/cvSubsamples
 			k := 0
-			for i := range active {
-				if int(active[i].end) <= l {
+			for _, hit := range active {
+				edge := &z.edges[hit.edge]
+				if int(edge.end) <= l {
 					continue
 				}
-				x := active[i].x0 + (sy-active[i].y0)*active[i].slope
-				if k == i && (k == 0 || active[k-1].x <= x) {
-					active[k].x = x
-					k++
-					continue
-				}
-				e := active[i]
-				e.x = x
+				hit.x = edge.at(sy)
 				j := k
-				for ; j > 0 && active[j-1].x > x; j-- {
+				for ; j > 0 && active[j-1].x > hit.x; j-- {
 					active[j] = active[j-1]
 				}
-				active[j] = e
+				active[j] = hit
 				k++
 			}
 			active = active[:k]
-			wind, in, from := int32(0), false, 0.0
-			for i := range active {
-				wind += active[i].dir
-				inside := wind != 0
-				if evenOdd {
-					inside = wind&1 != 0
-				}
-				if inside == in {
+			stop := z.orderedUntil(active, l, end, oy)
+			z.pairs = z.pairs[:0]
+			var wind int32
+			var from cvCrossing
+			for _, hit := range active {
+				before := wind
+				wind += hit.dir
+				if wind&windingMask != 0 {
+					if before&windingMask == 0 {
+						from = hit
+					}
 					continue
 				}
-				if in = inside; in {
-					from = active[i].x
-					continue
+				// A crossing changes wind by one, so this ends an inside span.
+				lo, hi = rowSpan(from.x, hit.x, lo, hi)
+				if stop > l+1 {
+					z.pairs = append(z.pairs, [2]int32{from.edge, hit.edge})
 				}
-				xa, xb := max(from, 0), min(active[i].x, fw)
-				if xb <= xa {
-					continue
+			}
+			l++
+			for ; l < stop; l++ {
+				sy := oy + (float64(l)+0.5)/cvSubsamples
+				for _, pair := range z.pairs {
+					lo, hi = rowSpan(z.edges[pair[0]].at(sy), z.edges[pair[1]].at(sy), lo, hi)
 				}
-				ia, ib := int(xa), int(xb)
-				lo, hi = min(lo, ia), max(hi, ib+1)
-				if ia == ib {
-					acc[ia] += float32(xb-xa) * inv
-					continue
-				}
-				acc[ia] += float32(float64(ia+1)-xa) * inv
-				diff[ia+1] += inv
-				diff[ib] -= inv
-				acc[ib] += float32(xb-float64(ib)) * inv
 			}
 		}
 		if lo >= hi {
 			continue
 		}
 		hi = min(hi, w)
-		line := cov.a[row*w+lo : row*w+hi]
-		ac, df := acc[lo:hi], diff[lo:hi]
+		line, df := acc[lo:hi], diff[lo:hi]
 		run := float32(0)
 		for x := range line {
 			run += df[x]
-			line[x] = min(run+ac[x], 1)
+			line[x] = min(run+line[x], 1)
 		}
-		clear(acc[lo : hi+1])
 		clear(diff[lo : hi+1])
 		cov.span[2*row], cov.span[2*row+1] = int32(lo), int32(hi)
 	}

@@ -252,7 +252,7 @@ func (c *Context) screenshot(o ScreenshotOptions, fetched map[string]image.Image
 	if ly.pdf != nil && !opt.Clip.Empty() && c.pdfInView(tree, opt.Clip) {
 		tree = c.layoutTree()
 	}
-	opt.Image = c.paintImages(fetched, opt.Scale, 0)
+	opt.Image = c.paintImages(fetched, opt.Scale, 0, nil)
 	opt.URLImage = ly.paintable
 	opt.Refs = c.svgRefs
 	opt.MediaControls = c.mediaControls
@@ -317,10 +317,20 @@ func (c *Context) mergeImages(fetched map[string]image.Image) {
 // paintImages returns the painter's Image callback for c's document at
 // a device scale: replaced elements' images, and the documents of
 // frames, painted in their content boxes.
-func (c *Context) paintImages(fetched map[string]image.Image, scale float64, depth int) func(*html.Node) image.Image {
+func (c *Context) paintImages(fetched map[string]image.Image, scale float64, depth int, buffers *frameBuffers) func(*html.Node) image.Image {
+	// Measuring visible SVG overflow and painting it need the same scene.
+	// Keep just the last one for this paint, never across animation frames.
+	var last *html.Node
+	var svg image.Image
 	return func(n *html.Node) image.Image {
+		if n.Namespace == "svg" && n.Data == "svg" {
+			if last != n {
+				last, svg = n, c.inlineSVG(n)
+			}
+			return svg
+		}
 		if isFrameElement(n) {
-			return c.frameImage(n, fetched, scale, depth)
+			return c.frameImage(n, fetched, scale, depth, buffers)
 		}
 		return c.paintImage(n)
 	}
@@ -342,7 +352,7 @@ func frameCanvas(b *layout.Box, tree *layout.Tree) color.NRGBA {
 // box's size, transparent where the document has no background (an
 // iframe shows its container's background through, as in Chrome; see
 // frameCanvas).
-func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale float64, depth int) image.Image {
+func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale float64, depth int, buffers *frameBuffers) image.Image {
 	if depth >= maxPaintedFrameDepth {
 		return nil
 	}
@@ -366,13 +376,13 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 	}
 	ly := cc.lyState()
 	sx, sy := cc.windowScroll()
-	return paint.Paint(tree, paint.Options{
+	opt := paint.Options{
 		Clip:          layout.Rect{X: sx, Y: sy, W: cb.W, H: cb.H},
 		ScrollX:       sx,
 		ScrollY:       sy,
 		Scale:         scale,
 		Background:    frameCanvas(b, tree),
-		Image:         cc.paintImages(fetched, scale, depth+1),
+		Image:         cc.paintImages(fetched, scale, depth+1, buffers),
 		URLImage:      ly.paintable,
 		Refs:          cc.svgRefs,
 		MediaControls: cc.mediaControls,
@@ -380,7 +390,14 @@ func (c *Context) frameImage(n *html.Node, fetched map[string]image.Image, scale
 		Progress:      cc.lyState().busy.phase,
 		Selection:     cc.fieldSelection(c.page.liveFrame),
 		Highlight:     cc.highlight(c.page.liveFrame),
-	})
+	}
+	if buffers == nil {
+		return paint.Paint(tree, opt)
+	}
+	w, h := paint.Size(tree, opt)
+	dst := buffers.take(image.Rect(0, 0, w, h))
+	paint.PaintInto(dst, dst.Bounds(), tree, opt)
+	return dst
 }
 
 // paintedImage is an image to paint: the request for it, or its download

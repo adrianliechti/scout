@@ -172,7 +172,6 @@ func (p *painter) emphasis(dst *image.RGBA, b *layout.Box, f *font.Font, obl boo
 	}
 	edge, ok := rubyEdge(b, by-f.Metrics(st.FontSize).Ascent, 1, false)
 	my := y + m.offset(st, f, text, edge, ok)*p.s
-	src := image.NewUniform(c)
 	bounds := dst.Bounds()
 	emphasisCenters(st.NewRun(f, st.FontSize), st, text, wordGap/p.s, false, func(cx float64) {
 		if rtl {
@@ -180,7 +179,7 @@ func (p *painter) emphasis(dst *image.RGBA, b *layout.Box, f *font.Font, obl boo
 			cx = w/p.s - cx
 		}
 		gx := x + (cx-m.cx)*p.s
-		p.drawGlyph(dst, m.g, gx, my, m.size*p.s, obl, src, c, bounds)
+		p.drawGlyph(dst, m.g, gx, my, m.size*p.s, obl, c, bounds)
 	})
 }
 
@@ -229,7 +228,6 @@ func (p *painter) verticalEmphasis(dst *image.RGBA, b *layout.Box, f *font.Font,
 		g.ID = g.Font.VerticalGlyph(m.r, g.ID)
 	}
 	gcx, gcy := glyphCenter(g.Font, g.ID, m.size)
-	src := image.NewUniform(c)
 	bounds := dst.Bounds()
 	var buf [8]byte
 	mark := string(utf8.AppendRune(buf[:0], m.r))
@@ -237,7 +235,7 @@ func (p *painter) verticalEmphasis(dst *image.RGBA, b *layout.Box, f *font.Font,
 		if upright {
 			// its ink centered on the mark font's central baseline
 			ix := mb + sgn*(m.asc-m.desc)/2*p.s
-			p.drawGlyph(dst, g, ix-gcx*p.s, y+(mid-gcy)*p.s, m.size*p.s, obl, src, c, bounds)
+			p.drawGlyph(dst, g, ix-gcx*p.s, y+(mid-gcy)*p.s, m.size*p.s, obl, c, bounds)
 			return
 		}
 		p.drawSideways(dst, mark, f, obl, m.size*p.s, st, mb, y, (mid-m.cx)*p.s, length, up, 0, c)

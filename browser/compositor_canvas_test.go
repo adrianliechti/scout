@@ -367,12 +367,15 @@ func TestCompositorCanvasFades(t *testing.T) {
 			loadHTML(t, p, fmt.Sprintf(page, c.style))
 			cp := p.NewCompositor(nil)
 			cp.pause = time.Hour
+			// Finish offscreen prefetch on each step so a newly added tile
+			// cannot be mistaken for a repaint caused by the next fade.
+			o := CompositeOptions{Scale: 2, Live: true, Canvases: true, Budget: time.Minute}
 			w := newTestWindow(t)
 			for i := range 15 {
 				if got := eval(t, p, fmt.Sprintf(`{ const i = %d; %s }`, i, c.step)); strings.HasPrefix(got, "ERR") {
 					t.Fatal(got)
 				}
-				f, err := cp.Frame(CompositeOptions{Scale: 2, Live: true, Canvases: true})
+				f, err := cp.Frame(o)
 				if err != nil {
 					t.Fatal(err)
 				}

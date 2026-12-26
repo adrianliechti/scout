@@ -943,9 +943,10 @@ func (c *Context) cvMetrics(text string, ts *cvTextStyle) [12]float64 {
 
 // textSubs returns the outlines of the glyphs as paths in text space: x
 // from the text's left end, y down from its baseline. bold has the
-// outlines of synthesized bold glyphs.
-func (l *cvLayout) textSubs() (all, bold []cvSub, boldWidth float64) {
-	for _, g := range l.glyphs {
+// outlines of synthesized bold glyphs. They are views into geo's buffers.
+func (l *cvLayout) textSubs(geo *cvGeometry) (all, bold []cvSub, boldWidth float64) {
+	for i := range l.glyphs {
+		g := &l.glyphs[i]
 		if g.g == 0 && !g.face.f.HasGlyph(g.r) || g.face.f.IsColor() && g.face.f.HasColorGlyph(g.g) {
 			continue
 		}
@@ -961,46 +962,45 @@ func (l *cvLayout) textSubs() (all, bold []cvSub, boldWidth float64) {
 			}
 			return vec{g.x + x, g.y + y}
 		}
-		var subs []cvSub
-		cur := -1
+		first, start := len(geo.subs), 0
 		var last vec
+		add := func(s cvSeg) {
+			geo.segs = append(geo.segs, s)
+			geo.subs[len(geo.subs)-1].segs = geo.segs[start:]
+		}
 		for i := range segs {
 			s := &segs[i]
 			switch s.Op {
 			case font.MoveTo:
 				last = pt(s.P[0])
-				subs = append(subs, cvSub{start: last, closed: true})
-				cur = len(subs) - 1
+				geo.subs = append(geo.subs, cvSub{start: last, closed: true})
+				start = len(geo.segs)
+				continue
+			}
+			if len(geo.subs) == first {
+				continue // (nowhere to go on from)
+			}
+			switch s.Op {
 			case font.LineTo:
-				if cur < 0 {
-					continue
-				}
 				last = pt(s.P[0])
-				subs[cur].segs = append(subs[cur].segs, cvSeg{p: [3]vec{last}})
+				add(cvSeg{p: [3]vec{last}})
 			case font.QuadTo:
-				if cur < 0 {
-					continue
-				}
 				q, e := pt(s.P[0]), pt(s.P[1])
-				subs[cur].segs = append(subs[cur].segs, cvSeg{cubic: true, p: [3]vec{
+				add(cvSeg{cubic: true, p: [3]vec{
 					last.add(q.sub(last).mul(2.0 / 3)), e.add(q.sub(e).mul(2.0 / 3)), e}})
 				last = e
 			case font.CubicTo:
-				if cur < 0 {
-					continue
-				}
 				e := pt(s.P[2])
-				subs[cur].segs = append(subs[cur].segs, cvSeg{cubic: true, p: [3]vec{pt(s.P[0]), pt(s.P[1]), e}})
+				add(cvSeg{cubic: true, p: [3]vec{pt(s.P[0]), pt(s.P[1]), e}})
 				last = e
 			}
 		}
-		all = append(all, subs...)
 		if g.face.bold {
-			bold = append(bold, subs...)
+			bold = append(bold, geo.subs[first:]...)
 			boldWidth = math.Max(boldWidth, fakeBoldWidth(g.size))
 		}
 	}
-	return
+	return geo.subs, bold, boldWidth
 }
 
 // fillText draws text (stroke: its outlines' strokes) at (x, y): the
@@ -1024,15 +1024,17 @@ func (c *Context) fillText(s *cvSurface, text string, x, y, maxWidth float64, ts
 	ax := x - width*ts.alignOffset()
 	ay := y + l.baselineOffset(ts.baseline)
 	m := st.m.mul(mat6{scale, 0, 0, 1, ax, ay})
-	all, bold, boldWidth := l.textSubs()
+	g := newGeometry()
+	defer g.release()
+	all, bold, boldWidth := l.textSubs(g)
 	defer l.drawColorGlyphs(s, m, p, st)
 	if stroke {
 		ss := *st
 		ss.m = m
-		s.fillPolys(strokePolys(all, m, &ss), false, p, st)
+		s.fillPolys(g.strokePolys(all, m, &ss), false, p, st)
 		return
 	}
-	polys := devicePolys(all, m)
+	polys := g.devicePolys(all, m)
 	if len(bold) == 0 {
 		s.fillPolys(polys, false, p, st)
 		return
@@ -1041,7 +1043,9 @@ func (c *Context) fillText(s *cvSurface, text string, x, y, maxWidth float64, ts
 	bs := *st
 	bs.m = m
 	bs.stroke = cvStrokeStyle{width: boldWidth, cap: "butt", join: "miter", miterLimit: 4}
-	s.fillPolysUnion([][][]vec{polys, strokePolys(bold, m, &bs)}, p, st)
+	bg := newGeometry()
+	defer bg.release()
+	s.fillPolysUnion([]cvShape{polys, bg.strokePolys(bold, m, &bs)}, p, st)
 }
 
 // colorGlyph returns g's color glyph (an emoji's bitmap or COLR layers)
@@ -1098,28 +1102,28 @@ func (l *cvLayout) drawColorGlyphs(s *cvSurface, m mat6, p *cvPaint, st *cvState
 
 // fillPolysUnion paints the union of polygon sets (each nonzero), one
 // layer for all, as fillPolys paints one set.
-func (s *cvSurface) fillPolysUnion(sets [][][]vec, p *cvPaint, st *cvState) {
+func (s *cvSurface) fillPolysUnion(sets []cvShape, p *cvPaint, st *cvState) {
 	if !s.alloc() || p.kind == 5 && !cvUnbounded(st.op) {
 		return
 	}
 	var all [][]vec
 	for _, set := range sets {
-		all = append(all, set...)
+		all = append(all, set.polys...)
 	}
-	r := s.layerRect(polysBounds(all), st)
+	r := s.layerRect(polysBounds(all), st, st.clip)
 	if r.Empty() {
 		if cvUnbounded(st.op) {
-			s.draw(newLayer(r), st)
+			s.draw(&cvLayer{r: r}, st)
 		}
 		return
 	}
-	cov := cvCover{r: r, a: getF32(r.Dx() * r.Dy()), span: make([]int32, 2*r.Dy())}
+	cov := newCover(r)
 	for _, set := range sets {
-		cv := rasterize(set, false, polysBounds(set).Intersect(r))
-		cov.union(&cv)
+		cv := set.rasterize(false, polysBounds(set.polys).Intersect(r))
+		cov.union(cv)
 		cv.release()
 	}
-	s.drawCover(&cov, p, st)
+	s.drawCover(cov, p, st)
 	cov.release()
 }
 
@@ -1238,7 +1242,8 @@ func (c *Context) installCanvasText(n *js.Object) {
 			return js.Undefined
 		}
 		st := c.cvReadState(call.Arg(5), s)
-		c.fillText(s, call.String(1), x, y, maxWidth, ts, c.cvReadPaint(call.Arg(6), &st), &st, call.Bool(7))
+		p := c.cvReadPaint(call.Arg(6), &st)
+		c.fillText(s, call.String(1), x, y, maxWidth, ts, &p, &st, call.Bool(7))
 		return js.Undefined
 	})
 }

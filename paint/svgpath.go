@@ -166,7 +166,13 @@ func (p *pen) svgRect(x, y, w, h, rx, ry float64) {
 // angle from one to the next: for the stroke's edge, away from the line.
 // The curves a subpath begins and ends with keep their directions there.
 func (pa *path) lines(m svgMatrix, tol, turn float64) lines {
-	var out lines
+	return pa.flatten(lines{}, m, tol, turn)
+}
+
+// flatten reuses the subpaths and points from the previous fill.
+func (pa *path) flatten(out lines, m svgMatrix, tol, turn float64) lines {
+	prev := out.subs
+	out.subs = out.subs[:0]
 	var cur *line
 	var x0, y0 float64
 	points := 0
@@ -176,7 +182,13 @@ func (pa *path) lines(m svgMatrix, tol, turn float64) lines {
 		x0, y0 = x, y
 	}
 	begin := func(x, y float64) {
-		out.subs = append(out.subs, line{pts: make([][2]float64, 0, 8)})
+		var pts [][2]float64
+		if i := len(out.subs); i < len(prev) {
+			pts = prev[i].pts[:0]
+		} else {
+			pts = make([][2]float64, 0, 8)
+		}
+		out.subs = append(out.subs, line{pts: pts})
 		cur = &out.subs[len(out.subs)-1]
 		add(x, y)
 	}
@@ -374,8 +386,9 @@ func (pa *path) extent(m svgMatrix) (r frect, ok bool) {
 				}
 			}
 		case 3:
-			ts := append(turnCubic(x0, q[0][0], q[1][0], q[2][0]), turnCubic(y0, q[0][1], q[1][1], q[2][1])...)
-			for _, t := range ts {
+			tx := turnCubic(x0, q[0][0], q[1][0], q[2][0])
+			ty := turnCubic(y0, q[0][1], q[1][1], q[2][1])
+			for _, t := range [4]float64{tx[0], tx[1], ty[0], ty[1]} {
 				if t > 0 && t < 1 {
 					u := 1 - t
 					ext(u*u*u*x0+3*u*u*t*q[0][0]+3*u*t*t*q[1][0]+t*t*t*q[2][0], u*u*u*y0+3*u*u*t*q[0][1]+3*u*t*t*q[1][1]+t*t*t*q[2][1])
@@ -399,23 +412,24 @@ func turnQuad(a, b, c float64) float64 {
 	return (a - b) / d
 }
 
-// turnCubic returns where a cubic curve's coordinate turns back.
-func turnCubic(p0, p1, p2, p3 float64) []float64 {
+// turnCubic returns where a cubic curve's coordinate turns back. Only
+// roots strictly between 0 and 1 matter, so unused entries can be zero.
+func turnCubic(p0, p1, p2, p3 float64) [2]float64 {
 	a := -p0 + 3*p1 - 3*p2 + p3
 	b := 2 * (p0 - 2*p1 + p2)
 	c := p1 - p0
 	if math.Abs(a) < 1e-12 {
 		if b == 0 {
-			return nil
+			return [2]float64{}
 		}
-		return []float64{-c / b}
+		return [2]float64{-c / b}
 	}
 	d := b*b - 4*a*c
 	if d < 0 {
-		return nil
+		return [2]float64{}
 	}
 	d = math.Sqrt(d)
-	return []float64{(-b + d) / (2 * a), (-b - d) / (2 * a)}
+	return [2]float64{(-b + d) / (2 * a), (-b - d) / (2 * a)}
 }
 
 // parsePathData parses SVG path data, up to its first error.

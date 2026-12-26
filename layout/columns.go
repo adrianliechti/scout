@@ -337,7 +337,8 @@ func (lc *lctx) layoutColumns(b *Box, n int, colW, gap, cw, cbH, maxH float64) f
 	run := func(kids []*Box, last bool) {
 		all := b.Children
 		b.Children = kids
-		f := newFloats()
+		f := lc.newFloats()
+		defer lc.release(f)
 		total := lc.layoutBlockChildren(b, colW, cbH, f, ox, oy)
 		b.Children = all
 		total = math.Max(total, f.bottom()-oy)
