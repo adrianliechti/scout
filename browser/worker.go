@@ -318,7 +318,6 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		_ = o.Set("type", js.Str(map[bool]string{true: "module", false: "classic"}[ws.module]))
 		_ = o.Set("shared", js.Bool(ws.shared))
 		_ = o.Set("service", js.Bool(ws.service != nil))
-		_ = o.Set("origin", js.Str(c.origin()))
 		return o.Value(), nil
 	}))
 	_ = n.Set("setWorkerLocation", newFn(vm, "setWorkerLocation", func(call *js.Call) (js.Value, error) {

@@ -401,8 +401,6 @@
   const loc = Object.create(WorkerLocation.prototype);
   N.setWorkerLocation(loc);
 
-  const origin = info.origin; // a blob URL worker has its creator's
-
   // Own members of the window global a worker doesn't have.
   for (const k of Object.getOwnPropertyNames(G)) {
     if (windowOnly.has(k) || isWindowInterface(k)) {
@@ -410,15 +408,18 @@
       try { delete G[k]; } catch (e) { /* non-configurable */ }
     }
   }
-  // self is not [Replaceable] in a worker.
-  try { delete G.self; } catch (e) { /* keep */ }
-  Object.defineProperty(WGS, 'self', { get() { return G; }, enumerable: true, configurable: true });
+  // These members are inherited in workers. In particular, wrapping
+  // WorkerGlobalScope.prototype.fetch must also intercept bare fetch().
+  for (const k of ['self', 'location', 'origin', 'navigator', 'fetch', 'isSecureContext', 'crossOriginIsolated']) {
+    const desc = Object.getOwnPropertyDescriptor(G, k);
+    if (!desc) continue;
+    if (k === 'location' || k === 'self') desc.set = undefined;
+    desc.enumerable = true;
+    N.keepGlobal(k);
+    delete G[k];
+    Object.defineProperty(WGS, k, desc);
+  }
   if (Object.prototype.hasOwnProperty.call(G, Symbol.toStringTag)) delete G[Symbol.toStringTag];
-  Object.defineProperty(G, 'origin', {
-    get() { return origin; },
-    set(v) { Object.defineProperty(G, 'origin', { value: v, writable: true, configurable: true, enumerable: true }); },
-    enumerable: true, configurable: true,
-  });
 
   // importScripts(...urls): fetch all, then run each in order.
   Object.defineProperty(WGS, 'importScripts', {

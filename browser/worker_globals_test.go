@@ -78,6 +78,41 @@ func TestWorkerScriptURL(t *testing.T) {
 	}
 }
 
+// In a worker these are inherited members. A library wrapping the
+// prototype's fetch must see calls from the worker's global environment.
+func TestWorkerGlobalScopeRequests(t *testing.T) {
+	site := &policySite{pages: map[string]string{
+		"page.test/": "\n\n<!doctype html>",
+		"page.test/w.js": `
+
+			const proto = WorkerGlobalScope.prototype;
+			const inherited = ['location', 'origin', 'navigator', 'fetch', 'self'].every(
+				k => Object.hasOwn(proto, k) && !Object.hasOwn(self, k));
+			const locationDescriptor = Object.getOwnPropertyDescriptor(proto, 'location');
+			const original = proto.fetch;
+			let intercepted = false;
+			proto.fetch = function () {
+				intercepted = true;
+				return original.call(this, './ok');
+			};
+			fetch('/other').then(response => postMessage([inherited, intercepted, response.url,
+				locationDescriptor?.get.call(self) === location, !!locationDescriptor?.set,
+				origin, navigator instanceof WorkerNavigator].join()));`,
+		"page.test/ok": "\n\nok",
+	}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		const worker = new Worker('/w.js');
+		const message = await new Promise(resolve => {
+			worker.onmessage = e => resolve(e.data);
+			worker.onerror = () => resolve('error');
+		});
+		worker.terminate(); message`)
+	if got != "true,true,https://page.test/ok,true,false,https://page.test,true" || site.saw("https://page.test/other") {
+		t.Errorf("WorkerGlobalScope request = %s", got)
+	}
+}
+
 func TestWorkerRejectsCSSImportBeforeFetching(t *testing.T) {
 	var requests atomic.Int32
 	site := siteFunc(func(r *http.Request) *http.Response {
