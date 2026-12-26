@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"weak"
@@ -112,8 +111,9 @@ type cssState struct {
 	droppedAll bool
 	// subtrees that were dropped whole and had nothing computed in them
 	// since: dropping them again finds nothing (cssInvalidator.drop)
-	cleared map[*html.Node]struct{}
-	candBuf []int
+	cleared       map[*html.Node]struct{}
+	candBuf       []int
+	docCandidates map[cssCandidateKey]*cssCandidates // document's current rule index only
 	// the form controls whose state changed since the last validation
 	// (formAll: too many) (css_invalidate_form.go)
 	formChanged []*html.Node
@@ -922,6 +922,9 @@ func (c *Context) cssTreeScope(st *cssState, root *html.Node) *cssScope {
 	sc.sheets = sheets
 	sc.adopted = c.cssAdoptedSheets(root)
 	st.scopes[root] = sc
+	if root == c.doc {
+		st.docCandidates = nil
+	}
 	if old != nil {
 		st.version++
 		if root == c.doc && c.unitReads.font != 0 && (len(sc.fontFaces) != 0 || len(old.fontFaces) != 0) {
@@ -1318,17 +1321,11 @@ func (sc *cssScope) indexFor(pseudo string) *cssIndex {
 	return ix
 }
 
-// candidatesFor returns the entries for pseudo whose subject compound may
-// match n, in source order.
-func (sc *cssScope) candidatesFor(n *html.Node, pseudo string, buf []int) []int {
+func (sc *cssScope) lookupIndex(pseudo string) *cssIndex {
 	if pseudo == "" {
-		return sc.candidates(n, buf)
+		return &sc.cssIndex
 	}
-	ix := sc.pseudoIdx[pseudo]
-	if ix == nil {
-		return buf
-	}
-	return ix.candidates(n, buf)
+	return sc.pseudoIdx[pseudo]
 }
 
 // cssIndex finds the entries whose subject compound may match an element
@@ -1402,6 +1399,17 @@ func (ix *cssIndex) add(key string, idx int) {
 // candidates returns the entries whose subject compound may match n, in
 // source order.
 func (ix *cssIndex) candidates(n *html.Node, buf []int) []int {
+	buf = ix.gather(n, buf)
+	slices.Sort(buf)
+	return slices.Compact(buf)
+}
+
+// gather appends the matching buckets. Callers may cheaply reject
+// impossible entries before sorting and deduplicating the rest.
+func (ix *cssIndex) gather(n *html.Node, buf []int) []int {
+	if ix == nil {
+		return buf
+	}
 	buf = append(buf, ix.other...)
 	if p := n.Parent; p != nil && p.Type == html.DocumentNode {
 		buf = append(buf, ix.root...) // (a superset of what :root matches)
@@ -1443,16 +1451,7 @@ func (ix *cssIndex) candidates(n *html.Node, buf []int) []int {
 			buf = ix.appendBucket(buf, ix.byAttr[cssLowerASCII(key)])
 		}
 	}
-	buf = ix.appendBucket(buf, ix.byTag[cssLowerASCII(n.Data)])
-	sort.Ints(buf)
-	// dedupe
-	out := buf[:0]
-	for i, v := range buf {
-		if i == 0 || v != buf[i-1] {
-			out = append(out, v)
-		}
-	}
-	return out
+	return ix.appendBucket(buf, ix.byTag[cssLowerASCII(n.Data)])
 }
 
 // ---------------------------------------------------------------------------
@@ -2096,7 +2095,7 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 		ua := c.cssUAScope()
 		m := c.newSelMatcher(n, c.doc)
 		st := c.cssState()
-		buf := ua.candidatesFor(n, pseudo, st.takeCandBuf())
+		buf := ua.lookupIndex(pseudo).candidates(n, st.takeCandBuf())
 		for _, i := range buf {
 			e := ua.entries[i]
 			if e.pseudo != pseudo {
@@ -2144,23 +2143,11 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 	if c.shadowHosts.get(root) != nil {
 		m.host, m.hostRoot = c.shadowHosts.get(root), root
 	}
-	var bloom *cssBloom
 	st := c.css
-	buf := sc.candidatesFor(n, pseudo, st.takeCandBuf())
+	buf := c.cssAuthorCandidates(sc, n, pseudo, st.takeCandBuf())
 	defer func() { st.candBuf = buf }()
 	for _, i := range buf {
 		e := sc.entries[i]
-		if e.pseudo != pseudo {
-			continue
-		}
-		if e.anc != nil {
-			if bloom == nil {
-				bloom = c.cssAncestorBloom(c.css, n, sc.ancFeat)
-			}
-			if !bloom.hasAll(e.anc) {
-				continue
-			}
-		}
 		if ok, prox := c.cssEntryMatchesProx(m, e, n); ok {
 			out = append(out, cssMatched{block: e.block, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base, prox: prox})
 		}
