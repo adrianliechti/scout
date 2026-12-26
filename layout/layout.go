@@ -73,10 +73,13 @@ type Tree struct {
 	// principal: an HTML root's style, its body's, and the style its box
 	// takes from them (builder.principalStyle)
 	principal [3]*Style
-	// slab holds the boxes of a copy (Clone), and copies them by those of
-	// the tree
+	// pass counts the layouts since the first whose boxes this one may have
+	// (Relayout), and says which boxes it has (Box.pass)
+	pass uint32
+	// slab holds the boxes of a copy (Clone), and copied those of the tree
+	// that they are copies of
 	slab   []Box
-	copies map[*Box]*Box
+	copied []*Box
 }
 
 // Layout lays out the document of root (a document node or its root
@@ -135,7 +138,8 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 		t.takeDisplayBuffer(prev)
 		t.painted = prev.painted
 		bd.prev, bd.dirty = prev, dirty
-		bd.reused, bd.pending, bd.replaced = map[*Box]bool{}, map[*html.Node]markerSrc{}, map[*html.Node]*Box{}
+		bd.pending, bd.replaced = map[*html.Node]markerSrc{}, map[*html.Node]*Box{}
+		t.pass = prev.pass + 1
 	} else {
 		t.boxes = map[*html.Node]*Box{}
 	}
@@ -147,7 +151,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	bd.ps, _ = s.(PseudoStyler)
 	t.Root = bd.build(root)
 	if prev != nil {
-		if prev.Root != nil && !bd.reused[prev.Root] {
+		if prev.Root != nil && !bd.reused(prev.Root) {
 			if t.boxes[prev.Root.Node] == prev.Root {
 				delete(t.boxes, prev.Root.Node)
 			}
@@ -192,7 +196,7 @@ func (lc *lctx) position() {
 	lc.anchors, lc.placed, lc.docW = nil, nil, -1
 	lc.absPass(r, 0, 0, r.Style.Position == PositionFixed)
 	lc.positionOutOfFlow(r)
-	lc.flexItems = nil // the tree outlives this pass
+	lc.flexItems, lc.floats = nil, nil // the tree outlives this pass
 	t.scrollSizes()
 }
 
@@ -497,6 +501,11 @@ type lctx struct {
 	layouts    int        // boxes laid out, not from the cache
 	results    []result   // unused cache entries for this pass
 	flexItems  []flexItem // spare measurements during this layout pass
+	floats     []*floats  // spare float contexts, as many as were nested
+	// the lines laid out last, of the box linesOf, for its result (nil: they
+	// depend on more than their width)
+	lines   textLines
+	linesOf *Box
 }
 
 // cons are the constraints a box is laid out under: besides its subtree,
@@ -570,6 +579,7 @@ type result struct {
 	// a block in flow: the layout placed no float in its block formatting
 	// context (else laying it out places them again)
 	noFloats bool
+	text     textLines
 }
 
 func (b *Box) result(c cons) result {
@@ -885,6 +895,9 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		b.keep(*b.cur)
 	}
 	*b.cur = b.result(c)
+	if lc.linesOf == b {
+		b.cur.text, lc.linesOf = lc.lines, nil
+	}
 	if inFlow {
 		b.cur.noFloats = len(f.list) == 0
 		// (the room for annotations it had, and left: ruby.go)
@@ -936,6 +949,9 @@ func (b *Box) keep(r result) {
 		copy(b.earlier, b.earlier[1:])
 		b.earlier = b.earlier[:maxEarlier-1]
 	}
+	if n := len(b.earlier); n == cap(b.earlier) {
+		b.earlier = append(make([]result, 0, min(n+2, maxEarlier)), b.earlier...)
+	}
 	b.earlier = append(b.earlier, r)
 }
 
@@ -950,10 +966,10 @@ func (lc *lctx) measure(b *Box, c cons) result {
 			b.cur.apply(b)
 			return *b.cur
 		}
-		for _, r := range b.earlier {
-			if r.c == c {
+		for i := range b.earlier {
+			if r := &b.earlier[i]; r.c == c {
 				r.apply(b)
-				return r
+				return *r
 			}
 		}
 	}

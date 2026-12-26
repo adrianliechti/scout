@@ -95,6 +95,12 @@ func randomPage(r *rand.Rand) string {
 	edges := func() string {
 		return pick("", "", "padding: 2% 3px; ", "margin: 1% 2px; ", "padding: 4px; border: 1px solid")
 	}
+	// what else says where lines go in an item or a cell given its height
+	lines := func() string {
+		return pick("", "", "", "text-align: right; ", "align-content: center; ", "direction: rtl; ", "text-indent: 10%; ",
+			"overflow: hidden; text-overflow: ellipsis; white-space: nowrap; ", "display: list-item; margin-left: 30px; ",
+			"display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; ", "contain: layout; ")
+	}
 	var sb strings.Builder
 	var node func(depth int)
 	node = func(depth int) {
@@ -119,7 +125,7 @@ func randomPage(r *rand.Rand) string {
 				pick("stretch", "flex-start", "center", "baseline") + "; flex-wrap: " + pick("nowrap", "wrap") + "; "
 			sb.WriteString(`<div style="` + style + `">`)
 			for range kids {
-				fmt.Fprintf(&sb, `<div style="%s%s%s">`, pick("", "flex: 1; ", "flex: 0 0 40%; ", "flex: 0 1 100px; "), size("width")+size("height"), edges())
+				fmt.Fprintf(&sb, `<div style="%s%s%s">`, pick("", "flex: 1; ", "flex: 0 0 40%; ", "flex: 0 1 100px; "), size("width")+size("height"), edges()+lines())
 				node(depth + 1)
 				sb.WriteString(`</div>`)
 			}
@@ -128,7 +134,7 @@ func randomPage(r *rand.Rand) string {
 			style += "display: grid; grid-template-columns: " + pick("auto 1fr", "100px 1fr 2fr", "1fr", "min-content auto") + "; align-items: " + pick("stretch", "start", "center") + "; "
 			sb.WriteString(`<div style="` + style + `">`)
 			for range kids + 1 {
-				sb.WriteString(`<div style="` + size("height") + edges() + `">`)
+				sb.WriteString(`<div style="` + size("height") + edges() + lines() + `">`)
 				node(depth + 1)
 				sb.WriteString(`</div>`)
 			}
@@ -136,7 +142,7 @@ func randomPage(r *rand.Rand) string {
 		case 3:
 			fmt.Fprintf(&sb, `<table style="%s"><tr>`, size("width")+size("height"))
 			for range kids {
-				fmt.Fprintf(&sb, `<td style="vertical-align: %s">`, pick("top", "middle", "bottom"))
+				fmt.Fprintf(&sb, `<td style="vertical-align: %s; %s">`, pick("top", "middle", "bottom", "baseline"), edges())
 				node(depth + 1)
 				sb.WriteString(`</td>`)
 			}

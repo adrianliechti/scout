@@ -40,7 +40,8 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 		cbH = c.cbH
 	}
 	if b.bfcRoot || f == nil {
-		f = newFloats()
+		f = lc.newFloats()
+		defer lc.release(f)
 		fx, fy = 0, 0
 	} else {
 		fx += b.Margin[Left]
@@ -50,7 +51,10 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	b.hasBaseline, b.hasFirstBL = false, false
 	b.cols = nil
 	if b.inlineFC {
-		contentH = lc.layoutInline(b, cw, cbH, f, fx+ox, fy+oy)
+		var same bool
+		if contentH, same = lc.sameLines(b, cw); !same {
+			contentH = lc.layoutInline(b, cw, cbH, f, fx+ox, fy+oy)
+		}
 	} else if n, colW, gap := b.columns(cw); n > 0 {
 		maxH := -1.0
 		if v, ok := b.Style.MaxHeight.Resolve(c.cbH); ok {
@@ -160,7 +164,7 @@ func clampLines(b *Box, n int) (bottom float64, ok bool) {
 	if target == nil || !more {
 		return 0, false
 	}
-	target.ellipsisLine, target.clampedBy, b.clampTarget = line+1, b, target
+	target.ellipsisLine, target.clampedBy, b.clampTarget = int32(line+1), b, target
 	return bottom, true
 }
 
@@ -173,7 +177,7 @@ func (b *Box) clampLine() int {
 	}
 	for p := b; p != nil; p = p.Parent {
 		if p == c {
-			return b.ellipsisLine - 1
+			return int(b.ellipsisLine) - 1
 		}
 	}
 	return -1
@@ -675,9 +679,17 @@ type floats struct {
 	lines    int
 }
 
-func newFloats() *floats {
-	return &floats{top: math.Inf(-1), cleared: math.Inf(-1)}
+// newFloats returns an empty float context, for the caller to release.
+func (lc *lctx) newFloats() *floats {
+	f := new(floats)
+	if n := len(lc.floats); n > 0 {
+		f, lc.floats = lc.floats[n-1], lc.floats[:n-1]
+	}
+	*f = floats{list: f.list[:0], top: math.Inf(-1), cleared: math.Inf(-1)}
+	return f
 }
+
+func (lc *lctx) release(f *floats) { lc.floats = append(lc.floats, f) }
 
 // clearTo returns the end of the floats c clears, -∞ without any.
 func (f *floats) clearTo(c Clear) float64 {
