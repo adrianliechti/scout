@@ -966,6 +966,25 @@ const (
 	locationInterval = 250 * time.Millisecond
 )
 
+// A blinking caret can change more often than idleAfter. Check briefly
+// for motion after each such update. Keep the full rate for a second
+// after a requested repaint, a change after idle or consecutive changes.
+type frameActivity struct {
+	last, burst time.Time
+}
+
+func (a *frameActivity) changed(now time.Time, requested bool) {
+	gap := now.Sub(a.last)
+	if requested || gap > idleAfter || gap <= 2*idleInterval {
+		a.burst = now
+	}
+	a.last = now
+}
+
+func (a frameActivity) idle(now time.Time) bool {
+	return now.Sub(a.burst) > idleAfter && now.Sub(a.last) > idleInterval/2
+}
+
 // locate shows the page's location: when the page navigated, and a few
 // times a second for its title and loading state. It reads them on the
 // page's event loop, which a busy page holds, on a goroutine of its own:
@@ -999,17 +1018,20 @@ func (t *Tab) paint() {
 	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
-	changed := time.Now()
+	var activity frameActivity
+	activity.changed(time.Now(), true)
 	var last browser.CompositorFrame // what the window was told last
 	sent := false
 	// framed is nil while nothing changes: many pages make frames all the
 	// time that look the same.
 	framed := t.framed
 	for {
+		requested := false
 		select {
 		case <-t.done:
 			return
 		case <-t.repaint:
+			requested = true
 		case <-framed:
 		case <-timer.C:
 		}
@@ -1037,18 +1059,18 @@ func (t *Tab) paint() {
 				comp.ReleaseFrame(f)
 				f.Tiles, f.Contents = nil, nil
 				last, sent = f, true
-				changed = time.Now()
+				activity.changed(time.Now(), f.Reset || requested)
 			}
 			if f.More {
 				t.signal(t.repaint)
 			}
 		}
 		if f.Deferred {
-			changed = time.Now() // (a new page is about to show)
+			activity.changed(time.Now(), true) // (a new page is about to show)
 		}
 		next := t.frameInterval
 		framed = t.framed
-		if time.Since(changed) > idleAfter {
+		if activity.idle(time.Now()) {
 			next, framed = idleInterval, nil
 		}
 		timer.Reset(next)

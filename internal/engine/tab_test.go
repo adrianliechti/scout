@@ -561,3 +561,40 @@ func TestFullscreenWindow(t *testing.T) {
 	tab.ExitFullscreen()
 	v.waitFor(t, "exit", func() bool { return len(v.frames) > 0 && !v.frames[len(v.frames)-1].f.Fullscreen })
 }
+
+func TestFrameActivity(t *testing.T) {
+	var a frameActivity
+	start := time.Now()
+	a.changed(start, true)
+	// An update twice a second previously kept polling at 120 Hz forever.
+	for i := 1; i <= 6; i++ {
+		now := start.Add(time.Duration(i) * time.Second / 2)
+		a.changed(now, false)
+		if a.idle(now.Add(time.Second / 60)) {
+			t.Fatal("missed the frame after a change")
+		}
+		if idle := a.idle(now.Add(idleInterval)); idle != (i >= 2) {
+			t.Fatalf("idle after blink %d = %v", i, idle)
+		}
+	}
+	// An animation can start while polling slowly.
+	now := a.last.Add(idleInterval)
+	a.changed(now, false)
+	if a.idle(now.Add(500*time.Millisecond)) || !a.idle(now.Add(2*time.Second)) {
+		t.Fatal("motion did not hold the full frame rate for a second")
+	}
+	now = now.Add(3 * time.Second)
+	a.changed(now, false)
+	if a.idle(now.Add(500 * time.Millisecond)) {
+		t.Fatal("first change after idle did not restore the full rate")
+	}
+	for range 3 {
+		now = now.Add(500 * time.Millisecond)
+		a.changed(now, false)
+	}
+	now = now.Add(500 * time.Millisecond)
+	a.changed(now, true)
+	if a.idle(now.Add(500 * time.Millisecond)) {
+		t.Fatal("a requested repaint was mistaken for another blink")
+	}
+}
