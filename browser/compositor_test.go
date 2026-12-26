@@ -160,6 +160,36 @@ func (w *testWindow) check(p *Page, what string) {
 	}
 }
 
+// An inline SVG can paint in a different tile than the one containing
+// its viewport. Changes to its ink and to its clip must invalidate both.
+func TestCompositorInlineSVGOverflow(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(512, 200)
+	loadHTML(t, p, `<!doctype html><body style="margin:0">
+		<svg id="drawing" style="position:absolute;left:300px;top:60px;overflow:visible"
+			width="60" height="60" viewBox="0 0 30 30">
+			<rect id="shape" x="-60" width="80" height="30" fill="red"/>
+		</svg>`)
+	cp := p.NewCompositor(nil)
+	w := newTestWindow(t)
+	for _, src := range []string{
+		"",
+		"shape.setAttribute('fill','green')",
+		"drawing.style.overflow = 'hidden'",
+		"drawing.style.overflow = 'visible'",
+		"drawing.style.transform = 'scale(1.25)'",
+		"shape.setAttribute('x','-80')",
+	} {
+		eval(t, p, src+"; 0")
+		f, err := cp.Frame(CompositeOptions{Scale: 1, TileSize: 256, Live: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		w.check(p, "inline SVG: "+src)
+	}
+}
+
 // The canvas fills the tiles: they repaint when its color or background
 // changes, though no box does.
 func TestCompositorPageBackground(t *testing.T) {
