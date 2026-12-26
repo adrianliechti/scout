@@ -15,7 +15,6 @@
   const MessagePort_ = G.MessagePort;
   const MessageEvent_ = G.MessageEvent;
   const Blob_ = G.Blob, File_ = G.File, DOMException_ = G.DOMException;
-  const doc = G.document;
   if (typeof serialize !== 'function' || !PI || typeof N.workerNew !== 'function') return;
 
   // ---------------------------------------------------------------- serialization
@@ -223,13 +222,14 @@
     if (id === undefined) throw new TypeError('Illegal invocation');
     return id;
   };
-  const ownOrigin = () => { try { return new URL(N.documentURL()).origin; } catch (e) { return 'null'; } };
   // The constructor arguments of Worker and SharedWorker.
   const workerArgs = (what, scriptURL, options) => {
-    const base = doc ? doc.baseURI : N.documentURL();
-    let u;
-    try { u = new URL(String(scriptURL), base); } catch (e) {
-      throw new DOMException_(`Failed to construct '${what}': The URL '${scriptURL}' is invalid.`, 'SyntaxError');
+    // Use the internal base URL, even when a page wraps document.baseURI
+    // or URL.prototype. A <base> changes resolution, never the owner origin.
+    const raw = String(scriptURL);
+    const u = N.parseURL(raw, N.documentURL());
+    if (!u) {
+      throw new DOMException_(`Failed to construct '${what}': The URL '${raw}' is invalid.`, 'SyntaxError');
     }
     if (options !== undefined && options !== null && typeof options !== 'object' && typeof options !== 'function') {
       throw new TypeError(`Failed to construct '${what}': The provided value is not of type 'WorkerOptions'.`);
@@ -240,8 +240,10 @@
       throw new TypeError(`Failed to construct '${what}': The provided value '${type}' is not a valid enum value of type WorkerType.`);
     }
     const name = o.name === undefined ? '' : String(o.name);
-    if (u.protocol !== 'data:' && u.protocol !== 'blob:' && u.origin !== ownOrigin()) {
-      throw new DOMException_(`Failed to construct '${what}': Script at '${u.href}' cannot be accessed from origin '${ownOrigin()}'.`, 'SecurityError');
+    const owner = N.documentOrigin();
+    const origin = u.protocol === 'file:' ? 'file://' : u.origin;
+    if (u.protocol !== 'data:' && u.protocol !== 'blob:' && (origin === 'null' || origin !== owner)) {
+      throw new DOMException_(`Failed to construct '${what}': Script at '${u.href}' cannot be accessed from origin '${owner}'.`, 'SecurityError');
     }
     return { href: u.href, type, name };
   };
