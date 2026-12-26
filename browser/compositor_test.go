@@ -558,8 +558,6 @@ func TestCompositorScroll(t *testing.T) {
 	}
 }
 
-// TestCompositorChanges changes the document: a frame repaints the parts
-// of the tiles that changed, and composites to what a screenshot shows.
 // TestCompositorFixedInSticky checks that a fixed box inside a sticky one
 // stays where it is in the viewport, and that scrolling repaints neither,
 // as on pages whose menu is fixed inside a sticky header, while the page
@@ -609,6 +607,105 @@ p { margin: 0; padding: 8px; height: 40px; border-bottom: 1px solid #ccc }
 	}
 }
 
+// TestCompositorFarChanges changes a long document at random places, most of
+// them far from the viewport, where items are not signed, and scrolls: what
+// comes into view is up to date, also where there were tiles before.
+func TestCompositorFarChanges(t *testing.T) {
+	const viewW, viewH = 200, 150
+	defer func(v float64) { nearViews = v }(nearViews)
+	nearViews = 0.5
+	for seed := range int64(12) {
+		_, p := newTestPage(t)
+		p.SetViewport(viewW, viewH)
+		var b strings.Builder
+		b.WriteString(`<!doctype html><style>
+body { margin: 0; font: 12px sans-serif }
+section { width: 140px; height: 70px; border-bottom: 1px solid #888; overflow: hidden; background: linear-gradient(#fff, #dde) }
+.bar { position: sticky; bottom: 0; height: 20px; background: #234 }
+.glass { position: absolute; left: 60px; width: 100px; height: 90px; backdrop-filter: blur(6px) }
+.mark { position: absolute; left: 150px; width: 20px; height: 90px; background: rgba(200, 0, 0, .8) }
+.faded { opacity: .5 }
+</style><main>`)
+		for i := range 90 {
+			fmt.Fprintf(&b, "<section>Section %d</section>", i)
+		}
+		b.WriteString(`<div class=glass style="top: 900px"></div><div class=glass style="top: 4000px"></div><div class=mark style="top: 200px"></div><div class=mark style="top: 1500px"></div><div class=mark style="top: 3500px"></div><div class=bar></div></main>
+<script>
+let k = 0
+const at = (i) => document.querySelectorAll('section')[i % document.querySelectorAll('section').length]
+const change = (op, i, j) => {
+  const e = at(i)
+  switch (op) {
+  case 0: e.textContent = 'Changed ' + k++; break
+  case 1: e.style.background = ['#fc8', '#8cf', '#8f8', ''][j % 4]; break
+  case 2: e.style.height = 40 + j % 90 + 'px'; break
+  case 3: e.remove(); break
+  case 4: e.before(Object.assign(document.createElement('section'), { textContent: 'New ' + k++ })); break
+  case 5: at(j).before(e); break
+  case 6: e.classList.toggle('faded'); break
+  case 7: document.querySelector('.bar').textContent = 'Bar ' + k++; break
+  case 8: document.querySelectorAll('.mark')[i % 3].style.top = j * 40 + 'px'; break
+  case 9: getSelection().setBaseAndExtent(at(i), 0, at(j), 0); break
+  }
+}
+</script>`)
+		loadHTML(t, p, b.String())
+		cp := p.NewCompositor(nil)
+		w := newTestWindow(t)
+		o := CompositeOptions{Scale: 1, TileSize: 64, Live: true}
+		frames := func() {
+			for more := true; more; {
+				f, err := cp.Frame(o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.apply(f)
+				more = f.More
+			}
+		}
+		frames()
+		rnd := rand.New(rand.NewSource(seed))
+		y, far := 0, 0
+		for step := range 60 {
+			if rnd.Intn(4) > 0 {
+				near := (y / 70) + rnd.Intn(12) - 4
+				eval(t, p, fmt.Sprintf(`change(%d, %d, %d)`, rnd.Intn(10), max(0, []int{near, rnd.Intn(90)}[rnd.Intn(2)]), rnd.Intn(90)))
+				if rnd.Intn(3) > 0 {
+					frames()
+				}
+			}
+			switch rnd.Intn(4) {
+			case 0:
+				y = rnd.Intn(6000)
+			default:
+				y = max(0, y+rnd.Intn(4*viewH)-2*viewH)
+			}
+			scrollPage(t, p, 0, float64(y))
+			frames()
+			for _, l := range cp.layers {
+				for _, sg := range l.sigs {
+					if sg.far {
+						far++
+					}
+				}
+			}
+			// (less exactly than check: blurs differ a little by tile)
+			want, err := p.ScreenshotImage(context.Background(), ScreenshotOptions{Scale: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, worst := diffRGBA(want, w.compose(w.f.ScrollX, w.f.ScrollY), 40); n > 50 {
+				t.Fatalf("seed %d, step %d (y %d): %d channels differ from a screenshot (worst %d)", seed, step, y, n, worst)
+			}
+		}
+		if far == 0 {
+			t.Error("no item was far")
+		}
+	}
+}
+
+// TestCompositorChanges changes the document: a frame repaints the parts
+// of the tiles that changed, and composites to what a screenshot shows.
 func TestCompositorChanges(t *testing.T) {
 	_, p := newTestPage(t)
 	p.SetViewport(500, 400)

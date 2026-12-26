@@ -334,6 +334,7 @@ type itemSig struct {
 	reach int             // how far the filters it is in move it (device px)
 	fixed bool            // it stays in the viewport when the document scrolls
 	moves bool            // it moves otherwise than the document (fixed, sticky)
+	far   bool            // it is not signed (signItems)
 	refs  bool            // an effect it is in is an SVG element's (paint.Options.Refs)
 	// canvas is a canvas element's, or a frame's: what it shows changes
 	// without the layout, when its bitmap (one in the frame's document)
@@ -381,7 +382,7 @@ func (r *Renderer) signatures(c *Context, t *layout.Tree, opt paint.Options) []i
 			return false
 		})
 	}
-	out := signItems(c, t, opt, &r.nonce, nil, &signBuf{})
+	out := signItems(c, t, opt, &r.nonce, nil, image.Rectangle{}, &signBuf{})
 	list := t.DisplayList()
 	for k := range out {
 		if b := list[out[k].index].Box; b != nil {
@@ -394,10 +395,12 @@ func (r *Renderer) signatures(c *Context, t *layout.Tree, opt paint.Options) []i
 // signItems returns the signatures of the display items that paint, in
 // paint order, and where they paint in the image opt renders. offset, if
 // not nil, returns an offset (CSS px) the geometry of a box's items is
-// signed without: a box the compositor moves by itself is the same item
+// signed without, if the compositor moves the box: it is the same item
 // wherever it moved. nonce counts the items that differ in every frame. The
-// result is in buf's memory.
-func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, offset func(b *layout.Box) (dx, dy float64), buf *signBuf) []itemSig {
+// items above and below near, if it is not empty, are not signed: they are
+// far (but for the few that are more than their signature to the
+// compositor). The result is in buf's memory.
+func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, offset func(b *layout.Box) (dx, dy float64, moves bool), near image.Rectangle, buf *signBuf) []itemSig {
 	list := t.DisplayList()
 	areas := paint.AppendItemAreas(buf.areas[:0], t, opt)
 	defer func() {
@@ -439,14 +442,19 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 	for k, a := range areas {
 		it := &list[a.Index]
 		b := it.Box
-		if a.Area.Empty() && len(a.Effects) == 0 && it.Kind != layout.ItemReplaced {
-			// it paints nothing: like any other such item
-			out[k] = itemSig{base: noSig, sig: highlightSig(noSig, opt.Highlight, it), index: a.Index, fixed: b != nil && b.Fixed()}
-			continue
-		}
 		var dx, dy float64
+		fixed, moves := b != nil && b.Fixed(), false
 		if offset != nil && b != nil {
-			dx, dy = offset(b)
+			dx, dy, moves = offset(b)
+		}
+		if len(a.Effects) == 0 && it.Kind != layout.ItemReplaced {
+			nothing := a.Area.Empty()
+			far := !nothing && !fixed && !moves && !near.Empty() && (a.Area.Max.Y <= near.Min.Y || a.Area.Min.Y >= near.Max.Y)
+			if nothing || far {
+				// like any other such item
+				out[k] = itemSig{base: noSig, sig: highlightSig(noSig, opt.Highlight, it), area: a.Area, index: a.Index, fixed: fixed, far: far}
+				continue
+			}
 		}
 		rect := func(h *sigHash, r layout.Rect) {
 			r.X -= dx
@@ -602,7 +610,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		if dx != 0 || dy != 0 {
 			area = area.Sub(image.Pt(int(math.Round(dx*opt.Scale)), int(math.Round(dy*opt.Scale))))
 		}
-		out[k] = itemSig{base: h.h, sig: highlightSig(h.h, opt.Highlight, it), area: area, index: a.Index, reach: a.Reach, fixed: b != nil && b.Fixed(), refs: refd}
+		out[k] = itemSig{base: h.h, sig: highlightSig(h.h, opt.Highlight, it), area: area, index: a.Index, reach: a.Reach, fixed: fixed, refs: refd}
 		if it.Kind == layout.ItemReplaced && b != nil && b.Pseudo == "" && b.Node != nil && (isHTMLTag(b.Node, "canvas") || isFrameElement(b.Node)) {
 			out[k].canvas, out[k].drawn = b.Node, c.canvasVersion(b.Node)
 		}

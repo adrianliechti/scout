@@ -850,17 +850,18 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		}
 		walk(tree.Root, nil)
 	}
-	var offset func(b *layout.Box) (float64, float64)
+	var offset func(b *layout.Box) (dx, dy float64, moves bool)
 	if len(offsets) > 0 {
-		offset = func(b *layout.Box) (float64, float64) {
+		offset = func(b *layout.Box) (float64, float64, bool) {
 			if r := stuck[b]; r != nil {
 				o := offsets[r]
-				return o[0], o[1]
+				return o[0], o[1], true
 			}
-			return 0, 0
+			return 0, 0, false
 		}
 	}
-	sigs := signItems(c, tree, opt, &cp.nonce, offset, &cp.signs)
+	near := cp.near(tree, opt, ts, f)
+	sigs := signItems(c, tree, opt, &cp.nonce, offset, near, &cp.signs)
 
 	// cut the items into layers, in runs of the same kind
 	list := tree.DisplayList()
@@ -1073,6 +1074,12 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		}
 		if l.Kind == DocumentLayer {
 			l.tiles = p.tiles
+			for i := range p.sigs {
+				// not signed, but the window may have scrolled there since
+				if sg := &p.sigs[i]; sg.far && sg.area.Overlaps(near) {
+					sg.sig = 0
+				}
+			}
 			diffs := diffItems(p.sigs, l.sigs, image.Point{})
 			diffs = withBackdrops(diffs, tree, opt)
 			for _, d := range diffs {
@@ -1122,6 +1129,34 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			p.items, p.sigs = nil, nil
 		}
 	}
+}
+
+// nearViews is how far from the viewport items are signed, in viewports:
+// farther than the tiles that are painted ahead of the fastest scrolling.
+var nearViews = skewLimit + 2.0
+
+// near returns the part of the document whose items are compared with those
+// of the frame before (all of its width): where there are tiles, and will be
+// when the viewport scrolls a little. A tile beyond it is painted without
+// that its items are signed, and once more when they are.
+func (cp *Compositor) near(t *layout.Tree, opt paint.Options, ts int, f *CompositorFrame) image.Rectangle {
+	s := opt.Scale
+	y0, y1 := (opt.ScrollY-nearViews*f.ViewportHeight)*s, (opt.ScrollY+(1+nearViews)*f.ViewportHeight)*s
+	r := image.Rect(0, int(y0), 1, int(y1))
+	for _, l := range cp.layers {
+		for p, t := range l.tiles {
+			r.Min.Y = min(r.Min.Y, p.Y*ts)
+			r.Max.Y = max(r.Max.Y, p.Y*ts+t.size.Y)
+		}
+	}
+	// what a backdrop-filter in a tile sees around it
+	reach := 0
+	for _, a := range paint.BackdropAreas(t, opt) {
+		reach = max(reach, a.Reach)
+	}
+	r = r.Inset(-reach)
+	r.Min.X, r.Max.X = math.MinInt32, math.MaxInt32
+	return r
 }
 
 // rehighlight has what is selected, or the caret, shown as opt has it,
