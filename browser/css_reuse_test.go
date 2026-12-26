@@ -2,11 +2,47 @@ package browser
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/adrianliechti/scout/html"
 )
+
+func TestCSSCandidateReuse(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>`+strings.Repeat(".off *{color:red}", 300)+`
+	.row { width:10px; height:10px }
+	.row.b { width:11px }
+	:is(.row,.b)[data-on=y] { width:12px }
+	.on > .row { width:13px }
+	.row:nth-child(even) { height:14px }
+	#special { width:15px }
+	.row::before { content:"x"; width:16px }
+	</style><main id=list><div id=a class="row b" data-on=x></div><div id=b class="row b" data-on=y></div></main>
+	<section class=on id=dest><div id=d class="row b" data-on=x></div></section>`)
+	const sizes = `[a,b,dest.firstElementChild].map(n=>n.offsetWidth+"x"+n.offsetHeight).join()`
+	for _, tc := range []struct{ change, want string }{
+		{"", "11x10,12x14,13x10"},
+		{`dest.append(b)`, "11x10,13x14,13x10"},
+		{`list.prepend(b); a.dataset.on="y"`, "12x14,12x10,13x10"},
+		{`dest.firstElementChild.id="special"`, "12x14,12x10,15x10"},
+		{`document.styleSheets[0].insertRule(".row.b {width:17px}", document.styleSheets[0].cssRules.length)`, "17x14,17x10,15x10"},
+		{`document.styleSheets[0].deleteRule(document.styleSheets[0].cssRules.length-1); b.removeAttribute("data-on")`, "12x14,11x10,15x10"},
+	} {
+		if got := eval(t, p, tc.change+";"+sizes); got != tc.want {
+			t.Errorf("after %s: %s, want %s", tc.change, got, tc.want)
+		}
+	}
+	if got := eval(t, p, `getComputedStyle(a,"::before").width`); got != "16px" {
+		t.Errorf("pseudo-element width: %s", got)
+	}
+	p.Do(func(c *Context) {
+		if len(c.css.docCandidates) == 0 {
+			t.Error("document candidate cache was not exercised")
+		}
+	})
+}
 
 // TestCSSStyleReuse checks that styles dropped by mutations and state
 // changes are reused only while their inputs hold: the same matched
