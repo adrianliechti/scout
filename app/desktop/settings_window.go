@@ -70,6 +70,14 @@ func (a *app) settingsRoutes(mux *http.ServeMux) {
 	})
 }
 
+// Match --bg in settings.css while the web view starts.
+func settingsBackground(dark bool) string {
+	if dark {
+		return "#1f1f1f"
+	}
+	return "#f6f6f6"
+}
+
 // Settings is an auxiliary web-only window. It never creates a browsing
 // context, renderer, or history entry.
 func (a *app) showSettings(current string) error {
@@ -87,6 +95,7 @@ func (a *app) showSettings(current string) error {
 	s := &settingsWindow{current: current}
 	w, err := a.open(shell.WindowOptions{
 		Path: "/settings.html", Auxiliary: true,
+		BackgroundColor: settingsBackground(shell.DarkMode()),
 		// Stay out of the browser's saved placement and window cascade.
 		Hidden: true, Width: 660, Height: 486, MinWidth: 480, MinHeight: 224,
 		OnClose: func() {

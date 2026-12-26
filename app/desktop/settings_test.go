@@ -314,7 +314,7 @@ func TestSettingsWindow(t *testing.T) {
 	if len(opened) != 1 || !opened[0].Auxiliary || opened[0].Path != "/settings.html" || panel.shows != 4 {
 		t.Fatalf("expected a single auxiliary window, got %+v", opened)
 	}
-	if o := opened[0]; !o.Hidden || o.Width != 660 || o.Height != 486 || o.MinHeight > 236 || o.Renderer != nil {
+	if o := opened[0]; !o.Hidden || o.Width != 660 || o.Height != 486 || o.MinHeight > 236 || o.Renderer != nil || o.BackgroundColor != settingsBackground(shell.DarkMode()) {
 		t.Fatalf("settings window options: %+v", o)
 	}
 	// A user can resize Settings before switching to the shorter Developer tab.
