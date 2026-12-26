@@ -867,10 +867,7 @@ func inHeadNoscriptIM(p *parser) bool {
 		panic("html: the new current node will be a head element.")
 	}
 	p.im = inHeadIM
-	if p.tok.DataAtom == atom.Noscript {
-		return true
-	}
-	return false
+	return p.tok.DataAtom == atom.Noscript
 }
 
 // Section 12.2.6.4.6.
@@ -2394,16 +2391,6 @@ type ParseOption func(p *parser)
 func ParseOptionEnableScripting(enable bool) ParseOption {
 	return func(p *parser) {
 		p.scripting = enable
-	}
-}
-
-// ParseOptionHeadContextInHead makes a fragment parse with a head context
-// element start in the "in head" insertion mode, as a document's parser is
-// while it parses the head, rather than "in body" as fragment parsing is.
-// It suits markup that a script in the head writes during parsing.
-func ParseOptionHeadContextInHead() ParseOption {
-	return func(p *parser) {
-		p.headInHead = true
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -558,8 +559,6 @@ func TestCompositorScroll(t *testing.T) {
 	}
 }
 
-// TestCompositorChanges changes the document: a frame repaints the parts
-// of the tiles that changed, and composites to what a screenshot shows.
 // TestCompositorFixedInSticky checks that a fixed box inside a sticky one
 // stays where it is in the viewport, and that scrolling repaints neither,
 // as on pages whose menu is fixed inside a sticky header, while the page
@@ -609,6 +608,162 @@ p { margin: 0; padding: 8px; height: 40px; border-bottom: 1px solid #ccc }
 	}
 }
 
+// TestCompositorDocumentBackdrop checks that what filters or blends with
+// what is below it, in the document above fixed and sticky boxes and other
+// layers of the document, follows those as they change and as it scrolls.
+func TestCompositorDocumentBackdrop(t *testing.T) {
+	for _, look := range []string{"backdrop-filter: invert(1)", "backdrop-filter: blur(6px)", "mix-blend-mode: difference; background: #fc8"} {
+		_, p := newTestPage(t)
+		p.SetViewport(300, 200)
+		loadHTML(t, p, `<!doctype html><style>
+body { margin: 0; height: 1500px; background: linear-gradient(#fff, #abc) }
+#back { position: fixed; left: 40px; top: 60px; width: 150px; height: 70px; background: repeating-linear-gradient(90deg, #06c 0 10px, #fff 10px 20px) }
+#bar { position: sticky; top: 10px; width: 90px; height: 30px; background: #c33 }
+#low { position: absolute; left: 200px; top: 90px; width: 60px; height: 60px; background: #393 }
+.glass { position: relative; z-index: 1; margin: 30px 20px; height: 90px; border: 2px solid #000; `+look+` }
+.glass i { position: absolute; left: 100px; top: 80px; width: 30px; height: 40px; background: #840 }
+#top { position: fixed; z-index: 2; left: 100px; top: 100px; width: 40px; height: 60px; `+look+` }
+</style><div id=low></div><div id=bar></div><div id=back></div><div class=glass><i></i></div><div class=glass><i></i></div><div class=glass></div><div id=top></div>`)
+		cp := p.NewCompositor(nil)
+		w := newTestWindow(t)
+		check := func(what string) {
+			t.Helper()
+			for more := true; more; {
+				f, err := cp.Frame(CompositeOptions{Scale: 1, TileSize: 128})
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.apply(f)
+				more = f.More
+			}
+			w.check(p, look+": "+what)
+		}
+		check("first frame")
+		scroll := func(ys ...float64) {
+			t.Helper()
+			for _, y := range ys {
+				scrollPage(t, p, 0, y)
+				check(fmt.Sprintf("scrolled to %v", y))
+			}
+		}
+		scroll(7, 30, 61, 100, 40, 0)
+		for _, change := range []string{`low.style.background = "#fd0"`, `back.style.left = "60px"`, `bar.style.background = "#0dd"`, `bar.style.top = "50px"`,
+			`back.remove()`, `document.querySelector(".glass").before(back)`, `back.style.zIndex = -1`} {
+			eval(t, p, change)
+			check(change)
+			scroll(20, 0)
+		}
+	}
+}
+
+// TestCompositorFarChanges changes a long document at random places, most of
+// them far from the viewport, where items are not signed, and scrolls: what
+// comes into view is up to date, also where there were tiles before.
+func TestCompositorFarChanges(t *testing.T) {
+	const viewW, viewH = 200, 150
+	defer func(v float64) { nearViews = v }(nearViews)
+	nearViews = 0.5
+	for seed := range int64(12) {
+		_, p := newTestPage(t)
+		p.SetViewport(viewW, viewH)
+		var b strings.Builder
+		b.WriteString(`<!doctype html><style>
+body { margin: 0; font: 12px sans-serif }
+section { width: 140px; height: 70px; border-bottom: 1px solid #888; overflow: hidden; background: linear-gradient(#fff, #dde) }
+.bar { position: sticky; bottom: 0; height: 20px; background: #234 }
+.glass { position: absolute; left: 60px; width: 100px; height: 90px; backdrop-filter: blur(6px) }
+main { background: rgba(0, 60, 200, .25); margin-top: 20px }
+section:nth-child(3n) { border: 0; background: #ffc; margin-left: 5px }
+.mark { position: absolute; left: 150px; width: 20px; height: 90px; background: rgba(200, 0, 0, .8) }
+.faded { opacity: .5 }
+</style><main>`)
+		for i := range 90 {
+			fmt.Fprintf(&b, "<section>Section %d</section>", i)
+		}
+		b.WriteString(`<div class=glass style="top: 900px"></div><div class=glass style="top: 4000px"></div><div class=glass style="top: 2400px; height: 700px; backdrop-filter: invert(1); z-index: 1"></div><div class=mark style="top: 200px"></div><div class=mark style="top: 1500px"></div><div class=mark style="top: 3500px"></div><div class=bar></div></main>
+<script>
+let k = 0
+const at = (i) => document.querySelectorAll('section')[i % document.querySelectorAll('section').length]
+const change = (op, i, j) => {
+  const e = at(i)
+  switch (op) {
+  case 0: e.textContent = 'Changed ' + k++; break
+  case 1: e.style.background = ['#fc8', '#8cf', '#8f8', ''][j % 4]; break
+  case 2: e.style.height = 40.25 + j % 90 * 1.1 + 'px'; break
+  case 3: e.remove(); break
+  case 4: e.before(Object.assign(document.createElement('section'), { textContent: 'New ' + k++ })); break
+  case 5: at(j).before(e); break
+  case 6: e.classList.toggle('faded'); break
+  case 7: document.querySelector('.bar').textContent = 'Bar ' + k++; break
+  case 8: document.querySelectorAll('.mark')[i % 3].style.top = j * 40 + 'px'; break
+  case 10: document.querySelector('main').style.width = 190 - j % 3 * 20.6 + 'px'; break
+  case 11: document.querySelector('main').style.overflow = ['', 'clip', 'hidden'][j % 3]; break
+  case 12: e.style.width = 90 + j + 'px'; break
+  case 9: getSelection().setBaseAndExtent(at(i), 0, at(j), 0); break
+  }
+}
+</script>`)
+		loadHTML(t, p, b.String())
+		cp := p.NewCompositor(nil)
+		w := newTestWindow(t)
+		o := CompositeOptions{Scale: 1, TileSize: 64, Live: true}
+		frames := func() {
+			for more := true; more; {
+				f, err := cp.Frame(o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.apply(f)
+				more = f.More
+			}
+		}
+		frames()
+		rnd := rand.New(rand.NewSource(seed))
+		y, far := 0, 0
+		for step := range 60 {
+			if rnd.Intn(4) > 0 {
+				near := (y / 70) + rnd.Intn(12) - 4
+				eval(t, p, fmt.Sprintf(`change(%d, %d, %d)`, rnd.Intn(13), max(0, []int{near, rnd.Intn(90)}[rnd.Intn(2)]), rnd.Intn(90)))
+				if rnd.Intn(3) > 0 {
+					frames()
+				}
+			}
+			switch rnd.Intn(4) {
+			case 0:
+				y = rnd.Intn(6000)
+			default:
+				y = max(0, y+rnd.Intn(4*viewH)-2*viewH)
+			}
+			// (not to the end, which can be a fraction of a pixel)
+			if end, err := strconv.Atoi(eval(t, p, `document.documentElement.scrollHeight - innerHeight - 1`)); err == nil {
+				y = min(y, end)
+			}
+			scrollPage(t, p, 0, float64(y))
+			frames()
+			for _, l := range cp.layers {
+				for _, sg := range l.sigs {
+					if sg.far {
+						far++
+					}
+				}
+			}
+			// (less exactly than check: blurs differ a little by tile)
+			want, err := p.ScreenshotImage(context.Background(), ScreenshotOptions{Scale: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, worst := diffRGBA(want, w.compose(w.f.ScrollX, w.f.ScrollY), 40); n > 50 {
+				t.Fatalf("seed %d, step %d (y %d): %d channels differ from a screenshot (worst %d)", seed, step, y, n, worst)
+			}
+		}
+		if far == 0 {
+			t.Error("no item was far")
+		}
+	}
+}
+
+// TestCompositorChanges changes the document: a frame repaints the parts
+// of the tiles that changed, and composites to what a screenshot shows.
 func TestCompositorChanges(t *testing.T) {
 	_, p := newTestPage(t)
 	p.SetViewport(500, 400)

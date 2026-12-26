@@ -72,7 +72,6 @@ type eventRealm struct {
 	// outstanding holds the rejected promises reported unhandled (HTML
 	// "outstanding rejected promises weak set").
 	outstanding js.ObjectMap[bool]
-	requireNew  callable
 	stackHelper callable
 	// pointerCapture is the mouse pointer's pending capture target override.
 	pointerCapture *html.Node
@@ -839,12 +838,6 @@ func (c *Context) setEventField(ev *js.Object, name string, v any) {
 	}
 }
 
-// EventState exposes whether an event was canceled (for automation).
-func (c *Context) eventCanceled(ev *js.Object) bool {
-	es := c.events.Get(ev)
-	return es != nil && es.defaultPrevented
-}
-
 func (c *Context) targetOf(this js.Value) *js.Object {
 	if isNullish(this) {
 		return c.window()
@@ -1476,16 +1469,6 @@ func (c *Context) dispatchSimple(target js.Value, typ string, bubbles, cancelabl
 		return true
 	}
 	return c.dispatch(t, c.newEventObject("Event", typ, bubbles, cancelable))
-}
-
-func (c *Context) dispatchErrorEvent(msg string, errVal js.Value) {
-	file, line, col := "", 0, 0
-	if o, ok := asObj(errVal); ok {
-		if st := jsGet(o, "stack"); !st.IsUndefined() {
-			file, line, col = errorPosition(toStr(st))
-		}
-	}
-	c.dispatchErrorEventAt(msg, errVal, file, line, col)
 }
 
 // dispatchErrorEventAt fires an ErrorEvent at the window for an uncaught

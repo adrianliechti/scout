@@ -60,7 +60,11 @@ func (c *Context) strokePath(s *cvSurface, g *cvGeometry, m mat6, p *cvPaint, st
 		s.drawCover(&hit.mask, p, st)
 		return
 	}
-	cov := s.paintPolys(g.strokePolys(g.parse(d), m, st), false, p, st)
+	clip := st.clip
+	if repeated {
+		clip = nil // (the next one may have another)
+	}
+	cov := s.paintPolys(g.strokePolys(g.parse(d), m, st), false, p, st, clip)
 	if cov == nil {
 		return
 	}

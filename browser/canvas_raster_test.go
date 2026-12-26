@@ -273,7 +273,7 @@ func TestCanvasPixelRect(t *testing.T) {
 			const c = document.createElement("canvas");
 			c.width = 22; c.height = 18;
 			const ctx = c.getContext("2d", {alpha: !opaque});
-			if (clip) { ctx.rect(0,0,22,18); ctx.clip(); }
+			if (clip) { ctx.rect(-.5,-.5,23,19); ctx.clip(); }
 			ctx.fillStyle = "#e4723a"; ctx.fillRect(-4,0,30,18);
 			ctx.clearRect(0,3,22,2);
 			ctx.clearRect(12,11,-7,-4);
@@ -292,6 +292,153 @@ func TestCanvasPixelRect(t *testing.T) {
 	}
 }
 
+// A clip keeps no more than its bounds, which also limit what is drawn: it
+// does the same as one whose bounds are the whole canvas.
+func TestCanvasClipBounds(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<!doctype html><body>")
+	got := eval(t, p, `(() => {
+		let seed = 1;
+		const rnd = n => (seed = seed * 48271 % 2147483647) % n;
+		const im = document.createElement("canvas");
+		im.width = im.height = 16;
+		const ix = im.getContext("2d");
+		ix.fillStyle = "#2a8"; ix.fillRect(0, 0, 16, 9); ix.fillStyle = "#d4309080"; ix.fillRect(5, 4, 11, 12);
+		const ops = ["source-over", "source-over", "source-over", "copy", "source-in", "destination-atop", "destination-out", "multiply", "lighter"];
+		const bad = [];
+		for (let i = 0; i < 400; i++) {
+			const at = seed, wide = [];
+			for (const whole of [false, true]) {
+				seed = at;
+				const c = document.createElement("canvas");
+				c.width = 60; c.height = 50;
+				const x = c.getContext("2d", {alpha: rnd(4) > 0, colorType: rnd(5) ? "unorm8" : "float16"});
+				x.fillStyle = "#ddd8"; x.fillRect(3, 3, 50, 44);
+				const line = new Path2D("M5 7L55 41L20 45");
+				for (let k = 0; k < 14; k++) {
+					switch (rnd(12)) {
+					case 0: x.save(); break;
+					case 1: x.restore(); break;
+					case 2: case 3: {
+						const part = rnd(2) ? 0 : rnd(10) / 10, w = 10 + rnd(50), h = 10 + rnd(40);
+						x.beginPath();
+						const round = !rnd(4);
+						if (round) x.arc(30, 25, 8 + rnd(20), 0, 7); else x.rect(rnd(30) - 5 + part, rnd(25) - 5, w, h);
+						// (a line covers nothing; two polygons are sampled, one isn't)
+						if (whole) { x.moveTo(0, 0); x.lineTo(60, 50); x.closePath(); }
+						else if (round || part) { x.moveTo(30, 25); x.lineTo(31, 26); x.closePath(); }
+						x.clip(rnd(2) ? "evenodd" : "nonzero");
+						break;
+					}
+					case 4: x.globalCompositeOperation = ops[rnd(ops.length)]; break;
+					case 5: x.shadowColor = rnd(2) ? "#0008" : "transparent"; x.shadowBlur = rnd(7); x.shadowOffsetX = rnd(30) - 15; break;
+					case 6: x.fillStyle = ["#e41", "#17c", "#1a37"][rnd(3)]; x.fillRect(rnd(40) - 4, rnd(30) - 4, rnd(60), rnd(40)); break;
+					case 7: x.clearRect(rnd(30), rnd(30) + rnd(2) / 2, rnd(40), 9); break;
+					case 8: x.drawImage(im, rnd(30), rnd(30), 25, 20); break;
+					case 9: x.lineWidth = 4; for (let j = rnd(4); j >= 0; j--) x.stroke(line); break;
+					case 10: x.globalAlpha = rnd(2) ? 1 : .5; x.font = "20px sans-serif"; x.fillText("clip", rnd(30), 10 + rnd(40)); break;
+					case 11: x.beginPath(); x.ellipse(rnd(60), rnd(50), 20, 12, 1, 0, 7); x.fill(); break;
+					}
+				}
+				wide.push(x.getImageData(0, 0, 60, 50).data);
+			}
+			const ink = (d, k) => k % 4 == 3 ? d[k] : d[k] * d[k | 3] / 255;
+			const n = wide[0].reduce((n, v, k) => n + (Math.abs(ink(wide[0], k) - ink(wide[1], k)) > 2), 0);
+			if (n) bad.push(i + ": " + n);
+		}
+		return bad.join();
+	})()`)
+	if got != "" {
+		t.Fatalf("clips differ from those over the whole canvas: %s", got)
+	}
+}
+
+// What is off the canvas or the clip casts its shadow into it, and an
+// operator that clears what a source doesn't cover does so for a shadow
+// that is elsewhere (all as in Chrome).
+func TestCanvasShadowOutside(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><script>
+		function draw(f, at) {
+			const x = document.createElement("canvas").getContext("2d");
+			x.shadowColor = "#000";
+			f(x);
+			return at.map(at => x.getImageData(at, 20, 1, 1).data.join("/")).join(" ");
+		}
+		const alphas = s => s.split(" ").map(s => +s.split("/")[3]);
+		const falls = (a, from) => Math.abs(a[0] - from) < 4 && a.every((v, i) => !i || v < a[i - 1]) && a.at(-1) > 0;
+	</script>`)
+	for _, test := range []struct{ expr, want string }{
+		{`falls(alphas(draw(x => { x.shadowBlur = 12; x.fillRect(-30, 5, 28, 30) }, [0, 2, 4, 8])), 85)`, "true"},
+		{`falls(alphas(draw(x => { x.rect(10, 0, 30, 40); x.clip(); x.shadowBlur = 12; x.fillRect(-20, 5, 28, 30) }, [10, 12, 14, 18])), 85)`, "true"},
+		{`["copy", "destination-atop", "source-in", "destination-in", "source-out"].map(op => draw(x => {
+			x.fillStyle = "#00f8"; x.fillRect(0, 0, 40, 40);
+			x.globalCompositeOperation = op; x.shadowOffsetX = -500;
+			x.fillStyle = "#f008"; x.fillRect(10, 10, 20, 20);
+		}, [5, 20])).join()`, "0/0/0/0 255/0/0/136,0/0/0/0 255/0/0/136,0/0/0/0 0/0/0/0,0/0/0/0 0/0/0/0,0/0/0/0 255/0/0/136"},
+	} {
+		if got := eval(t, p, test.expr); got != test.want {
+			t.Errorf("%s = %s, want %s", test.expr, got, test.want)
+		}
+	}
+}
+
+// The regions of most clips keep a few rows.
+func TestCanvasClipRows(t *testing.T) {
+	rect := func(x0, y0, x1, y1 float64) cvShape {
+		return cvShape{polys: [][]vec{{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}}}
+	}
+	a := newClip(100, 80, rect(10.5, 5, 90, 70.25), false, nil)
+	b := newClip(100, 80, rect(20, 0, 200, 60.5), false, a)
+	c := newClip(100, 80, rect(20, 10, 80, 50), false, b)
+	for i, test := range []struct {
+		cl   *cvClip
+		r    image.Rectangle
+		kept int
+	}{
+		{a, image.Rect(10, 5, 90, 71), 2},
+		{b, image.Rect(20, 5, 90, 61), 1},
+		{c, image.Rect(20, 10, 80, 50), 0},
+		{newClip(100, 80, rect(200, 0, 300, 50), false, a), image.Rectangle{}, 0},
+	} {
+		if test.cl.r != test.r || len(test.cl.a) != test.kept*test.r.Dx() || test.cl.whole() != (test.kept == 0) {
+			t.Errorf("region %d is in %v, with %d values", i, test.cl.r, len(test.cl.a))
+		}
+	}
+	if v := a.row(10, 5)[0]; v != .5 {
+		t.Errorf("coverage at the left edge = %v", v)
+	}
+	if v := a.row(10, 70); v[0] != .125 || v[1] != .25 {
+		t.Errorf("coverage at the bottom edge = %v, %v", v[0], v[1])
+	}
+	if v := b.row(30, 60)[0]; v != .5 || b.row(30, 59) != nil {
+		t.Errorf("coverage of the region they share = %v", v)
+	}
+}
+
+// A stroke drawn again and again within a clip is whole without it.
+func TestCanvasStrokeCacheClip(t *testing.T) {
+	c := &Context{docState: new(docState)}
+	p := cvPaint{col: [4]float32{0, 0, 0, 1}}
+	draw := func(s *cvSurface, clip *cvClip) {
+		g := newGeometry()
+		defer g.release()
+		g.commands = append(g.commands[:0], cvMove, 1, 4, cvLine, 59, 12)
+		st := cvState{m: identity6, alpha: 1, stroke: cvStrokeStyle{width: 3, cap: "square", join: "bevel", miterLimit: 10}, clip: clip}
+		c.strokePath(s, g, identity6, &p, &st)
+	}
+	want, got := &cvSurface{w: 60, h: 20}, &cvSurface{w: 60, h: 20}
+	draw(want, nil)
+	c = &Context{docState: new(docState)}
+	for range 3 {
+		draw(&cvSurface{w: 60, h: 20}, &cvClip{w: 60, h: 20, r: image.Rect(10, 0, 20, 20)})
+	}
+	draw(got, nil)
+	if !slices.Equal(got.display().Pix, want.display().Pix) {
+		t.Fatal("a stroke cached within a clip lacks what was outside")
+	}
+}
+
 func TestCanvasStrokeCache(t *testing.T) {
 	c := &Context{docState: new(docState)}
 	path := []float64{cvMove, 1, 4, cvCubic, 3, 27, 28, 17, 39, 42, cvLine, 59, 12}
@@ -301,7 +448,10 @@ func TestCanvasStrokeCache(t *testing.T) {
 		w, h := 52, 48
 		switch i {
 		case 2:
-			st.clip = &cvClip{w: w, h: h, a: make([]float32, w*h)}
+			st.clip = &cvClip{w: w, h: h, r: image.Rect(0, 0, w, h), rows: make([]int32, h), a: make([]float32, w*h)}
+			for y := range st.clip.rows {
+				st.clip.rows[y] = int32(y * w)
+			}
 			for j := range st.clip.a {
 				st.clip.a[j] = float32(j%4) / 3
 			}

@@ -131,12 +131,10 @@ func (g *graph) dropUnused() {
 // used: they need no more of what they are computed from either.
 func (g *graph) narrow() {
 	arith := func(v *value) bool { return v.op == oAdd || v.op == oSub || v.op == oMul }
-	var all []*value
 	for _, b := range g.blocks {
 		for _, v := range b.ins {
 			if arith(v) && !v.fits32() && v.state == nil {
 				v.narrow = true
-				all = append(all, v)
 			}
 		}
 	}

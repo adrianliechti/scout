@@ -637,36 +637,3 @@ func (r *Runtime) syntaxError(err error, script bool) *Exception {
 	}
 	return r.newSyntaxError("%s", err.Error())
 }
-
-// addSourcePositions gives Function.prototype QuickJS's lineNumber,
-// columnNumber and fileName getters (its test suite reads them; V8 has
-// none).
-func (r *Runtime) addSourcePositions() {
-	fp := r.functionProto
-	r.defineGetter(fp, r.atoms.internGo("lineNumber"), "lineNumber", func(r *Runtime, this Value, args []Value) Value {
-		if this.IsObject() {
-			if c := this.obj().closure(); c != nil {
-				l, _ := c.code.source.position(int(c.code.funcPos))
-				return Int(int64(l))
-			}
-		}
-		return Undefined
-	}, nil)
-	r.defineGetter(fp, r.atoms.internGo("columnNumber"), "columnNumber", func(r *Runtime, this Value, args []Value) Value {
-		if this.IsObject() {
-			if c := this.obj().closure(); c != nil {
-				_, col := c.code.source.position(int(c.code.funcPos))
-				return Int(int64(col))
-			}
-		}
-		return Undefined
-	}, nil)
-	r.defineGetter(fp, r.atoms.internGo("fileName"), "fileName", func(r *Runtime, this Value, args []Value) Value {
-		if this.IsObject() {
-			if c := this.obj().closure(); c != nil {
-				return StringValue(c.code.source.file)
-			}
-		}
-		return Undefined
-	}, nil)
-}

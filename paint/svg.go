@@ -423,9 +423,16 @@ func (s *SVG) renderInto(img *image.RGBA, w, h int, cssW, cssH float64) {
 		draw.Draw(img, img.Rect, image.NewUniform(s.back), image.Point{}, draw.Src)
 	}
 	kx, ky := float64(w)/cssW, float64(h)/cssH
-	p := svgPainter{px: math.Sqrt(kx * ky)}
+	p := svgPainters.Get().(*svgPainter)
+	p.px = math.Sqrt(kx * ky)
 	p.node(img, n, svgMatrix{kx, 0, 0, ky, 0, 0})
+	if cap(p.z.acc) <= repaintLimit {
+		svgPainters.Put(p) // (not after a panic: its buffers are to be clear)
+	}
 }
+
+// svgPainters are those that are done, for their buffers.
+var svgPainters = sync.Pool{New: func() any { return new(svgPainter) }}
 
 // svgMatrix is an affine transform [a c e; b d f].
 type svgMatrix [6]float64
@@ -809,16 +816,4 @@ func parseSVGStyles(root *html.Node) []svgRule {
 	}
 	walk(root)
 	return rules
-}
-
-// styleDecl returns the value of a property in a declaration list.
-func styleDecl(decls, name string) string {
-	val := ""
-	for _, d := range strings.Split(decls, ";") {
-		k, v, ok := strings.Cut(d, ":")
-		if ok && strings.EqualFold(strings.TrimSpace(k), name) {
-			val = strings.TrimSpace(v)
-		}
-	}
-	return val
 }

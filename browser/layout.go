@@ -592,10 +592,6 @@ func firstChildTag(n *html.Node, tag string) *html.Node {
 	return nil
 }
 
-func (c *Context) hiddenByAttr(n *html.Node) bool {
-	return c.hiddenBy(n, c.isConnected(n), nil)
-}
-
 func (c *Context) hiddenBy(n *html.Node, connected bool, st *cssState) bool {
 	if connected {
 		if st != nil {

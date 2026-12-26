@@ -2,23 +2,31 @@ package regexp
 
 import (
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode"
 	"unsafe"
 )
 
-// Regexp is a compiled ECMAScript regular expression. It is immutable and
+// Regexp is a compiled ECMAScript regular expression. It does not change and
 // may be used concurrently (each match uses its own Machine).
 type Regexp struct {
+	ngroups int
+	names   []string
+	flags   Flags
+	unicode bool
+
+	// The rest is made of the pattern when it is first used (generate): a
+	// script has many regular expressions that never run, such as those that
+	// tell the browsers from each other.
+	pattern *node
+	once    sync.Once
+
 	prog    []inst
 	classes []*class
 	lits    []lit
 	brefs   [][]int
 	nregs   int
-	ngroups int
-	names   []string
-	flags   Flags
-	unicode bool
 
 	// prefilters (see candidate)
 	prefix   lit       // literal every match starts with (may be empty)
@@ -29,7 +37,7 @@ type Regexp struct {
 	ahead    *lookahead // more of what a match at index > 0 starts with
 	required lit        // literal every match contains (may be empty)
 
-	code *[2]code // for ASCII inputs, and others
+	code [2]code // for ASCII inputs, and others
 }
 
 // code is the machine code of a Regexp, if it has been used often enough.
@@ -46,9 +54,6 @@ var CompileAfter int32 = 50
 // nativeCode returns the machine code of re when it is to be used for an
 // input of n characters.
 func (re *Regexp) nativeCode(n int, wide bool) *native {
-	if re.code == nil {
-		return nil
-	}
 	c := &re.code[0]
 	if wide {
 		c = &re.code[1]
@@ -219,7 +224,9 @@ func (re *Regexp) HasNamedGroups() bool {
 	return false
 }
 
-// Compile compiles a pattern (UTF-16 code units) with the given flags.
+// Compile compiles a pattern (UTF-16 code units) with the given flags. It
+// checks the pattern: the program that matches it is made when it is first
+// used.
 func Compile(pattern []uint16, flags string) (*Regexp, error) {
 	f, err := ParseFlags(flags)
 	if err != nil {
@@ -229,12 +236,16 @@ func Compile(pattern []uint16, flags string) (*Regexp, error) {
 	if err != nil {
 		return nil, err
 	}
-	um := f.Unicode || f.UnicodeSets
-	c := &compiler{unicode: um}
+	return &Regexp{pattern: n, ngroups: p.ngroups, names: p.names[:p.ngroups+1], flags: f, unicode: f.Unicode || f.UnicodeSets}, nil
+}
+
+// generate makes the program and the prefilters of the pattern.
+func (re *Regexp) generate() {
+	n, f := re.pattern, re.flags
+	c := &compiler{unicode: re.unicode}
 	c.gen(n, f, false)
 	c.emit(inst{op: opMatch})
-	re := &Regexp{prog: c.prog, classes: c.classes, lits: c.lits, brefs: c.brefs, nregs: c.nregs,
-		ngroups: p.ngroups, names: p.names[:p.ngroups+1], flags: f, unicode: um, code: &[2]code{}}
+	re.prog, re.classes, re.lits, re.brefs, re.nregs = c.prog, c.classes, c.lits, c.brefs, c.nregs
 	if !f.IgnoreCase {
 		u, _ := c.literalPrefix(n)
 		re.prefix = makeLit(u)
@@ -259,7 +270,7 @@ func Compile(pattern []uint16, flags string) (*Regexp, error) {
 			re.required = makeLit(best)
 		}
 	}
-	return re, nil
+	re.pattern = nil
 }
 
 // requiredLiteral finds the longest literal run that every match of n
@@ -340,10 +351,7 @@ func canonicalize(c rune, unicodeMode bool) rune {
 		return c
 	}
 	u := unicode.ToUpper(c)
-	if upperSpecial[c] {
-		return c
-	}
-	if c >= 128 && u < 128 {
+	if u == c || upperSpecial[c] || c >= 128 && u < 128 {
 		return c
 	}
 	return u
@@ -605,6 +613,7 @@ func modFlags(n *node, f Flags) Flags {
 // next use, or nil. check, if non-nil, is called periodically (for
 // interrupts) and may panic to abort.
 func (m *Machine) Exec(re *Regexp, s string, u []uint16, start int, sticky bool, check func()) []int {
+	re.once.Do(re.generate)
 	if !m.Interpret {
 		if c := re.nativeCode(len(s)+len(u), u != nil); c != nil {
 			caps := m.execNative(re, c, s, u, start, sticky, check)

@@ -3,6 +3,7 @@ package browser
 import (
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -180,6 +181,89 @@ func TestDoFirstPageTurn(t *testing.T) {
 	}
 	if got := strings.Join(order, " "); got != "task task task first" {
 		t.Errorf("order = %q, want the page's tasks first", got)
+	}
+}
+
+// A page that had no pause since the DoFirst task before has a shorter turn
+// (busyShare).
+func TestBusyPageTurn(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `shown`)
+	if _, err := p.NewCompositor(nil).Frame(CompositeOptions{Live: true}); err != nil {
+		t.Fatal(err)
+	}
+	var first, second float64
+	for range 10 { // (the threads can pause, too)
+		_ = p.Do(func(*Context) { p.firstNext = time.Time{} })
+		release := block(p)
+		done := make(chan struct{})
+		var start, end time.Time
+		work := func(*Context) {
+			start = time.Now()
+			time.Sleep(5 * time.Millisecond)
+			end = time.Now()
+		}
+		// turn returns how many times as long as the task the page's turn is,
+		// and ends it
+		turn := func() float64 {
+			n := float64(p.firstNext.Sub(end)) / float64(end.Sub(start))
+			p.firstNext = time.Time{}
+			return n
+		}
+		p.queueFirst(work, func(any) {})
+		p.queueFirst(work, func(any) {})
+		p.post(func() { first = turn() })
+		p.post(func() { second = turn(); close(done) })
+		close(release)
+		<-done
+		if math.Round(first) == firstShare && math.Round(second) == busyShare {
+			return
+		}
+	}
+	t.Errorf("the page's turns are %.2f and %.2f times as long as the tasks, want %d and %d", first, second, firstShare, busyShare)
+}
+
+// A frame that shows nothing new in the viewport gives the page a longer
+// turn than one that does (unseenTurn).
+func TestPageTurnAfterUnseenFrame(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(400, 300)
+	loadHTML(t, p, `<body style="margin:0"><p id=top>top</p>
+		<main style="background:#eee"><nav id=nav style="position:sticky;top:0">nav</nav>
+		<div style="height:1500px"></div><table style="border-collapse:collapse"><tr><td style="border:1px solid">cell</table>
+		<div id=gap style="height:3000px"></div><p id=end>end</p></main>`)
+	cp := p.NewCompositor(nil)
+	frame := func() (unseen bool) {
+		t.Helper()
+		for more := true; more; {
+			f, err := cp.Frame(CompositeOptions{Live: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = p.Do(func(*Context) { unseen = p.unseen })
+			more = f.More
+		}
+		return unseen
+	}
+	frame()
+	for _, step := range []struct {
+		change string
+		unseen bool
+	}{
+		{`end.textContent = "changed"`, true},
+		{`document.getElementById("top").textContent = "changed"`, false},
+		{`document.body.append("more")`, true},
+		{`document.querySelector("main").append("more")`, true}, // (its background grows, and how far nav sticks)
+		{`gap.before("more")`, true},
+		{`document.querySelector("table").before("more")`, true}, // (its borders move)
+		{`document.querySelector("main").style.background = "#ddd"`, false},
+		{`nav.style.position = "static"`, false},
+		{`scrollTo(0, 20)`, false},
+	} {
+		eval(t, p, step.change)
+		if got := frame(); got != step.unseen {
+			t.Errorf("after %s: unseen = %v, want %v", step.change, got, step.unseen)
+		}
 	}
 }
 

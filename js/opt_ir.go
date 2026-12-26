@@ -356,7 +356,6 @@ type loop struct {
 	phis   []*value
 	notes  *loopNotes
 	span   *span
-	blocks []*block
 	calls  bool
 	facts  facts // where it begins
 }

@@ -2,7 +2,6 @@ package browser
 
 import (
 	"net"
-	"regexp"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -574,8 +573,6 @@ func (c *Context) nodesFromArgs(args []js.Value) *html.Node {
 	return frag
 }
 
-var nameStartRe = regexp.MustCompile(`^[A-Za-z_:\x{C0}-\x{D6}\x{D8}-\x{F6}\x{F8}-\x{2FF}\x{370}-\x{37D}\x{37F}-\x{1FFF}\x{200C}-\x{200D}\x{2070}-\x{218F}\x{2C00}-\x{2FEF}\x{3001}-\x{D7FF}\x{F900}-\x{FDCF}\x{FDF0}-\x{FFFD}][A-Za-z0-9_:.\-\x{B7}\x{C0}-\x{D6}\x{D8}-\x{F6}\x{F8}-\x{37D}\x{37F}-\x{1FFF}\x{200C}-\x{200D}\x{203F}-\x{2040}\x{2070}-\x{218F}\x{2C00}-\x{2FEF}\x{3001}-\x{D7FF}\x{F900}-\x{FDCF}\x{FDF0}-\x{FFFD}]*$`)
-
 // validateAttrName checks a "valid attribute local name".
 func (c *Context) validateAttrName(name string) {
 	if name == "" || strings.ContainsAny(name, "\t\n\f\r /=>\x00") {
@@ -637,19 +634,8 @@ func (c *Context) validateAndExtract(ns, qname string, element bool) (prefix, lo
 	return prefix, local
 }
 
-func (c *Context) validateName(name string) {
-	if !nameStartRe.MatchString(name) {
-		c.throwDOM("InvalidCharacterError", "The string contains invalid characters.")
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Installation
-
-type attrKey struct {
-	n    *html.Node
-	name string
-}
 
 func (c *Context) installDOMClasses() {
 	et := c.classes()["EventTarget"]

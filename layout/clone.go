@@ -25,10 +25,10 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 		t.Root.Walk(func(*Box) bool { n++; return true })
 	}
 	var slab []Box
-	var copies map[*Box]*Box
+	var copied []*Box
 	if reuse != nil {
-		slab, copies = reuse.slab, reuse.copies
-		reuse.slab, reuse.copies, reuse.Root = nil, nil, nil
+		slab, copied = reuse.slab, reuse.copied
+		reuse.slab, reuse.copied, reuse.Root = nil, nil, nil
 	}
 	if cap(slab) < n {
 		// A growing list may add just a few boxes per frame. Leave
@@ -40,30 +40,30 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 		}
 		slab = slab[:n]
 	}
-	if copies == nil {
-		copies = make(map[*Box]*Box, n)
-	} else {
-		clear(copies)
+	if cap(copied) < n {
+		copied = make([]*Box, 0, cap(slab))
 	}
-	i := 0
+	copied = copied[:0]
 	if t.Root != nil {
 		t.Root.Walk(func(b *Box) bool {
-			c := &slab[i]
+			c := &slab[len(copied)]
 			children, lines, frags := c.Children, c.Lines, c.Frags // (of the copy before)
 			*c = *b
 			c.Children = cloneInto(children, b.Children)
 			c.Lines = cloneInto(lines, b.Lines)
 			c.Frags = cloneInto(frags, b.Frags)
-			copies[b] = c
-			i++
+			b.copied = int32(len(copied))
+			copied = append(copied, b)
 			return true
 		})
 	}
+	clear(copied[len(copied):cap(copied)]) // (the boxes of the copy before)
 	box = func(b *Box) *Box {
-		if b == nil {
+		// (a box may refer to one that is no longer in the tree)
+		if b == nil || int(b.copied) >= len(copied) || copied[b.copied] != b {
 			return nil
 		}
-		return copies[b]
+		return &slab[b.copied]
 	}
 	for i := range slab {
 		b := &slab[i]
@@ -103,13 +103,15 @@ func (t *Tree) Clone(node func(b *Box) *html.Node, reuse *Tree) (c *Tree, box fu
 		if s != nil && s.generated != "" {
 			b.text = &textData{generated: s.generated}
 		}
-		b.gridCols, b.gridRows = slices.Clone(b.gridCols), slices.Clone(b.gridRows)
+		if s := b.tracks; s != nil {
+			b.tracks = &gridTracks{slices.Clone(s.cols), slices.Clone(s.rows)}
+		}
 		b.tb = b.tb.clone(box)
 		// (what only layout reads)
 		b.sub, b.cur, b.earlier = nil, nil, nil
 	}
 	c = &Tree{Root: box(t.Root), Viewport: t.Viewport, Width: t.Width, Height: t.Height, Left: t.Left,
-		vertical: t.vertical, annot: t.annot, principal: t.principal, slab: slab, copies: copies}
+		vertical: t.vertical, annot: t.annot, principal: t.principal, slab: slab, copied: copied}
 	if reuse != nil {
 		c.takeDisplayBuffer(reuse)
 	}

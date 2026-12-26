@@ -38,7 +38,6 @@ type parser struct {
 	toks     []token
 	pos      int
 	scopes   []scope
-	prec     map[*Type]Precision // the defaults of float, int and the samplers
 	precs    []map[*Type]Precision
 	fn       *Func
 	allFuncs []*Func

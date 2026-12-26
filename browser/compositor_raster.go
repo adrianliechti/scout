@@ -277,29 +277,34 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options,
 
 	// the clips, with the boxes of the clone; nil if it hasn't one
 	cloned := map[*layout.Clipping]*layout.Clipping{}
+	var slab []layout.Clipping
 	var clips func(cl *layout.Clipping) *layout.Clipping
 	clips = func(cl *layout.Clipping) *layout.Clipping {
 		if n, ok := cloned[cl]; ok {
 			return n
 		}
-		n := *cl
+		if len(slab) == 0 {
+			slab = make([]layout.Clipping, 32)
+		}
+		n := &slab[0]
+		slab = slab[1:]
+		*n = *cl
 		n.Box = box(cl.Box)
 		ok := n.Box != nil
 		if cl.Up != nil {
 			n.Up = clips(cl.Up)
 			ok = ok && n.Up != nil
 		}
-		out := &n
 		switch {
 		case !ok:
-			out = nil
+			n = nil
 		case cl.Shaped == cl:
-			n.Shaped = out
+			n.Shaped = n
 		case cl.Shaped != nil:
 			n.Shaped = clips(cl.Shaped)
 		}
-		cloned[cl] = out
-		return out
+		cloned[cl] = n
+		return n
 	}
 
 	// what the callbacks answer, for the replaced elements of the layers

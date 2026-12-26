@@ -451,7 +451,7 @@ func (r *restyler) copyTree() *Tree {
 	r.markers = make([]Marker, 0, r.counts.markers)
 	r.firsts = map[*Box]*Box{}
 	r.index = make(map[*html.Node]*Box, len(t.boxes))
-	nt := &Tree{Viewport: t.Viewport, Width: t.Width, Height: t.Height, Left: t.Left, boxes: r.index, vertical: t.vertical, annot: t.annot, principal: t.principal}
+	nt := &Tree{Viewport: t.Viewport, Width: t.Width, Height: t.Height, Left: t.Left, boxes: r.index, vertical: t.vertical, annot: t.annot, principal: t.principal, pass: t.pass}
 	nt.Root = r.copyBox(t.Root, nil)
 	nt.unsized = t.unsized || r.moved
 	if len(r.pending) > 0 {

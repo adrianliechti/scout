@@ -97,10 +97,14 @@ type Box struct {
 	// parent, which may have no box (display: contents)
 	styleOf *html.Node
 	clip    int32 // its index in plBuilder.clips
+	copied  int32 // the index of its last copy (Tree.copied)
 	// col is a cell's column in its table (table.go), and 1 for what is
 	// under something else of a drawing (foreign.go)
-	col   int32
-	fsSrc *Style // a fieldset box's original computed style (fieldset.go)
+	col int32
+	// ellipsisLine is 1 + the index of the line that ends with an
+	// ellipsis because a line clamp ends there (0: none)
+	ellipsisLine int32
+	fsSrc        *Style // a fieldset box's original computed style (fieldset.go)
 
 	// Used box model values.
 	Margin, Border, Padding [4]float64
@@ -124,7 +128,7 @@ type Box struct {
 	// used insets of a relatively, absolutely or fixed positioned box
 	insets [4]float64
 	// used track sizes of a grid container
-	gridCols, gridRows []float64
+	tracks *gridTracks
 	// the columns of a multi-column container, and the parts of a box in
 	// several (columns.go)
 	cols  *columnFlow
@@ -136,13 +140,11 @@ type Box struct {
 	cellH, cellD float64
 	// what a subgrid takes from its parent grid (gridSetup)
 	sub *subgrid
-	// ellipsisLine is 1 + the index of the line that ends with an
-	// ellipsis because a line clamp ends there (0: none), the clamp of
-	// clampedBy, whose clampTarget the box is (a mark that is no longer
-	// its clamp's, of a layout before, doesn't count)
-	ellipsisLine int
-	clampedBy    *Box
-	clampTarget  *Box
+	// a mark (ellipsisLine) is the clamp's of clampedBy, whose clampTarget
+	// the box is (one that is no longer its clamp's, of a layout before,
+	// doesn't count)
+	clampedBy   *Box
+	clampTarget *Box
 
 	baseline float64 // distance from the border-box top to the box's baseline
 	firstBL  float64 // first line's baseline (flex/grid/table alignment)
@@ -159,21 +161,25 @@ type Box struct {
 	// last one that fit
 	anchorHidden    bool
 	cutOff          bool // an atomic inline an ellipsis takes the place of
-	tryIdx, lastTry int
+	tryIdx, lastTry int32
+	// content-visibility (contain.go): skip, it skips its contents; the
+	// axes with a last remembered content size (rem)
+	hasRem  [2]bool
+	skip    bool
+	inner   bool  // being laid out in its own writing mode (writing.go)
+	noStart bool  // a continuation: no start edge
+	noEnd   bool  // split before its end: no end edge
+	fs      uint8 // what the box is to a fieldset (fieldset.go)
+	// intrValid: minC and maxC are its content's sizes
+	intrValid bool
+	made      uint8  // the parent box it was made in (madeIn), see pseudoSt
+	pass      uint32 // the last layout that reused the box (Tree.pass)
 	// a ruby column's: how far its annotation may overhang the text
 	// before and after its ruby container (ruby.go)
 	rubyOH [2]float64
-	// content-visibility (contain.go): skip, it skips its contents; its
-	// last remembered content size on each axis (rem, hasRem)
-	rem     [2]float64
-	hasRem  [2]bool
-	skip    bool
-	inner   bool              // being laid out in its own writing mode (writing.go)
-	noStart bool              // a continuation: no start edge
-	noEnd   bool              // split before its end: no end edge
-	fs      uint8             // what the box is to a fieldset (fieldset.go)
-	stick   *StickyConstraint // a sticky positioned box's (absPass)
-	text    *textData
+	rem    [2]float64        // see hasRem
+	stick  *StickyConstraint // a sticky positioned box's (absPass)
+	text   *textData
 
 	// wm is what the writing modes keep of the box (writing.go)
 	wm *wmState
@@ -188,12 +194,10 @@ type Box struct {
 	minC, maxC float64
 	static     staticPos
 	endStrut   strut
-	intrValid  bool
 
 	// what building the box read besides its element's style, which a
-	// later layout compares to reuse it (Relayout): the parent box it was
-	// made in (madeIn), its pseudo-elements' styles and its list marker
-	made     uint8
+	// later layout compares to reuse it (Relayout): made, its
+	// pseudo-elements' styles and its list marker
 	pseudoSt [2]*Style // ::before, ::after
 	mkStyle  *Style    // ::marker
 	mkText   string
@@ -371,7 +375,14 @@ func (b *Box) UsedInsets() (insets [4]float64, ok bool) { return b.insets, b.has
 
 // GridTracks returns the used sizes of a grid container's columns and
 // rows, implicit tracks included (nil for other boxes).
-func (b *Box) GridTracks() (cols, rows []float64) { return b.gridCols, b.gridRows }
+func (b *Box) GridTracks() (cols, rows []float64) {
+	if b.tracks == nil {
+		return nil, nil
+	}
+	return b.tracks.cols, b.tracks.rows
+}
+
+type gridTracks struct{ cols, rows []float64 }
 
 // IsReplaced reports whether b is a replaced element or form control.
 func (b *Box) IsReplaced() bool {

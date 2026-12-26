@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"strconv"
 	"strings"
 
 	"golang.org/x/image/draw"
@@ -148,12 +147,11 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 			return
 		}
 		var im *image.RGBA
-		if !still && sv.Props != nil && sv.Raster == nil && p.opt.Cache == nil && p.opt.Parallel <= 1 && bounds.Dx() <= repaintLimit/bounds.Dy() {
+		if !still && sv.Props != nil && sv.Raster == nil && p.opt.Cache == nil && p.opt.Parallel <= 1 {
 			// A single painter in an embedded document draws an inline
 			// SVG once. It needs no image shared across tiles or frames.
-			im = layerImage(bounds.Dx(), bounds.Dy())
-			defer layerImages.Put(im)
-			im.Rect = bounds
+			im = takeLayer(bounds)
+			defer giveLayer(im)
 			iw, ih := sv.IntrinsicSize()
 			sv.renderInto(im, w, h, iw, ih)
 		} else {
@@ -710,19 +708,6 @@ func (p *painter) disclosure(dst *image.RGBA, r frect, mk *layout.Marker, c colo
 	}
 	pa.close()
 	p.fillPath(dst, &pa, c)
-}
-
-// parseHex parses #rrggbb (the value of a color input).
-func parseHex(s string) color.NRGBA {
-	s = strings.TrimPrefix(strings.TrimSpace(s), "#")
-	if len(s) != 6 {
-		return color.NRGBA{A: 0xff}
-	}
-	v, err := strconv.ParseUint(s, 16, 32)
-	if err != nil {
-		return color.NRGBA{A: 0xff}
-	}
-	return color.NRGBA{uint8(v >> 16), uint8(v >> 8), uint8(v), 0xff}
 }
 
 // dateField draws a date or time input as Chrome does: its fields, the one

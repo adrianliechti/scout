@@ -90,11 +90,19 @@ type clipInfo struct {
 	clips *Clipping
 }
 
+// clipSlab is how many clips are allocated at once: those of a display list
+// live and die together.
+const clipSlab = 32
+
 // clip clips what is below to r of box b (round: to the curve of its
-// padding box).
-func (c *clipInfo) clip(b *Box, r Rect, round bool) {
+// padding box). The Clipping comes from slab.
+func (c *clipInfo) clip(b *Box, r Rect, round bool, slab *[]Clipping) {
 	up := c.clips
-	c.clips = &Clipping{Box: b, Rect: r, Round: round, Xform: c.xf, Bounds: c.xf.Rect(r), Up: up}
+	if len(*slab) == 0 {
+		*slab = make([]Clipping, clipSlab)
+	}
+	c.clips, *slab = &(*slab)[0], (*slab)[1:]
+	*c.clips = Clipping{Box: b, Rect: r, Round: round, Xform: c.xf, Bounds: c.xf.Rect(r), Up: up}
 	if upright := c.xf.B == 0 && c.xf.C == 0 || c.xf.A == 0 && c.xf.D == 0; round || !upright {
 		c.clips.Shaped = c.clips
 	} else if up != nil {
@@ -110,6 +118,7 @@ func (c *clipInfo) clip(b *Box, r Rect, round bool) {
 type plBuilder struct {
 	items []DisplayItem
 	clips []clipInfo // by Box.clip
+	slab  []Clipping // spare ones
 	root  *Box
 	// blends: a box blends (mix-blend-mode) with the stacking context
 	// being built, which is an isolated group then
@@ -198,7 +207,7 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix int32) {
 			x.xf = b.ownXform().Then(x.xf)
 		}
 		if r, ok := b.ownClip(); ok {
-			x.clip(b, r, false)
+			x.clip(b, r, false, &pb.slab)
 		}
 		c = pb.addClip(x)
 	}
@@ -219,7 +228,7 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix int32) {
 			r.Y, r.H = -1e9, 2e9
 		}
 		x := pb.clips[c]
-		x.clip(b, r, b.Style.HasRadius() && cx && cy)
+		x.clip(b, r, b.Style.HasRadius() && cx && cy, &pb.slab)
 		cc = pb.addClip(x)
 	}
 	ca, cf := abs, fix

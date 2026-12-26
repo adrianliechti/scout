@@ -22,6 +22,8 @@ import (
 type lyEntry struct {
 	es *cssElemStyle
 	ls *layout.Style // nil: no box
+	// quiet: neither the element nor what is below it counts (counterWalk)
+	quiet bool
 }
 
 // lyStyler implements layout.Styler, FlatTree, PseudoStyler and Scroller
@@ -96,6 +98,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 				e.ls = &cp
 			}
 		}
+		e.quiet = false
 		s.styles[n] = e
 		return e.ls
 	}
@@ -123,7 +126,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 		// tell changes by them)
 		ls = e.ls
 	}
-	s.styles[n] = lyEntry{es, ls}
+	s.styles[n] = lyEntry{es: es, ls: ls}
 	return ls
 }
 
@@ -187,7 +190,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 		if e, ok := s.oldPseudo[k]; ok && ls != nil && e.ls != nil && ls.Equal(e.ls) {
 			ls = e.ls
 		}
-		s.pseudo[k] = lyEntry{es, ls}
+		s.pseudo[k] = lyEntry{es: es, ls: ls}
 		return ls
 	}
 	if e, ok := s.oldPseudo[k]; ok && e.es == es && !inputPart(pseudo) { // (a part's look depends on more)
@@ -240,7 +243,7 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 	if e, ok := s.oldPseudo[k]; ok && ls != nil && e.ls != nil && ls != e.ls && ls.Equal(e.ls) {
 		ls = e.ls
 	}
-	s.pseudo[k] = lyEntry{es, ls}
+	s.pseudo[k] = lyEntry{es: es, ls: ls}
 	return ls
 }
 

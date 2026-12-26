@@ -446,15 +446,4 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 	return promise.Value(), nil
 }
 
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
-}
-
-// parseXML parses an XML document (xml.go).
-func (c *Context) parseXML(src string) *html.Node { return c.parseXMLDocument(src, "") }
-
 var _ = mime.ParseMediaType

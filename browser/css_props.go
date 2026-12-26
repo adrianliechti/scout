@@ -36,8 +36,6 @@ type cssPropInfo struct {
 	kind      cssPropKind
 	keywords  map[string]bool // allowed keywords (pkKeyword, and extra keywords for others)
 	nonNeg    bool
-	noPercent bool
-	unitless  bool // quirky unitless lengths allowed
 	listed    bool // enumerated by getComputedStyle
 	slot      int  // index in cssVals.props, for listed properties
 	// hasColors: not a color, but colors in its value follow the color
@@ -652,11 +650,6 @@ var cssAliases = map[string]string{
 	"-webkit-border-start-color": "border-inline-start-color", "-webkit-border-start-style": "border-inline-start-style",
 	"-webkit-border-start-width": "border-inline-start-width", "-webkit-border-end-color": "border-inline-end-color",
 	"-webkit-border-end-style": "border-inline-end-style", "-webkit-border-end-width": "border-inline-end-width",
-}
-
-// properties kept under their alias name (Chrome keeps these distinct)
-var cssKeptAliases = map[string]bool{
-	"-webkit-border-horizontal-spacing": true, "-webkit-border-vertical-spacing": true,
 }
 
 func init() {

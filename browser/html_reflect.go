@@ -53,24 +53,6 @@ func (c *Context) reflectLong(cl *class, prop, attrName string, def int64) {
 	})
 }
 
-// reflectLongNonNeg reflects a "long" attribute limited to only
-// non-negative numbers (negative values throw IndexSizeError on setting).
-func (c *Context) reflectLongNonNeg(cl *class, prop, attrName string, def int64) {
-	cl.accessor(prop, func(this js.Value) (js.Value, error) {
-		if v, ok := parseHTMLNonNegInt(attr(c.thisElement(this), attrName)); ok {
-			return js.Int(v), nil
-		}
-		return js.Int(def), nil
-	}, func(this js.Value, v js.Value) error {
-		i := toInt32(v)
-		if i < 0 {
-			return js.DOMException("IndexSizeError", "The value provided ("+strconv.FormatInt(int64(i), 10)+") is negative.")
-		}
-		c.setAttribute(c.thisElement(this), attrName, strconv.FormatInt(int64(i), 10))
-		return nil
-	})
-}
-
 // reflectULong reflects an "unsigned long" attribute. With positive set,
 // the attribute is limited to only positive numbers: zero is not a valid
 // value and setting it throws IndexSizeError. Values in [lo, hi] are
@@ -102,20 +84,6 @@ func (c *Context) reflectULongRange(cl *class, prop, attrName string, def int64,
 			u = def
 		}
 		c.setAttribute(c.thisElement(this), attrName, strconv.FormatInt(u, 10))
-		return nil
-	})
-}
-
-// reflectDouble reflects a "double" attribute; the setter rejects NaN and
-// infinities (TypeError) as WebIDL requires for unrestricted conversions.
-func (c *Context) reflectDouble(cl *class, prop, attrName string, def float64) {
-	cl.accessor(prop, func(this js.Value) (js.Value, error) {
-		if f, ok := parseHTMLFloat(attr(c.thisElement(this), attrName)); ok {
-			return js.Number(f), nil
-		}
-		return js.Number(def), nil
-	}, func(this js.Value, v js.Value) error {
-		c.setAttribute(c.thisElement(this), attrName, formatNumber(c.finiteDouble(v)))
 		return nil
 	})
 }
@@ -245,11 +213,6 @@ func (c *Context) reflectCrossOrigin(cl *class) {
 
 // ---------------------------------------------------------------------------
 // URLs
-
-// documentBaseW returns the document base URL as a WHATWG URL record.
-func (c *Context) documentBaseW() *wURL {
-	return c.urlCacheFor().base
-}
 
 // urlCache holds the URLs parseURLW parsed against one base URL and
 // encoding: scripts read the href of the same links again and again.

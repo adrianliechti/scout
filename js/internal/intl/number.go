@@ -202,7 +202,6 @@ type NumberFormatter struct {
 	minGrp  int      // minimum grouping digits
 	grp     bool
 	curSym  string // the currency as shown (symbol, code)
-	curPat  bool   // the pattern's ¤ is next to the number
 	spacing [2]string
 	cmax    int // the largest power of ten with a compact pattern (0: unknown, -1: none)
 }

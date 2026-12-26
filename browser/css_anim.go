@@ -1536,22 +1536,6 @@ func (c *Context) cssAnimEvent(k cssStyleKey, typ, name string, elapsed float64)
 	}
 }
 
-// cssKeyframeNames lists the @keyframes names usable in a tree.
-func (c *Context) cssKeyframeNames(root *html.Node) map[string]bool {
-	out := map[string]bool{}
-	for r := root; r != nil; {
-		for _, k := range c.cssScopeFor(r).keyframes {
-			out[k.name] = true
-		}
-		h := c.shadowHosts.get(r)
-		if h == nil {
-			break
-		}
-		r = rootOf(h)
-	}
-	return out
-}
-
 func cssAnimList(s string) []string {
 	if strings.ContainsAny(s, "\\\"(") {
 		return cssCommaParts(s)

@@ -761,16 +761,6 @@ func (c *Context) fontTask(fn func()) {
 	fn()
 }
 
-// whenFontsIdle runs fn once no face is loading.
-func (c *Context) whenFontsIdle(fn func()) {
-	wf := c.webFontState()
-	if wf.pending == 0 {
-		c.fontTask(fn)
-		return
-	}
-	wf.idle = append(wf.idle, fn)
-}
-
 // ---------------------------------------------------------------------------
 // Natives for FontFace and FontFaceSet (cssom.js)
 
@@ -1112,7 +1102,7 @@ type fontCompKey struct {
 func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string, axes fontAxes, features fontFeatures) *font.Font {
 	wf := c.webfonts
 	if c.systemFonts() {
-		wf = c.webFontState()
+		c.webFontState()
 	} else if wf == nil || len(wf.css) == 0 && len(wf.added) == 0 || len(families) == 0 {
 		return nil
 	}

@@ -236,25 +236,50 @@ type rasterBuffers struct {
 	round [20]pathOp // outer and inner rounded rectangles
 }
 
-// A transformed layer lives only until it is drawn into the destination.
-// Reuse its pixels across layers and frames, keeping at most 4 MiB per
-// buffer. A nested layer or another tile takes its own buffer.
-var layerImages = sync.Pool{New: func() any { return new(image.RGBA) }}
+// A layer lives only until it is drawn into its destination. Its pixels are
+// used again across layers and frames, those of up to 4 MiB. A nested layer
+// or another tile takes its own.
+var (
+	layerImages = sync.Pool{New: func() any { return new(image.RGBA) }}
+	maskImages  = sync.Pool{New: func() any { return new(image.Alpha) }}
+)
 
-func layerImage(w, h int) *image.RGBA {
-	if w > repaintLimit/h {
-		return image.NewRGBA(image.Rect(0, 0, w, h))
-	}
+// takeLayer returns a transparent image of r.
+func takeLayer(r image.Rectangle) *image.RGBA {
 	img := layerImages.Get().(*image.RGBA)
-	img.Rect, img.Stride = image.Rect(0, 0, w, h), 4*w
-	n := 4 * w * h
-	if cap(img.Pix) < n {
-		img.Pix = make([]byte, n)
-	} else {
-		img.Pix = img.Pix[:n]
-		clear(img.Pix)
-	}
+	img.Rect, img.Stride, img.Pix = r, 4*r.Dx(), clearBytes(img.Pix, 4*r.Dx()*r.Dy())
 	return img
+}
+
+// giveLayer gives back an image of takeLayer that nothing uses any more.
+func giveLayer(img *image.RGBA) {
+	if cap(img.Pix) <= 4*repaintLimit {
+		layerImages.Put(img)
+	}
+}
+
+// takeMask returns a transparent mask of r.
+func takeMask(r image.Rectangle) *image.Alpha {
+	m := maskImages.Get().(*image.Alpha)
+	m.Rect, m.Stride, m.Pix = r, r.Dx(), clearBytes(m.Pix, r.Dx()*r.Dy())
+	return m
+}
+
+// giveMask gives back a mask that nothing uses any more (nil: none).
+func giveMask(m *image.Alpha) {
+	if m != nil && cap(m.Pix) <= 4*repaintLimit {
+		maskImages.Put(m)
+	}
+}
+
+// clearBytes returns n zeros, in b if they fit.
+func clearBytes(b []byte, n int) []byte {
+	if cap(b) < n {
+		return make([]byte, n)
+	}
+	b = b[:n]
+	clear(b)
+	return b
 }
 
 // normalize applies the defaults.
@@ -573,6 +598,21 @@ func CanvasSource(t *layout.Tree) *layout.Box {
 
 func hasBackground(st *layout.Style) bool {
 	return st.BgColor.A > 0 || len(st.BgLayers) > 0
+}
+
+// HasBorder reports whether a box has borders of its own that show (those
+// of a table can be painted by themselves: layout.ItemTableBorders).
+func HasBorder(b *layout.Box) bool {
+	st := b.Style
+	if b.CollapsedBorders() {
+		return false
+	}
+	for i, w := range b.Border {
+		if w > 0 && st.BorderSt[i] > layout.BorderHidden && st.BorderCol[i].A > 0 {
+			return true
+		}
+	}
+	return st.BorderImage != nil
 }
 
 // item paints one display item.
@@ -1047,10 +1087,8 @@ func (p *painter) layer(run []layout.DisplayItem) {
 		keepAlpha()
 		return
 	}
-	img := layerImage(lw, lh)
-	if lw <= repaintLimit/lh {
-		defer layerImages.Put(img)
-	}
+	img := takeLayer(image.Rect(0, 0, lw, lh))
+	defer giveLayer(img)
 	dst0, s0, ox0, oy0 := p.dst, p.s, p.ox, p.oy
 	p.dst, p.s, p.ox, p.oy = img, ls, lx0+sx, ly0+sy
 	for i := range run {
@@ -1276,7 +1314,7 @@ func (p *painter) plain(it *layout.DisplayItem) bool {
 	// A background on an empty box paints no pixels. Adding antialiasing
 	// margins to it can grow a fixed header to the whole viewport when
 	// a collapsed bar shares the layer at the bottom of the screen.
-	if background && (!b.BorderBox().Empty() || len(b.Pieces()) != 0) || b.Border != [4]float64{} || st.BorderImage != nil || len(st.BoxShadow) > 0 ||
+	if background && (!b.BorderBox().Empty() || len(b.Pieces()) != 0) || HasBorder(b) || len(st.BoxShadow) > 0 ||
 		st.NativeAppearance || st.ColumnRule.Width > 0 && st.ColumnRule.Style > layout.BorderHidden || b.BehindCell() != [4]*layout.Box{} {
 		return false
 	}
@@ -1298,10 +1336,11 @@ func (a BackdropArea) Changed(d image.Rectangle) image.Rectangle {
 	return d.Inset(-a.Reach).Intersect(a.Rectangle)
 }
 
-// BackdropAreas returns the areas (device pixels) where a backdrop-filter
-// filters what is painted below it, in paint order: what is painted there
-// depends on what is painted below it within Reach.
-func BackdropAreas(t *layout.Tree, opt Options) []BackdropArea {
+// BackdropAreas returns the areas (device pixels) where some of items, which
+// are of t, filter what is painted below them (backdrop-filter) or blend with
+// it (mix-blend-mode), in paint order: what is painted there depends on what
+// is painted below it within Reach.
+func BackdropAreas(items []layout.DisplayItem, t *layout.Tree, opt Options) []BackdropArea {
 	if t == nil {
 		return nil
 	}
@@ -1309,17 +1348,24 @@ func BackdropAreas(t *layout.Tree, opt Options) []BackdropArea {
 	clip := opt.area(t)
 	p := &painter{opt: opt, s: opt.Scale, ox: clip.X, oy: clip.Y, tree: t, alpha: 1}
 	var out []BackdropArea
-	for i := range t.DisplayList() {
-		it := &t.DisplayList()[i]
-		if it.Kind != layout.ItemPushOpacity || !it.Effects || !hasSpatial(it.Box.Style.BackdropFilter) {
+	for i := range items {
+		it := &items[i]
+		if it.Kind != layout.ItemPushOpacity || !it.Effects {
 			continue
 		}
-		_, r := p.borderShape(it)
+		st := it.Box.Style
+		var r image.Rectangle
+		switch {
+		case st.Blend != layout.BlendNormal: // (what overflows the box does too)
+			r = image.Rect(-1<<30, -1<<30, 1<<30, 1<<30)
+		case len(st.BackdropFilter) > 0:
+			_, r = p.borderShape(it)
+		}
 		if it.Clipped {
 			r = r.Intersect(p.boxRect(it.Box, it.Clip).Inset(-1))
 		}
 		if !r.Empty() {
-			out = append(out, BackdropArea{r, p.filterReach(it, it.Box.Style.BackdropFilter)})
+			out = append(out, BackdropArea{r, p.filterReach(it, st.BackdropFilter)})
 		}
 	}
 	return out
