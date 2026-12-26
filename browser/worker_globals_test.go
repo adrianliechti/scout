@@ -44,8 +44,13 @@ func TestWorkerNestedErrors(t *testing.T) {
 
 func TestWorkerScriptURL(t *testing.T) {
 	site := &policySite{pages: map[string]string{
-		"page.test/":             "\n\n<!doctype html><base href='/scripts/'>",
-		"page.test/scripts/w.js": "\n\npostMessage(location.pathname)",
+		"page.test/": "\n\n<!doctype html><base href='/scripts/'>",
+		"page.test/scripts/w.js": `
+
+			Object.defineProperty(URL.prototype, 'href', {get() {return 'https://other.test/'}});
+			importScripts('helper.js');
+			postMessage(location.href + ':' + self.helper);`,
+		"page.test/scripts/helper.js": "\n\nself.helper = 'loaded'",
 	}}
 	p, _ := policyPage(t, site, Options{}, "https://page.test/")
 	// Page code can present a different base and URL to its scripts.
@@ -58,7 +63,7 @@ func TestWorkerScriptURL(t *testing.T) {
 			w.onerror = () => resolve("failed");
 		});
 		w.terminate(); path`)
-	if got != "/scripts/w.js" {
+	if got != "https://page.test/scripts/w.js:loaded" || site.saw("https://other.test/") {
 		t.Errorf("worker script = %s", got)
 	}
 

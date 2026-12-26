@@ -387,7 +387,7 @@
   if (nav) Object.setPrototypeOf(nav, WorkerNavigator.prototype);
 
   // WorkerLocation.
-  const locURL = new URL(info.url);
+  const locURL = N.parseURL(info.url);
   class WorkerLocation {
     constructor() { throw new TypeError('Illegal constructor'); }
     toString() { return locURL.href; }
@@ -425,9 +425,11 @@
     value: function importScripts(...urls) {
       if (info.type === 'module') throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
       const list = urls.map((x) => {
-        try { return new URL(String(x), locURL.href).href; } catch (e) {
+        const u = N.parseURL(String(x), locURL.href);
+        if (!u) {
           throw new DOMException_(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${x}' is invalid.`, 'SyntaxError');
         }
+        return u.href;
       });
       for (const u of list) {
         const fetched = N.importScriptFetch(u);
