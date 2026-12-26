@@ -112,9 +112,16 @@ static void EncodedVideo(void *ref, void *frame, OSStatus status, VTEncodeInfoFl
 }
 
 static bool SetupVideo(ScoutCapture *capture, CVPixelBufferRef buffer) {
-    int width = (int)CVPixelBufferGetWidth(buffer), height = (int)CVPixelBufferGetHeight(buffer);
+    // Some cameras still deliver 1080p with the 720p session preset.
+    // Let VideoToolbox scale to fit H.264 Baseline level 3.1 at 30 fps,
+    // preserving the aspect ratio and even dimensions for 4:2:0.
+    size_t w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer);
+    if (!w || !h) return false;
+    double scale = MIN(1.0, MIN(1280.0 / w, 720.0 / h));
+    int width = (int)(w * scale) & ~1, height = (int)(h * scale) & ~1;
+    VTCompressionSessionRef encoder = NULL;
     OSStatus error = VTCompressionSessionCreate(NULL, width, height, kCMVideoCodecType_H264, NULL, NULL, NULL,
-                                                EncodedVideo, (__bridge void *)capture, &capture->videoEncoder);
+                                                EncodedVideo, (__bridge void *)capture, &encoder);
     if (error != noErr) return false;
     NSDictionary *properties = @{
         (__bridge NSString *)kVTCompressionPropertyKey_RealTime: @YES,
@@ -124,8 +131,14 @@ static bool SetupVideo(ScoutCapture *capture, CVPixelBufferRef buffer) {
         (__bridge NSString *)kVTCompressionPropertyKey_AverageBitRate: @1000000,
         (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: @1,
     };
-    VTSessionSetProperties(capture->videoEncoder, (__bridge CFDictionaryRef)properties);
-    return VTCompressionSessionPrepareToEncodeFrames(capture->videoEncoder) == noErr;
+    if (VTSessionSetProperties(encoder, (__bridge CFDictionaryRef)properties) != noErr ||
+        VTCompressionSessionPrepareToEncodeFrames(encoder) != noErr) {
+        VTCompressionSessionInvalidate(encoder);
+        CFRelease(encoder);
+        return false;
+    }
+    capture->videoEncoder = encoder;
+    return true;
 }
 
 @implementation ScoutCapture
