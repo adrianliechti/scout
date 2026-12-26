@@ -1662,6 +1662,7 @@ func signedImages(c *Context, images func(*html.Node) image.Image) func(*html.No
 			if svgSigOf(&h, c, n, &of) {
 				h.f64(sv.W)
 				h.f64(sv.H)
+				h.rect(sv.Overflow)
 				sv.Sig, sv.SigOf = max(h.h, 1), of
 			}
 		}

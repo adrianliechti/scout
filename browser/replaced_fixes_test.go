@@ -55,6 +55,45 @@ func TestContentURLPseudo(t *testing.T) {
 	}
 }
 
+// The viewBox establishes a coordinate system, but an inline SVG with
+// visible overflow also paints outside it, subject to its ancestors' clips.
+func TestInlineSVGOverflow(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(160, 80)
+	if err := p.SetContent(t.Context(), `<!doctype html>
+		<style>
+			body { margin:0; background:white }
+			div { position:absolute; left:16px; top:8px; width:60px; height:64px;
+				overflow:hidden; transform:scale(1.25); transform-origin:top left }
+			svg { position:absolute; left:16px; top:16px; width:32px; height:32px }
+			#open { overflow:visible }
+		</style>
+		<div><svg id="open" viewBox="0 0 16 16"><g transform="translate(-12 -8)">
+			<rect width="40" height="32" fill="red"/></g></svg></div>
+		<svg style="left:112px;top:28px" viewBox="0 0 16 16">
+			<rect x="-8" y="-8" width="32" height="32" fill="red"/></svg>`); err != nil {
+		t.Fatal(err)
+	}
+	for _, scale := range []float64{1, 2} {
+		img, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{Scale: scale})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pt := range []struct {
+			x, y int
+			red  bool
+		}{
+			{12, 40, false}, {20, 12, true}, {21, 40, true}, {42, 40, true},
+			{85, 74, true}, {95, 40, false}, {105, 36, false}, {120, 36, true},
+		} {
+			c := img.RGBAAt(pt.x*int(scale), pt.y*int(scale))
+			if red := c == (color.RGBA{255, 0, 0, 255}); red != pt.red {
+				t.Errorf("scale %g at %d,%d: got %v, want red=%t", scale, pt.x, pt.y, c, pt.red)
+			}
+		}
+	}
+}
+
 // svgImg is the URL of an SVG image of the given root attributes.
 func svgImg(attrs string) string {
 	return `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' ` + strings.ReplaceAll(attrs, " ", "%20") + `/%3E`

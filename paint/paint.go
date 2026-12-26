@@ -810,7 +810,7 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		}
 		p.textItem(dst, b, it.Frag)
 	case layout.ItemReplaced:
-		if !p.visible(b, b.ControlExtent(), dst) {
+		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
 		if h := p.opt.Highlight; h != nil && b.Pseudo == "" {
@@ -869,7 +869,14 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		r, _ := b.MarkRect(it.Frag)
 		return layout.Rect{X: r.X - r.H, Y: r.Y - r.H, W: r.W + 2*r.H, H: r.H * 3}
 	case layout.ItemReplaced:
-		return b.ControlExtent()
+		r := b.ControlExtent()
+		if n := b.Node; n != nil && n.Namespace == "svg" && p.opt.Image != nil &&
+			(b.Style.OverflowX == layout.OverflowVisible || b.Style.OverflowY == layout.OverflowVisible) {
+			if sv, ok := p.opt.Image(n).(*SVG); ok {
+				r = r.Union(sv.paintRect(b.ContentBox()))
+			}
+		}
+		return r
 	case layout.ItemTableBorders:
 		return b.RowBorders(it.Frag)
 	case layout.ItemMask:

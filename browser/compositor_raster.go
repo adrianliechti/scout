@@ -437,15 +437,17 @@ func (cp *Compositor) inlineSVG(b *layout.Box, opt paint.Options, sc float64) (i
 			ims[i] = cp.cache.SVG(s, kw, kh)
 		}
 	}
-	return &paint.SVG{W: sv.W, H: sv.H, Over: sv.Over, Raster: func(slice, w, h int) *image.RGBA {
+	raster := &paint.SVG{W: sv.W, H: sv.H, Over: sv.Over, Overflow: sv.Overflow}
+	raster.Raster = func(slice, w, h int) *image.RGBA {
 		im := ims[slice]
 		if im == nil || w == kw && h == kh {
 			return im
 		}
-		scaled := image.NewRGBA(image.Rect(0, 0, max(w, 1), max(h, 1)))
+		scaled := image.NewRGBA(raster.RasterBounds(w, h))
 		draw.CatmullRom.Scale(scaled, scaled.Bounds(), im, im.Bounds(), draw.Src, nil)
 		return scaled
-	}}, true
+	}
+	return raster, true
 }
 
 // copyNode returns a copy of an element without parent and siblings:

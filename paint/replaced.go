@@ -137,8 +137,13 @@ func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layo
 // changes: what is derived from it can be kept (Options.Cache).
 func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still bool) {
 	dr := r.snap()
-	if dr.Empty() || !dr.Overlaps(dst.Bounds()) {
+	if dr.Empty() {
 		return
+	}
+	if !dr.Overlaps(dst.Bounds()) {
+		if sv, ok := img.(*SVG); !ok || !sv.RasterBounds(dr.Dx(), dr.Dy()).Add(dr.Min).Overlaps(dst.Bounds()) {
+			return
+		}
 	}
 	if page, ok := img.(*pdfPage); ok {
 		p.drawPDF(dst, dr, page.Page)
@@ -148,6 +153,9 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 		im := p.svgImage(sv, dr.Dx(), dr.Dy(), still)
 		if im == nil {
 			return // (a blank slice)
+		}
+		if sv.Overflow != (layout.Rect{}) {
+			dr = im.Bounds().Add(dr.Min)
 		}
 		img = im
 	}
