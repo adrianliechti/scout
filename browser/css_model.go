@@ -1364,7 +1364,8 @@ func (b *cssDeclBlock) priority(name string) string {
 
 // shorthandValue serializes an expanded shorthand from its longhands.
 func (b *cssDeclBlock) shorthandValue(name string, longs []string) (string, bool, bool) {
-	vals := make([]string, len(longs))
+	var small [4]string
+	vals := small[:0]
 	imp := false
 	var pending *cssPending
 	for i, l := range longs {
@@ -1387,7 +1388,7 @@ func (b *cssDeclBlock) shorthandValue(name string, longs []string) (string, bool
 		if !pending.equal(d.pending) {
 			return "", false, false
 		}
-		vals[i] = d.value
+		vals = append(vals, d.value)
 	}
 	if pending != nil {
 		return pending.text, imp, true
@@ -1425,13 +1426,32 @@ func (b *cssDeclBlock) cssText() string { return b.serialize(true) }
 func (b *cssDeclBlock) exactText() string { return b.serialize(false) }
 
 func (b *cssDeclBlock) serialize(round bool) string {
-	value := func(name, v string) string {
-		if round {
-			return cssExposedValue(name, v)
+	// Reserve the longhands' text once. Shorthands and rounding may
+	// change its length.
+	var out strings.Builder
+	size := 0
+	for _, d := range b.decls {
+		size += len(d.name) + len(d.value) + 4 // ": ", ";" and a space
+		if d.important {
+			size += len(" !important")
 		}
-		return v
 	}
-	var parts []string
+	out.Grow(size)
+	write := func(name, v string, important bool) {
+		if out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteString(name)
+		out.WriteString(": ")
+		if round {
+			v = cssExposedValue(name, v)
+		}
+		out.WriteString(v)
+		if important {
+			out.WriteString(" !important")
+		}
+		out.WriteByte(';')
+	}
 	done := map[string]bool{}
 	for _, d := range b.decls {
 		if done[d.name] {
@@ -1440,11 +1460,7 @@ func (b *cssDeclBlock) serialize(round bool) string {
 		if sh := cssExpandedShorthandOf(d.name); sh != "" && !b.descriptors {
 			longs := cssBlockExpansion(sh)
 			if v, imp, ok := b.shorthandValue(sh, longs); ok {
-				s := sh + ": " + value(sh, v)
-				if imp {
-					s += " !important"
-				}
-				parts = append(parts, s+";")
+				write(sh, v, imp)
 				for _, l := range longs {
 					done[l] = true
 				}
@@ -1455,14 +1471,10 @@ func (b *cssDeclBlock) serialize(round bool) string {
 				continue
 			}
 		}
-		s := d.name + ": " + value(d.name, d.value)
-		if d.important {
-			s += " !important"
-		}
-		parts = append(parts, s+";")
+		write(d.name, d.value, d.important)
 		done[d.name] = true
 	}
-	return strings.Join(parts, " ")
+	return out.String()
 }
 
 // setCSSText replaces all declarations.

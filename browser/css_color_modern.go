@@ -815,7 +815,7 @@ func cssParseColorComponents(s cssColorSpace, children []cssValue, rgbFn bool) (
 		return math.Max(lo, math.Min(hi, x))
 	}
 	comp := func(i int, pct100 float64) bool {
-		x, ok := cssColorComponent(&args[i], pct100)
+		x, ok := cssColorComponent(args[i], pct100)
 		c.c[i] = x
 		return ok
 	}
@@ -835,7 +835,7 @@ func cssParseColorComponents(s cssColorSpace, children []cssValue, rgbFn bool) (
 		if s == csOklch {
 			lmax, cmax = 1, 0.4
 		}
-		h, ok := cssHueComponent(&args[2])
+		h, ok := cssHueComponent(args[2])
 		if !comp(0, lmax) || !comp(1, cmax) || !ok {
 			return cssColor{}, false
 		}
@@ -859,7 +859,7 @@ func cssParseColorComponents(s cssColorSpace, children []cssValue, rgbFn bool) (
 			c.c[i] = clamp(c.c[i], 0, 255) / 255
 		}
 	case csHSL, csHWB:
-		h, ok := cssHueComponent(&args[0])
+		h, ok := cssHueComponent(args[0])
 		if !ok || !comp(1, 100) || !comp(2, 100) {
 			return cssColor{}, false
 		}

@@ -29,7 +29,7 @@
   const imageDataSettings = (o, c) => {
     if (o !== undefined && o !== null && typeof o !== 'object' && typeof o !== 'function') throw new TypeError("The provided value is not of type 'ImageDataSettings'.");
     const colorSpace = o && o.colorSpace !== undefined ? String(o.colorSpace) : c.settings.colorSpace;
-    if (!['srgb', 'display-p3', 'srgb-linear', 'display-p3-linear'].includes(colorSpace)) throw new TypeError(`The provided value '${colorSpace}' is not a valid enum value of type PredefinedColorSpace.`);
+    if (!COLOR_SPACES.includes(colorSpace)) throw new TypeError(`The provided value '${colorSpace}' is not a valid enum value of type PredefinedColorSpace.`);
     const pixelFormat = o && o.pixelFormat !== undefined ? String(o.pixelFormat) : 'rgba-unorm8';
     if (pixelFormat !== 'rgba-unorm8' && pixelFormat !== 'rgba-float16') throw new TypeError(`The provided value '${pixelFormat}' is not a valid enum value of type ImageDataPixelFormat.`);
     return { colorSpace, pixelFormat };
@@ -144,8 +144,11 @@
     // The unit circle's points u, v are at ox + ax u + bx v, oy + ay u + by v.
     let ax = rx * cr, ay = rx * sr, bx = -ry * sr, by = ry * cr, ox = x, oy = y;
     if (m) {
-      const [a, b, c, d, e, f] = m;
-      [ax, ay, bx, by, ox, oy] = [a * ax + c * ay, b * ax + d * ay, a * bx + c * by, b * bx + d * by, a * x + c * y + e, b * x + d * y + f];
+      const a = m[0], b = m[1], c = m[2], d = m[3];
+      const ux = ax, vx = bx;
+      ax = a * ux + c * ay; ay = b * ux + d * ay;
+      bx = a * vx + c * by; by = b * vx + d * by;
+      ox = a * x + c * y + m[4]; oy = b * x + d * y + m[5];
     }
     const n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2) - 1e-9));
     const step = sweep / n;
@@ -767,7 +770,7 @@
         const c = ctxOf(this);
         need(arguments.length, 4, 'fillRect', iface);
         x = +x; y = +y; w = +w; h = +h;
-        if (finite4(x, y, w, h) && w && h) N.cvFill(c.surface, rectPath(x, y, w, h), c.state.matrix, false, c.state, paintOf(c.state.fillStyle));
+        if (finite4(x, y, w, h) && w && h) N.cvFillRect(c.surface, x, y, w, h, c.state, paintOf(c.state.fillStyle));
       },
       strokeRect(x, y, w, h) {
         const c = ctxOf(this);
@@ -897,13 +900,18 @@
         need(arguments.length, 3, 'putImageData', iface);
         if (n > 3 && n < 7) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': No function was found that matched the signature provided.`);
         if (!(imagedata instanceof ImageData)) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': parameter 1 is not of type 'ImageData'.`);
-        const v = [dx, dy, dirtyX, dirtyY, dirtyWidth, dirtyHeight].slice(0, n - 1).map(Number);
-        if (!finiteAll(...v)) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': The provided double value is non-finite.`);
-        let data = imagedata.data;
+        dx = Number(dx); dy = Number(dy);
+        if (n >= 7) {
+          dirtyX = Number(dirtyX); dirtyY = Number(dirtyY);
+          dirtyWidth = Number(dirtyWidth); dirtyHeight = Number(dirtyHeight);
+        }
+        if (!finite2(dx, dy) || (n >= 7 && !finite4(dirtyX, dirtyY, dirtyWidth, dirtyHeight))) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': The provided double value is non-finite.`);
+        const data = imagedata.data;
         if (data.buffer.detached || (data.length === 0 && imagedata.width)) throw domErr(`Failed to execute 'putImageData' on '${iface}': The source data has been detached.`, 'InvalidStateError');
         const iw = imagedata.width, ih = imagedata.height;
-        const [x0, y0, w, h] = n >= 7 ? v.slice(2).map(Math.trunc) : [0, 0, iw, ih];
-        N.cvPutImageData(c.surface, data, iw, ih, Math.trunc(v[0]), Math.trunc(v[1]), x0, y0, w, h, imagedata.colorSpace, !(data instanceof Uint8ClampedArray));
+        const x0 = n >= 7 ? Math.trunc(dirtyX) : 0, y0 = n >= 7 ? Math.trunc(dirtyY) : 0;
+        const w = n >= 7 ? Math.trunc(dirtyWidth) : iw, h = n >= 7 ? Math.trunc(dirtyHeight) : ih;
+        N.cvPutImageData(c.surface, data, iw, ih, Math.trunc(dx), Math.trunc(dy), x0, y0, w, h, imagedata.colorSpace, !(data instanceof Uint8ClampedArray));
       },
     });
     return { props, methods };

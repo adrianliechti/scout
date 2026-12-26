@@ -10,6 +10,23 @@ import (
 	"time"
 )
 
+func TestCSSInlinePropertyMutation(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><div id="box" style="opacity:.5; margin: 2px"></div>`)
+	for _, tc := range []struct{ src, want string }{
+		{`const style=box.style; style.opacity='0.50'; box.getAttribute("style")`, "opacity:.5; margin: 2px"},
+		{`style.opacity='invalid'; box.getAttribute("style")`, "opacity:.5; margin: 2px"},
+		{`style.setProperty("opacity", ".5", "important"); box.getAttribute("style")`, "opacity: 0.5 !important; margin: 2px;"},
+		{`style.opacity='.5'; style.marginLeft='5px'; style.cssText`, "opacity: 0.5; margin: 2px 2px 2px 5px;"},
+		{`style.setProperty("--n", "2"); style.setProperty("--n", "3"); style.cssText`, "opacity: 0.5; margin: 2px 2px 2px 5px; --n: 3;"},
+		{`style.transform='translateX(3px)'; style.transform='translateX(6px)'; getComputedStyle(box).transform`, "matrix(1, 0, 0, 1, 6, 0)"},
+	} {
+		if got := eval(t, p, tc.src); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
 // Writing a style attribute drops the styles of the elements that read what
 // it changes, no others.
 func TestCSSInlineStyleDrops(t *testing.T) {

@@ -94,6 +94,7 @@ func (c *Context) inlineSVG(n *html.Node) image.Image {
 	z := c.zoomOf(n) // (a drawing without a viewBox zooms by its viewport's size)
 	im := c.svgImage(n, cb.W/z, cb.H/z)
 	im.Over = b.Over()
+	im.ShowOverflow(b.Style.OverflowX == layout.OverflowVisible, b.Style.OverflowY == layout.OverflowVisible)
 	return im
 }
 

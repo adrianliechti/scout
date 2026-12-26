@@ -1852,10 +1852,19 @@ func cssSameLayers(a, b []cssMatched) bool {
 // those of b that a does not have: all of both when those they share are in
 // another order.
 func cssMatchedDiff(a, b []cssMatched) []*cssMatched {
-	var out []*cssMatched
-	var as, bs []cssMatched // the shared ones
+	// Updating element.style usually changes just the final declaration
+	// block. Borrow the common prefix, with no capacity for append to
+	// overwrite the inputs if more matches follow a difference.
 	j := 0
-	for i := range a {
+	for j < len(a) && j < len(b) && a[j].same(&b[j]) {
+		j++
+	}
+	as, bs := a[:j:j], b[:j:j]
+	var out []*cssMatched
+	if j != len(a) || j != len(b) {
+		out = make([]*cssMatched, 0, 2)
+	}
+	for i := j; i < len(a); i++ {
 		k := j
 		for k < len(b) && !a[i].same(&b[k]) {
 			k++

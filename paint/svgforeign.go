@@ -150,7 +150,7 @@ func (s *SVG) Slice(i int) *SVG {
 	}
 	l := s.slices[i]
 	if l == nil {
-		l = &SVG{Root: s.Root, W: s.W, H: s.H, Props: s.Props, Raster: s.Raster, of: s, slice: i}
+		l = &SVG{Root: s.Root, W: s.W, H: s.H, Props: s.Props, Overflow: s.Overflow, Raster: s.Raster, of: s, slice: i}
 		s.slices[i] = l
 	}
 	if s.Sig != 0 {

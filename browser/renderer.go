@@ -134,7 +134,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 		ScrollY:       sy,
 		Scale:         scale,
 		Highlight:     highlight,
-		Image:         c.paintImages(nil, scale, 0),
+		Image:         c.paintImages(nil, scale, 0, nil),
 		URLImage:      c.lyState().paintable,
 		Refs:          c.svgRefs,
 		MediaControls: c.mediaControls,

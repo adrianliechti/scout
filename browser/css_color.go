@@ -195,47 +195,48 @@ func cssParseColorIn(v *cssValue, dark bool) (c cssRGBA, keyword string, ok bool
 
 // cssColorArgs splits a color function's arguments: legacy comma syntax or
 // modern space syntax with an optional `/ alpha`.
-func cssColorArgs(children []cssValue) (args []cssValue, alpha *cssValue, legacy bool, ok bool) {
-	vals := cssTrimWS(children)
-	commas := cssSplitCommas(vals)
-	if len(commas) > 1 {
-		if len(commas) != 3 && len(commas) != 4 {
-			return nil, nil, false, false
+func cssColorArgs(children []cssValue) (args [3]*cssValue, alpha *cssValue, legacy bool, ok bool) {
+	// All channels are read-only. Refer to the parsed components directly
+	// instead of copying them to a new slice for each color.
+	for i, part := range cssSplitSeq(children, tkComma) {
+		if i == 0 && len(part) == len(children) {
+			break // no commas
 		}
-		for i, p := range commas {
-			p = cssTrimWS(p)
-			if len(p) != 1 {
-				return nil, nil, false, false
-			}
-			if i == 3 {
-				a := p[0]
-				alpha = &a
-			} else {
-				args = append(args, p[0])
-			}
+		legacy = true
+		part = cssTrimWS(part)
+		if len(part) != 1 || i > 3 {
+			return args, nil, false, false
 		}
-		return args, alpha, true, true
+		if i == 3 {
+			alpha = &part[0]
+		} else {
+			args[i] = &part[0]
+		}
 	}
-	for i := 0; i < len(vals); i++ {
-		v := vals[i]
+	if legacy {
+		return args, alpha, true, args[2] != nil
+	}
+	n := 0
+	for i := range children {
+		v := &children[i]
 		if v.isWS() {
 			continue
 		}
 		if v.isDelim("/") {
-			rest := cssTrimWS(vals[i+1:])
+			rest := cssTrimWS(children[i+1:])
 			if len(rest) != 1 {
-				return nil, nil, false, false
+				return args, nil, false, false
 			}
-			a := rest[0]
-			alpha = &a
+			alpha = &rest[0]
 			break
 		}
-		args = append(args, v)
+		if n == len(args) {
+			return args, nil, false, false
+		}
+		args[n] = v
+		n++
 	}
-	if len(args) != 3 {
-		return nil, nil, false, false
-	}
-	return args, alpha, false, true
+	return args, alpha, false, n == len(args)
 }
 
 func cssColorNumber(v *cssValue) (float64, string, bool) {
@@ -289,7 +290,7 @@ func cssParseRGBFn(children []cssValue) (cssRGBA, string, bool) {
 	var ch [3]float64
 	unit0 := ""
 	for i, a := range args {
-		n, u, ok := cssColorNumber(&a)
+		n, u, ok := cssColorNumber(a)
 		if !ok || u != "" && u != "%" && u != "none" {
 			return cssRGBA{}, "", false
 		}
@@ -373,9 +374,9 @@ func cssParseHSLFn(children []cssValue) (cssRGBA, string, bool) {
 	if !ok {
 		return cssRGBA{}, "", false
 	}
-	h, ok1 := cssHue(&args[0])
-	s, ok2 := cssPct(&args[1], legacy)
-	l, ok3 := cssPct(&args[2], legacy)
+	h, ok1 := cssHue(args[0])
+	s, ok2 := cssPct(args[1], legacy)
+	l, ok3 := cssPct(args[2], legacy)
 	a, ok4 := cssAlphaValue(alpha)
 	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return cssRGBA{}, "", false
@@ -389,9 +390,9 @@ func cssParseHWBFn(children []cssValue) (cssRGBA, string, bool) {
 	if !ok || legacy {
 		return cssRGBA{}, "", false
 	}
-	h, ok1 := cssHue(&args[0])
-	w, ok2 := cssPct(&args[1], false)
-	bl, ok3 := cssPct(&args[2], false)
+	h, ok1 := cssHue(args[0])
+	w, ok2 := cssPct(args[1], false)
+	bl, ok3 := cssPct(args[2], false)
 	a, ok4 := cssAlphaValue(alpha)
 	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return cssRGBA{}, "", false

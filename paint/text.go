@@ -180,6 +180,35 @@ func (p *painter) drawString(dst *image.RGBA, s string, f *font.Font, obl bool, 
 	return p.drawText(dst, s, 0, f, obl, size, st, x, y, wordGap, c, false)
 }
 
+// A painter shapes one fragment at a time. Keep the run and its glyphs
+// for the next fragment, without keeping fonts or text beyond the paint.
+type textBuffer struct {
+	run      font.Run
+	glyphs   []font.Glyph
+	clusters []rtlCluster
+}
+
+type rtlCluster struct {
+	end int // past this cluster in textBuffer.glyphs
+	r   rune
+	w   float64 // CSS px
+	adv float64
+}
+
+func (p *painter) startText(s string, ctx font.Context, f *font.Font, size float64, st *layout.Style) *textBuffer {
+	if p.textBuf == nil {
+		p.textBuf = new(textBuffer)
+	}
+	buf := p.textBuf
+	if st != nil {
+		buf.run = st.NewRun(f, size/p.s)
+	} else {
+		buf.run = f.NewRun(size / p.s)
+	}
+	buf.run.SetContext(ctx, s)
+	return buf
+}
+
 // drawText is drawString for text in context ctx; pieces: s is a text
 // fragment, whose ligatures
 // end at its soft wrap opportunities, as layout measured it.
@@ -187,22 +216,15 @@ func (p *painter) drawText(dst *image.RGBA, s string, ctx font.Context, f *font.
 	if c.A == 0 && p.ink == nil || size <= 0 {
 		return 0
 	}
-	var run font.Run
-	if st != nil {
-		run = st.NewRun(f, size/p.s)
-	} else {
-		run = f.NewRun(size / p.s)
-	}
-	run.SetContext(ctx, s)
+	buf := p.startText(s, ctx, f, size, st)
+	run := &buf.run
 	lim := len(s) // where the piece ligatures may join in ends
 	pieces = pieces && st != nil && run.Ligating()
 	if pieces {
 		lim = 0
 	}
-	src := image.NewUniform(c)
 	pen := 0.0 // CSS px
 	bounds := dst.Bounds()
-	var gbuf [4]font.Glyph
 	for i := 0; i < len(s); {
 		if pieces && i >= lim {
 			lim = st.ShapeEnd(s, i)
@@ -215,7 +237,8 @@ func (p *painter) drawText(dst *image.RGBA, s string, ctx font.Context, f *font.
 			i++
 			continue
 		}
-		gs, n, kern, adv := run.Glyphs(s[i:lim], gbuf[:0])
+		gs, n, kern, adv := run.Glyphs(s[i:lim], buf.glyphs[:0])
+		buf.glyphs = gs
 		g := gs[0]
 		i += n
 		pen += kern
@@ -225,7 +248,7 @@ func (p *painter) drawText(dst *image.RGBA, s string, ctx font.Context, f *font.
 		if g.ID != 0 && r != ' ' && r != '\t' && r != 0xa0 {
 			for _, g := range gs {
 				if g.ID != 0 {
-					p.drawGlyph(dst, g, x+(pen+g.X)*p.s, y+g.Y*p.s, size, obl, src, c, bounds)
+					p.drawGlyph(dst, g, x+(pen+g.X)*p.s, y+g.Y*p.s, size, obl, c, bounds)
 				}
 			}
 		} else if g.ID == 0 && !font.IsZeroWidth(r) && r > ' ' && r != 0xa0 {
@@ -250,10 +273,10 @@ func (p *painter) drawText(dst *image.RGBA, s string, ctx font.Context, f *font.
 }
 
 // drawGlyph draws glyph g of a run with its pen at device (gx, y) in
-// color c (src): a color glyph (emoji) in its own colors, modulated by
+// color c: a color glyph (emoji) in its own colors, modulated by
 // c's alpha (as Skia draws color glyphs with the paint's alpha), or as a
 // mask of c while text shadows paint.
-func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, obl bool, src *image.Uniform, c color.NRGBA, bounds image.Rectangle) {
+func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, obl bool, c color.NRGBA, bounds image.Rectangle) {
 	size = g.At(size)
 	if p.ink != nil {
 		p.ink.add(g, gx, y, size, obl || g.Oblique)
@@ -272,7 +295,7 @@ func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, 
 				return
 			}
 			if p.glyphMasks {
-				draw.DrawMask(dst, r, src, image.Point{}, cg.Img, image.Point{}, draw.Over)
+				draw.DrawMask(dst, r, image.NewUniform(c), image.Point{}, cg.Img, image.Point{}, draw.Over)
 			} else if c.A == 255 {
 				draw.Draw(dst, r, cg.Img, image.Point{}, draw.Over)
 			} else {
@@ -283,9 +306,37 @@ func (p *painter) drawGlyph(dst *image.RGBA, g font.Glyph, gx, y, size float64, 
 	}
 	gi := p.glyph(g.Font, g.ID, size, sub, obl || g.Oblique, g.Bold)
 	if gi.mask != nil {
-		r := gi.mask.Bounds().Add(image.Pt(int(ix)+gi.off.X, by+gi.off.Y))
-		if r.Overlaps(bounds) {
-			draw.DrawMask(dst, r, src, image.Point{}, gi.mask, image.Point{}, draw.Over)
+		drawGlyphMask(dst, image.Pt(int(ix)+gi.off.X, by+gi.off.Y), gi.mask, c)
+	}
+}
+
+// drawGlyphMask paints an alpha mask in a uniform color at pt. Skip
+// empty pixels and copy opaque interiors directly. For antialiased edges
+// keep draw.DrawMask's 16-bit arithmetic (65535 = 255 * 257).
+func drawGlyphMask(dst *image.RGBA, pt image.Point, mask *image.Alpha, c color.NRGBA) {
+	r := mask.Rect.Sub(mask.Rect.Min).Add(pt).Intersect(dst.Rect)
+	if r.Empty() {
+		return
+	}
+	sr, sg, sb, sa := c.RGBA()
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		s := mask.Pix[mask.PixOffset(mask.Rect.Min.X+r.Min.X-pt.X, mask.Rect.Min.Y+y-pt.Y):][:r.Dx()]
+		d := dst.Pix[dst.PixOffset(r.Min.X, y):][:r.Dx()*4]
+		for i, m := range s {
+			if m == 0 {
+				continue
+			}
+			pix := d[4*i:][:4]
+			if m == 255 && c.A == 255 {
+				pix[0], pix[1], pix[2], pix[3] = c.R, c.G, c.B, 255
+				continue
+			}
+			a := uint32(m)
+			inv := 65535 - sa*a/255
+			pix[0] = uint8((uint32(pix[0])*inv + sr*a) / 255 >> 8)
+			pix[1] = uint8((uint32(pix[1])*inv + sg*a) / 255 >> 8)
+			pix[2] = uint8((uint32(pix[2])*inv + sb*a) / 255 >> 8)
+			pix[3] = uint8((uint32(pix[3])*inv + sa*a) / 255 >> 8)
 		}
 	}
 }
@@ -299,17 +350,10 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, ctx font.Context, f *fo
 	if c.A == 0 && p.ink == nil || size <= 0 {
 		return
 	}
-	run := st.NewRun(f, size/p.s)
-	run.SetContext(ctx, s)
-	type cluster struct {
-		g    font.Glyph
-		more []font.Glyph
-		r    rune
-		w    float64 // CSS px
-		adv  float64
-		void bool // a space or a character the fonts lack
-	}
-	var cls []cluster
+	buf := p.startText(s, ctx, f, size, st)
+	run := &buf.run
+	buf.glyphs = buf.glyphs[:0]
+	buf.clusters = buf.clusters[:0]
 	lim := 0
 	for i := 0; i < len(s); {
 		if i >= lim {
@@ -317,28 +361,26 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, ctx font.Context, f *fo
 			run.SetRest(s[lim:])
 		}
 		r, _ := utf8.DecodeRuneInString(s[i:])
-		var g font.Glyph
-		var n int
-		var kern, adv float64
-		var more []font.Glyph // a cluster's glyphs after the first
-		var gs []font.Glyph
-		gs, n, kern, adv = run.GlyphsRTL(s[i:lim], nil)
-		g, more = gs[0], gs[1:]
+		gs, n, kern, adv := run.GlyphsRTL(s[i:lim], buf.glyphs)
+		buf.glyphs = gs
 		i += n
 		w := kern + adv
 		if r == ' ' || r == 0xa0 {
 			w += wordGap / p.s
 		}
-		cls = append(cls, cluster{g: g, more: more, r: r, w: w, adv: adv, void: g.ID == 0 || r == ' ' || r == '\t' || r == 0xa0})
+		buf.clusters = append(buf.clusters, rtlCluster{end: len(gs), r: r, w: w, adv: adv})
 	}
-	src := image.NewUniform(c)
 	bounds := dst.Bounds()
 	right := x + width // device px
 	baseLeft, baseW := right, 0.0
-	for _, cl := range cls {
+	start := 0
+	for _, cl := range buf.clusters {
+		gs := buf.glyphs[start:cl.end]
+		start = cl.end
+		g := gs[0]
 		right -= cl.w * p.s
-		if cl.void {
-			if cl.g.ID == 0 && !font.IsZeroWidth(cl.r) && cl.r > ' ' && cl.r != 0xa0 {
+		if g.ID == 0 || cl.r == ' ' || cl.r == '\t' || cl.r == 0xa0 {
+			if g.ID == 0 && !font.IsZeroWidth(cl.r) && cl.r > ' ' && cl.r != 0xa0 {
 				w, h := cl.w*p.s, size*0.7
 				if w > 2 && h > 2 && p.ink == nil {
 					outline(dst, image.Rect(int(right+w*0.1), int(y-h), int(right+w*0.9), int(y)), c)
@@ -354,16 +396,15 @@ func (p *painter) drawTextRTL(dst *image.RGBA, s string, ctx font.Context, f *fo
 			// a mark: centered over its base (fonts place marks with GPOS
 			// anchors, which aren't read)
 			gx = baseLeft + baseW
-			if x0, _, x1, _, ok := cl.g.Font.GlyphBounds(cl.g.ID, cl.g.At(size)); ok {
+			if x0, _, x1, _, ok := g.Font.GlyphBounds(g.ID, g.At(size)); ok {
 				gx = baseLeft + baseW/2 - (x0+x1)/2
 			}
 		} else {
 			baseLeft, baseW = right, cl.adv*p.s
 		}
-		p.drawGlyph(dst, cl.g, gx+cl.g.X*p.s, y+cl.g.Y*p.s, size, obl, src, c, bounds)
-		for _, g := range cl.more {
+		for _, g := range gs {
 			if g.ID != 0 {
-				p.drawGlyph(dst, g, gx+g.X*p.s, y+g.Y*p.s, size, obl, src, c, bounds)
+				p.drawGlyph(dst, g, gx+g.X*p.s, y+g.Y*p.s, size, obl, c, bounds)
 			}
 		}
 	}
@@ -378,7 +419,6 @@ func (p *painter) drawIcons(dst *image.RGBA, s string, f *font.Font, obl bool, s
 	}
 	cssSize := size / p.s
 	space := f.Advance(' ', cssSize) + st.WordSpacing + st.LetterSpacing
-	src := image.NewUniform(c)
 	pen := 0.0 // device px
 	for i := 0; i < len(s); {
 		if s[i] == ' ' || s[i] == '\t' || s[i] == '\n' {
@@ -401,8 +441,7 @@ func (p *painter) drawIcons(dst *image.RGBA, s string, f *font.Font, obl bool, s
 		ix := math.Floor(gx)
 		gi := p.glyph(g.Font, g.ID, size, uint8(math.Floor((gx-ix)*4)), obl || g.Oblique, g.Bold)
 		if gi.mask != nil {
-			r := gi.mask.Bounds().Add(image.Pt(int(ix)+gi.off.X, int(math.Round(y))+gi.off.Y))
-			draw.DrawMask(dst, r, src, image.Point{}, gi.mask, image.Point{}, draw.Over)
+			drawGlyphMask(dst, image.Pt(int(ix)+gi.off.X, int(math.Round(y))+gi.off.Y), gi.mask, c)
 		}
 		pen += adv * p.s
 	}

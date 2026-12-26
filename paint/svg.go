@@ -66,6 +66,9 @@ type SVG struct {
 	// is painted over, in tree order (Slice).
 	Foreign bool
 	Over    []*html.Node
+	// Overflow is the area an inline SVG can paint beyond its viewport,
+	// including the viewport, in CSS px. Zero keeps the viewport clip.
+	Overflow layout.Rect
 	// Raster, if not nil, renders a slice of the image (0 if it has only
 	// one) in place of Root and the callbacks: it returns renderings made
 	// before, for painters that run while the page changes the document and
@@ -95,16 +98,20 @@ type SVG struct {
 	partsW, partsH float64
 	hits           bool // built is for hit tests
 
-	slices []*SVG // (Slice)
-	of     *SVG   // the SVG it is a slice of
-	slice  int
+	slices   []*SVG // (Slice)
+	of       *SVG   // the SVG it is a slice of
+	measured *SVG   // source of the scene used to measure visible overflow
+	slice    int
 }
 
 // Locked returns an SVG of the same document whose callbacks hold mu, for
 // painters that render it, or other images of its page, at once: the
 // callbacks read the page's styles.
 func (s *SVG) Locked(mu sync.Locker) *SVG {
-	l := &SVG{Root: s.Root, W: s.W, H: s.H, view: s.view, ParseColor: s.ParseColor, Foreign: s.Foreign, Over: s.Over, Raster: s.Raster, Sig: s.Sig, SigOf: s.SigOf}
+	l := &SVG{Root: s.Root, W: s.W, H: s.H, view: s.view, ParseColor: s.ParseColor, Foreign: s.Foreign, Over: s.Over, Overflow: s.Overflow, Raster: s.Raster, Sig: s.Sig, SigOf: s.SigOf}
+	if s.of == nil && s.Props != nil && s.Overflow != (layout.Rect{}) {
+		l.measured = s
+	}
 	if f := s.Props; f != nil {
 		l.Props = func(n *html.Node, g func(name, value string)) {
 			mu.Lock()
@@ -315,7 +322,53 @@ func (s *SVG) At(x, y int) color.Color {
 	return s.img.At(x, y)
 }
 
-// Render renders the SVG into a w×h image. A standalone SVG fits its view
+// ShowOverflow measures an inline SVG before sharing it with painters.
+// Keep the viewport as the reference for viewBox and percentage lengths.
+func (s *SVG) ShowOverflow(x, y bool) {
+	s.Overflow = layout.Rect{}
+	if !x && !y || s.W <= 0 || s.H <= 0 {
+		return
+	}
+	p := svgPainter{px: 1}
+	r, ok := p.extent(s.scene(s.W, s.H), svgIdentity)
+	if !ok {
+		return
+	}
+	if !x {
+		r.x0, r.x1 = 0, s.W
+	}
+	if !y {
+		r.y0, r.y1 = 0, s.H
+	}
+	view := frect{0, 0, s.W, s.H}
+	if r = r.union(view); r != view {
+		s.Overflow = layout.Rect{X: r.x0, Y: r.y0, W: r.w(), H: r.h()}
+	}
+}
+
+func (s *SVG) paintRect(view layout.Rect) layout.Rect {
+	if s.Overflow == (layout.Rect{}) {
+		return view
+	}
+	x, y := view.W/s.W, view.H/s.H
+	r := s.Overflow
+	return layout.Rect{X: view.X + x*r.X, Y: view.Y + y*r.Y, W: x * r.W, H: y * r.H}
+}
+
+// RasterBounds returns the image bounds relative to the viewport origin,
+// including visible overflow. Don't let a faraway path force a huge bitmap.
+func (s *SVG) RasterBounds(w, h int) image.Rectangle {
+	if s.Overflow != (layout.Rect{}) {
+		r := s.paintRect(layout.Rect{W: float64(w), H: float64(h)})
+		b := frect{r.X, r.Y, r.X + r.W, r.Y + r.H}.out()
+		if !b.Empty() && b.Dx() <= maxRaster/b.Dy() {
+			return b
+		}
+	}
+	return image.Rect(0, 0, w, h)
+}
+
+// Render renders the SVG at a w×h viewport. A standalone SVG fits its view
 // to the destination. An inline SVG already has a CSS viewport.
 func (s *SVG) Render(w, h int) *image.RGBA {
 	if s.Root != nil && s.Props == nil {
@@ -325,32 +378,53 @@ func (s *SVG) Render(w, h int) *image.RGBA {
 	return s.RenderAt(w, h, iw, ih)
 }
 
-// RenderAt renders the SVG laid out at cssW×cssH CSS px into a w×h image.
+// RenderAt renders the SVG laid out at cssW×cssH CSS px at a w×h viewport.
+// Visible overflow extends the raster without moving the origin.
 func (s *SVG) RenderAt(w, h int, cssW, cssH float64) *image.RGBA {
-	if w <= 0 || h <= 0 || w*h > maxRaster {
+	if w <= 0 || h <= 0 || w > maxRaster/h {
 		return image.NewRGBA(image.Rect(0, 0, 1, 1))
 	}
 	if s.Raster != nil {
 		return s.Raster(s.slice, w, h)
 	}
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img := image.NewRGBA(s.RasterBounds(w, h))
+	s.renderInto(img, w, h, cssW, cssH)
+	return img
+}
+
+// renderInto draws a w×h viewport into a cleared raster. Visible overflow
+// can extend the raster in any direction without changing the scale.
+func (s *SVG) renderInto(img *image.RGBA, w, h int, cssW, cssH float64) {
 	if s.Root == nil || !(cssW > 0) || !(cssH > 0) {
-		return img
+		return
 	}
-	n := s.scene(cssW, cssH)
-	of := s
-	if s.of != nil {
-		of = s.of
+	// A scene already built for overflow needs no callbacks. Paint
+	// it under its owner's lock since painting records bounding boxes.
+	var n *svgNode
+	if m := s.measured; m != nil {
+		m.mu.Lock()
+		if m.built != nil && m.builtW == cssW && m.builtH == cssH && !m.hits {
+			n = m.built
+			defer m.mu.Unlock()
+		} else {
+			m.mu.Unlock()
+		}
 	}
-	of.mu.Lock() // (the scene notes boxes as it paints)
-	defer of.mu.Unlock()
+	if n == nil {
+		n = s.scene(cssW, cssH)
+		of := s
+		if s.of != nil {
+			of = s.of
+		}
+		of.mu.Lock()
+		defer of.mu.Unlock()
+	}
 	if s.back.A > 0 {
 		draw.Draw(img, img.Rect, image.NewUniform(s.back), image.Point{}, draw.Src)
 	}
 	kx, ky := float64(w)/cssW, float64(h)/cssH
 	p := svgPainter{px: math.Sqrt(kx * ky)}
 	p.node(img, n, svgMatrix{kx, 0, 0, ky, 0, 0})
-	return img
 }
 
 // svgMatrix is an affine transform [a c e; b d f].

@@ -284,6 +284,15 @@ func TestArrayInheritedIndex(t *testing.T) {
 
 func TestArrayObservableOrder(t *testing.T) {
 	for _, tc := range []struct{ name, src, want string }{
+		{"own length", `
+			const a = [1, 2, 3], receiver = {};
+			let calls = 0;
+			Object.setPrototypeOf(a, { set length(v) { calls++ } });
+			a.length = 0;
+			Reflect.set(a, "length", 2, receiver);
+			Object.defineProperty(a, "length", { writable: false });
+			const ok = Reflect.set(a, "length", { valueOf() { calls++; return 0 } });
+			[a.length, 0 in a, calls, receiver.length, ok].join()`, "0,false,0,2,false"},
 		{"sort holes", `
 			const log=[];
 			const a=new Proxy({1:3,length:3},{

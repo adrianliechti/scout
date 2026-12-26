@@ -97,6 +97,9 @@ type Compositor struct {
 	cache *paint.Cache
 	idle  *time.Timer
 	tiles *tileBuffers
+	// An embedded document and the tiles that show it can each fill
+	// the pool at high device scales. Keep their reuse independent.
+	embedded *tileBuffers
 }
 
 // derivedKept is how long a compositor that paints nothing keeps the images
@@ -396,7 +399,8 @@ type layerKey struct {
 // new frame would show them.
 func (p *Page) NewCompositor(onChange func()) *Compositor {
 	p.painted.Store(true)
-	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0), cache: paint.NewCache(0), tiles: new(tileBuffers), pause: canvasPause, still: snapStill}
+	return &Compositor{page: p, loader: newImageLoader(p, onChange), workers: runtime.GOMAXPROCS(0),
+		cache: paint.NewCache(0), tiles: new(tileBuffers), embedded: new(tileBuffers), pause: canvasPause, still: snapStill}
 }
 
 // A window can give back the pixels it has uploaded. Keep a bounded
@@ -466,6 +470,32 @@ func (b *tileBuffers) put(im *image.RGBA) {
 	b.free = append(slices.Delete(b.free, 0, n), im)
 }
 
+// frameBuffers holds the intermediate images of embedded documents for
+// one paint. The serialized image callback lends them to all tile workers
+// until the last worker finishes. They never belong to the window.
+type frameBuffers struct {
+	pool *tileBuffers
+	used []*image.RGBA
+}
+
+func (b *frameBuffers) take(r image.Rectangle) *image.RGBA {
+	im := b.pool.take(r)
+	b.used = append(b.used, im)
+	return im
+}
+
+func (b *frameBuffers) release() {
+	if len(b.used) == 0 {
+		return
+	}
+	b.pool.mu.Lock()
+	defer b.pool.mu.Unlock()
+	for _, im := range b.used {
+		b.pool.put(im)
+	}
+	b.pool.expire()
+}
+
 // ReleaseFrame lets the compositor reuse the pixels of a frame. It is
 // optional. Pass the frame unmodified, once, after the window has finished
 // reading its pixels. Its images must not be used again.
@@ -487,6 +517,11 @@ func (cp *Compositor) ReleaseFrame(f CompositorFrame) {
 			c.Image = nil
 		}
 	}
+	b.expire()
+}
+
+// expire schedules the release of idle buffers under the lock.
+func (b *tileBuffers) expire() {
 	if len(b.free) != 0 {
 		if b.idle == nil {
 			b.idle = time.AfterFunc(derivedKept, func() {
@@ -594,13 +629,18 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	f.Generation = cp.gen
 
 	highlight := c.highlight(o.Live)
+	var buffers *frameBuffers
+	if len(c.childFrames()) != 0 {
+		buffers = &frameBuffers{pool: cp.embedded}
+		defer buffers.release()
+	}
 	opt := paint.Options{
 		Clip:          layout.Rect{W: w, H: h},
 		Highlight:     highlight,
 		ScrollX:       sx,
 		ScrollY:       sy,
 		Scale:         scale,
-		Image:         signedImages(c, c.paintImages(nil, scale, 0)),
+		Image:         signedImages(c, c.paintImages(nil, scale, 0, buffers)),
 		URLImage:      c.lyState().paintable,
 		Refs:          c.svgRefs,
 		MediaControls: c.mediaControls,
@@ -1656,12 +1696,13 @@ func (cp *Compositor) commit(j *compJob, f *CompositorFrame) {
 func signedImages(c *Context, images func(*html.Node) image.Image) func(*html.Node) image.Image {
 	return func(n *html.Node) image.Image {
 		im := images(n)
-		if sv, ok := im.(*paint.SVG); ok && n.Namespace == "svg" && sv.Raster == nil {
+		if sv, ok := im.(*paint.SVG); ok && n.Namespace == "svg" && sv.Raster == nil && sv.Sig == 0 {
 			h := sigHash{h: 14695981039346656037}
 			var of []any
 			if svgSigOf(&h, c, n, &of) {
 				h.f64(sv.W)
 				h.f64(sv.H)
+				h.rect(sv.Overflow)
 				sv.Sig, sv.SigOf = max(h.h, 1), of
 			}
 		}

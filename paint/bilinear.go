@@ -20,6 +20,10 @@ func scaleBilinear(dst *image.RGBA, vis, r image.Rectangle, img image.Image, alp
 	if vis.Empty() || sb.Empty() || alpha == 0 && !src {
 		return
 	}
+	if rgba, ok := img.(*image.RGBA); ok && !src && alpha == 255 && r.Size() == sb.Size().Mul(2) && rgba != dst {
+		scale2xOver(dst, vis, r, rgba)
+		return
+	}
 	// what of img the columns are made of
 	n := vis.Dx()
 	cols := make([]weight, n)
@@ -127,6 +131,10 @@ func mixRows(d []byte, a, b []uint64, part uint64, alpha uint32, src bool) {
 			return
 		}
 		q := b[i]
+		if !src && p|q == 0 {
+			d = d[4:]
+			continue
+		}
 		// even has red and blue, odd green and alpha, 32 bits apart:
 		// p*(256-part) + q*part, or p*256 + (q-p)*part
 		even, odd := p&evenWords, p>>16&evenWords
@@ -155,4 +163,85 @@ func mixRows(d []byte, a, b []uint64, part uint64, alpha uint32, src bool) {
 func divide(v uint64) uint64 {
 	v += 0x0000008000000080
 	return (v + v>>8&0x000000ff000000ff) >> 8 & 0x000000ff000000ff
+}
+
+// scale2xOver paints an RGBA bitmap at twice its size, a common case for a
+// canvas on a high-density screen. Between consecutive source pixels, the
+// two samples are at 1/4 and 3/4. Keep both axes in sixteenths until the
+// final rounding, as in mixRows, without building rows or column weights.
+func scale2xOver(dst *image.RGBA, vis, r image.Rectangle, img *image.RGBA) {
+	v := vis.Sub(r.Min)
+	x0, x1 := v.Min.X|1, (v.Max.X-1)|1 // whole pairs
+	for y := v.Min.Y; y < v.Max.Y; {
+		if y&1 == 0 || y+1 == v.Max.Y {
+			for x := v.Min.X; x < v.Max.X; x++ {
+				scale2xEdge(dst, r.Min, img, x, y)
+			}
+			y++
+			continue
+		}
+		if v.Min.X < x0 {
+			scale2xEdge(dst, r.Min, img, v.Min.X, y)
+			scale2xEdge(dst, r.Min, img, v.Min.X, y+1)
+		}
+		if x1 < v.Max.X {
+			scale2xEdge(dst, r.Min, img, x1, y)
+			scale2xEdge(dst, r.Min, img, x1, y+1)
+		}
+		if x0 < x1 {
+			at := (y/2)*img.Stride + 4*(x0/2)
+			n := 2*(x1-x0) + 4
+			s, t := img.Pix[at:at+n], img.Pix[at+img.Stride:at+img.Stride+n]
+			out := dst.PixOffset(r.Min.X+x0, r.Min.Y+y)
+			m := 4 * (x1 - x0)
+			scale2xRows(dst.Pix[out:out+m], dst.Pix[out+dst.Stride:out+dst.Stride+m], s, t)
+		}
+		y += 2
+	}
+}
+
+// scale2xEdge handles the outside of the image and half-pairs left by clipping.
+func scale2xEdge(dst *image.RGBA, origin image.Point, img *image.RGBA, x, y int) {
+	i, j := x/2, y/2
+	u := min(max(i+2*(x&1)-1, 0), img.Rect.Dx()-1)
+	v := min(max(j+2*(y&1)-1, 0), img.Rect.Dy()-1)
+	pixel := func(i, j int) uint64 { return spread(binary.LittleEndian.Uint32(img.Pix[j*img.Stride+i*4:])) }
+	sum := (3*pixel(i, j)+pixel(u, j))*3 + 3*pixel(i, v) + pixel(u, v)
+	put2x(dst.Pix[dst.PixOffset(origin.X+x, origin.Y+y):], sum)
+}
+
+func scale2xRows(d, e, s, t []byte) {
+	for len(d) >= 8 && len(e) >= 8 {
+		p, q := binary.LittleEndian.Uint64(s), binary.LittleEndian.Uint64(t)
+		switch {
+		case p|q == 0: // transparent
+		case p == q && uint32(p) == uint32(p>>32) && p>>56 == 255:
+			binary.LittleEndian.PutUint64(d, p)
+			binary.LittleEndian.PutUint64(e, p)
+		default:
+			a, b := spread(uint32(p)), spread(uint32(p>>32))
+			c, f := spread(uint32(q)), spread(uint32(q>>32))
+			l, r := a*3+b, a+b*3
+			u, v := c*3+f, c+f*3
+			put2x(d, l*3+u)
+			put2x(d[4:], r*3+v)
+			put2x(e, l+u*3)
+			put2x(e[4:], r+v*3)
+		}
+		d, e, s, t = d[8:], e[8:], s[4:], t[4:]
+	}
+}
+
+// put2x rounds four 16-bit lanes and applies the same source-over as mixRows.
+func put2x(d []byte, sum uint64) {
+	p := (sum + 0x0008000800080008) >> 4 & evenBytes
+	if p == 0 {
+		return
+	}
+	if k := 255 - p>>48; k != 0 {
+		v := spread(binary.LittleEndian.Uint32(d))*k + 0x0080008000800080
+		p += (v + v>>8&evenBytes) >> 8 & evenBytes
+	}
+	p = (p | p>>8) & evenWords
+	binary.LittleEndian.PutUint32(d, uint32(p|p>>16))
 }

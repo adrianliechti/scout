@@ -125,6 +125,7 @@ type painter struct {
 	rz       *vector.Rasterizer
 	roundOps []pathOp // shared only while drawing a single rounded box
 	buf      sfnt.Buffer
+	textBuf  *textBuffer
 
 	// glyphMasks is set while text shadows paint: color glyphs (emoji)
 	// paint as masks of the shadow's color
@@ -233,6 +234,27 @@ var rasterizers = sync.Pool{New: func() any { return new(rasterBuffers) }}
 type rasterBuffers struct {
 	rz    vector.Rasterizer
 	round [20]pathOp // outer and inner rounded rectangles
+}
+
+// A transformed layer lives only until it is drawn into the destination.
+// Reuse its pixels across layers and frames, keeping at most 4 MiB per
+// buffer. A nested layer or another tile takes its own buffer.
+var layerImages = sync.Pool{New: func() any { return new(image.RGBA) }}
+
+func layerImage(w, h int) *image.RGBA {
+	if w > repaintLimit/h {
+		return image.NewRGBA(image.Rect(0, 0, w, h))
+	}
+	img := layerImages.Get().(*image.RGBA)
+	img.Rect, img.Stride = image.Rect(0, 0, w, h), 4*w
+	n := 4 * w * h
+	if cap(img.Pix) < n {
+		img.Pix = make([]byte, n)
+	} else {
+		img.Pix = img.Pix[:n]
+		clear(img.Pix)
+	}
+	return img
 }
 
 // normalize applies the defaults.
@@ -810,7 +832,7 @@ func (p *painter) paintItem(dst *image.RGBA, it *layout.DisplayItem) {
 		}
 		p.textItem(dst, b, it.Frag)
 	case layout.ItemReplaced:
-		if !p.visible(b, b.ControlExtent(), dst) {
+		if !p.visible(b, p.extent(it), dst) {
 			return
 		}
 		if h := p.opt.Highlight; h != nil && b.Pseudo == "" {
@@ -869,7 +891,14 @@ func (p *painter) extent(it *layout.DisplayItem) layout.Rect {
 		r, _ := b.MarkRect(it.Frag)
 		return layout.Rect{X: r.X - r.H, Y: r.Y - r.H, W: r.W + 2*r.H, H: r.H * 3}
 	case layout.ItemReplaced:
-		return b.ControlExtent()
+		r := b.ControlExtent()
+		if n := b.Node; n != nil && n.Namespace == "svg" && p.opt.Image != nil &&
+			(b.Style.OverflowX == layout.OverflowVisible || b.Style.OverflowY == layout.OverflowVisible) {
+			if sv, ok := p.opt.Image(n).(*SVG); ok {
+				r = r.Union(sv.paintRect(b.ContentBox()))
+			}
+		}
+		return r
 	case layout.ItemTableBorders:
 		return b.RowBorders(it.Frag)
 	case layout.ItemMask:
@@ -1018,7 +1047,10 @@ func (p *painter) layer(run []layout.DisplayItem) {
 		keepAlpha()
 		return
 	}
-	img := image.NewRGBA(image.Rect(0, 0, lw, lh))
+	img := layerImage(lw, lh)
+	if lw <= repaintLimit/lh {
+		defer layerImages.Put(img)
+	}
 	dst0, s0, ox0, oy0 := p.dst, p.s, p.ox, p.oy
 	p.dst, p.s, p.ox, p.oy = img, ls, lx0+sx, ly0+sy
 	for i := range run {
@@ -1041,11 +1073,23 @@ func (p *painter) layer(run []layout.DisplayItem) {
 	dst := p.dst.SubImage(clip).(*image.RGBA)
 	if o := p.outerClips(first); o != nil {
 		p.clipTo(dst, p.boxRect(first.Box, xf.Rect(lb)).Inset(-2), o, func(dst *image.RGBA) {
-			draw.BiLinear.Transform(dst, m, img, img.Bounds(), draw.Over, nil)
+			transformLayer(dst, m, img)
 		})
 		return
 	}
-	draw.BiLinear.Transform(dst, m, img, img.Bounds(), draw.Over, nil)
+	transformLayer(dst, m, img)
+}
+
+// For rotations and enlargements, bilinear filtering samples only two
+// neighbors along each source axis. Use the direct four-sample filter
+// when neither row of the inverse transform needs a wider kernel.
+func transformLayer(dst *image.RGBA, m f64.Aff3, img *image.RGBA) {
+	det := math.Abs(m[0]*m[4] - m[1]*m[3])
+	if det > 0 && max(math.Abs(m[0]), math.Abs(m[1]), math.Abs(m[3]), math.Abs(m[4])) <= det {
+		draw.ApproxBiLinear.Transform(dst, m, img, img.Rect, draw.Over, nil)
+		return
+	}
+	draw.BiLinear.Transform(dst, m, img, img.Rect, draw.Over, nil)
 }
 
 // visible reports whether a box rectangle intersects the area painted.

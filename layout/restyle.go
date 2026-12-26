@@ -1,7 +1,6 @@
 package layout
 
 import (
-	"image/color"
 	"maps"
 	"math"
 	"reflect"
@@ -47,68 +46,31 @@ func legacyItemStyle(st *Style) *Style {
 	return &s
 }
 
-// clearPaint zeroes the fields of s that layout does not read, only
-// painting and hit testing. Of the transform, layout reads whether there
-// is one (it makes the box the containing block of its absolutely
-// positioned descendants).
-func clearPaint(s *Style) {
-	s.HideEmptyCells = false
-	s.ColumnRule = Outline{}
-	s.NoScrollAnchor = false
-	if !s.BorderCollapse {
-		s.BorderSt = [4]BorderStyle{} // (Border has the used widths)
-	}
-	s.BorderCol = [4]color.NRGBA{}
-	s.Radius = [4]Corner{}
-	s.Visibility = Visible
-	s.Opacity = 0
-	s.Isolated = false
-	s.ZIndex, s.ZAuto = 0, false
-	s.Color = color.NRGBA{}
-	s.Decorations, s.UnderlinePos, s.InkOverlap = nil, UnderlineAuto, false
-	s.EmphasisColor = color.NRGBA{}
-	s.PointerEvents = false
-	s.TextFill, s.TextStroke = nil, nil
-	s.TextShadow = nil
-	s.BgColor, s.BgClip = color.NRGBA{}, 0
-	s.BgLayers = nil
-	s.MaskLayers = nil
-	s.BorderImage = nil
-	s.Filter, s.BackdropFilter = nil, nil
-	s.Blend = BlendNormal
-	s.ClipShape, s.ClipRef = nil, ""
-	s.BoxShadow = nil
-	s.Outline = Outline{}
-	s.Resize = ResizeNone
-	s.ListStyleImage = ""
-	s.ObjectFit = ObjectFill
-	s.ObjectPosition = [2]Length{}
-	s.PlaceholderColor = color.NRGBA{}
-	s.CaretColor = color.NRGBA{}
-	s.NativeAppearance = false
-	if p := s.Control.Parts; p != nil {
-		// (a slider's height is its parts')
-		cp := *p
-		for _, st := range []**Style{&cp.Track, &cp.Value} {
-			if *st != nil {
-				s := **st
-				clearPaint(&s)
-				*st = &s
-			}
+// layoutFields lists the Style fields layout reads, apart from the
+// special cases in SameLayout. Skip paint and hit-testing fields rather
+// than copying and clearing two entire styles for every animated box.
+// New fields participate in layout comparisons by default.
+var layoutFields = func() []int {
+	t := reflect.TypeFor[Style]()
+	var fields []int
+	for i := range t.NumField() {
+		switch t.Field(i).Name {
+		case "BorderSt", "Control", "Transform": // compared separately
+		case "HideEmptyCells", "ColumnRule", "NoScrollAnchor",
+			"BorderCol", "Radius", "Visibility", "Opacity", "Isolated", "ZIndex", "ZAuto",
+			"Color", "Decorations", "UnderlinePos", "InkOverlap", "EmphasisColor",
+			"PointerEvents", "TextFill", "TextStroke", "TextShadow",
+			"BgColor", "BgClip", "BgLayers", "MaskLayers", "BorderImage",
+			"Filter", "BackdropFilter", "Blend", "ClipShape", "ClipRef",
+			"BoxShadow", "Outline", "Resize", "ListStyleImage", "ObjectFit",
+			"ObjectPosition", "PlaceholderColor", "CaretColor", "NativeAppearance",
+			"DarkScheme", "transformOriginIgnore", "ClipKind", "ClipBox", "twins":
+		default:
+			fields = append(fields, i)
 		}
-		p = &cp
-		s.Control = ControlLook{Parts: p}
-	} else {
-		s.Control = ControlLook{}
 	}
-	s.DarkScheme = false
-	if s.Transform != nil {
-		s.Transform = &Transform{}
-	}
-	s.transformOriginIgnore = false
-	s.ClipKind = ClipNone
-	s.ClipBox = [4]Length{}
-}
+	return fields
+}()
 
 // SameLayouts memoizes SameLayout for pairs of styles (many boxes share
 // their styles).
@@ -138,10 +100,25 @@ func (s *Style) SameLayout(o *Style) bool {
 	if s == nil || o == nil {
 		return false
 	}
-	a, b := *s, *o
-	clearPaint(&a)
-	clearPaint(&b)
-	return deepEqual(reflect.ValueOf(&a).Elem(), reflect.ValueOf(&b).Elem())
+	// A transform makes the box a containing block. Border has the
+	// used widths unless the table's borders collapse.
+	if (s.Transform == nil) != (o.Transform == nil) || s.BorderCollapse && s.BorderSt != o.BorderSt {
+		return false
+	}
+	// A slider's height depends on its parts.
+	if p, q := s.Control.Parts, o.Control.Parts; p != q {
+		if p == nil || q == nil || p.NativeThumb != q.NativeThumb ||
+			!p.Track.SameLayout(q.Track) || !p.Value.SameLayout(q.Value) {
+			return false
+		}
+	}
+	a, b := reflect.ValueOf(s).Elem(), reflect.ValueOf(o).Elem()
+	for _, i := range layoutFields {
+		if !deepEqual(a.Field(i), b.Field(i)) {
+			return false
+		}
+	}
+	return true
 }
 
 // Equal reports whether s and o are the same style, field by field
@@ -151,6 +128,11 @@ func (s *Style) Equal(o *Style) bool {
 		return true
 	}
 	if s == nil || o == nil {
+		return false
+	}
+	// The common paint-only changes often come late in a Style.
+	if s.Color != o.Color || s.BgColor != o.BgColor || math.Float64bits(s.Opacity) != math.Float64bits(o.Opacity) ||
+		s.Transform != o.Transform && !deepEqual(reflect.ValueOf(s.Transform), reflect.ValueOf(o.Transform)) {
 		return false
 	}
 	return deepEqual(reflect.ValueOf(s).Elem(), reflect.ValueOf(o).Elem())

@@ -1,6 +1,7 @@
 package paint
 
 import (
+	"encoding/binary"
 	"image"
 	"image/color"
 	"math"
@@ -137,19 +138,39 @@ func (p *painter) drawFitted(dst *image.RGBA, img image.Image, r frect, st *layo
 // changes: what is derived from it can be kept (Options.Cache).
 func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still bool) {
 	dr := r.snap()
-	if dr.Empty() || !dr.Overlaps(dst.Bounds()) {
-		return
-	}
-	if page, ok := img.(*pdfPage); ok {
-		p.drawPDF(dst, dr, page.Page)
+	if dr.Empty() {
 		return
 	}
 	if sv, ok := img.(*SVG); ok {
-		im := p.svgImage(sv, dr.Dx(), dr.Dy(), still)
-		if im == nil {
-			return // (a blank slice)
+		w, h := dr.Dx(), dr.Dy()
+		bounds := sv.RasterBounds(w, h)
+		if !bounds.Add(dr.Min).Overlaps(dst.Bounds()) {
+			return
+		}
+		var im *image.RGBA
+		if !still && sv.Props != nil && sv.Raster == nil && p.opt.Cache == nil && p.opt.Parallel <= 1 && bounds.Dx() <= repaintLimit/bounds.Dy() {
+			// A single painter in an embedded document draws an inline
+			// SVG once. It needs no image shared across tiles or frames.
+			im = layerImage(bounds.Dx(), bounds.Dy())
+			defer layerImages.Put(im)
+			im.Rect = bounds
+			iw, ih := sv.IntrinsicSize()
+			sv.renderInto(im, w, h, iw, ih)
+		} else {
+			im = p.svgImage(sv, w, h, still)
+			if im == nil {
+				return // (a blank slice)
+			}
+		}
+		if sv.Overflow != (layout.Rect{}) {
+			dr = im.Bounds().Add(dr.Min)
 		}
 		img = im
+	} else if !dr.Overlaps(dst.Bounds()) {
+		return
+	} else if page, ok := img.(*pdfPage); ok {
+		p.drawPDF(dst, dr, page.Page)
+		return
 	}
 	if g, ok := img.(Glow); ok {
 		p.glow(dst, g.RGBA, dr)
@@ -163,6 +184,8 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 	if dr.Dx() == sb.Dx() && dr.Dy() == sb.Dy() {
 		if opts != nil {
 			draw.DrawMask(dst, dr, img, sb.Min, opts.DstMask, image.Point{}, draw.Over)
+		} else if src, ok := img.(*image.RGBA); ok && !still && src != dst {
+			drawFrameOver(dst, dr, src)
 		} else {
 			draw.Draw(dst, dr, img, sb.Min, draw.Over)
 		}
@@ -211,6 +234,47 @@ func (p *painter) drawImage(dst *image.RGBA, img image.Image, r frect, still boo
 		return
 	}
 	draw.CatmullRom.Scale(dst, tr, img, sr, draw.Over, opts) // smoother
+}
+
+// drawFrameOver draws an unscaled bitmap over a tile. Canvas drawings and
+// embedded documents have long runs of transparent or opaque pixels, so
+// test four at a time before doing any blending.
+func drawFrameOver(dst *image.RGBA, dr image.Rectangle, src *image.RGBA) {
+	r := dr.Intersect(dst.Bounds())
+	off := src.Rect.Min.Sub(dr.Min)
+	const alpha = 0xff000000ff000000
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		s := src.Pix[src.PixOffset(r.Min.X+off.X, y+off.Y):][:4*r.Dx()]
+		d := dst.Pix[dst.PixOffset(r.Min.X, y):][:len(s)]
+		for len(s) >= 16 {
+			a, b := binary.LittleEndian.Uint64(s), binary.LittleEndian.Uint64(s[8:])
+			switch {
+			case a|b == 0:
+			case a&b&alpha == alpha:
+				copy(d[:16], s[:16])
+			default:
+				blendFramePixels(d[:16], s[:16])
+			}
+			s, d = s[16:], d[16:]
+		}
+		blendFramePixels(d, s)
+	}
+}
+
+func blendFramePixels(dst, src []byte) {
+	for i := 0; i < len(src); i += 4 {
+		s, d := src[i:i+4], dst[i:i+4]
+		switch {
+		case s[3] == 255:
+			copy(d, s)
+		case binary.LittleEndian.Uint32(s) != 0:
+			// Match image/draw's 16-bit source-over rounding.
+			k := uint32(255-s[3]) * 0x101
+			for j := range 4 {
+				d[j] = uint8((uint32(d[j])*k/255 + uint32(s[j])*0x101) >> 8)
+			}
+		}
+	}
 }
 
 // Glow is an image with colors greater than their alpha, as a WebGL canvas

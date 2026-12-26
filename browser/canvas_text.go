@@ -1026,13 +1026,15 @@ func (c *Context) fillText(s *cvSurface, text string, x, y, maxWidth float64, ts
 	m := st.m.mul(mat6{scale, 0, 0, 1, ax, ay})
 	all, bold, boldWidth := l.textSubs()
 	defer l.drawColorGlyphs(s, m, p, st)
+	g := newGeometry()
+	defer g.release()
 	if stroke {
 		ss := *st
 		ss.m = m
-		s.fillPolys(strokePolys(all, m, &ss), false, p, st)
+		s.fillPolys(g.strokePolys(all, m, &ss), false, p, st)
 		return
 	}
-	polys := devicePolys(all, m)
+	polys := g.devicePolys(all, m)
 	if len(bold) == 0 {
 		s.fillPolys(polys, false, p, st)
 		return
@@ -1041,7 +1043,9 @@ func (c *Context) fillText(s *cvSurface, text string, x, y, maxWidth float64, ts
 	bs := *st
 	bs.m = m
 	bs.stroke = cvStrokeStyle{width: boldWidth, cap: "butt", join: "miter", miterLimit: 4}
-	s.fillPolysUnion([][][]vec{polys, strokePolys(bold, m, &bs)}, p, st)
+	bg := newGeometry()
+	defer bg.release()
+	s.fillPolysUnion([]cvShape{polys, bg.strokePolys(bold, m, &bs)}, p, st)
 }
 
 // colorGlyph returns g's color glyph (an emoji's bitmap or COLR layers)
@@ -1098,28 +1102,28 @@ func (l *cvLayout) drawColorGlyphs(s *cvSurface, m mat6, p *cvPaint, st *cvState
 
 // fillPolysUnion paints the union of polygon sets (each nonzero), one
 // layer for all, as fillPolys paints one set.
-func (s *cvSurface) fillPolysUnion(sets [][][]vec, p *cvPaint, st *cvState) {
+func (s *cvSurface) fillPolysUnion(sets []cvShape, p *cvPaint, st *cvState) {
 	if !s.alloc() || p.kind == 5 && !cvUnbounded(st.op) {
 		return
 	}
 	var all [][]vec
 	for _, set := range sets {
-		all = append(all, set...)
+		all = append(all, set.polys...)
 	}
 	r := s.layerRect(polysBounds(all), st)
 	if r.Empty() {
 		if cvUnbounded(st.op) {
-			s.draw(newLayer(r), st)
+			s.draw(&cvLayer{r: r}, st)
 		}
 		return
 	}
-	cov := cvCover{r: r, a: getF32(r.Dx() * r.Dy()), span: make([]int32, 2*r.Dy())}
+	cov := newCover(r)
 	for _, set := range sets {
-		cv := rasterize(set, false, polysBounds(set).Intersect(r))
-		cov.union(&cv)
+		cv := set.rasterize(false, polysBounds(set.polys).Intersect(r))
+		cov.union(cv)
 		cv.release()
 	}
-	s.drawCover(&cov, p, st)
+	s.drawCover(cov, p, st)
 	cov.release()
 }
 
@@ -1238,7 +1242,8 @@ func (c *Context) installCanvasText(n *js.Object) {
 			return js.Undefined
 		}
 		st := c.cvReadState(call.Arg(5), s)
-		c.fillText(s, call.String(1), x, y, maxWidth, ts, c.cvReadPaint(call.Arg(6), &st), &st, call.Bool(7))
+		p := c.cvReadPaint(call.Arg(6), &st)
+		c.fillText(s, call.String(1), x, y, maxWidth, ts, &p, &st, call.Bool(7))
 		return js.Undefined
 	})
 }

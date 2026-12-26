@@ -160,6 +160,36 @@ func (w *testWindow) check(p *Page, what string) {
 	}
 }
 
+// An inline SVG can paint in a different tile than the one containing
+// its viewport. Changes to its ink and to its clip must invalidate both.
+func TestCompositorInlineSVGOverflow(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(512, 200)
+	loadHTML(t, p, `<!doctype html><body style="margin:0">
+		<svg id="drawing" style="position:absolute;left:300px;top:60px;overflow:visible"
+			width="60" height="60" viewBox="0 0 30 30">
+			<rect id="shape" x="-60" width="80" height="30" fill="red"/>
+		</svg>`)
+	cp := p.NewCompositor(nil)
+	w := newTestWindow(t)
+	for _, src := range []string{
+		"",
+		"shape.setAttribute('fill','green')",
+		"drawing.style.overflow = 'hidden'",
+		"drawing.style.overflow = 'visible'",
+		"drawing.style.transform = 'scale(1.25)'",
+		"shape.setAttribute('x','-80')",
+	} {
+		eval(t, p, src+"; 0")
+		f, err := cp.Frame(CompositeOptions{Scale: 1, TileSize: 256, Live: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		w.check(p, "inline SVG: "+src)
+	}
+}
+
 // The canvas fills the tiles: they repaint when its color or background
 // changes, though no box does.
 func TestCompositorPageBackground(t *testing.T) {
@@ -868,6 +898,71 @@ func TestCompositorFrameChanges(t *testing.T) {
 	eval(t, p, `f.contentDocument.getElementById('d').style.background = 'green'; 0`)
 	if rf, err := r.Render(RenderOptions{Scale: 1}); err != nil || len(rf.Damage) == 0 {
 		t.Errorf("Renderer: no damage after the frame changed (%v)", err)
+	}
+}
+
+// An embedded document may cross several tiles. Reusing its bitmap must
+// leave holes transparent and keep sibling frames independent.
+func TestCompositorFrameBuffers(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(480, 240)
+	loadHTML(t, p, `<!doctype html><style>body{margin:0;background:#345}iframe{border:0;width:210px;height:180px}</style>
+		<iframe id=a srcdoc="<body style='margin:0'><canvas width=210 height=180></canvas>"></iframe><iframe id=b srcdoc="<body style='margin:0'><canvas width=210 height=180></canvas>"></iframe>`)
+	cp, w := p.NewCompositor(nil), newTestWindow(t)
+	for _, script := range []string{
+		`var ca=a.contentDocument.querySelector('canvas').getContext('2d'),cb=b.contentDocument.querySelector('canvas').getContext('2d');
+		ca.fillStyle='red'; ca.fillRect(0,0,210,180);cb.fillStyle='green'; cb.fillRect(0,0,210,180)`,
+		`ca.clearRect(0,0,210,180); cb.clearRect(37,18,120,105)`,
+		`a.style.width='145px'; ca.fillRect(5,63,130,57); cb.clearRect(0,0,210,180)`,
+	} {
+		if out := eval(t, p, script+"; 1"); out != "1" {
+			t.Fatal(out)
+		}
+		f, err := cp.Frame(CompositeOptions{Scale: 1, Live: true, TileSize: 96})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		cp.ReleaseFrame(f)
+		w.check(p, script)
+	}
+}
+
+// The pixels of an embedded canvas are scaled into its document before
+// that document is drawn into window tiles. Redrawing a sparse frame must
+// replace both the interior of the old sector and its antialiased edge.
+func TestCompositorScaledFrameCanvas(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(320, 200)
+	p.SetDeviceScaleFactor(2)
+	loadHTML(t, p, `<!doctype html><body style="margin:0;background:#345">
+		<iframe id=f style="width:240px;height:160px;border:0" srcdoc="<body style='margin:0'><canvas width=240 height=160></canvas>"></iframe>`)
+	cp, w := p.NewCompositor(nil), newTestWindow(t)
+	for i, script := range []string{
+		`var g=f.contentDocument.querySelector("canvas").getContext("2d");
+		g.beginPath(); g.lineTo(100,70); g.arc(100,70,54,0,Math.PI/2); g.lineTo(100,70);
+		g.fillStyle="#e01040"; g.fill()`,
+		`g.clearRect(0,0,240,160); g.beginPath(); g.arc(100,70,54,0,Math.PI);
+		g.lineWidth=8; g.strokeStyle="#10c030"; g.stroke()`,
+	} {
+		if got := eval(t, p, script+"; 1"); got != "1" {
+			t.Fatal(got)
+		}
+		f, err := cp.Frame(CompositeOptions{Scale: 2, Live: true, Canvases: true, TileSize: 97})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.apply(f)
+		cp.ReleaseFrame(f)
+		w.check(p, script)
+		img := w.compose(0, 0)
+		want := [][3]byte{{224, 16, 64}, {51, 68, 85}}[i]
+		if c := img.RGBAAt(242, 184); [3]byte{c.R, c.G, c.B} != want || c.A != 255 {
+			t.Fatalf("frame %d: sector interior is %v, want %v", i, c, want)
+		}
+		if c := img.RGBAAt(200, 248); i == 1 && (c.R != 16 || c.G != 192 || c.B != 48 || c.A != 255) {
+			t.Fatalf("stroke is %v", c)
+		}
 	}
 }
 
