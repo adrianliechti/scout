@@ -1085,8 +1085,13 @@ func (c *Context) dispatchOverride(target *js.Object, ev *js.Object, override *j
 		return true
 	}
 	es.dispatching = true
-	if es.trusted && es.typ == "click" {
-		c.page.clicked = true
+	if es.trusted {
+		switch es.typ {
+		case "click", "keydown", "keyup", "pointerdown", "pointerup":
+			// Show the result at the next frame, even during loading.
+			// Continuous pointer movement keeps the usual page turn.
+			c.page.discreteInput = true
+		}
 	}
 	if es.timeStamp == 0 {
 		es.timeStamp = c.now()

@@ -94,9 +94,9 @@ func (p *Page) runInput() {
 	q.input = slices.Delete(q.input, 0, 1)
 	q.hasInput.Store(len(q.input) != 0)
 	q.mu.Unlock()
-	p.clicked = false
+	p.discreteInput = false
 	p.runTask(fn)
-	if p.clicked {
+	if p.discreteInput {
 		p.firstNext = time.Time{}
 	}
 }
