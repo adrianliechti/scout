@@ -5,7 +5,7 @@ import (
 	"github.com/adrianliechti/scout/js"
 )
 
-// Helpers emitted by tools/gojaport (implemented in internal/jsport).
+// Short names for the helpers in internal/jsport.
 
 type (
 	callable  = jsport.Callable
