@@ -236,14 +236,16 @@
       },
       getRegistration(clientURL = '') {
         own(this);
-        let u;
-        try { u = new URL(String(clientURL), G.document.baseURI).href; } catch (e) {
-          return Promise.reject(new TypeError(`Failed to execute 'getRegistration' on 'ServiceWorkerContainer': The provided documentURL ('${clientURL}') is invalid.`));
+        const raw = String(clientURL);
+        const u = N.parseURL(raw, N.documentURL());
+        if (!u) {
+          return Promise.reject(new TypeError(`Failed to execute 'getRegistration' on 'ServiceWorkerContainer': The provided documentURL ('${raw}') is invalid.`));
         }
-        if (new URL(u).origin !== G.location.origin) {
-          return Promise.reject(new DOMException_("Failed to execute 'getRegistration' on 'ServiceWorkerContainer': The origin of the provided documentURL ('" + new URL(u).origin + "') does not match the current origin ('" + G.location.origin + "').", 'SecurityError'));
+        const origin = N.documentOrigin();
+        if (u.origin !== origin) {
+          return Promise.reject(new DOMException_("Failed to execute 'getRegistration' on 'ServiceWorkerContainer': The origin of the provided documentURL ('" + u.origin + "') does not match the current origin ('" + origin + "').", 'SecurityError'));
         }
-        return N.swGetRegistration(u).then((snap) => registrationOf(absorb(snap)));
+        return N.swGetRegistration(u.href).then((snap) => registrationOf(absorb(snap)));
       },
       getRegistrations() { own(this); return N.swGetRegistrations().then((snaps) => snaps.map((s) => registrationOf(absorb(s))).filter(Boolean)); },
       register(scriptURL, options) {

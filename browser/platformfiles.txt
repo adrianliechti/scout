@@ -23,9 +23,9 @@ reads Array DOMException Float16Array Float32Array Float64Array Math Number Obje
 window DOMPointReadOnly:wc DOMPoint:wc DOMRectReadOnly:wc DOMRect:wc DOMRectList:wc DOMQuad:wc DOMMatrixReadOnly:wc DOMMatrix:wc WebKitCSSMatrix:wc ImageData:wc
 N makeRectList:wec
 file fetch.js
-reads AbortController AbortSignal Array ArrayBuffer Blob Boolean DOMException Event File HTMLElement HTMLFormElement JSON Map Math Number Object Promise RangeError ReadableStream Reflect Set String Symbol TextDecoder TextEncoder TransformStream TypeError URL URLSearchParams Uint8Array WeakMap WeakSet clearTimeout
+reads AbortController AbortSignal Array ArrayBuffer Blob Boolean DOMException Event File HTMLElement HTMLFormElement JSON Map Math Number Object Promise RangeError ReadableStream Reflect Set String Symbol TextDecoder TextEncoder TransformStream TypeError URLSearchParams Uint8Array WeakMap WeakSet clearTimeout
 lazy xhr.js
-reads ArrayBuffer Blob Boolean DOMException Date Event EventTarget JSON Map Math Number Object ProgressEvent Set String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams Uint8Array WeakMap clearTimeout setTimeout
+reads ArrayBuffer Blob Boolean DOMException Date Event EventTarget JSON Map Math Number Object ProgressEvent Set String Symbol TextDecoder TextEncoder TypeError URLSearchParams Uint8Array WeakMap clearTimeout setTimeout
 window XMLHttpRequestEventTarget:wc XMLHttpRequestUpload:wc XMLHttpRequest:wc
 lazy net.js
 reads Array ArrayBuffer Blob CloseEvent DOMException Event EventTarget Math MessageEvent Number Object Set String Symbol TextDecoder TextEncoder TypeError URL Uint8Array WeakMap clearTimeout setTimeout
@@ -122,9 +122,9 @@ SVGStopElement.prototype offset:aec
 file navigation.js
 reads EventTarget Map Object Promise String Symbol TypeError URL WeakMap decodeURIComponent
 file worker.js
-reads Array ArrayBuffer BigInt Boolean DataView Date Error EvalError EventTarget Map Number Object RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError URL Uint8ClampedArray WeakMap
+reads Array ArrayBuffer BigInt Boolean DataView Date Error EvalError EventTarget Map Number Object RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8ClampedArray WeakMap
 file serviceworker.js
-reads Array Boolean Map Object Promise Request Response String Symbol TypeError URL Uint8Array WeakMap setTimeout structuredClone
+reads Array Boolean Map Object Promise Request Response String Symbol TypeError Uint8Array WeakMap setTimeout structuredClone
 lazy swservices.js
 reads Array ArrayBuffer DOMException EventTarget Map Number Object Promise Reflect Request ServiceWorkerRegistration String Symbol TypeError Uint8Array WeakMap atob
 window PushManager:wc! PushSubscription:wc! PushSubscriptionOptions:wc! SyncManager:wc! PeriodicSyncManager:wc! BackgroundFetchRecord:wc! BackgroundFetchRegistration:wc! BackgroundFetchManager:wc!

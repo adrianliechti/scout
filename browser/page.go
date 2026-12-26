@@ -669,13 +669,13 @@ func (p *Page) SetUserAgent(ua string) {
 	p.userAgent = ua
 }
 
-func (p *Page) userAgentString() string {
+func (p *Page) userAgentProducts() string {
 	p.cfgMu.Lock()
 	defer p.cfgMu.Unlock()
 	if p.userAgent != "" {
-		return p.userAgent
+		return userAgentProducts(p.userAgent)
 	}
-	return p.b.opts.UserAgent
+	return userAgentProducts(p.b.opts.UserAgent)
 }
 
 func (p *Page) config() ([]InitScript, []Binding, http.Header) {

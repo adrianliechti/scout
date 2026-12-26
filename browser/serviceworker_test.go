@@ -87,6 +87,24 @@ func TestServiceWorkerForwardsNavigation(t *testing.T) {
 	}
 }
 
+func TestServiceWorkerRegistrationURL(t *testing.T) {
+	b := New(Options{Transport: &swSite{scripts: map[string]string{"/sw.js": "/* empty */"}}})
+	defer b.Close()
+	p := b.NewPage()
+	swNavigate(t, p, "https://a.test/index.html")
+	got := evalAsync(t, p, `
+		const sw = navigator.serviceWorker;
+		const reg = await sw.register("/sw.js");
+		Object.defineProperty(document, "baseURI", {value: "https://b.test/"});
+		const same = await sw.getRegistration() === reg;
+		const other = await sw.getRegistration("https://b.test/").catch(e => e.name);
+		const invalid = await sw.getRegistration("https://[").catch(e => e.name);
+		[same, other, invalid].join()`)
+	if got != "true,SecurityError,TypeError" {
+		t.Errorf("getRegistration = %s", got)
+	}
+}
+
 // TestServiceWorker registers a worker and checks its lifecycle, the
 // requests and navigations it serves, the caches it shares with pages,
 // messaging and unregistering.

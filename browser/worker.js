@@ -15,7 +15,6 @@
   const MessagePort_ = G.MessagePort;
   const MessageEvent_ = G.MessageEvent;
   const Blob_ = G.Blob, File_ = G.File, DOMException_ = G.DOMException;
-  const doc = G.document;
   if (typeof serialize !== 'function' || !PI || typeof N.workerNew !== 'function') return;
 
   // ---------------------------------------------------------------- serialization
@@ -223,13 +222,14 @@
     if (id === undefined) throw new TypeError('Illegal invocation');
     return id;
   };
-  const ownOrigin = () => { try { return new URL(N.documentURL()).origin; } catch (e) { return 'null'; } };
   // The constructor arguments of Worker and SharedWorker.
   const workerArgs = (what, scriptURL, options) => {
-    const base = doc ? doc.baseURI : N.documentURL();
-    let u;
-    try { u = new URL(String(scriptURL), base); } catch (e) {
-      throw new DOMException_(`Failed to construct '${what}': The URL '${scriptURL}' is invalid.`, 'SyntaxError');
+    // Use the internal base URL, even when a page wraps document.baseURI
+    // or URL.prototype. A <base> changes resolution, never the owner origin.
+    const raw = String(scriptURL);
+    const u = N.parseURL(raw, N.documentURL());
+    if (!u) {
+      throw new DOMException_(`Failed to construct '${what}': The URL '${raw}' is invalid.`, 'SyntaxError');
     }
     if (options !== undefined && options !== null && typeof options !== 'object' && typeof options !== 'function') {
       throw new TypeError(`Failed to construct '${what}': The provided value is not of type 'WorkerOptions'.`);
@@ -240,8 +240,10 @@
       throw new TypeError(`Failed to construct '${what}': The provided value '${type}' is not a valid enum value of type WorkerType.`);
     }
     const name = o.name === undefined ? '' : String(o.name);
-    if (u.protocol !== 'data:' && u.protocol !== 'blob:' && u.origin !== ownOrigin()) {
-      throw new DOMException_(`Failed to construct '${what}': Script at '${u.href}' cannot be accessed from origin '${ownOrigin()}'.`, 'SecurityError');
+    const owner = N.documentOrigin();
+    const origin = u.protocol === 'file:' ? 'file://' : u.origin;
+    if (u.protocol !== 'data:' && u.protocol !== 'blob:' && (origin === 'null' || origin !== owner)) {
+      throw new DOMException_(`Failed to construct '${what}': Script at '${u.href}' cannot be accessed from origin '${owner}'.`, 'SecurityError');
     }
     return { href: u.href, type, name };
   };
@@ -331,7 +333,7 @@
   const windowOnlyInterfaces = new Set(('Window Navigator Location History Screen ScreenOrientation BarProp External ' +
     'Document XMLDocument DocumentFragment DocumentType DOMImplementation Node Element Attr CharacterData Text Comment ' +
     'CDATASection ProcessingInstruction ShadowRoot Range StaticRange AbstractRange Selection TreeWalker NodeIterator ' +
-    'NodeFilter NodeList NamedNodeMap DOMTokenList DOMStringMap RadioNodeList MutationObserver MutationRecord ' +
+    'NodeFilter NodeList NamedNodeMap DOMTokenList DOMStringMap RadioNodeList MutationObserver WebKitMutationObserver MutationRecord ' +
     'CustomElementRegistry DOMParser XMLSerializer XPathEvaluator XPathExpression XPathResult XSLTProcessor ' +
     'IntersectionObserver IntersectionObserverEntry ResizeObserver ResizeObserverEntry ResizeObserverSize Image Audio ' +
     'Option MediaQueryList MediaQueryListEvent VisualViewport Storage StorageEvent DataTransfer DataTransferItem ' +
@@ -385,7 +387,7 @@
   if (nav) Object.setPrototypeOf(nav, WorkerNavigator.prototype);
 
   // WorkerLocation.
-  const locURL = new URL(info.url);
+  const locURL = N.parseURL(info.url);
   class WorkerLocation {
     constructor() { throw new TypeError('Illegal constructor'); }
     toString() { return locURL.href; }
@@ -399,8 +401,6 @@
   const loc = Object.create(WorkerLocation.prototype);
   N.setWorkerLocation(loc);
 
-  const origin = info.origin; // a blob URL worker has its creator's
-
   // Own members of the window global a worker doesn't have.
   for (const k of Object.getOwnPropertyNames(G)) {
     if (windowOnly.has(k) || isWindowInterface(k)) {
@@ -408,24 +408,29 @@
       try { delete G[k]; } catch (e) { /* non-configurable */ }
     }
   }
-  // self is not [Replaceable] in a worker.
-  try { delete G.self; } catch (e) { /* keep */ }
-  Object.defineProperty(WGS, 'self', { get() { return G; }, enumerable: true, configurable: true });
+  // These members are inherited in workers. In particular, wrapping
+  // WorkerGlobalScope.prototype.fetch must also intercept bare fetch().
+  for (const k of ['self', 'location', 'origin', 'navigator', 'fetch', 'isSecureContext', 'crossOriginIsolated']) {
+    const desc = Object.getOwnPropertyDescriptor(G, k);
+    if (!desc) continue;
+    if (k === 'location' || k === 'self') desc.set = undefined;
+    desc.enumerable = true;
+    N.keepGlobal(k);
+    delete G[k];
+    Object.defineProperty(WGS, k, desc);
+  }
   if (Object.prototype.hasOwnProperty.call(G, Symbol.toStringTag)) delete G[Symbol.toStringTag];
-  Object.defineProperty(G, 'origin', {
-    get() { return origin; },
-    set(v) { Object.defineProperty(G, 'origin', { value: v, writable: true, configurable: true, enumerable: true }); },
-    enumerable: true, configurable: true,
-  });
 
   // importScripts(...urls): fetch all, then run each in order.
   Object.defineProperty(WGS, 'importScripts', {
     value: function importScripts(...urls) {
       if (info.type === 'module') throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
       const list = urls.map((x) => {
-        try { return new URL(String(x), locURL.href).href; } catch (e) {
+        const u = N.parseURL(String(x), locURL.href);
+        if (!u) {
           throw new DOMException_(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${x}' is invalid.`, 'SyntaxError');
         }
+        return u.href;
       });
       for (const u of list) {
         const fetched = N.importScriptFetch(u);
