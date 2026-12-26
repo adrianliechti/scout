@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -849,26 +850,21 @@ func evenOddMask(bounds image.Rectangle, pa *path) *image.Alpha {
 // which mapping the control points maps the curves).
 func (pa *path) mapped(f func(x, y float64) (float64, float64)) path {
 	var out path
-	for _, op := range pa.ops {
-		var q [3][2]float64
-		n := [5]int{1, 1, 2, 3, 0}[op.kind]
-		for i := 0; i < n; i++ {
-			q[i][0], q[i][1] = f(op.p[i][0], op.p[i][1])
-		}
-		switch op.kind {
-		case 0:
-			out.moveTo(q[0][0], q[0][1])
-		case 1:
-			out.lineTo(q[0][0], q[0][1])
-		case 2:
-			out.quadTo(q[0][0], q[0][1], q[1][0], q[1][1])
-		case 3:
-			out.cubeTo(q[0][0], q[0][1], q[1][0], q[1][1], q[2][0], q[2][1])
-		case 4:
-			out.close()
-		}
-	}
+	out.addMapped(pa, f)
 	return out
+}
+
+// addMapped adds o, mapped by f.
+func (pa *path) addMapped(o *path, f func(x, y float64) (float64, float64)) {
+	pa.ops = slices.Grow(pa.ops, len(o.ops))
+	for _, op := range o.ops {
+		for i := range [5]int{1, 1, 2, 3, 0}[op.kind] {
+			x, y := f(op.p[i][0], op.p[i][1])
+			pa.ext(x, y)
+			op.p[i] = [2]float64{x, y}
+		}
+		pa.ops = append(pa.ops, op)
+	}
 }
 
 // flattened returns the path with its curves cut into lines that stray
