@@ -16,14 +16,12 @@ import (
 	"github.com/adrianliechti/scout/js"
 )
 
-func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Signer], sources *js.ObjectMap[*rtcMediaRef]) {
+func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Signer], sources *js.ObjectMap[*rtcMediaRef], access context.Context) {
 	realm := c.realm()
-	agents := make(map[*rtcice.Agent]*rtcMediaSession)
+	agents := make(map[*rtcice.Agent]func())
 	c.onDispose = append(c.onDispose, func() {
-		for a, session := range agents {
-			delete(agents, a)
-			a.Close()
-			session.stop()
+		for _, closeAgent := range agents {
+			closeAgent()
 		}
 	})
 
@@ -38,6 +36,9 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 	}))
 
 	_ = n.Set("rtcOpenICE", newFn(realm, "rtcOpenICE", func(call *js.Call) (js.Value, error) {
+		if access.Err() != nil {
+			return js.Undefined, js.DOMException("NotAllowedError", "WebRTC is disabled.")
+		}
 		callback, ok := assertFunction(call.Arg(5))
 		if !ok {
 			return js.Undefined, js.TypeError("ICE callback required")
@@ -45,8 +46,13 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 		var agent *rtcice.Agent
 		deliver := func(event, value string) {
 			c.post(func() {
-				if _, open := agents[agent]; !open || c.disposed {
+				closeAgent := agents[agent]
+				if closeAgent == nil || c.disposed {
 					return
+				}
+				if access.Err() != nil {
+					closeAgent()
+					event, value = "connection", "failed"
 				}
 				if _, err := callback(js.Undefined, js.Str(event), js.Str(value)); err != nil {
 					c.reportException(err)
@@ -71,20 +77,36 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 		}
 		agent = a
 		session := &rtcMediaSession{ice: a, tracks: make(map[string]*rtcMediaBinding), notify: deliver}
-		agents[a] = session
+		// Shut down the socket even if the page's event loop is busy. Keep
+		// session cleanup and notification on the page thread.
+		unwatch := context.AfterFunc(access, func() {
+			a.Close()
+			deliver("connection", "failed")
+		})
+		agents[a] = func() {
+			delete(agents, a)
+			unwatch()
+			a.Close()
+			session.stop()
+		}
 		object := realm.NewObject()
 		_ = object.Set("remote", newFn(realm, "remote", func(call *js.Call) (js.Value, error) {
-			a.SetRemote(call.String(0), call.String(1), call.Bool(2))
+			if access.Err() == nil {
+				a.SetRemote(call.String(0), call.String(1), call.Bool(2))
+			}
 			return js.Undefined, nil
 		}))
 		_ = object.Set("candidate", newFn(realm, "candidate", func(call *js.Call) (js.Value, error) {
+			if access.Err() != nil {
+				return js.Undefined, nil
+			}
 			host := strings.Trim(call.String(0), "[]")
 			port := uint16(toInt(call.Arg(1)))
 			if ip, err := netip.ParseAddr(host); err == nil {
 				a.AddRemote(netip.AddrPortFrom(ip, port))
 			} else if strings.HasSuffix(strings.ToLower(host), ".local") {
 				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					ctx, cancel := context.WithTimeout(access, 2*time.Second)
 					defer cancel()
 					addresses, _ := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
 					for _, addr := range addresses {
@@ -95,6 +117,9 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 			return js.Undefined, nil
 		}))
 		_ = object.Set("secure", newFn(realm, "secure", func(call *js.Call) (js.Value, error) {
+			if access.Err() != nil {
+				return js.Undefined, nil
+			}
 			raw := strings.ReplaceAll(call.String(0), ":", "")
 			fp, err := hex.DecodeString(raw)
 			handle, _ := asObj(call.Arg(1))
@@ -109,6 +134,9 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 			return js.Undefined, nil
 		}))
 		_ = object.Set("media", newFn(realm, "media", func(call *js.Call) (js.Value, error) {
+			if access.Err() != nil {
+				return js.Undefined, nil
+			}
 			var config rtcMediaConfig
 			if err := json.Unmarshal([]byte(call.String(0)), &config); err != nil {
 				return js.Undefined, js.DOMException("OperationError", "Invalid WebRTC media configuration.")
@@ -145,9 +173,9 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 			return o.Value(), nil
 		}))
 		_ = object.Set("close", newFn(realm, "close", func(*js.Call) (js.Value, error) {
-			delete(agents, a)
-			a.Close()
-			session.stop()
+			if closeAgent := agents[a]; closeAgent != nil {
+				closeAgent()
+			}
 			return js.Undefined, nil
 		}))
 		return object.Value(), nil

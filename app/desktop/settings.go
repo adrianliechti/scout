@@ -24,6 +24,7 @@ type preferences struct {
 	path      string
 	readErr   error
 	blocker   browser.ContentBlocker
+	media     browser.MediaSettings
 	developer browser.DeveloperSettings
 	passwords *passwords.Manager
 	current   atomic.Pointer[settingsState]
@@ -62,6 +63,7 @@ func openPreferences(ctx context.Context, dir string) *preferences {
 
 func (p *preferences) apply(s settings.Settings) {
 	p.blocker.SetCookieConsent(s.Privacy.CookieConsent)
+	p.media.Set(s.Privacy.WebRTC, s.Privacy.MediaCapture)
 	p.developer.AllowLocalFiles.Store(s.Developer.DisableLocalFileRestrictions)
 	p.developer.DisableCORS.Store(s.Developer.DisableCORS)
 	p.passwords.Use(passwords.Settings{Provider: s.Passwords.Provider, Vaults: s.Passwords.Vaults,

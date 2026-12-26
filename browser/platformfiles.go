@@ -212,7 +212,11 @@ func (c *Context) deferFile(f *polyfillFile) {
 	}
 	c.lazyGroups[f.name] = g
 	secure := c.isSecureContext()
-	nativeRTC := f.name == "webrtc.js" && c.page.b.opts.WebRTC
+	// Use this realm's installed bindings even if settings changed since.
+	nativeRTC := false
+	if f.name == "webrtc.js" {
+		_, nativeRTC = c.native().OwnData("rtcOpenICE")
+	}
 	for i, d := range f.defines {
 		o := c.lazyObjectOf(d.path)
 		if o == nil {

@@ -150,6 +150,10 @@ func (d *rtcInputs) capture(requests []rtcConstraint) ([]rtcCapture, string) {
 	if d.ctx.Err() != nil || (audio || video) && !d.backend.Allow(d.ctx, d.origin, audio, video) {
 		return nil, "NotAllowedError"
 	}
+	// Access may have been revoked while a permission prompt was open.
+	if d.ctx.Err() != nil {
+		return nil, "NotFoundError"
+	}
 	var selected []rtcDevice
 	for _, req := range requests {
 		dev, err := d.choose(req)
@@ -157,6 +161,9 @@ func (d *rtcInputs) capture(requests []rtcConstraint) ([]rtcCapture, string) {
 			return nil, err
 		}
 		selected = append(selected, dev)
+	}
+	if d.ctx.Err() != nil {
+		return nil, "NotFoundError"
 	}
 	var captures []rtcCapture
 	for _, dev := range selected {
@@ -208,15 +215,20 @@ func (d *rtcInputs) start(device rtcDevice) rtcCapture {
 	go func() {
 		defer cancel()
 		emit := func(format MediaTrack, sample MediaSample) {
+			if ctx.Err() != nil {
+				return // a device may deliver queued frames during shutdown
+			}
 			source.deliver(format, sample)
 			if format.Timescale == source.timescale {
 				source.started.Do(func() { ready <- true })
 			}
 		}
-		if backend, ok := d.backend.(DeviceCapture); ok {
-			_ = backend.CaptureDevice(ctx, device.kind, device.ID, CaptureSink{Frame: emit, PCM: source.appendPCM})
-		} else {
-			_ = d.backend.Capture(ctx, device.kind, emit)
+		if ctx.Err() == nil {
+			if backend, ok := d.backend.(DeviceCapture); ok {
+				_ = backend.CaptureDevice(ctx, device.kind, device.ID, CaptureSink{Frame: emit, PCM: source.appendPCM})
+			} else {
+				_ = d.backend.Capture(ctx, device.kind, emit)
+			}
 		}
 		source.mu.Lock()
 		source.ended = true

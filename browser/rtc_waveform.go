@@ -16,7 +16,7 @@ type rtcWaveform struct {
 func (s *rtcMediaSource) appendPCM(data []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ended {
+	if s.ended || s.capture != nil && s.capture.Err() != nil {
 		return
 	}
 	if s.wave == nil {
@@ -37,7 +37,7 @@ func (r *rtcMediaRef) waveform(dest []byte, floats bool, size int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w := s.wave
-	if w == nil || !r.enabled.Load() || r.stopped.Load() || size <= 0 || size > len(w.samples) {
+	if w == nil || s.capture != nil && s.capture.Err() != nil || !r.enabled.Load() || r.stopped.Load() || size <= 0 || size > len(w.samples) {
 		return
 	}
 	n := len(dest)

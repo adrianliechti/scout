@@ -55,6 +55,9 @@ remain subject to the [developer settings](#developer).
 
 ## Audio and video
 
+WebRTC and device access are separate, opt-in [Privacy settings](#privacy).
+Ordinary audio and video playback works with both turned off.
+
 Scout plays supported files and camera or microphone preview streams
 through `<audio>` and `<video>`. Capture uses AVFoundation on macOS and
 Media Foundation on Windows. Scout asks for camera and microphone access
@@ -76,10 +79,13 @@ DTLS-SRTP. It receives H.264 video and Opus audio. Both desktop platforms
 can send H.264 video. macOS sends Opus audio. Windows needs the peer to
 negotiate G.711 PCMU to send microphone audio.
 
-Calls that need a TURN relay or a TCP fallback cannot connect. Data
-channels, screen sharing, video recording, simulcast and encoded media
-transforms for application-level end-to-end encryption are unavailable.
-Closing the tab releases its capture devices.
+Calls that need a TURN relay or a TCP fallback cannot connect. A call
+can connect without incoming audio if the other end sends only PCMU.
+Scout does not yet request missing video packets, and a call may need
+to be rejoined after a network change. Data channels, screen sharing,
+video recording, simulcast and encoded media transforms for
+application-level end-to-end encryption are unavailable. Closing the
+tab releases its capture devices.
 
 ## Viewing PDFs
 
@@ -111,6 +117,19 @@ clear them. For downloads, Scout can ask for a destination each time
 (the default) or save to your Downloads folder.
 
 ### Privacy
+
+Both calling options start off in regular and private windows.
+
+- **Allow WebRTC peer connections** (`webrtc`) lets sites connect to
+  peers over the network. It does not give sites access to your devices.
+- **Let sites request camera and microphone access** (`media_capture`)
+  lets Scout ask for permission before sharing a device. This also works
+  for local previews and audio recording with WebRTC off. When disabled,
+  sites see an empty device list and cannot start capture.
+
+For a two-way video call, turn on both options, save, and reload the
+calling page. Turning either option off stops the corresponding active
+connections or capture streams as soon as you save.
 
 All [content filters](../../README.md#content-blocking) and automatic
 cookie responses start off. Scout downloads only the selected lists.
@@ -241,7 +260,9 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
   },
   "privacy": {
     "cookie_banners": true,
-    "cookie_consent": false
+    "cookie_consent": false,
+    "webrtc": false,
+    "media_capture": false
   },
   "passwords": {
     "provider": "proton",

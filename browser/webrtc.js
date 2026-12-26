@@ -1354,24 +1354,27 @@
     addIceCandidate(candidate = undefined, successCallback = undefined, failureCallback = undefined) {
       const p = promise(() => {
         const s = pcs(this);
-        if (candidate === undefined || candidate === null) return undefined;
-        if (!isObject(candidate)) throw new TypeError(execMsg('addIceCandidate', 'RTCPeerConnection', "The provided value is not of type '(RTCIceCandidate or RTCIceCandidateInit)'."));
-        const init = CANDS.has(candidate) ? CANDS.get(candidate) : candidate;
-        const str = init.candidate === undefined || init.candidate === null ? '' : String(init.candidate);
-        const mid = init.sdpMid === undefined ? null : init.sdpMid;
-        const index = init.sdpMLineIndex === undefined ? null : init.sdpMLineIndex;
-        if (str === '' && mid === null && index === null) return undefined;
-        if (mid === null && index === null) throw new TypeError(execMsg('addIceCandidate', 'RTCPeerConnection', 'Candidate missing values for both sdpMid and sdpMLineIndex'));
-        if (s.closed) throw closedError('addIceCandidate');
-        if (!s.remote) throw domError(execMsg('addIceCandidate', 'RTCPeerConnection', 'The remote description was null'), 'InvalidStateError');
-        const secs = s.remoteParsed.sections;
-        const sec = mid !== null ? secs.find((x) => x.mid === String(mid)) : secs[Number(index)];
-        if (!sec || (str !== '' && !parseCandidate(str))) throw domError(execMsg('addIceCandidate', 'RTCPeerConnection', 'Error processing ICE candidate'), 'OperationError');
-        if (str) {
-          sec.candidates.push(str);
-          sendRemoteICE(s, str);
-        }
-        return undefined;
+        // Read the caller's dictionary now, but check the description only
+        // after any pending setRemoteDescription has finished.
+        const init = CANDS.get(candidate) || dictionary(candidate, '(RTCIceCandidate or RTCIceCandidateInit)', execMsg('addIceCandidate', 'RTCPeerConnection', ''));
+        const { candidate: value = '', sdpMid = null, sdpMLineIndex = null } = init;
+        const str = value === null ? '' : String(value);
+        const mid = sdpMid === null ? null : String(sdpMid);
+        const index = sdpMLineIndex === null ? null : Number(sdpMLineIndex);
+        if (str && mid === null && index === null) throw new TypeError(execMsg('addIceCandidate', 'RTCPeerConnection', 'Candidate missing values for both sdpMid and sdpMLineIndex'));
+        return enqueue(s, 'addIceCandidate', () => {
+          checkOpen(s, 'addIceCandidate');
+          if (!s.remote) throw domError(execMsg('addIceCandidate', 'RTCPeerConnection', 'The remote description was null'), 'InvalidStateError');
+          if (mid === null && index === null) return task(); // end of candidates for all sections
+          const secs = s.remoteParsed.sections;
+          const sec = mid !== null ? secs.find((x) => x.mid === mid) : secs[index];
+          if (!sec || (str && !parseCandidate(str))) throw domError(execMsg('addIceCandidate', 'RTCPeerConnection', 'Error processing ICE candidate'), 'OperationError');
+          if (str) {
+            sec.candidates.push(str);
+            sendRemoteICE(s, str);
+          }
+          return task();
+        });
       });
       if (typeof successCallback === 'function') { p.then(() => successCallback(), (e) => typeof failureCallback === 'function' && failureCallback(e)); return Promise.resolve(); }
       return p;

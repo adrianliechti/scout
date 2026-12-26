@@ -83,6 +83,7 @@ func rtcCertificate(rsaBits int, expires time.Time) ([]byte, string, crypto.Sign
 // [der (Uint8Array), fingerprint, opaque key handle], or null on failure.
 func (c *Context) installRTCNatives(n *js.Object) {
 	vm := c.realm()
+	network, capture := c.page.b.opts.mediaAccess()
 	keys := new(js.ObjectMap[crypto.Signer])
 	_ = n.Set("rtcCertificate", newFn(vm, "rtcCertificate", func(call *js.Call) (js.Value, error) {
 		bits := int(toInt(call.Arg(0)))
@@ -95,20 +96,20 @@ func (c *Context) installRTCNatives(n *js.Object) {
 			return js.Null, nil
 		}
 		handle := vm.NewObject()
-		if c.page.b.opts.WebRTC {
+		if network != nil {
 			keys.Set(handle, key)
 		}
 		return vm.NewArray(vm.NewUint8Array(der).Value(), js.Str(fp), handle.Value()).Value(), nil
 	}))
-	if c.worker == nil && (c.page.b.opts.WebRTC || c.page.b.opts.MediaCapture != nil) {
+	if c.worker == nil && (network != nil || capture != nil) {
 		sources := new(js.ObjectMap[*rtcMediaRef])
 		c.installRTCPlayback(n, sources)
 		c.installRTCRecorder(n, sources)
-		if c.page.b.opts.WebRTC {
-			c.installRTCNetwork(n, keys, sources)
+		if network != nil {
+			c.installRTCNetwork(n, keys, sources, network)
 		}
-		if c.page.b.opts.MediaCapture != nil {
-			c.installRTCCapture(n, sources)
+		if capture != nil {
+			c.installRTCCapture(n, sources, capture)
 		}
 	}
 }

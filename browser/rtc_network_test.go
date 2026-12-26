@@ -2,6 +2,38 @@ package browser
 
 import "testing"
 
+// Candidates often arrive while setRemoteDescription is still applying
+// the offer. Both the candidate and the end marker must wait for it.
+func TestWebRTCCandidateOrder(t *testing.T) {
+	for _, native := range []bool{false, true} {
+		p := fingerprintPage(t, Options{WebRTC: native})
+		got := await(t, p, `(async () => {
+			const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+			try {
+				a.addTransceiver('audio');
+				const offer = await a.createOffer();
+				const candidate = {candidate:'candidate:1 1 udp 1 127.0.0.1 9 typ host', sdpMLineIndex:0};
+				const order = [];
+				const record = (p, name) => p.then(() => order.push(name), e => order.push(e.name));
+				await record(b.addIceCandidate(candidate), 'early');
+				const description = record(b.setRemoteDescription(offer), 'offer');
+				const added = record(b.addIceCandidate(candidate), 'candidate');
+				candidate.sdpMLineIndex = 10;
+				const end = record(b.addIceCandidate(null), 'end');
+				await Promise.all([description, added, end]);
+				await record(b.addIceCandidate(candidate), 'bad index');
+				return order.join();
+			} finally {
+				a.close();
+				b.close();
+			}
+		})()`)
+		if want := "InvalidStateError,offer,candidate,end,OperationError"; got != want {
+			t.Errorf("native = %v: got %q, want %q", native, got, want)
+		}
+	}
+}
+
 func TestWebRTCTransport(t *testing.T) {
 	p := fingerprintPage(t, Options{WebRTC: true})
 	got := await(t, p, `(async () => {

@@ -410,6 +410,11 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
 - `Options.WebRTC` enables Scout's IPv4 UDP ICE and DTLS-SRTP transport.
   With it disabled, descriptions and signaling remain available without
   an active network transport.
+- `Options.MediaSettings` can further restrict these capabilities across
+  browsers. Scout's desktop app shares one instance across regular and
+  private windows. Enabling takes effect in new documents. Disabling
+  cancels the selected feature in open documents, including live streams
+  or connections. Neither setting controls ordinary media playback.
 - For unavailable hardware or services, Scout models how Chrome behaves
   without them. Examples include WebAuthn with no authenticator
   (credentials.js), push, sync and background fetch with no push service

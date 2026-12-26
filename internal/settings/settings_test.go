@@ -18,6 +18,9 @@ func TestSettingsJSON(t *testing.T) {
 	}
 	write(`{"privacy":{"cookie_banners":true}}`)
 	want := Default()
+	if want.Privacy.WebRTC || want.Privacy.MediaCapture {
+		t.Fatal("media access should be off by default")
+	}
 	want.Privacy.CookieBanners = true
 	if got, err := Read(path); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("partial configuration: %+v, %v", got, err)
@@ -38,7 +41,10 @@ func TestSettingsJSON(t *testing.T) {
 		t.Fatalf("normalized homepage: %+v, %v", got, err)
 	}
 	want.General.Homepage = "http://localhost:8080/"
-	want.Privacy = Privacy{Ads: true, Trackers: true}
+	want.Privacy = Privacy{Ads: true, Trackers: true, WebRTC: true, MediaCapture: true}
+	if want.Privacy.ListsOnly() != (Privacy{Ads: true, Trackers: true}) {
+		t.Fatal("media settings changed filter subscriptions")
+	}
 	want.Passwords = Passwords{Provider: "proton", Vaults: []string{"-a_b=="}, Addresses: true}
 	if err := want.Write(path); err != nil {
 		t.Fatal(err)
@@ -71,6 +77,8 @@ func TestSettingsJSON(t *testing.T) {
 		`{"privacy":{"cookie_rules":true,"unknown":true}}`,
 		`{"privacy":{"cookie_rules":"yes"}}`,
 		`{"privacy":{"ads":"yes"}}`,
+		`{"privacy":{"webrtc":"false"}}`,
+		`{"privacy":{"media_capture":1}}`,
 		`{"privacy":{"ads":false,"ads":true}}`,
 		`{oops`,
 	} {

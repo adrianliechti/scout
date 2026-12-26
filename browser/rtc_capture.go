@@ -65,10 +65,10 @@ func (r *rtcMediaRef) stop() {
 	}
 }
 
-func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMediaRef]) {
+func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMediaRef], access context.Context) {
 	backend := c.page.b.opts.MediaCapture
 	realm := c.realm()
-	doc, shutdown := context.WithCancel(context.Background())
+	doc, shutdown := context.WithCancel(access)
 	c.onDispose = append(c.onDispose, shutdown)
 	inputs := &rtcInputs{ctx: doc, backend: backend, key: c.page.b.mediaKey, origin: c.origin(), active: make(map[string]*rtcMediaSource)}
 
@@ -142,7 +142,7 @@ func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMedi
 		return js.Undefined, nil
 	}))
 	permitted := func(name string) bool {
-		return c.isSecureContext() && c.origin() != "null" && c.capturePolicy(name) && c.page.b.PermissionState(name) != "denied"
+		return doc.Err() == nil && c.isSecureContext() && c.origin() != "null" && c.capturePolicy(name) && c.page.b.PermissionState(name) != "denied"
 	}
 	_ = n.Set("rtcPermission", newFn(realm, "rtcPermission", func(call *js.Call) (js.Value, error) {
 		name := call.String(0)
@@ -188,6 +188,10 @@ func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMedi
 				if c.disposed {
 					return
 				}
+				if doc.Err() != nil {
+					resolve(realm.NewArray().Value())
+					return
+				}
 				if err != nil {
 					reject(c.domExceptionValue("NotReadableError", "Cannot enumerate capture devices."))
 					return
@@ -202,6 +206,9 @@ func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMedi
 		return promise.Value(), nil
 	}))
 	_ = n.Set("rtcCapture", newFn(realm, "rtcCapture", func(call *js.Call) (js.Value, error) {
+		if doc.Err() != nil {
+			return c.rejectedPromise(c.domExceptionValue("NotFoundError", "Requested device not found")), nil
+		}
 		var requests []rtcConstraint
 		for i, kind := range []string{"audio", "video"} {
 			arg, ok := asObj(call.Arg(i))
@@ -219,6 +226,9 @@ func (c *Context) installRTCCapture(n *js.Object, sources *js.ObjectMap[*rtcMedi
 			c.post(func() {
 				if c.disposed {
 					return
+				}
+				if doc.Err() != nil {
+					err = "NotFoundError"
 				}
 				if err != "" {
 					message := "Could not start the requested camera or microphone."
