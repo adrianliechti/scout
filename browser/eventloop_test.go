@@ -3,6 +3,7 @@ package browser
 import (
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -183,8 +184,47 @@ func TestDoFirstPageTurn(t *testing.T) {
 	}
 }
 
+// A page that had no pause since the DoFirst task before has a shorter turn
+// (busyShare).
+func TestBusyPageTurn(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `shown`)
+	if _, err := p.NewCompositor(nil).Frame(CompositeOptions{Live: true}); err != nil {
+		t.Fatal(err)
+	}
+	var first, second float64
+	for range 10 { // (the threads can pause, too)
+		_ = p.Do(func(*Context) { p.firstNext = time.Time{} })
+		release := block(p)
+		done := make(chan struct{})
+		var start, end time.Time
+		work := func(*Context) {
+			start = time.Now()
+			time.Sleep(5 * time.Millisecond)
+			end = time.Now()
+		}
+		// turn returns how many times as long as the task the page's turn is,
+		// and ends it
+		turn := func() float64 {
+			n := float64(p.firstNext.Sub(end)) / float64(end.Sub(start))
+			p.firstNext = time.Time{}
+			return n
+		}
+		p.queueFirst(work, func(any) {})
+		p.queueFirst(work, func(any) {})
+		p.post(func() { first = turn() })
+		p.post(func() { second = turn(); close(done) })
+		close(release)
+		<-done
+		if math.Round(first) == firstShare && math.Round(second) == busyShare {
+			return
+		}
+	}
+	t.Errorf("the page's turns are %.2f and %.2f times as long as the tasks, want %d and %d", first, second, firstShare, busyShare)
+}
+
 // A frame that shows nothing new in the viewport gives the page a longer
-// turn than one that does (unseenShare).
+// turn than one that does (unseenTurn).
 func TestPageTurnAfterUnseenFrame(t *testing.T) {
 	_, p := newTestPage(t)
 	p.SetViewport(400, 300)

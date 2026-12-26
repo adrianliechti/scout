@@ -78,7 +78,8 @@ type Page struct {
 	firstNext      time.Time    // until then the page's queued tasks go before DoFirst's (firstShare)
 	resumeScripts  func()       // the rest of a script batch that yielded to DoFirst
 	discreteInput  bool         // a trusted click, key or button transition in the current priority task
-	unseen         bool         // the current priority task is a frame that shows nothing new (unseenShare)
+	unseen         bool         // the current priority task is a frame that shows nothing new (unseenTurn)
+	busy           bool         // the event loop has not waited since the last priority task (busyShare)
 	scrollShift    float64      // see Context.ScrollShift
 	userScrolled   time.Time    // when the window last scrolled a viewport (scrollShare)
 	fx             *pageFrames  // browsing contexts (frames.go)
@@ -440,24 +441,23 @@ func (p *Page) do(queue func(task func()), fn func(c *Context)) error {
 // tasks of its own. After a DoFirst task that took d, those tasks keep the
 // event loop for firstShare×d, up to firstTurn, before the next DoFirst
 // task can go ahead of them. A window's frames lay the page out again as
-// it changes: cheap ones take up to a third of a busy page's time, and
-// expensive ones come at least every firstTurn plus the task running (but
-// see scrollShare). Chrome's scheduler also puts a frame before all other
-// tasks 100 ms after the last one. When the page has nothing queued, a
-// DoFirst task runs at once.
+// it changes. They thus don't slow down a short burst of work, but one comes
+// at least every firstTurn plus the task running (but see scrollShare), as
+// Chrome's scheduler also puts a frame before all other tasks 100 ms after
+// the last one. When the page has nothing queued, a DoFirst task runs at
+// once. A page that stays busy, without a pause since the DoFirst task
+// before, only has a turn of busyShare×d, for frames that follow closer.
 const (
-	firstShare = 2
+	firstShare = 6
+	busyShare  = 2
 	firstTurn  = 100 * time.Millisecond
 )
 
 // After a frame that showed nothing new in the viewport, such as one of a
-// page that loads what is below it, the page's turn is unseenShare×d, up
-// to unseenTurn: likely the next ones show nothing either, and the page is
-// done sooner without them.
-const (
-	unseenShare = 6
-	unseenTurn  = 250 * time.Millisecond
-)
+// page that loads what is below it, the page's turn is up to unseenTurn:
+// likely the next ones show nothing either, and the page is done sooner
+// without them.
+const unseenTurn = 250 * time.Millisecond
 
 // While the user scrolls (the window scrolled a viewport in the last
 // scrollingFor), the page's turn is scrollShare×d, up to scrollTurn: the
@@ -500,9 +500,13 @@ func (p *Page) runFirstTask(fn func()) {
 		return
 	}
 	share, turn := time.Duration(firstShare), firstTurn
-	if p.unseen {
-		share, turn = unseenShare, unseenTurn
+	switch {
+	case p.unseen:
+		turn = unseenTurn
+	case p.busy:
+		share = busyShare
 	}
+	p.busy = true
 	awaited := p.ctx != nil && !p.ctx.disposed && p.ctx.awaitingPaint()
 	if awaited || end.Sub(p.userScrolled) < scrollingFor {
 		share, turn = scrollShare, scrollTurn
