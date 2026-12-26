@@ -342,6 +342,45 @@ func TestInputDuringFrameDelay(t *testing.T) {
 	}
 }
 
+// A busy page must be able to show the effect of a real key or pointer
+// press promptly. Neither script events nor mouse movement may continually
+// take the page's turn away.
+func TestFrameAfterDiscreteInput(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event func(*Context)
+		first bool
+	}{
+		{"type", func(c *Context) { c.KeyDown(KeyInit{Key: "a", Text: "a", Code: "KeyA"}) }, true},
+		{"press", func(c *Context) { c.MouseEvent("mousePressed", MouseInit{X: 20, Y: 20, Buttons: 1}) }, true},
+		{"move", func(c *Context) { c.MouseEvent("mouseMoved", MouseInit{X: 20, Y: 20}) }, false},
+		{"script", func(c *Context) { c.Evaluate(`i.dispatchEvent(new KeyboardEvent("keydown"))`) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, p := newTestPage(t)
+			loadHTML(t, p, `<!doctype html><input id=i><script>i.focus()</script>`)
+			release := block(p)
+			var ran bool
+			p.post(func() { ran = true })
+			p.postInput(func() {
+				p.firstNext = time.Now().Add(time.Hour)
+				tc.event(p.ctx)
+			})
+			done := make(chan bool, 1)
+			p.queueFirst(func(*Context) { done <- !ran }, func(any) {})
+			close(release)
+			select {
+			case first := <-done:
+				if first != tc.first {
+					t.Errorf("frame before page task = %v, want %v", first, tc.first)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("waiting for frame")
+			}
+		})
+	}
+}
+
 func TestInputBetweenScriptsDuringFrameDelay(t *testing.T) {
 	_, p := newTestPage(t)
 	p.AddBinding("queueInput")

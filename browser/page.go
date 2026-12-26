@@ -77,7 +77,7 @@ type Page struct {
 	laterRan       time.Time    // when the last of them ran
 	firstNext      time.Time    // until then the page's queued tasks go before DoFirst's (firstShare)
 	resumeScripts  func()       // the rest of a script batch that yielded to DoFirst
-	clicked        bool         // a trusted click in the current priority task
+	discreteInput  bool         // a trusted click, key or button transition in the current priority task
 	scrollShift    float64      // see Context.ScrollShift
 	userScrolled   time.Time    // when the window last scrolled a viewport (scrollShare)
 	fx             *pageFrames  // browsing contexts (frames.go)
@@ -478,13 +478,13 @@ func (p *Page) runFirst() {
 // runFirstTask runs a DoFirst task and starts the page's turn after it.
 func (p *Page) runFirstTask(fn func()) {
 	start := time.Now()
-	p.clicked = false
+	p.discreteInput = false
 	p.runTask(fn)
 	end := time.Now()
-	// A click can spend its whole task running page script. Give the
+	// A key or button can spend its whole task running page script. Give the
 	// window a chance to show the result at the next task boundary
 	// before charging the usual share for that frame.
-	if p.clicked {
+	if p.discreteInput {
 		p.firstNext = end
 		return
 	}
