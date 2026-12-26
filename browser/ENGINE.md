@@ -407,7 +407,9 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
   can provide PCM to a connected Web Audio analyser. Capture sessions
   for the same device are shared within a document. `MediaRecorder`
   packages a single Opus or AAC microphone track without transcoding.
-- `Options.WebRTC` enables Scout's IPv4 UDP ICE and DTLS-SRTP transport.
+- `Options.WebRTC` enables IPv4 and IPv6 ICE, STUN, TURN, and Scout's
+  DTLS-SRTP transport. ICE restarts can replace the candidate pair
+  while the existing media session stays in place.
   With it disabled, descriptions and signaling remain available without
   an active network transport.
 - `Options.MediaSettings` can further restrict these capabilities across

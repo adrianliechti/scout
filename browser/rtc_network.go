@@ -5,10 +5,8 @@ import (
 	"crypto"
 	"encoding/hex"
 	"encoding/json"
-	"net"
 	"net/netip"
 	"strings"
-	"time"
 
 	"github.com/adrianliechti/scout/internal/codec/mp4"
 	"github.com/adrianliechti/scout/internal/rtcdtls"
@@ -39,12 +37,12 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 		if access.Err() != nil {
 			return js.Undefined, js.DOMException("NotAllowedError", "WebRTC is disabled.")
 		}
-		callback, ok := assertFunction(call.Arg(5))
+		callback, ok := assertFunction(call.Arg(0))
 		if !ok {
 			return js.Undefined, js.TypeError("ICE callback required")
 		}
 		var agent *rtcice.Agent
-		deliver := func(event, value string) {
+		deliver := func(event rtcice.Event) {
 			c.post(func() {
 				closeAgent := agents[agent]
 				if closeAgent == nil || c.disposed {
@@ -52,9 +50,9 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 				}
 				if access.Err() != nil {
 					closeAgent()
-					event, value = "connection", "failed"
+					event = rtcice.Event{Kind: "connection", Value: "failed"}
 				}
-				if _, err := callback(js.Undefined, js.Str(event), js.Str(value)); err != nil {
+				if _, err := callback(js.Undefined, js.Str(event.Kind), js.Str(event.Value), js.Int(int64(event.Generation)), js.Str(event.RelayProtocol)); err != nil {
 					c.reportException(err)
 				}
 			})
@@ -65,23 +63,16 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 			addr, _ := netip.ParseAddr(host)
 			loopback = host == "localhost" || addr.IsLoopback()
 		}
-		a, err := rtcice.Open(rtcice.Config{
-			Fragment: call.String(0), Password: call.String(1), Controlling: call.Bool(2),
-			RelayOnly: call.Bool(3), Servers: exportStrings(call.Arg(4)), Loopback: loopback,
-			Gathering:  func(state string) { deliver("gathering", state) },
-			Candidate:  func(candidate string) { deliver("candidate", candidate) },
-			Connection: func(state string) { deliver("connection", state) },
-		})
-		if err != nil {
-			return js.Undefined, js.DOMException("OperationError", err.Error())
-		}
+		a := rtcice.New(loopback, deliver)
 		agent = a
-		session := &rtcMediaSession{ice: a, tracks: make(map[string]*rtcMediaBinding), notify: deliver}
+		session := &rtcMediaSession{ice: a, tracks: make(map[string]*rtcMediaBinding), notify: func(kind, value string) {
+			deliver(rtcice.Event{Kind: kind, Value: value})
+		}}
 		// Shut down the socket even if the page's event loop is busy. Keep
 		// session cleanup and notification on the page thread.
 		unwatch := context.AfterFunc(access, func() {
 			a.Close()
-			deliver("connection", "failed")
+			deliver(rtcice.Event{Kind: "connection", Value: "failed"})
 		})
 		agents[a] = func() {
 			delete(agents, a)
@@ -90,6 +81,24 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 			session.stop()
 		}
 		object := realm.NewObject()
+		_ = object.Set("gather", newFn(realm, "gather", func(call *js.Call) (js.Value, error) {
+			if access.Err() != nil {
+				return js.Undefined, js.DOMException("NotAllowedError", "WebRTC is disabled.")
+			}
+			var servers []rtcice.Server
+			if err := json.Unmarshal([]byte(call.String(4)), &servers); err != nil {
+				return js.Undefined, js.DOMException("OperationError", "Invalid ICE servers.")
+			}
+			generation, err := a.Gather(rtcice.Config{Fragment: call.String(0), Password: call.String(1),
+				Controlling: call.Bool(2), RelayOnly: call.Bool(3), Servers: servers})
+			if err != nil {
+				return js.Undefined, js.DOMException("OperationError", "Could not start ICE gathering.")
+			}
+			return js.Int(int64(generation)), nil
+		}))
+		_ = object.Set("rollback", newFn(realm, "rollback", func(call *js.Call) (js.Value, error) {
+			return js.Int(int64(a.Rollback())), nil
+		}))
 		_ = object.Set("remote", newFn(realm, "remote", func(call *js.Call) (js.Value, error) {
 			if access.Err() == nil {
 				a.SetRemote(call.String(0), call.String(1), call.Bool(2))
@@ -97,22 +106,8 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 			return js.Undefined, nil
 		}))
 		_ = object.Set("candidate", newFn(realm, "candidate", func(call *js.Call) (js.Value, error) {
-			if access.Err() != nil {
-				return js.Undefined, nil
-			}
-			host := strings.Trim(call.String(0), "[]")
-			port := uint16(toInt(call.Arg(1)))
-			if ip, err := netip.ParseAddr(host); err == nil {
-				a.AddRemote(netip.AddrPortFrom(ip, port))
-			} else if strings.HasSuffix(strings.ToLower(host), ".local") {
-				go func() {
-					ctx, cancel := context.WithTimeout(access, 2*time.Second)
-					defer cancel()
-					addresses, _ := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
-					for _, addr := range addresses {
-						a.AddRemote(netip.AddrPortFrom(addr, port))
-					}
-				}()
+			if access.Err() == nil {
+				a.AddRemote(call.String(0))
 			}
 			return js.Undefined, nil
 		}))
@@ -124,7 +119,7 @@ func (c *Context) installRTCNetwork(n *js.Object, keys *js.ObjectMap[crypto.Sign
 			fp, err := hex.DecodeString(raw)
 			handle, _ := asObj(call.Arg(1))
 			if err != nil || len(fp) != 32 || handle == nil || keys.Get(handle) == nil {
-				deliver("dtls", "failed")
+				deliver(rtcice.Event{Kind: "dtls", Value: "failed"})
 				return js.Undefined, nil
 			}
 			var fingerprint [32]byte

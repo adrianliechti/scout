@@ -15,14 +15,17 @@ import (
 )
 
 type rtcMediaConfig struct {
-	Kind        string
-	MID         string
-	MIDExt      uint8
-	RemoteSSRCs []uint32
-	Payloads    []uint8
-	SendPayload int
-	SendPCMU    int
-	SendSSRC    uint32
+	Kind                      string
+	MID                       string
+	MIDExt                    uint8
+	RemoteSSRCs               []uint32
+	Payloads                  []uint8
+	SendPayload               int
+	SendPCMU                  int
+	SendSSRC                  uint32
+	NACKPayloads, PLIPayloads []uint8
+	SendNACK                  bool
+	CNAME                     string
 }
 
 type rtcMediaSession struct {
@@ -46,6 +49,8 @@ type rtcMediaBinding struct {
 	sendBase    int64
 	sent        bool
 	out         rtcSenderStats
+	history     *[rtcVideoHistory]rtcSentPacket
+	lastReport  time.Time
 	in          rtcIncoming
 }
 
@@ -71,7 +76,10 @@ type rtcIncoming struct {
 	seq          uint16
 	format       MediaTrack
 	video        rtcVideoFrame
+	order        rtcVideoOrder
 	lastFeedback time.Time
+	lastPLI      time.Time
+	reception    rtcReception
 }
 
 func (s *rtcMediaSession) configure(config rtcMediaConfig, receive, send *rtcMediaRef) {
@@ -94,6 +102,7 @@ func (s *rtcMediaSession) configure(config rtcMediaConfig, receive, send *rtcMed
 	if track.local != send {
 		track.local = send
 		track.sent = false
+		track.history = nil
 	}
 	track.version++
 	version := track.version
@@ -105,6 +114,7 @@ func (s *rtcMediaSession) configure(config rtcMediaConfig, receive, send *rtcMed
 	if track.receive != source {
 		track.receive = source
 		track.receiveSSRC = 0
+		track.in.order.stop()
 		track.in = rtcIncoming{}
 	}
 	if send != nil && send.source.cancel != nil && (config.SendPayload >= 0 || config.SendPCMU >= 0) && config.SendSSRC != 0 {
@@ -122,6 +132,7 @@ func (s *rtcMediaSession) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, track := range s.tracks {
+		track.in.order.stop()
 		if track.stop != nil {
 			track.stop()
 		}
@@ -155,7 +166,9 @@ func (s *rtcMediaSession) start(config rtcdtls.Config, active bool) {
 				continue
 			}
 			if packet[1] >= 192 && packet[1] <= 223 {
-				_, _ = in.UnprotectRTCP(packet)
+				if plain, err := in.UnprotectRTCP(packet); err == nil {
+					s.receiveRTCP(plain)
+				}
 				continue
 			}
 			if packet, err = in.UnprotectRTP(packet); err == nil {
@@ -194,32 +207,53 @@ func (s *rtcMediaSession) receivePacket(packet []byte) {
 	}
 	audio := track.config.Kind == "audio"
 	in := &track.in
-	var duration uint32
-	var key bool
+	now := time.Now()
+	rate := int64(90000)
 	if audio {
-		if in.format.Codec == "" {
-			in.format = MediaTrack{Kind: "audio", Format: "Opus", Codec: "opus", ConfigBox: "OpusHead",
-				Config: codec.OpusHead(2, 48000), SampleRate: 48000, Timescale: 48000, Channels: 2}
-		}
-		duration, key = opusDuration(data), true
-		if duration == 0 {
-			return
-		}
-	} else {
-		in.format.Kind, in.format.Format, in.format.Codec, in.format.ConfigBox, in.format.Timescale = "video", "avc1", "avc1", "avcC", 90000
-		data, key = in.video.push(seq, stamp, packet[1]&0x80 != 0, data, &in.format)
-		if len(data) == 0 || !in.received && !key {
-			if !in.received && time.Since(in.lastFeedback) >= time.Second {
-				s.feedback(ssrc, true)
-				in.lastFeedback = time.Now()
-			}
-			return
-		}
-		duration = 3000
+		rate = 48000
+	}
+	gap := in.reception.record(seq, stamp, rate, now)
+	if gap > 0 && gap <= rtcVideoReorderWindow && containsRTCValue(track.config.NACKPayloads, pt) {
+		s.nack(track.config.SendSSRC, ssrc, seq-uint16(gap), gap)
+	}
+	if now.Sub(in.lastFeedback) >= time.Second {
+		s.receiverReport(track, ssrc, now)
+		in.lastFeedback = now
+	}
+	if !audio {
+		s.queueVideo(track, rtcVideoPacket{seq: seq, stamp: stamp, marker: packet[1]&0x80 != 0, payload: pt, data: data})
+		return
 	}
 	if in.received && int16(seq-in.seq) <= 0 {
 		return
 	}
+	duration := opusDuration(data)
+	if duration == 0 {
+		return
+	}
+	if in.format.Codec == "" {
+		in.format = MediaTrack{Kind: "audio", Format: "Opus", Codec: "opus", ConfigBox: "OpusHead",
+			Config: codec.OpusHead(2, 48000), SampleRate: 48000, Timescale: 48000, Channels: 2}
+	}
+	s.deliverMedia(track, seq, stamp, duration, true, data)
+}
+
+func (s *rtcMediaSession) receiveVideo(track *rtcMediaBinding, packet rtcVideoPacket) {
+	in := &track.in
+	in.format.Kind, in.format.Format, in.format.Codec, in.format.ConfigBox, in.format.Timescale = "video", "avc1", "avc1", "avcC", 90000
+	data, key := in.video.push(packet.seq, packet.stamp, packet.marker, packet.data, &in.format)
+	if len(data) == 0 || !in.received && !key {
+		if packet.marker && containsRTCValue(track.config.PLIPayloads, packet.payload) && time.Since(in.lastPLI) >= time.Second {
+			s.pictureLoss(track.config.SendSSRC, track.receiveSSRC)
+			in.lastPLI = time.Now()
+		}
+		return
+	}
+	s.deliverMedia(track, packet.seq, packet.stamp, 3000, key, data)
+}
+
+func (s *rtcMediaSession) deliverMedia(track *rtcMediaBinding, seq uint16, stamp, duration uint32, key bool, data []byte) {
+	in := &track.in
 	if !in.received {
 		in.pts, in.received = stamp, true
 		s.notify("track", track.config.MID)
@@ -227,10 +261,6 @@ func (s *rtcMediaSession) receivePacket(packet []byte) {
 	in.seq = seq
 	pts := int64(uint32(stamp - in.pts))
 	track.receive.deliver(in.format, MediaSample{Data: data, DTS: pts, PTS: pts, Duration: duration, Sync: key})
-	if time.Since(in.lastFeedback) >= 5*time.Second {
-		s.feedback(ssrc, false)
-		in.lastFeedback = time.Now()
-	}
 }
 
 func (s *rtcMediaSession) findTrack(packet []byte, pt uint8, ssrc uint32) *rtcMediaBinding {
@@ -243,6 +273,7 @@ func (s *rtcMediaSession) findTrack(packet []byte, pt uint8, ssrc uint32) *rtcMe
 		if track.receiveSSRC == ssrc || containsRTCValue(track.config.RemoteSSRCs, ssrc) ||
 			track.config.MIDExt != 0 && rtpMID(packet, track.config.MIDExt) == track.config.MID {
 			if track.receiveSSRC != ssrc {
+				track.in.order.stop()
 				track.in = rtcIncoming{}
 			}
 			track.receiveSSRC = ssrc
@@ -421,22 +452,6 @@ func (v *rtcVideoFrame) push(seq uint16, stamp uint32, marker bool, data []byte,
 	return codec.LengthPrefixed(v.units), key
 }
 
-func (s *rtcMediaSession) feedback(source uint32, pli bool) {
-	if s.send == nil {
-		return
-	}
-	// An empty RR advertises a receiver and serves as a compound prefix
-	// for PLI. There is no receiver-report statistics calculation yet.
-	packet := []byte{0x80, 201, 0, 1, 0, 0, 0, 1}
-	if pli {
-		packet = append(packet, 0x81, 206, 0, 2, 0, 0, 0, 1)
-		packet = binary.BigEndian.AppendUint32(packet, source)
-	}
-	if protected, err := s.send.ProtectRTCP(packet); err == nil {
-		_ = s.ice.Write(protected)
-	}
-}
-
 func (s *rtcMediaSession) sendSample(track *rtcMediaBinding, format MediaTrack, sample MediaSample) {
 	isVideo := track.config.Kind == "video"
 	payloadType := track.config.SendPayload
@@ -462,6 +477,7 @@ func (s *rtcMediaSession) sendSample(track *rtcMediaBinding, format MediaTrack, 
 	timestamp := track.timestamp + uint32(sample.PTS-track.sendBase)
 	track.nextStamp = timestamp + sample.Duration
 	failed := false
+	now := time.Now()
 	send := func(payload []byte, marker bool) {
 		pt := byte(payloadType)
 		if marker {
@@ -494,9 +510,20 @@ func (s *rtcMediaSession) sendSample(track *rtcMediaBinding, format MediaTrack, 
 			failed = true
 			return
 		}
+		if isVideo && track.config.SendNACK {
+			if track.history == nil {
+				track.history = new([rtcVideoHistory]rtcSentPacket)
+			}
+			seq := track.sequence - 1
+			track.history[seq%rtcVideoHistory] = rtcSentPacket{seq: seq, at: now, data: protected}
+		}
 		track.out.packets++
 		track.out.headers += uint64(len(packet) - len(payload))
 		track.out.payload += uint64(len(payload))
+		if now.Sub(track.lastReport) >= time.Second {
+			s.senderReport(track, timestamp, now)
+			track.lastReport = now
+		}
 		if marker && !failed {
 			track.out.frames++
 		}

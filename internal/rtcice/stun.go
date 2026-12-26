@@ -1,5 +1,4 @@
-// Package rtcice implements the IPv4 UDP portion of ICE used by Scout's
-// peer connections. STUN wire messages follow RFC 8489.
+// STUN wire messages follow RFC 8489.
 package rtcice
 
 import (
@@ -128,19 +127,44 @@ func finishSTUN(data []byte, key string) []byte {
 	return addSTUN(data, stunFingerprint, checksum[:])
 }
 
-func xorAddress(addr netip.AddrPort) []byte {
-	data := []byte{0, 1, 0, 0, 0, 0, 0, 0}
+func xorAddress(addr netip.AddrPort, id transaction) []byte {
+	ip := addr.Addr().Unmap().AsSlice()
+	family := byte(1)
+	if len(ip) == 16 {
+		family = 2
+	}
+	data := make([]byte, 4+len(ip))
+	data[1] = family
 	binary.BigEndian.PutUint16(data[2:], addr.Port()^(stunCookie>>16))
-	ip := addr.Addr().As4()
-	binary.BigEndian.PutUint32(data[4:], binary.BigEndian.Uint32(ip[:])^stunCookie)
+	var mask [16]byte
+	binary.BigEndian.PutUint32(mask[:], stunCookie)
+	copy(mask[4:], id[:])
+	for i := range ip {
+		data[i+4] = ip[i] ^ mask[i]
+	}
 	return data
 }
 
-func readXORAddress(data []byte) netip.AddrPort {
-	if len(data) != 8 || data[1] != 1 {
+func readXORAddress(data []byte, id transaction) netip.AddrPort {
+	switch {
+	case len(data) == 8 && data[1] == 1, len(data) == 20 && data[1] == 2:
+	default:
 		return netip.AddrPort{}
 	}
-	var ip [4]byte
-	binary.BigEndian.PutUint32(ip[:], binary.BigEndian.Uint32(data[4:])^stunCookie)
-	return netip.AddrPortFrom(netip.AddrFrom4(ip), binary.BigEndian.Uint16(data[2:])^(stunCookie>>16))
+	var mask [16]byte
+	binary.BigEndian.PutUint32(mask[:], stunCookie)
+	copy(mask[4:], id[:])
+	for i, b := range data[4:] {
+		mask[i] ^= b
+	}
+	ip, _ := netip.AddrFromSlice(mask[:len(data)-4])
+	return netip.AddrPortFrom(ip.Unmap(), binary.BigEndian.Uint16(data[2:])^(stunCookie>>16))
+}
+
+func errorCode(m stunMessage) int {
+	value := m.attr(stunErrorCode)
+	if len(value) < 4 {
+		return 0
+	}
+	return int(value[2]&7)*100 + int(value[3])
 }

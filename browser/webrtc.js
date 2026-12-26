@@ -124,7 +124,12 @@
   const codecsFor = (kind, dir) => {
     const list = kind === 'audio' ? AUDIO : dir === 'recvonly' ? VIDEO_RECV : VIDEO_SEND;
     if (!N.rtcOpenICE) return list;
-    return kind === 'audio' ? [AUDIO[0], AUDIO[3]] : [V.h3, V.h1].map((codec) => ({ ...codec, clock: 90000, rtx: undefined }));
+    if (kind === 'audio') {
+      const opus = {...AUDIO[0], fb: []};
+      return dir === 'recvonly' ? [opus] : [opus, AUDIO[3]];
+    }
+    return [V.h3, V.h1].map((codec) => ({...codec, clock: 90000, rtx: undefined, fb: ['nack', 'nack pli']}));
+
   };
   const capabilities = (kind, receiver) => {
     const list = codecsFor(kind, receiver ? 'recvonly' : 'sendrecv');
@@ -165,7 +170,7 @@
       const t = line[0], v = line.slice(2);
       if (t === 'm') {
         const f = v.split(' ');
-        cur = { media: f[0], port: Number(f[1]), proto: f[2] || '', fmts: f.slice(3), mid: null, dir: 'sendrecv', msids: [], ssrcs: [], ssrcMsids: [], ufrag: d.ufrag, pwd: d.pwd, fingerprint: d.fingerprint, setup: d.setup, rtpmap: new Map(), fmtp: new Map(), extmap: [], candidates: [], sctpPort: null, maxMessageSize: null };
+        cur = { media: f[0], port: Number(f[1]), proto: f[2] || '', fmts: f.slice(3), mid: null, dir: 'sendrecv', msids: [], ssrcs: [], ssrcMsids: [], ufrag: d.ufrag, pwd: d.pwd, fingerprint: d.fingerprint, setup: d.setup, rtpmap: new Map(), fmtp: new Map(), feedback: new Map(), extmap: [], candidates: [], sctpPort: null, maxMessageSize: null };
         d.sections.push(cur);
         continue;
       }
@@ -193,6 +198,13 @@
         case 'setup': cur.setup = val; break;
         case 'rtpmap': { const [pt, enc] = val.split(' '); if (cur !== d) cur.rtpmap.set(pt, enc || ''); break; }
         case 'fmtp': { const j = val.indexOf(' '); if (cur !== d) cur.fmtp.set(val.slice(0, j), val.slice(j + 1)); break; }
+        case 'rtcp-fb': {
+          if (cur === d) break;
+          const [pt, ...parts] = val.trim().split(/\s+/);
+          if (!cur.feedback.has(pt)) cur.feedback.set(pt, new Set());
+          cur.feedback.get(pt).add(parts.join(' '));
+          break;
+        }
         case 'extmap': { const [id, uri] = val.split(' '); if (cur !== d) cur.extmap.push([id.split('/')[0], uri]); break; }
         case 'sctp-port': cur.sctpPort = Number(val); break;
         case 'max-message-size': cur.maxMessageSize = Number(val); break;
@@ -201,6 +213,7 @@
     if (N.rtcOpenICE) for (const sec of d.sections) if (!sec.msids.length) sec.msids = sec.ssrcMsids;
     return d;
   };
+  const hasFeedback = (sec, pt, kind) => !!(sec.feedback.get(pt)?.has(kind) || sec.feedback.get('*')?.has(kind));
   const kindOf = (sec) => (sec.media === 'audio' || sec.media === 'video' ? sec.media : sec.media === 'application' ? 'data' : null);
   const REVERSE = { sendrecv: 'sendrecv', sendonly: 'recvonly', recvonly: 'sendonly', inactive: 'inactive' };
   const intersect = (a, b) => {
@@ -777,11 +790,12 @@
     constructor(configuration = undefined) {
       const cfg = readConfiguration(configuration, ctorMsg('RTCPeerConnection', ''));
       super();
+      const credentials = newICECredentials();
       const s = {
         self: this, cfg, closed: false, signalingState: 'stable', iceGatheringState: 'new', iceConnectionState: 'new', connectionState: 'new',
         local: null, remote: null, pendingLocal: null, currentLocal: null, pendingRemote: null, currentRemote: null,
         transceivers: [], channels: [], sections: [], dataSection: null, sid: sessionId(), version: 1,
-        ufrag: randomString(4), pwd: randomString(24), cname: randomString(16), extIds: new Map(),
+        ...credentials, stableCredentials: credentials, cname: randomString(16), extIds: new Map(),
         negotiationNeeded: false, negotiationQueued: false, lastOffer: null, lastAnswer: null, dtls: null, ice: null, sctp: null,
         dtlsRole: null, localStreams: [], channelSeq: 0, chain: Promise.resolve(),
       };
@@ -831,12 +845,12 @@
   };
   const fingerprintOf = (cert) => CERTS.get(cert).fingerprint;
   // mediaSection writes a transceiver's m-section.
-  const mediaSection = (s, t, mid, cert, setup, offer) => {
+  const mediaSection = (s, t, mid, cert, setup, offer, credentials) => {
     const ts = TRANSCEIVERS.get(t), sn = SENDERS.get(ts.sender);
     const dir = ts.direction === 'stopped' ? 'inactive' : ts.direction;
     const list = offer ? codecsFor(ts.kind, dir) : offer === false && ts.answerCodecs ? ts.answerCodecs : codecsFor(ts.kind, dir);
     const out = [`m=${ts.kind} ${ts.stopping ? 0 : 9} UDP/TLS/RTP/SAVPF ${payloads(list).join(' ')}`, 'c=IN IP4 0.0.0.0', 'a=rtcp:9 IN IP4 0.0.0.0',
-      `a=ice-ufrag:${s.ufrag}`, `a=ice-pwd:${s.pwd}`, 'a=ice-options:trickle', `a=fingerprint:sha-256 ${fingerprintOf(cert)}`, `a=setup:${setup}`, `a=mid:${mid}`];
+      `a=ice-ufrag:${credentials.ufrag}`, `a=ice-pwd:${credentials.pwd}`, 'a=ice-options:trickle', `a=fingerprint:sha-256 ${fingerprintOf(cert)}`, `a=setup:${setup}`, `a=mid:${mid}`];
     const exts = offer === false && ts.answerExts ? ts.answerExts : EXT[ts.kind].map((uri, i) => [extId(s, uri, i + 1), uri]);
     for (const [id, uri] of exts) out.push(`a=extmap:${id} ${uri}`);
     const wire = offer === false ? ts.answerDirection : dir;
@@ -854,8 +868,8 @@
     }
     return out;
   };
-  const dataSection = (s, mid, cert, setup) => ['m=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0',
-    `a=ice-ufrag:${s.ufrag}`, `a=ice-pwd:${s.pwd}`, 'a=ice-options:trickle', `a=fingerprint:sha-256 ${fingerprintOf(cert)}`,
+  const dataSection = (credentials, mid, cert, setup) => ['m=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0',
+    `a=ice-ufrag:${credentials.ufrag}`, `a=ice-pwd:${credentials.pwd}`, 'a=ice-options:trickle', `a=fingerprint:sha-256 ${fingerprintOf(cert)}`,
     `a=setup:${setup}`, `a=mid:${mid}`, 'a=sctp-port:5000', 'a=max-message-size:262144'];
   const sessionHead = (s, mids, streams) => {
     const out = ['v=0', `o=- ${s.sid} ${++s.version} IN IP4 127.0.0.1`, 's=-', 't=0 0'];
@@ -873,7 +887,7 @@
   };
   // buildOffer writes an offer: the m-sections negotiated before, then
   // new transceivers, then a data section if a channel needs one.
-  const buildOffer = (s, cert) => {
+  const buildOffer = (s, cert, credentials = s) => {
     let next = 0;
     for (const sec of s.sections) next = Math.max(next, Number(sec.mid) + 1);
     const sections = s.sections.slice();
@@ -888,18 +902,18 @@
       sections.push({ data: true, mid: s.dataPmid });
     }
     const body = [];
-    for (const sec of sections) body.push(...(sec.data ? dataSection(s, sec.mid, cert, 'actpass') : mediaSection(s, sec.t, sec.mid, cert, 'actpass', true)));
+    for (const sec of sections) body.push(...(sec.data ? dataSection(credentials, sec.mid, cert, 'actpass') : mediaSection(s, sec.t, sec.mid, cert, 'actpass', true, credentials)));
     return { sdp: sessionHead(s, sections.filter((x) => !(x.t && TRANSCEIVERS.get(x.t).stopping)).map((x) => x.mid), streamIds(s)).concat(body).join('\r\n') + '\r\n', sections };
   };
   // buildAnswer answers the remote offer's m-sections in its order.
-  const buildAnswer = (s, cert) => {
+  const buildAnswer = (s, cert, credentials) => {
     const remote = s.remoteParsed;
     const body = [];
     const accepted = [];
     for (const sec of remote.sections) {
       const kind = kindOf(sec);
       if (!N.rtcOpenICE && kind === 'data' && sec.port !== 0 && sec.proto.includes('SCTP')) {
-        body.push(...dataSection(s, sec.mid, cert, 'active'));
+        body.push(...dataSection(credentials, sec.mid, cert, 'active'));
         accepted.push(sec.mid);
         continue;
       }
@@ -910,7 +924,8 @@
       }
       const ts = TRANSCEIVERS.get(t);
       ts.answerDirection = intersect(ts.direction === 'stopped' ? 'inactive' : ts.direction, REVERSE[sec.dir]);
-      const ours = codecsFor(ts.kind, 'recvonly').concat(codecsFor(ts.kind, 'sendrecv'));
+      const ours = N.rtcOpenICE ? codecsFor(ts.kind, ts.answerDirection) :
+        codecsFor(ts.kind, 'recvonly').concat(codecsFor(ts.kind, 'sendrecv'));
       const list = [];
       for (const pt of sec.fmts) {
         const enc = (sec.rtpmap.get(pt) || (N.rtcOpenICE && ts.kind === 'audio' && pt === '0' ? 'PCMU/8000' : '')).split('/');
@@ -921,7 +936,7 @@
           x.fmtp === undefined || x.name === 'red' || fmtp === undefined || x.fmtp === fmtp));
         if (c && !list.some((x) => x.pt === Number(pt))) {
           const rtx = [...sec.fmtp].find(([, v]) => v === `apt=${pt}`);
-          list.push(Object.assign({}, c, { pt: Number(pt), rtx: c.rtx === undefined ? undefined : rtx ? Number(rtx[0]) : undefined, fmtp: fmtp !== undefined ? fmtp : c.fmtp }));
+          list.push(Object.assign({}, c, { pt: Number(pt), rtx: c.rtx === undefined ? undefined : rtx ? Number(rtx[0]) : undefined, fb: N.rtcOpenICE ? (c.fb || []).filter((f) => hasFeedback(sec, pt, f)) : c.fb, fmtp: fmtp !== undefined ? fmtp : c.fmtp }));
         }
       }
       if (N.rtcOpenICE && !list.length) {
@@ -929,10 +944,15 @@
         body.push(`m=${sec.media} 0 ${sec.proto} ${sec.fmts[0] || '0'}`, 'c=IN IP4 0.0.0.0', `a=mid:${sec.mid}`, 'a=inactive');
         continue;
       }
+      if (N.rtcOpenICE && ts.kind === 'audio' && !list.some((codec) => codec.name === 'opus')) {
+        // PCMU is available for sending only. Avoid agreeing to receive
+        // an audio stream whose payload the native player cannot decode.
+        ts.answerDirection = intersect(ts.answerDirection, 'sendonly');
+      }
       ts.answerCodecs = list.length ? list : codecsFor(ts.kind, 'recvonly');
       const known = new Set(EXT[ts.kind]);
       ts.answerExts = sec.extmap.filter(([, uri]) => known.has(uri)).map(([id, uri]) => [Number(id), uri]);
-      body.push(...mediaSection(s, t, sec.mid, cert, 'active', false));
+      body.push(...mediaSection(s, t, sec.mid, cert, 'active', false, credentials));
       accepted.push(sec.mid);
     }
     const bundle = remote.bundle.filter((m) => accepted.includes(m));
@@ -948,18 +968,25 @@
     }
     if (hasData && !s.sctp) s.sctp = new RTCSctpTransport(KEY, { dtls: s.dtls, state: 'connecting', maxMessageSize: Infinity, maxChannels: null });
   };
-  const sendRemoteICE = (s, candidate) => {
-    if (!s.networkICE || !candidate) return;
-    const parts = parseCandidate(candidate);
-    if (parts && parts.protocol === 'udp' && parts.component === 'rtp') s.networkICE.candidate(parts.address, parts.port);
+  const iceSection = (parsed) => parsed && (parsed.sections.find((m) => m.port && m.ufrag && m.pwd && m.mid === parsed.bundle[0]) ||
+    parsed.sections.find((m) => m.port && m.ufrag && m.pwd));
+  const sameCredentials = (a, b) => a && b && a.ufrag === b.ufrag && a.pwd === b.pwd;
+  const remoteRestart = (s) => {
+    const stable = iceSection(s.stableRemoteParsed), remote = iceSection(s.remoteParsed);
+    return stable && remote && !sameCredentials(stable, remote);
   };
+  const awaitingICE = (s) => s.signalingState === 'have-local-offer' ||
+    s.signalingState === 'have-remote-offer' && remoteRestart(s);
   const configureRemoteICE = (s) => {
-    if (!s.networkICE || !s.remoteParsed) return;
-    const parsed = s.remoteParsed;
-    const section = parsed.sections.find((m) => m.port && m.ufrag && m.pwd);
+    if (s.closed || !s.iceGeneration || !s.remoteParsed || awaitingICE(s)) return;
+    const section = iceSection(s.remoteParsed);
     if (!section) return;
-    s.networkICE.remote(section.ufrag, section.pwd, !!parsed.iceLite);
-    for (const media of parsed.sections) for (const candidate of media.candidates) sendRemoteICE(s, candidate);
+    s.networkICE.remote(section.ufrag, section.pwd, !!s.remoteParsed.iceLite);
+    for (const media of s.remoteParsed.sections) {
+      if (media.port && sameCredentials(section, media)) {
+        for (const candidate of media.candidates) s.networkICE.candidate(candidate);
+      }
+    }
   };
   // A sender can change or stop its source even with another offer pending.
   // Use the last negotiated media parameters until the next answer.
@@ -988,16 +1015,21 @@
       const receiving = accepted && (ts.currentDirection === 'recvonly' || ts.currentDirection === 'sendrecv');
       const pcmu = ts.kind === 'audio' && sending ? answer.fmts.find((pt) => offer.fmts.includes(pt) &&
         ((answer.rtpmap.get(pt) || '').toLowerCase().startsWith('pcmu/') || pt === '0')) : undefined;
+      const feedback = (kind) => answer.fmts.filter((pt) => payloads.includes(Number(pt)) &&
+        hasFeedback(offer, pt, kind) && hasFeedback(answer, pt, kind)).map(Number);
+      const nacks = ts.kind === 'video' ? feedback('nack') : [];
       const config = stringify({ mid: ts.mid, kind: ts.kind, midExt: midExt ? Number(midExt[0]) : 0,
         payloads, remoteSSRCs: offer.ssrcs, sendPayload: sending && payloads.length ? payloads[0] : -1,
-        sendPCMU: pcmu === undefined ? -1 : Number(pcmu), sendSSRC: sn.ssrc,
+        sendPCMU: pcmu === undefined ? -1 : Number(pcmu), sendSSRC: sn.ssrc, cname: s.cname,
+        nackPayloads: nacks, sendNACK: nacks.includes(payloads[0]), pliPayloads: ts.kind === 'video' ? feedback('nack pli') : [],
+
       });
       ts.media = { config, sending, receive: receiving && state.source || null };
       bindNetworkTrack(ts);
     }
   };
   const startNetworkDTLS = (s) => {
-    if (s.dtlsStarted || s.iceConnectionState !== 'connected' || s.signalingState !== 'stable' || !s.dtlsRole || !s.remoteParsed) return;
+    if (s.dtlsStarted || !['connected', 'completed'].includes(s.iceConnectionState) || s.signalingState !== 'stable' || !s.dtlsRole || !s.remoteParsed) return;
     const section = s.remoteParsed.sections.find((m) => m.port && m.fingerprint);
     const fp = section && /^sha-256\s+((?:[0-9a-f]{2}:){31}[0-9a-f]{2})$/i.exec(section.fingerprint);
     if (!fp) return;
@@ -1012,80 +1044,116 @@
     });
   };
   const localWithICE = (s, description) => {
-    if (!s.networkICE || description !== s.local || !description || !s.iceLines.length) return description;
+    const gen = description === s.local ? s.iceGeneration : description === s.currentLocal ? s.stableICE : null;
+    if (!description || !gen || !gen.lines.length) return description;
     const lines = description.sdp.trimEnd().split('\r\n');
-    const start = lines.indexOf('a=mid:' + s.iceMid);
+    const start = lines.indexOf('a=mid:' + gen.section.mid);
     if (start === -1) return description;
     let end = lines.findIndex((line, index) => index > start && line.startsWith('m='));
     if (end === -1) end = lines.length;
-    lines.splice(end, 0, ...s.iceLines);
+    lines.splice(end, 0, ...gen.lines.filter((line) => !lines.includes(line)));
     return newDesc(description.type, lines.join('\r\n') + '\r\n');
   };
-  const gather = (s) => {
-    if (s.gathering || !s.ice) return;
-    s.gathering = true;
+  const gatheringState = (s, value) => {
+    if (s.closed || s.iceGatheringState === value) return;
+    TRANSPORTS.get(s.ice).gatheringState = value;
+    s.iceGatheringState = value;
+    fire(s.ice, new Event('gatheringstatechange'));
+    fire(s.self, new Event('icegatheringstatechange'));
+  };
+  const connectionState = (s, value) => {
     const ice = TRANSPORTS.get(s.ice);
-    const step = (state) => {
-      if (s.closed) return;
-      ice.gatheringState = state;
-      fire(s.ice, new Event('gatheringstatechange'));
-      s.iceGatheringState = state;
-      fire(s.self, new Event('icegatheringstatechange'));
-    };
+    if (ice.state !== value) {
+      ice.state = value;
+      s.iceConnectionState = value;
+      fire(s.ice, new Event('statechange'));
+      fire(s.self, new Event('iceconnectionstatechange'));
+    }
+    if (s.closed) return;
+    const dtls = TRANSPORTS.get(s.dtls).state;
+    const connected = value === 'completed' || value === 'connected';
+    const state = dtls === 'failed' ? 'failed' : value === 'checking' || connected && dtls !== 'connected' ? 'connecting' : connected ? 'connected' : value;
+    if (state !== s.connectionState) {
+      s.connectionState = state;
+      fire(s.self, new Event('connectionstatechange'));
+    }
+  };
+  const openNetwork = (s) => N.rtcOpenICE((event, value, id, relayProtocol) => {
+    if (s.closed) return;
+    const current = s.iceGeneration;
+    const gen = id && s.stableICE?.id === id ? s.stableICE : current;
+    if (id && (!gen || id !== gen.id)) return;
+    if (event === 'gathering') {
+      gen.state = value;
+      if (gen === current) {
+        gatheringState(s, value);
+        if (!s.closed && value === 'complete') fire(s.self, new RTCPeerConnectionIceEvent('icecandidate', {candidate: null}));
+      }
+    } else if (event === 'candidate') {
+      const candidate = new RTCIceCandidate({candidate: value, sdpMid: gen.section.mid,
+        sdpMLineIndex: gen.index, usernameFragment: gen.section.ufrag});
+      if (value) {
+        if (relayProtocol) CANDS.get(candidate).relayProtocol = relayProtocol;
+        gen.candidates.push(candidate);
+      }
+      gen.lines.push(value ? 'a=' + value : 'a=end-of-candidates');
+      if (gen === current) fire(s.self, new RTCPeerConnectionIceEvent('icecandidate', {candidate}));
+    } else if (event === 'connection') {
+      if (gen === current || !id) {
+        connectionState(s, value);
+        startNetworkDTLS(s);
+      }
+    } else if (event === 'dtls') {
+      TRANSPORTS.get(s.dtls).state = value;
+      fire(s.dtls, new Event('statechange'));
+      if (!s.closed) connectionState(s, s.iceConnectionState);
+    } else if (event === 'track') {
+      const t = s.transceivers.find((tx) => TRANSCEIVERS.get(tx).mid === value);
+      if (t) {
+        const track = RECEIVERS.get(TRANSCEIVERS.get(t).receiver).track;
+        TRACKS.get(track).muted = false;
+        fire(track, new Event('unmute'));
+      }
+    }
+  });
+  const gather = (s, parsed) => {
+    if (!s.ice) return;
     if (N.rtcOpenICE) {
-      const parsed = parseSDP(s.local.sdp, 'setLocalDescription');
-      const index = parsed.sections.findIndex((m) => m.port && m.ufrag && m.pwd);
-      if (index === -1) return;
-      const section = parsed.sections[index];
-      s.iceMid = section.mid;
-      s.iceLines = [];
-      s.iceCandidates = [];
-      ice.role = s.iceRole;
-      ice.local = { usernameFragment: section.ufrag, password: section.pwd };
-      s.networkICE = N.rtcOpenICE(section.ufrag, section.pwd, s.iceRole === 'controlling' || !!(s.remoteParsed && s.remoteParsed.iceLite),
-        s.cfg.iceTransportPolicy === 'relay', s.cfg.iceServers.flatMap((server) => server.urls), (event, value) => {
-          if (s.closed) return;
-          if (event === 'gathering') step(value);
-          else if (event === 'candidate') {
-            const candidate = value ? new RTCIceCandidate({ candidate: value, sdpMid: section.mid, sdpMLineIndex: index, usernameFragment: section.ufrag }) : null;
-            if (candidate) s.iceCandidates.push(candidate);
-            s.iceLines.push(value ? 'a=' + value : 'a=end-of-candidates');
-            fire(s.self, new RTCPeerConnectionIceEvent('icecandidate', { candidate }));
-          } else if (event === 'connection') {
-            ice.state = value;
-            s.iceConnectionState = value;
-            fire(s.ice, new Event('statechange'));
-            fire(s.self, new Event('iceconnectionstatechange'));
-            const state = value === 'checking' || value === 'connected' && TRANSPORTS.get(s.dtls).state !== 'connected' ? 'connecting' : value;
-            if (state !== s.connectionState) {
-              s.connectionState = state;
-              fire(s.self, new Event('connectionstatechange'));
-            }
-            startNetworkDTLS(s);
-          } else if (event === 'dtls') {
-            TRANSPORTS.get(s.dtls).state = value;
-            fire(s.dtls, new Event('statechange'));
-            s.connectionState = value;
-            fire(s.self, new Event('connectionstatechange'));
-          } else if (event === 'track') {
-            const t = s.transceivers.find((tx) => TRANSCEIVERS.get(tx).mid === value);
-            if (t) {
-              const track = RECEIVERS.get(TRANSCEIVERS.get(t).receiver).track;
-              TRACKS.get(track).muted = false;
-              fire(track, new Event('unmute'));
-            }
-          }
-        });
-      ice.getCandidates = () => s.iceCandidates.slice();
-      configureRemoteICE(s);
+      const section = iceSection(parsed);
+      if (!section || sameCredentials(section, s.iceGeneration && s.iceGeneration.section)) return;
+      if (!s.networkICE) s.networkICE = openNetwork(s);
+      const servers = s.cfg.iceServers.flatMap((server) => server.urls.map((url) => ({
+        url, username: server.username, credential: server.credential,
+      }))).slice(0, 8);
+      const controlling = s.local.type === 'offer' || !!(s.remoteParsed && s.remoteParsed.iceLite);
+      const id = s.networkICE.gather(section.ufrag, section.pwd, controlling, s.cfg.iceTransportPolicy === 'relay', stringify(servers));
+      const role = controlling ? 'controlling' : 'controlled';
+      s.iceGeneration = {id, section, role, index: parsed.sections.indexOf(section), lines: [], candidates: [], state: 'new'};
+      const ice = TRANSPORTS.get(s.ice);
+      s.iceRole = ice.role = role;
+      ice.local = {usernameFragment: section.ufrag, password: section.pwd};
+      ice.getCandidates = () => s.iceGeneration ? s.iceGeneration.candidates.slice() : [];
+      // A previous generation may still show "complete". A caller
+      // awaiting setLocalDescription must see that gathering is pending.
+      ice.gatheringState = s.iceGatheringState = 'new';
       return;
     }
-    later(() => step('gathering'));
+    if (s.gathering) return;
+    s.gathering = true;
+    later(() => gatheringState(s, 'gathering'));
     later(() => {
-      step('complete');
-      if (!s.closed) fire(s.self, new RTCPeerConnectionIceEvent('icecandidate', { candidate: null }));
+      gatheringState(s, 'complete');
+      if (!s.closed) fire(s.self, new RTCPeerConnectionIceEvent('icecandidate', {candidate: null}));
     }, 20);
   };
+  const commitICE = (s) => {
+    s.stableICE = s.iceGeneration;
+    s.stableRemoteParsed = s.remoteParsed;
+    s.stableCredentials = {ufrag: s.ufrag, pwd: s.pwd};
+    if (sameCredentials(s.restartCredentials, s)) s.restartCredentials = null;
+    s.answerCredentials = null;
+  };
+  const newICECredentials = () => ({ufrag: randomString(4), pwd: randomString(24)});
   // finishNegotiation applies the result of an offer/answer exchange.
   const finishNegotiation = (s, localIsOfferer) => {
     s.dtlsRole = localIsOfferer ? (s.remoteParsed && s.remoteParsed.sections.some((x) => x.setup === 'passive') ? 'client' : 'server') : 'client';
@@ -1169,10 +1237,10 @@
       const mine = s.transceivers.filter((t) => { const ts = TRANSCEIVERS.get(t); return ts.kind === kind && !ts.stopping; });
       if (want && !mine.length) newTransceiver(s, kind, 'recvonly', null, []);
     }
-    if (o.iceRestart) { s.ufrag = randomString(4); s.pwd = randomString(24); }
+    const credentials = s.restartCredentials || (o.iceRestart ? newICECredentials() : s);
     const cert = await s.certificate;
     if (s.closed) throw closedError('createOffer');
-    const { sdp, sections } = buildOffer(s, cert);
+    const { sdp, sections } = buildOffer(s, cert, credentials);
     s.lastOffer = sdp;
     s.lastOfferSections = sections;
     return { sdp, type: 'offer' };
@@ -1184,7 +1252,11 @@
     }
     const cert = await s.certificate;
     if (s.closed) throw closedError('createAnswer');
-    const sdp = buildAnswer(s, cert);
+    let credentials = s;
+    if (remoteRestart(s)) {
+      credentials = s.restartCredentials || s.answerCredentials || (s.answerCredentials = newICECredentials());
+    }
+    const sdp = buildAnswer(s, cert, credentials);
     s.lastAnswer = sdp;
     return { sdp, type: 'answer' };
   };
@@ -1202,13 +1274,25 @@
       s.pendingLocal = null;
       for (const t of s.transceivers) { const ts = TRANSCEIVERS.get(t); if (ts.mid !== null && !s.sections.some((x) => x.t === t)) ts.mid = null; }
       s.local = s.currentLocal;
+      s.ufrag = s.stableCredentials.ufrag;
+      s.pwd = s.stableCredentials.pwd;
+      if (s.iceGeneration !== s.stableICE) {
+        const id = s.networkICE.rollback();
+        s.iceGeneration = s.stableICE && s.stableICE.id === id ? s.stableICE : null;
+        const ice = TRANSPORTS.get(s.ice);
+        ice.local = s.iceGeneration ? {usernameFragment: s.ufrag, password: s.pwd} : null;
+        ice.role = s.iceGeneration?.role ?? null;
+        s.iceRole = ice.role;
+        gatheringState(s, s.iceGeneration ? s.iceGeneration.state : 'new');
+      }
       setSignaling(s, 'stable');
+      if (s.restartCredentials) needNegotiation(s);
       return;
     }
     if (type === undefined) type = s.signalingState === 'have-remote-offer' || s.signalingState === 'have-local-pranswer' ? 'answer' : 'offer';
     if (!sdp) sdp = type === 'offer' ? (await createOffer(s, {})).sdp : (await createAnswer(s)).sdp;
     if (s.closed) throw closedError(method);
-    parseSDP(sdp, method);
+    const parsed = parseSDP(sdp, method);
     if (type === 'offer') {
       if (s.signalingState !== 'stable' && s.signalingState !== 'have-local-offer') throw wrongState(method, 'local', 'offer', s.signalingState);
       const sections = s.lastOfferSections || buildOffer(s, await s.certificate).sections;
@@ -1240,7 +1324,14 @@
         setSignaling(s, 'have-local-pranswer');
       }
     }
-    gather(s);
+    const section = iceSection(parsed);
+    if (section) {
+      s.ufrag = section.ufrag;
+      s.pwd = section.pwd;
+    }
+    gather(s, parsed);
+    if (type === 'answer') commitICE(s);
+    configureRemoteICE(s);
     syncNetworkMedia(s);
     startNetworkDTLS(s);
   };
@@ -1252,7 +1343,10 @@
       if (s.signalingState !== 'have-remote-offer' && s.signalingState !== 'have-remote-pranswer') throw domError(execMsg(method, 'RTCPeerConnection', `Called in wrong signalingState: ${s.signalingState}`), 'InvalidStateError');
       s.pendingRemote = null;
       s.remote = s.currentRemote;
+      s.remoteParsed = s.stableRemoteParsed;
+      s.answerCredentials = null;
       setSignaling(s, 'stable');
+      if (s.restartCredentials) needNegotiation(s);
       return;
     }
     if (type === undefined) throw new TypeError(execMsg(method, 'RTCPeerConnection', "Failed to read the 'type' property from 'RTCSessionDescriptionInit': Required member is undefined."));
@@ -1357,7 +1451,8 @@
         // Read the caller's dictionary now, but check the description only
         // after any pending setRemoteDescription has finished.
         const init = CANDS.get(candidate) || dictionary(candidate, '(RTCIceCandidate or RTCIceCandidateInit)', execMsg('addIceCandidate', 'RTCPeerConnection', ''));
-        const { candidate: value = '', sdpMid = null, sdpMLineIndex = null } = init;
+        const { candidate: value = '', sdpMid = null, sdpMLineIndex = null, usernameFragment = null } = init;
+        const fragment = usernameFragment === null ? null : String(usernameFragment);
         const str = value === null ? '' : String(value);
         const mid = sdpMid === null ? null : String(sdpMid);
         const index = sdpMLineIndex === null ? null : Number(sdpMLineIndex);
@@ -1366,12 +1461,23 @@
           checkOpen(s, 'addIceCandidate');
           if (!s.remote) throw domError(execMsg('addIceCandidate', 'RTCPeerConnection', 'The remote description was null'), 'InvalidStateError');
           if (mid === null && index === null) return task(); // end of candidates for all sections
-          const secs = s.remoteParsed.sections;
-          const sec = mid !== null ? secs.find((x) => x.mid === mid) : secs[index];
+          const sectionAt = (parsed) => parsed && (mid !== null ? parsed.sections.find((x) => x.mid === mid) : parsed.sections[index]);
+          const sec = sectionAt(s.remoteParsed);
           if (!sec || (str && !parseCandidate(str))) throw domError(execMsg('addIceCandidate', 'RTCPeerConnection', 'Error processing ICE candidate'), 'OperationError');
+          if (fragment !== null && sec.ufrag !== fragment) {
+            // During a pending restart the current description can still
+            // receive late candidates for the old selected generation.
+            const previous = sectionAt(s.stableRemoteParsed);
+            if (previous && previous.ufrag === fragment) {
+              if (str) previous.candidates.push(str);
+              return task();
+            }
+            throw domError(execMsg('addIceCandidate', 'RTCPeerConnection', 'Candidate has an unknown ICE username fragment'), 'OperationError');
+          }
           if (str) {
             sec.candidates.push(str);
-            sendRemoteICE(s, str);
+            const bundled = iceSection(s.remoteParsed);
+            if (s.iceGeneration && sec.port && sameCredentials(bundled, sec) && !awaitingICE(s)) s.networkICE.candidate(str);
           }
           return task();
         });
@@ -1565,7 +1671,7 @@
       ts.direction = ts.direction === 'sendrecv' ? 'recvonly' : ts.direction === 'sendonly' ? 'inactive' : ts.direction;
       needNegotiation(s);
     },
-    restartIce() { const s = pcs(this); if (s.closed) return; s.restart = true; needNegotiation(s); },
+    restartIce() { const s = pcs(this); if (s.closed) return; s.restartCredentials ||= newICECredentials(); needNegotiation(s); },
     setConfiguration(configuration = undefined) {
       const s = pcs(this);
       const where = execMsg('setConfiguration', 'RTCPeerConnection', '');
