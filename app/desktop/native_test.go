@@ -59,6 +59,27 @@ func TestTabWriterFailure(t *testing.T) {
 	}
 }
 
+// The header may collapse after the window has already scrolled back
+// to the start. Neither order of the two messages can expose a gap.
+func TestNativeScrollAnchoringAtTop(t *testing.T) {
+	for _, frameFirst := range []bool{false, true} {
+		n := &nativePage{seq: 1, y: 248}
+		frame := func() {
+			n.apply(browser.CompositorFrame{Scale: 2}, engine.ScrollState{PageScrolled: true, Y: 200, Shift: -48, UserSeq: 1})
+		}
+		if frameFirst {
+			frame()
+		}
+		n.viewport(input{Type: "scroll", Mouse: browser.MouseInit{Y: 12}, Seq: 2})
+		if !frameFirst {
+			frame()
+		}
+		if n.y != 0 {
+			t.Errorf("frame first %t: scrolled to %g, want 0", frameFirst, n.y)
+		}
+	}
+}
+
 func TestNativePresentation(t *testing.T) {
 	s := new(recordingSurface)
 	n := nativePage{surface: s}

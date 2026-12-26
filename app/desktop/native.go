@@ -66,7 +66,8 @@ func (n *nativePage) viewport(in input) {
 	case "cover":
 		n.cover = min(8192, max(0, in.Height))
 	case "scroll":
-		n.x, n.y, n.seq = in.Mouse.X, in.Mouse.Y+n.shift-in.Shift, in.Seq
+		// A header can shrink while the window scrolls back to the top.
+		n.x, n.y, n.seq = in.Mouse.X, max(0, in.Mouse.Y+n.shift-in.Shift), in.Seq
 		n.pinch, n.vx, n.vy = max(1, in.Pinch), in.Visual.X, in.Visual.Y
 		if n.pinch == 1 {
 			n.vx, n.vy = 0, 0
@@ -90,7 +91,7 @@ func (n *nativePage) device(css float64) int {
 func (n *nativePage) apply(f browser.CompositorFrame, s engine.ScrollState) {
 	n.scale = f.Scale
 	if s.UserSeq != n.seq {
-		n.y += s.Shift - n.shift // (the page moved under a newer scroll)
+		n.y = max(0, n.y+s.Shift-n.shift) // (the page moved under a newer scroll)
 	} else if s.PageScrolled && !s.Smooth {
 		n.x, n.y = s.X, s.Y
 	}

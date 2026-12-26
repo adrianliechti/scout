@@ -37,7 +37,7 @@ func desktopInputs(t *testing.T, b *browser.Browser) func(func(*browser.Context)
 		<nav style="height:40px">Toolbar</nav>
 		<div class="viewport" tabindex="0" style="width:240px;height:200px"><div class="page"></div></div>
 		<script type="module">`+string(script)+`
-		new Page(document.body, (Type, data) => sendInput(JSON.stringify({Type, ...data})));
+		window.testPage = new Page(document.body, (Type, data) => sendInput(JSON.stringify({Type, ...data})));
 		</script>`); err != nil {
 		t.Fatal(err)
 	}

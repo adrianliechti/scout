@@ -58,6 +58,17 @@ type DisplayItem struct {
 	Clips *Clipping
 }
 
+// UsesBackdrop reports whether the group filters or blends with what
+// was painted below it. A hidden box can still have visible descendants
+// that blend, but its own backdrop-filter does not run.
+func (it *DisplayItem) UsesBackdrop() bool {
+	if it.Kind != ItemPushOpacity || !it.Effects || it.Opacity == 0 {
+		return false
+	}
+	st := it.Box.Style
+	return st.Blend != BlendNormal || len(st.BackdropFilter) > 0 && st.Visibility == Visible
+}
+
 // Clipping is a clip of a box: of the descendants it contains, or
 // (clip, clip-path) of itself too.
 type Clipping struct {

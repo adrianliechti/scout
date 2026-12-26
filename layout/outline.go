@@ -4,7 +4,11 @@ import "slices"
 
 // outlined reports whether b has an outline to paint.
 func (b *Box) outlined() bool {
-	return b.kind != kText && b.kind != kBreak && b.Style.Outline.Style > BorderHidden && b.Style.Outline.Width > 0 && !b.HiddenCell()
+	if b.kind == kText || b.kind == kBreak {
+		return false
+	}
+	ol := &b.Style.Outline
+	return ol.Style > BorderHidden && ol.Width > 0 && ol.Color.A != 0 && !b.HiddenCell()
 }
 
 // OutlineRects returns the rectangles that the outline of b goes around as

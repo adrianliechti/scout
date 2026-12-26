@@ -142,7 +142,7 @@ func (cp *Compositor) keepCanvases() {
 func blendsInTiles(list []layout.DisplayItem) bool {
 	for i := range list {
 		it := &list[i]
-		if it.Kind == layout.ItemPushOpacity && it.Effects && !it.Box.Fixed() && (len(it.Box.Style.BackdropFilter) > 0 || it.Box.Style.Blend != layout.BlendNormal) {
+		if it.UsesBackdrop() && !it.Box.Fixed() {
 			return true
 		}
 	}

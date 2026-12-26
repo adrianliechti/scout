@@ -347,6 +347,7 @@ type itemSig struct {
 	moves bool            // it moves otherwise than the document (fixed, sticky)
 	far   bool            // it is not signed (signItems)
 	refs  bool            // an effect it is in is an SVG element's (paint.Options.Refs)
+	solid bool            // a flat, unclipped fill, opaque up to its edges
 	// canvas is a canvas element's, or a frame's: what it shows changes
 	// without the layout, when its bitmap (one in the frame's document)
 	// does; drawn is the version of the bitmap
@@ -566,9 +567,9 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		}
 		h.bool(it.Clipped)
 		if it.Clipped {
-			rect(&h, it.Clip)
+			h.transformed(moves, it.Clip.X-dx, it.Clip.Y-dy, it.Clip.W, it.Clip.H)
 		}
-		h.xform(it.Xform)
+		h.xform(it.Xform, dx, dy, moves)
 		if b != nil {
 			h.ptr(b.Node)
 			h.str(b.Pseudo)
@@ -590,7 +591,7 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 					}
 				}
 				rect(&h, cl.Rect)
-				h.xform(cl.Xform)
+				h.xform(cl.Xform, dx, dy, moves)
 				if cl.Round {
 					rect(&h, cl.Box.BorderBox())
 					h.ptr(cl.Box.Style)
@@ -698,9 +699,19 @@ func signItems(c *Context, t *layout.Tree, opt paint.Options, nonce *uint64, off
 		}
 		if b != nil && b != canvas && out[k].sig == out[k].base { // (without a highlight)
 			out[k].flat = flatOf(b, it, &a)
+			if out[k].flat != nil && !it.Clipped && a.Alpha == 1 && b.Style.BgColor.A == 255 && len(b.Style.MaskLayers) == 0 {
+				// A fixed or sticky layer snaps the box to its own pixel
+				// grid. Don't rely on a fractional edge to cover a pixel.
+				out[k].solid = !fixed && !moves || pixelAligned(b.BorderBox().Translate(-dx, -dy), opt.Scale)
+			}
 		}
 	}
 	return out
+}
+
+func pixelAligned(r layout.Rect, scale float64) bool {
+	aligned := func(x float64) bool { return x*scale == math.Round(x*scale) }
+	return aligned(r.X) && aligned(r.Y) && aligned(r.W) && aligned(r.H)
 }
 
 // highlightSig adds the selection and the caret an item shows to its
@@ -997,8 +1008,29 @@ func (s *sigHash) color(c color.NRGBA) {
 	s.u64(uint64(c.R)<<24 | uint64(c.G)<<16 | uint64(c.B)<<8 | uint64(c.A))
 }
 
-func (s *sigHash) xform(x layout.Xform) {
-	s.f64s([]float64{x.A, x.B, x.C, x.D, x.E, x.F})
+// transformed ignores roundoff from mapping a sticky box and its clip
+// to document coordinates and back. Only the signature is rounded, to
+// a millionth of a CSS pixel.
+func (s *sigHash) transformed(sticky bool, values ...float64) {
+	if !sticky {
+		s.f64s(values)
+		return
+	}
+	for _, v := range values {
+		s.u64(uint64(int64(math.Round(v * 1e6))))
+	}
+}
+
+func (s *sigHash) xform(x layout.Xform, dx, dy float64, sticky bool) {
+	// Like the rectangles, compare transforms in the sticky layer's
+	// coordinates. A rotated icon's origin moves with the layer: map
+	// (x+dx, y+dy) and subtract (dx, dy) from the result.
+	if sticky {
+		x.E += (x.A-1)*dx + x.C*dy
+		x.F += x.B*dx + (x.D-1)*dy
+	}
+	s.f64s([]float64{x.A, x.B, x.C, x.D})
+	s.transformed(sticky, x.E, x.F)
 }
 
 // ptr adds the identity of a pointer.

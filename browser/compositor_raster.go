@@ -488,7 +488,7 @@ func (cp *Compositor) raster(o CompositeOptions, q *loopFrame) (f CompositorFram
 	vw, vh := f.ViewportWidth, f.ViewportHeight
 	x = min(max(x, 0), max(f.Width-vw, 0))
 	y = min(max(y, 0), max(f.Height-vh, 0))
-	cp.track(y, time.Now())
+	cp.track(y-f.ScrollShift, time.Now())
 	jobs := cp.jobs(o, f.TileSize, x, y, vw, vh, &f, s)
 	if len(jobs) == 0 && len(f.Drops) == 0 {
 		if cp.more {

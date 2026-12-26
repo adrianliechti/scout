@@ -62,7 +62,7 @@ type Compositor struct {
 	sx, sy            float64
 	dir               float64   // where the viewport scrolled last: 1 down, -1 up
 	vel               float64   // how fast it scrolls down (CSS px a second; up: < 0)
-	ty                float64   // where a frame found it last, on the loop or off it (track)
+	ty                float64   // the last scroll position less scroll anchoring (track)
 	at                time.Time // when the viewport last moved, or the first frame
 	nonce             uint64
 	signs             signBuf
@@ -123,8 +123,9 @@ type CompositeOptions struct {
 	// ahead): a frame drops the tiles further away.
 	Prefetch, Keep float64
 	// Budget bounds the time a frame paints tiles out of view (default
-	// 8ms). Tiles in view and what changed in view are painted whatever it
-	// takes, so that a frame never shows parts of two layouts.
+	// 8ms). With Window the default also limits how many pixels a frame
+	// adds out of view. Tiles in view are always painted together, so that
+	// a frame never shows parts of two layouts.
 	Budget time.Duration
 	// Live blinks the text caret and repaints the canvases whose bitmaps
 	// changed (as the page draws, not in every frame).
@@ -351,6 +352,7 @@ type compLayer struct {
 	// where that changes or moves (repaint)
 	backdrop bool
 	sigs     []itemSig // its items' (areas: of the document, the viewport, or without the sticky offset)
+	covered  int       // leading items completely hidden by a solid fill in this layer
 	live     []int     // its canvases' items (indexes in sigs)
 	// memory for those of the next frame
 	spareItems []layout.DisplayItem
@@ -626,9 +628,9 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 		cp.layers, cp.tree, cp.scroll, cp.canvases, cp.looks = nil, nil, nil, nil, nil
 		cp.cache.Clear()
 		f.Reset = true
-		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy, now
+		cp.dir, cp.vel, cp.ty, cp.at = 1, 0, sy-f.ScrollShift, now
 	} else {
-		cp.track(sy, now)
+		cp.track(sy-f.ScrollShift, now)
 	}
 	f.Generation = cp.gen
 
@@ -678,11 +680,21 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions) (CompositorFrame, er
 	}
 	scrolled := sx != cp.sx || sy != cp.sy
 	if scrolled {
-		// the document moved below fixed layers, and those did above it
+		// The document moves under fixed layers, but under a sticky
+		// layer only while it sticks. Changes in lower layers, including
+		// a fixed one crossing the sticky box, are handled by repaint.
 		for _, l := range cp.layers {
-			if l.backdrop && l.Kind != DocumentLayer {
-				l.stale = true
+			if !l.backdrop || l.Kind == DocumentLayer || l.stale {
+				continue
 			}
+			if l.Kind == StickyLayer {
+				ox, oy := l.Sticky.Offset(cp.sx, cp.sy)
+				x, y := l.Sticky.Offset(sx, sy)
+				if x == ox && y == oy {
+					continue
+				}
+			}
+			l.stale = true
 		}
 		if !relayered {
 			repaint(cp.layers, nil, tree, opt, ts, false)
@@ -782,9 +794,9 @@ func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options
 	}
 }
 
-// track follows the viewport's scrolling, to paint ahead of it: y is
-// where a frame finds the viewport, on the loop or, off it, where the
-// window scrolled it.
+// track follows the viewport's scrolling, to paint ahead of it. Subtract
+// scroll anchoring on and off the loop: a collapsing header can otherwise
+// reverse the direction between two scroll samples.
 func (cp *Compositor) track(y float64, now time.Time) {
 	// Frames for images or animations between two scroll samples don't
 	// shorten the interval over which the viewport moved. Counting from
@@ -1063,9 +1075,16 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	cp.moved = !same
 	damaged := map[*compLayer][]image.Rectangle{}
 	for i, l := range layers {
-		if l.Kind == FixedLayer || l.Kind == StickyLayer {
-			l.rect = l.bounds(pw, ph, int(math.Round(f.ViewportWidth*s)), int(math.Round(f.ViewportHeight*s)))
-			l.place(s)
+		if l.Opaque || l.Kind == FixedLayer || l.Kind == StickyLayer {
+			lim := image.Rect(0, 0, pw, ph)
+			if l.Kind == FixedLayer {
+				lim = image.Rect(0, 0, int(math.Round(f.ViewportWidth*s)), int(math.Round(f.ViewportHeight*s)))
+			}
+			end := len(list)
+			if i+1 < len(layers) {
+				end = layers[i+1].first
+			}
+			l.measure(lim, end, s)
 		}
 		p := old[l.key]
 		if p == nil {
@@ -1083,24 +1102,29 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			same = same && sameLayer(was, &l.CompositorLayer)
 			cp.moved = !same && !sameShown(was, &l.CompositorLayer, cp.sx, cp.sy)
 		}
+		before, after := p.sigs[p.covered:], l.sigs[l.covered:]
 		if l.Kind == DocumentLayer {
 			l.tiles = p.tiles
-			for i := range p.sigs {
+			for i := range before {
 				// not signed, but the window may have scrolled there since
-				if sg := &p.sigs[i]; sg.far && sg.area.Overlaps(near) {
+				if sg := &before[i]; sg.far && sg.area.Overlaps(near) {
 					sg.sig = 0
 				}
 			}
-			diffs := diffItems(p.sigs, l.sigs, image.Point{})
+			diffs := diffItems(before, after, image.Point{})
 			damaged[l] = diffs
 			continue
 		}
 		l.bitmap, l.seen = p.bitmap, p.seen
-		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || l.canvas != p.canvas || !slices.EqualFunc(p.sigs, l.sigs, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
+		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || l.canvas != p.canvas || !slices.EqualFunc(before, after, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
 	}
 	// The canvas background fills the first layer, including the pixels
 	// outside the box whose background it is. Backdrops see it too.
-	if sig := canvasSig(c.lyState(), tree); sig != cp.canvasSig {
+	var sig uint64
+	if layers[0].covered == 0 {
+		sig = canvasSig(c.lyState(), tree)
+	}
+	if sig != cp.canvasSig {
 		cp.canvasSig = sig
 		d := image.Rect(0, 0, pw, ph)
 		damaged[layers[0]] = []image.Rectangle{d}
@@ -1252,8 +1276,7 @@ func (l *compLayer) splitBackdrop(list []layout.DisplayItem, open []int) bool {
 	if len(l.open) > 0 && open[0] == l.open[0] {
 		return false
 	}
-	g := &list[open[0]]
-	return l.backdrop || g.Effects && (len(g.Box.Style.BackdropFilter) != 0 || g.Box.Style.Blend != layout.BlendNormal)
+	return l.backdrop || list[open[0]].UsesBackdrop()
 }
 
 // add adds a display item to the layer, in the opacity groups it is in
@@ -1266,9 +1289,9 @@ func (l *compLayer) add(list []layout.DisplayItem, open []int, it *layout.Displa
 		}
 	}
 	for _, j := range open {
-		if g := &list[j]; g.Effects {
+		if g := &list[j]; g.Effects || g.Opacity == 0 {
 			// (what blends in an effect group blends with what it paints)
-			l.backdrop = l.backdrop || len(g.Box.Style.BackdropFilter) > 0 || g.Box.Style.Blend != layout.BlendNormal
+			l.backdrop = l.backdrop || g.UsesBackdrop()
 			break
 		}
 	}
@@ -1312,18 +1335,29 @@ func (l *compLayer) setFramePart(n *html.Node, p framePart) {
 	l.frameParts[n] = p
 }
 
-// bounds returns the area a fixed or sticky layer's items paint, cut to
-// the viewport (fixed) or the document (sticky).
-func (l *compLayer) bounds(pw, ph, vw, vh int) image.Rectangle {
-	lim := image.Rect(0, 0, pw, ph)
-	if l.Kind == FixedLayer {
-		lim = image.Rect(0, 0, vw, vh)
-	}
+// measure finds what a layer paints. A solid background can hide the
+// entire canvas, or a menu sliding under a toolbar. Only skip items up to
+// the next layer: a backdrop in that layer could see them otherwise.
+func (l *compLayer) measure(lim image.Rectangle, end int, scale float64) {
 	// Offscreen items, e.g. closed drawers, should not extend the
 	// bounding rectangle of the visible part of the layer.
 	var r image.Rectangle
-	for _, s := range l.sigs {
-		r = r.Union(s.area.Intersect(lim))
+	if l.Opaque {
+		r = lim // the canvas
+	}
+	for i := range l.sigs {
+		s := &l.sigs[i]
+		// A flat fill has only the 2px antialiasing margin of
+		// paint.ItemArea around its actual rectangle.
+		if s.index < end && s.solid && !r.Empty() && r.In(s.area.Inset(2)) {
+			l.covered = i
+		}
+		if !l.Opaque {
+			r = r.Union(s.area.Intersect(lim))
+		}
+	}
+	if l.Opaque {
+		return
 	}
 	if r.Dx() > maxLayerPixels {
 		r.Max.X = r.Min.X + maxLayerPixels
@@ -1331,7 +1365,8 @@ func (l *compLayer) bounds(pw, ph, vw, vh int) image.Rectangle {
 	if r.Dy() > maxLayerPixels {
 		r.Max.Y = r.Min.Y + maxLayerPixels
 	}
-	return r
+	l.rect = r
+	l.place(scale)
 }
 
 // place places a fixed or sticky layer's image over its area. A sticky
@@ -1605,6 +1640,24 @@ func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options
 	budget := o.Budget
 	if budget <= 0 {
 		budget = 8 * time.Millisecond
+		if o.Window != nil {
+			// The painters can fill several screens in 8ms, but the
+			// window can't scroll while uploading them. Once the frame
+			// fills the reusable buffers, leave further tiles to the next.
+			left := tileBufferLimit
+			for i := range jobs {
+				j := &jobs[i]
+				if j.empty {
+					continue
+				}
+				if j.near && left <= 0 {
+					jobs = jobs[:i]
+					f.More = true
+					break
+				}
+				left -= 4 * j.rect.Dx() * j.rect.Dy()
+			}
+		}
 	}
 	// the parts of frames the layers show, painted here, on the event
 	// loop, before the painters share them

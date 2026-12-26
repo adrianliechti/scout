@@ -1273,10 +1273,8 @@ func AppendItemAreas(out []ItemArea, t *layout.Tree, opt Options) []ItemArea {
 			continue
 		}
 		a := ItemArea{Index: i, Alpha: p.alpha}
-		if len(boxes) > 0 {
+		if it.Box != nil && !p.plain(it, len(boxes) > 0) {
 			a.Effects = boxes
-		}
-		if it.Box != nil && (len(boxes) > 0 || !p.plain(it)) {
 			d := p.itemArea(it)
 			for k := len(groups) - 1; k >= 0; k-- {
 				g := groups[k]
@@ -1294,16 +1292,25 @@ func AppendItemAreas(out []ItemArea, t *layout.Tree, opt Options) []ItemArea {
 }
 
 func (p *painter) hidden(it *layout.DisplayItem) bool {
-	return p.alpha <= 0.002 || it.Box.Style.Visibility != layout.Visible && it.Kind != layout.ItemMask
+	return p.alpha <= 0.002 || invisible(it)
 }
 
-// plain reports whether an item outside effect groups paints nothing.
-// Even an invisible item can be part of a group painting a backdrop.
-func (p *painter) plain(it *layout.DisplayItem) bool {
-	b := it.Box
+func invisible(it *layout.DisplayItem) bool {
+	return it.Box.Style.Visibility != layout.Visible && it.Kind != layout.ItemMask
+}
+
+// plain reports whether an item paints nothing.
+func (p *painter) plain(it *layout.DisplayItem, effects bool) bool {
+	if effects {
+		// Even an undecorated box can paint a backdrop. A hidden one
+		// cannot, though its descendants can restore visibility. Each
+		// effect group applies its opacity separately (pushEffect).
+		return p.alpha == 0 || invisible(it)
+	}
 	if p.hidden(it) {
 		return true
 	}
+	b := it.Box
 	if it.Kind != layout.ItemBox {
 		return false
 	}
@@ -1350,15 +1357,14 @@ func BackdropAreas(items []layout.DisplayItem, t *layout.Tree, opt Options) []Ba
 	var out []BackdropArea
 	for i := range items {
 		it := &items[i]
-		if it.Kind != layout.ItemPushOpacity || !it.Effects {
+		if !it.UsesBackdrop() {
 			continue
 		}
 		st := it.Box.Style
 		var r image.Rectangle
-		switch {
-		case st.Blend != layout.BlendNormal: // (what overflows the box does too)
+		if st.Blend != layout.BlendNormal { // (what overflows the box does too)
 			r = image.Rect(-1<<30, -1<<30, 1<<30, 1<<30)
-		case len(st.BackdropFilter) > 0:
+		} else {
 			_, r = p.borderShape(it)
 		}
 		if it.Clipped {
