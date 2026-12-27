@@ -194,12 +194,12 @@ Run `task build` or `task test` in `app/desktop`.
 
 [Scout for iPhone and iPad](app/ios) is on its way. The address bar, keyboard
 and gestures are native UIKit, and Scout's own engine draws the pages, with
-inline and fullscreen video. It isn't released yet. You can already try it on
-an Apple silicon Mac, or [install it](app/ios/README.md#install-on-a-personal-device)
+inline and fullscreen video. It isn't released yet. With Xcode you can already
+run it in a simulator, or [install it](app/ios/README.md#install-on-a-personal-device)
 on your own device with an Apple Developer Program membership:
 
 ```sh
-task -d app/ios preview
+task -d app/ios install
 ```
 
 ## Web page

@@ -9,7 +9,7 @@
 // The browser handles requests, source buffers, seeking and the playback
 // clock. AVFoundation receives the encoded packets for the selected tracks.
 int hasVP9(void) {
-    if (@available(iOS 26.2, macCatalyst 26.2, *)) {
+    if (@available(iOS 26.2, *)) {
         VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
     }
     return VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9);

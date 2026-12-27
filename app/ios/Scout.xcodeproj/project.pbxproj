@@ -1,0 +1,237 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		A172CEDCAE47474B615C54D5 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Scout.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		5312FB609F60384731FCFCB9 = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = E3B98A4DA31A127D4BDE6E43;
+		};
+		D3EF7DE562F9A4A34A9A0B05 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				5312FB609F60384731FCFCB9,
+			);
+			path = ui;
+			sourceTree = "<group>";
+		};
+		07F7AB476BC3A83FAD639D34 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0A3E27B8CA818264D75C8D81 = {
+			isa = PBXGroup;
+			children = (
+				A172CEDCAE47474B615C54D5,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		0D6E4079E36703EBD37C0072 = {
+			isa = PBXGroup;
+			children = (
+				D3EF7DE562F9A4A34A9A0B05,
+				0A3E27B8CA818264D75C8D81,
+			);
+			sourceTree = "<group>";
+		};
+		E3B98A4DA31A127D4BDE6E43 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C11997CA408CC6FC3A25A5E1;
+			buildRules = (
+			);
+			dependencies = (
+			);
+			buildPhases = (
+				4CD0E21A9A0795A14EC9AA5F,
+				25A6634263C1B1F6FC4697A0,
+				07F7AB476BC3A83FAD639D34,
+				6EEB55F76600D4AD08BE72AD,
+			);
+			fileSystemSynchronizedGroups = (
+				D3EF7DE562F9A4A34A9A0B05,
+			);
+			name = Scout;
+			productName = Scout;
+			productReference = A172CEDCAE47474B615C54D5;
+			productType = "com.apple.product-type.application";
+		};
+		244210E48437B6556980A702 = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2730;
+			};
+			buildConfigurationList = 8533BDEA17DCB03B13524C66;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 0D6E4079E36703EBD37C0072;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 0A3E27B8CA818264D75C8D81;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				E3B98A4DA31A127D4BDE6E43,
+			);
+		};
+		6EEB55F76600D4AD08BE72AD = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4CD0E21A9A0795A14EC9AA5F = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			alwaysOutOfDate = 1;
+			inputPaths = (
+			);
+			name = "Go engine";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/engine.a",
+				"$(DERIVED_FILE_DIR)/engine.h",
+			);
+			shellPath = /bin/bash;
+			shellScript = "\"$SRCROOT/tools/engine.sh\"\n";
+		};
+		25A6634263C1B1F6FC4697A0 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		11A964205B72C5820321802A = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)",
+					"$(DERIVED_FILE_DIR)",
+				);
+				INFOPLIST_FILE = ui/Info.plist;
+				OTHER_LDFLAGS = (
+					"$(DERIVED_FILE_DIR)/engine.a",
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					Security,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.adrianliechti.scout;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		74201C4322622635F0083C0F = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 9;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = M567F8JC4Y;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_OPTIMIZATION_LEVEL = 2;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				VALIDATE_PRODUCT = YES;
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Release;
+		};
+		9AA60E02E99381CE4B8A9245 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)",
+					"$(DERIVED_FILE_DIR)",
+				);
+				INFOPLIST_FILE = ui/Info.plist;
+				OTHER_LDFLAGS = (
+					"$(DERIVED_FILE_DIR)/engine.a",
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					Security,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.adrianliechti.scout;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		EC5EDADA146B7778556B78CB = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 9;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = M567F8JC4Y;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Debug;
+		};
+		8533BDEA17DCB03B13524C66 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EC5EDADA146B7778556B78CB,
+				74201C4322622635F0083C0F,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C11997CA408CC6FC3A25A5E1 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				11A964205B72C5820321802A,
+				9AA60E02E99381CE4B8A9245,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = 244210E48437B6556980A702;
+}

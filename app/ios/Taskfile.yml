@@ -1,47 +1,37 @@
 version: '3'
 
+vars:
+  XCODE: xcodebuild -quiet -project Scout.xcodeproj -scheme Scout -derivedDataPath build/xcode
+
 tasks:
   default:
     cmds:
       - task: build
 
   build:
-    desc: Build Scout for arm64 iPhones and iPads in build/Scout.ipa
+    desc: Compile Scout for iPhone and iPad without signing
     cmds:
-      - ./tools/build.sh device
+      - "{{.XCODE}} build -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO"
 
-  preview:
-    desc: Run the UIKit app on an Apple silicon Mac using Mac Catalyst
+  simulator:
+    desc: Build Scout for the iPhone and iPad simulators
     cmds:
-      - ./tools/build.sh preview
-      - open -n build/preview/Scout.app
-
-  login:
-    desc: Configure xtool with an App Store Connect team key
-    interactive: true
-    cmds:
-      - ./tools/xtool auth login --mode key
-
-  devices:
-    desc: List iPhones and iPads connected over USB
-    cmds:
-      - ./tools/xtool devices --usb --no-wait
+      - "{{.XCODE}} build -configuration Debug -destination 'generic/platform=iOS Simulator'"
 
   install:
-    desc: Build, sign and install Scout on a USB device
-    interactive: true
+    desc: Sign, install and open Scout on the connected iPhone or iPad
     env:
       UDID: '{{.UDID}}'
     cmds:
+      - "{{.XCODE}} build -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates"
       - ./tools/device.sh install
+      - ./tools/device.sh launch || echo "Installed. Unlock the device and open Scout."
 
-  launch:
-    desc: Launch installed Scout on devices with debug services available
-    interactive: true
-    env:
-      UDID: '{{.UDID}}'
+  testflight:
+    desc: Sign a release archive and upload it to TestFlight
     cmds:
-      - ./tools/device.sh launch
+      - "{{.XCODE}} archive -destination 'generic/platform=iOS' -archivePath build/Scout.xcarchive -allowProvisioningUpdates"
+      - xcodebuild -exportArchive -archivePath build/Scout.xcarchive -exportOptionsPlist tools/testflight.plist -allowProvisioningUpdates
 
   test:
     desc: Test Scout's iOS browser and compositor on the host

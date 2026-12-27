@@ -6,9 +6,9 @@
   its tests.
 - [Scout on the web](web) is scout compiled to WebAssembly, in a web page.
   Run `task run` in [`web`](web) and open `http://localhost:8080`.
-- [Scout for iPhone and iPad](ios) uses UIKit. Run `task preview` in
-  [`ios`](ios) on an Apple silicon Mac, or `task install` for a USB device
-  after configuring development signing.
+- [Scout for iPhone and iPad](ios) uses UIKit. Open `Scout.xcodeproj` in
+  [`ios`](ios) with Xcode, or run `task install` for a connected device
+  after signing in to Xcode.
 
 Each app is a Go module of its own, which uses scout from this checkout.
 All three drive their tabs with [`internal/engine`](../internal/engine).
