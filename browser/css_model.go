@@ -162,7 +162,8 @@ type cssDeclBlock struct {
 	expandedIndex map[string]int
 	svg           []string // longhands that paint SVG (svgProps)
 	version       int
-	vars          []string // the custom properties it reads (varNames)
+	vars          []string         // the custom properties it reads (varNames)
+	declVars      map[int][]string // and those that each of its longhands does
 	// a block of descriptors (@font-face...) keeps any declaration
 	descriptors bool
 	// quirks: parsed for a quirks mode document (the unitless length quirk)
@@ -198,7 +199,7 @@ func (b *cssDeclBlock) touch() {
 	b.version++
 	if b.expandedList != nil {
 		b.expandedList, b.expandedIndex, b.svg = nil, nil, nil
-		b.vars, b.varsKnown = nil, false
+		b.vars, b.declVars, b.varsKnown = nil, nil, false
 	}
 }
 

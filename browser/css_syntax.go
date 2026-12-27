@@ -4,6 +4,7 @@ package browser
 // CSSOM, the cascade, media queries and @supports are built on.
 
 import (
+	"cmp"
 	"iter"
 	"math"
 	"reflect"
@@ -550,10 +551,13 @@ func (t *cssTkz) consumeUntil(end cssTT) []cssValue {
 // shared: styles ask for the same few values again and again. Callers must
 // not change them (cssParseOwned returns some to change).
 func cssParseComponents(s string) []cssValue {
-	if len(s) > cssParsedMaxLen {
-		return cssParseOwned(s)
+	switch {
+	case len(s) <= cssParsedMaxLen:
+		return cssParsed.get(s)
+	case len(s) <= cssParsedLongLen:
+		return cssParsedLong.get(s)
 	}
-	return cssParsed.get(s)
+	return cssParseOwned(s)
 }
 
 // cssParsedCache keeps the component values of short strings, those asked
@@ -561,14 +565,21 @@ func cssParseComponents(s string) []cssValue {
 type cssParsedCache struct {
 	mu       sync.Mutex
 	now, old map[string][]cssValue
+	count    int  // of a generation (0: cssParsedCount)
 	verify   bool // panic when shared values were changed (tests)
 }
 
-var cssParsed cssParsedCache
+// Animations of a long value, such as a list of gradients, ask for it in
+// each frame. Those get few entries of their own.
+var (
+	cssParsed     cssParsedCache
+	cssParsedLong = cssParsedCache{count: 32}
+)
 
 const (
-	cssParsedMaxLen = 256
-	cssParsedCount  = 1024 // of a generation
+	cssParsedMaxLen  = 256
+	cssParsedLongLen = 4096
+	cssParsedCount   = 1024 // of a generation
 )
 
 func (c *cssParsedCache) get(s string) []cssValue {
@@ -597,8 +608,8 @@ func (c *cssParsedCache) get(s string) []cssValue {
 
 // put adds the values of s, with mu held.
 func (c *cssParsedCache) put(s string, vals []cssValue) {
-	if len(c.now) >= cssParsedCount || c.now == nil {
-		c.now, c.old = make(map[string][]cssValue, cssParsedCount), c.now
+	if n := cmp.Or(c.count, cssParsedCount); len(c.now) >= n || c.now == nil {
+		c.now, c.old = make(map[string][]cssValue, n), c.now
 	}
 	c.now[s] = vals
 }

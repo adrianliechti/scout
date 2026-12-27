@@ -18,9 +18,16 @@ import (
 // with var().
 func (b *cssDeclBlock) varNames() []string {
 	if !b.varsKnown {
-		b.varsKnown, b.vars = true, nil
-		for _, e := range b.longhands() {
-			for _, v := range e.varNames() {
+		b.varsKnown, b.vars, b.declVars = true, nil, nil
+		for i, e := range b.longhands() {
+			names := e.varNames()
+			if len(names) > 0 {
+				if b.declVars == nil {
+					b.declVars = map[int][]string{}
+				}
+				b.declVars[i] = names
+			}
+			for _, v := range names {
 				if !slices.Contains(b.vars, v) {
 					b.vars = append(b.vars, v)
 				}
@@ -90,8 +97,8 @@ func cssVarProps(matched []cssMatched, names []string) (props, own []string) {
 			if m.ua || !cssAnyIn(vars, names) && !cssAnyIn(vars, own) {
 				continue
 			}
-			for _, e := range m.block.longhands() {
-				if vars := e.varNames(); !cssAnyIn(vars, names) && !cssAnyIn(vars, own) {
+			for i, e := range m.block.longhands() {
+				if vars := m.block.declVars[i]; !cssAnyIn(vars, names) && !cssAnyIn(vars, own) {
 					continue
 				}
 				if !strings.HasPrefix(e.name, "--") {

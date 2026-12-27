@@ -4,7 +4,7 @@ import "testing"
 
 // The tests check that nothing changes the component values that
 // cssParseComponents shares.
-func init() { cssParsed.verify = true }
+func init() { cssParsed.verify, cssParsedLong.verify = true, true }
 
 func TestCSSParsedShared(t *testing.T) {
 	var c cssParsedCache
