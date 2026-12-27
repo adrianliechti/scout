@@ -333,6 +333,24 @@ var invalidAvgCharWidth = map[string]bool{
 	"Times": true, "Zapfino": true,
 }
 
+func (s *Style) buttonIndent(width float64) float64 {
+	if s.IndentHanging {
+		return 0
+	}
+	return s.TextIndent.Or(width, 0)
+}
+
+// ButtonLabelOffset aligns an input button's single line like inline
+// layout, from the line-left edge of its content box.
+func (s *Style) ButtonLabelOffset(width, label float64) float64 {
+	indent := s.buttonIndent(width)
+	x := alignShift(s, s.align(true), width-label-indent)
+	if !s.RTL {
+		x += indent
+	}
+	return x
+}
+
 func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64) {
 	n, st, z := b.Node, b.Style, b.Style.zoom()
 	m := lc.metrics(st)
@@ -359,7 +377,8 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 				label = "Reset"
 			}
 		}
-		return lc.measureText(st.inCase(label), st), m.lh, true, true, 0
+		w = lc.measureText(st.inCase(label), st) + st.buttonIndent(0)
+		return max(0, w), m.lh, true, true, 0
 	}
 	partsW, partsH := lc.partsSize(b)
 	if st.Date != nil {

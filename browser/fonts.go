@@ -126,6 +126,7 @@ type webFonts struct {
 	makeFace, watch func(...js.Value) js.Value
 	byObj           js.ObjectMap[*webFace]
 	loads           map[string]*fontLoad // downloads by URL, shared by faces
+	preloads        int                  // font hints still waiting for their download
 	pending         int                  // faces loading
 	idle            []func()             // waiting for no face to be loading
 	// gen changes when a face loads or the faces change, for the fonts
@@ -606,6 +607,14 @@ func (c *Context) loadFaceSrc(f *webFace, i int) {
 		if !fontFormatOK(s.format) {
 			continue
 		}
+		// Layout may ask for a CSS face for the first time after its
+		// preload has finished. Make it available for this frame.
+		if f.rule != nil {
+			if ld := c.fontLoadFor(s.url.String()); ld != nil && ld.font != nil {
+				c.faceSettled(f, ld.font)
+				return
+			}
+		}
 		next := i + 1
 		ref := f.referrer
 		if ref == "" {
@@ -664,14 +673,23 @@ func (c *Context) faceSettled(f *webFace, fo *font.Font) {
 // maxFontBytes bounds the size of a downloaded font.
 const maxFontBytes = 32 << 20
 
+// A new content security policy can change whether a font is allowed.
+func (c *Context) fontLoadFor(key string) *fontLoad {
+	ld := c.webfonts.loads[key]
+	if ld != nil && ld.policies == len(c.cspList()) {
+		return ld
+	}
+	return nil
+}
+
 // fontDownload fetches and parses a font file once per document, shared
 // between anonymous CORS preloads and @font-face. If supplied, then runs
 // in a task once the download has settled.
 func (c *Context) fontDownload(u *url.URL, referrer string, then func(*fontLoad)) {
 	wf := c.webFontState()
 	key := u.String()
-	ld := wf.loads[key]
-	if ld != nil && ld.policies == len(c.cspList()) {
+	ld := c.fontLoadFor(key)
+	if ld != nil {
 		if then != nil {
 			if ld.done {
 				c.fontTask(func() { then(ld) })

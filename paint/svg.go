@@ -261,6 +261,15 @@ func (s *SVG) viewBox(n *html.Node) ([4]float64, bool) {
 	return svgViewBox(svgAttr(n, "viewBox"))
 }
 
+func (s *SVG) preserveAspectRatio(n *html.Node) string {
+	if s.view != nil && n == s.Root {
+		if a := svgAttr(s.view, "preserveAspectRatio"); a != "" {
+			return a
+		}
+	}
+	return svgAttr(n, "preserveAspectRatio")
+}
+
 // IntrinsicSize returns the size of the root: its width and height
 // attributes, else its viewBox, else 300×150.
 func (s *SVG) IntrinsicSize() (float64, float64) {

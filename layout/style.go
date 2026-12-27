@@ -1158,6 +1158,8 @@ type Style struct {
 	// ClipRef is the id of the SVG <clipPath> of the document that
 	// clip-path references ("": none).
 	ClipRef string
+	// DrawnClips clip a box shown in a drawing, in addition to its own clip-path.
+	DrawnClips []DrawnClip
 	// BoxShadow are the box-shadow layers, the first on top.
 	BoxShadow []Shadow
 	Outline   Outline

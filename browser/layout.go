@@ -166,6 +166,11 @@ func (c *Context) layoutOptions(vw, vh, sx, sy float64) layout.Options {
 // (content_visibility.go).
 func (c *Context) layoutTree() *layout.Tree {
 	tree := c.computeLayoutTree()
+	// The text just laid out can have requested a face whose preload
+	// already finished. Return its metrics even on the first DOM read.
+	if wf := c.webfonts; wf != nil && c.layoutCache != nil && c.layoutCache.fonts != wf.gen {
+		tree = c.computeLayoutTree()
+	}
 	if c.ly != nil && c.ly.pdf != nil && c.readyState == "complete" {
 		x, y := c.windowScroll()
 		w, h := c.viewport()

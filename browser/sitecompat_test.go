@@ -51,6 +51,11 @@ func TestSiteCompat(t *testing.T) {
 		// (only the guaranteed-invalid value takes the fallback).
 		{`getComputedStyle(sp).color`, "rgb(18, 16, 16)"},
 		{`getComputedStyle(sp).backgroundColor`, "rgb(226, 0, 0)"},
+		// The newsletter switches themes from script. A space sets the
+		// empty value, while the empty string removes the declaration.
+		{`sp.style.setProperty("--light", " "); sp.style.setProperty("--dark", "initial"); sp.style.cssText`, "--light: ; --dark: initial;"},
+		{`getComputedStyle(sp).color`, "rgb(245, 245, 245)"},
+		{`sp.style.setProperty("--light", ""); sp.style.setProperty("--dark", ""); getComputedStyle(sp).color`, "rgb(18, 16, 16)"},
 		// Grid placement shorthands: a lone <custom-ident> fills the lines
 		// left out, others are auto; serialized without the lines that
 		// follow from the others.

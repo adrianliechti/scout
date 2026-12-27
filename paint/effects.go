@@ -336,16 +336,17 @@ func (p *painter) popEffect(g *fxGroup) {
 			g.buf.clip = shape
 			// With just one mask and no blending or opacity adjustment,
 			// source-over applies exactly the same rounding as mulAlpha.
-			if m == nil && mode == layout.BlendNormal && opacity == 1 && st.ClipRef == "" && len(st.MaskLayers) == 0 && r.In(shape.Rect) {
+			if m == nil && mode == layout.BlendNormal && opacity == 1 && !st.HasClipRefs() && len(st.MaskLayers) == 0 && r.In(shape.Rect) {
 				m = shape
 			} else {
 				mulAlpha(layer, shape)
 			}
 		}
 	}
-	if st.ClipRef != "" {
-		if m := p.clipRef(it, st.ClipRef, layer.Bounds()); m != nil {
+	if st.HasClipRefs() {
+		if m := p.clipRefs(it, layer.Bounds()); m != nil {
 			mulAlpha(layer, m)
+			giveMask(m)
 		}
 	}
 	if len(st.MaskLayers) > 0 {
@@ -408,9 +409,10 @@ func (p *painter) backdrop(it *layout.DisplayItem, info *fxInfo, opacity float64
 		img = p.filtered(img, ops, sc, lin)
 	}
 	m := p.maskPath(out, shape)
-	if id := b.Style.ClipRef; id != "" {
-		if s := p.clipRef(it, id, out); s != nil {
+	if b.Style.HasClipRefs() {
+		if s := p.clipRefs(it, out); s != nil {
 			mulMask(m, s)
+			giveMask(s)
 		}
 	}
 	if b.Style.ClipShape != nil {

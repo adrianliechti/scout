@@ -401,7 +401,7 @@ func (p *painter) input(dst *image.RGBA, b *layout.Box, r frect) {
 	switch typ {
 	case "submit", "reset", "button":
 		w := measure(f, size, text)
-		x = r.x0 + math.Max(0, (r.w()-w)/2)
+		x += st.ButtonLabelOffset(r.w()/p.s, w/p.s) * p.s
 	}
 	clip := dst.SubImage(r.inset(0, -1, 0, -1).snap()).(*image.RGBA)
 	p.drawString(clip, text, f, obl, size, st, x, y, 0, p.col(c))

@@ -153,7 +153,10 @@ func (p *painter) verticalControl(dst *image.RGBA, b *layout.Box, r frect) bool 
 	x := 0.0
 	switch typ {
 	case "submit", "reset", "button":
-		x = math.Max(0, (fr.il-w)/2)
+		x = st.ButtonLabelOffset(fr.il/p.s, w/p.s) * p.s
+		if st.RTL {
+			x = fr.il - x - w
+		}
 	}
 	clip := dst.SubImage(r.inset(-1, 0, -1, 0).snap()).(*image.RGBA)
 	p.vtext(clip, fr, text, f, obl, size, st, x, w, 0, fr.bl, p.col(c))

@@ -99,7 +99,7 @@ type svgClip struct {
 	clip  *svgClip // that of the <clipPath> itself
 	shape *layout.ClipShape
 	zoom  float64 // of the shape's lengths
-	ref   string  // the shape's reference box
+	ref   string  // the shape's reference box, or the <clipPath>'s id
 	view  frect   // the viewport's
 }
 
@@ -359,12 +359,7 @@ func (s *SVG) scene(w, h float64) *svgNode {
 func (b *svgBuild) enter(n *html.Node, w, h float64, image bool) svgMatrix {
 	b.vw, b.vh = w, h
 	vb, ok := b.s.viewBox(n)
-	aspect := svgAttr(n, "preserveAspectRatio")
-	if b.s.view != nil && n == b.s.Root {
-		if a := svgAttr(b.s.view, "preserveAspectRatio"); a != "" {
-			aspect = a
-		}
-	}
+	aspect := b.s.preserveAspectRatio(n)
 	if !ok {
 		if !image {
 			return svgIdentity
@@ -1226,7 +1221,8 @@ func (b *svgBuild) effects(out *svgNode, n *html.Node, d *svgDecls, st *svgState
 // clipPath resolves a clip-path; nil for none.
 func (b *svgBuild) clipPath(n *html.Node, v string) *svgClip {
 	view := frect{0, 0, b.vw, b.vh}
-	if _, _, ok := b.url(v); !ok {
+	id, _, url := b.url(v)
+	if !url {
 		if b.s.Look == nil {
 			return nil
 		}
@@ -1253,7 +1249,7 @@ func (b *svgBuild) clipPath(n *html.Node, v string) *svgClip {
 	defer done()
 	in.clipping = true
 	d := in.decls(e)
-	c := &svgClip{inBox: svgAttr(e, "clipPathUnits") == "objectBoundingBox", m: in.transform(nil, e, d), kids: in.children(e, st, 1)}
+	c := &svgClip{ref: id, view: view, inBox: svgAttr(e, "clipPathUnits") == "objectBoundingBox", m: in.transform(nil, e, d), kids: in.children(e, st, 1)}
 	if v := d.get("clip-path"); v != "" && v != "none" {
 		c.clip = in.clipPath(e, v)
 	}

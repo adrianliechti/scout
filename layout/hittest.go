@@ -243,7 +243,7 @@ func (pb *plBuilder) computeClips(b *Box, flow, abs, fix int32) {
 		cc = pb.addClip(x)
 	}
 	ca, cf := abs, fix
-	if st := b.Style; st.ClipKind == ClipInset || st.ClipShape != nil || st.ClipRef != "" || len(st.MaskLayers) > 0 {
+	if st := b.Style; st.ClipKind == ClipInset || st.ClipShape != nil || st.HasClipRefs() || len(st.MaskLayers) > 0 {
 		ca, cf = c, c // a mask is a clip of all in the box, under those of the box
 	}
 	if b.containsAbs() || b == pb.root {
@@ -313,7 +313,12 @@ func hasEffects(b *Box) bool {
 }
 
 func (st *Style) hasEffects() bool {
-	return len(st.Filter) > 0 || len(st.BackdropFilter) > 0 || st.Blend != BlendNormal || st.ClipShape != nil || st.ClipRef != ""
+	return len(st.Filter) > 0 || len(st.BackdropFilter) > 0 || st.Blend != BlendNormal || st.ClipShape != nil || st.HasClipRefs()
+}
+
+// HasClipRefs reports whether any SVG clip paths apply to the box.
+func (st *Style) HasClipRefs() bool {
+	return st.ClipRef != "" || len(st.DrawnClips) > 0
 }
 
 // Refs calls f with the ids of the SVG elements of the document that the
@@ -321,6 +326,9 @@ func (st *Style) hasEffects() bool {
 func (st *Style) Refs(f func(id string)) {
 	if st.ClipRef != "" {
 		f(st.ClipRef)
+	}
+	for i := range st.DrawnClips {
+		f(st.DrawnClips[i].Ref)
 	}
 	for i := range st.MaskLayers {
 		if id := st.MaskLayers[i].Ref; id != "" {
@@ -365,7 +373,7 @@ func (pb *plBuilder) stackingContext(b *Box) {
 	op := b.Style.Opacity
 	start := len(pb.items)
 	fx := hasEffects(b)
-	if b == pb.root && len(b.Style.Filter) == 0 && len(b.Style.BackdropFilter) == 0 && b.Style.ClipShape == nil && b.Style.ClipRef == "" && len(b.Style.MaskLayers) == 0 {
+	if b == pb.root && len(b.Style.Filter) == 0 && len(b.Style.BackdropFilter) == 0 && b.Style.ClipShape == nil && !b.Style.HasClipRefs() && len(b.Style.MaskLayers) == 0 {
 		fx = false // the root blends with nothing
 	}
 	group := op < 1 || fx
@@ -748,7 +756,7 @@ func (m Xform) pixelTouches(g *Shape, x, y float64) bool {
 // item whose rectangle it touches: rounded and turned clips, the rounded
 // corners of its box, and the clip-path of the boxes it is in. The page is
 // scrolled to (sx, sy).
-func (it *DisplayItem) inShapes(x, y, sx, sy float64) bool {
+func (t *Tree) inShapes(it *DisplayItem, x, y, sx, sy float64) bool {
 	for c := it.Clips; c != nil; c = c.Up {
 		if c = c.Shaped; c == nil {
 			break
@@ -768,15 +776,22 @@ func (it *DisplayItem) inShapes(x, y, sx, sy float64) bool {
 		}
 	}
 	for ; b != nil; b = b.Parent {
-		if b.Style.ClipShape == nil {
+		if b.kind == kText || b.Style.ClipShape == nil && len(b.Style.DrawnClips) == 0 {
 			continue
 		}
-		if g, ok := b.ClipPath(); ok {
-			px, py := x, y
-			if it.Box.fixed && !b.fixed {
-				px, py = x+sx, y+sy
-			}
-			if px, py, ok = b.Xform().Inverse(px, py); !ok || !g.contains(px, py) {
+		px, py := x, y
+		if it.Box.fixed && !b.fixed {
+			px, py = x+sx, y+sy
+		}
+		px, py, ok := b.Xform().Inverse(px, py)
+		if !ok {
+			return false
+		}
+		if g, ok := b.ClipPath(); ok && !g.contains(px, py) {
+			return false
+		}
+		if len(b.Style.DrawnClips) > 0 && t.lc != nil {
+			if d, ok := t.lc.drawer.(drawnClipTester); ok && !d.InDrawnClip(b, px, py) {
 				return false
 			}
 		}
@@ -824,7 +839,7 @@ func (t *Tree) hitTest(x, y, sx, sy float64, first bool) []Hit {
 				continue
 			}
 		}
-		if !it.inShapes(px, py, sx, sy) {
+		if !t.inShapes(it, px, py, sx, sy) {
 			continue
 		}
 		if part < 0 {

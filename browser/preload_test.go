@@ -242,6 +242,95 @@ func TestFontPreload(t *testing.T) {
 	}
 }
 
+// Blick preloads its headline and body fonts in the Link header. If a
+// frame gets through in either fallback face, the text wraps again.
+func TestFontPreloadFirstFrame(t *testing.T) {
+	const doc = `<!doctype html><style>
+		@font-face { font-family: Web; src: url(/mono.ttf); font-display: swap }
+		body { margin:0 }
+		#label { font:20px Web,Arial; color:transparent; background:blue }
+		</style><span id=label></span>`
+	data := testFont(t, "LiberationMono-Regular")
+	release := make(chan struct{})
+	b := New(Options{LoadFonts: true, Transport: siteFunc(func(r *http.Request) *http.Response {
+		if r.URL.Path == "/" {
+			return siteResponse(r, 200, "text/html", []byte(doc), "Link", "</mono.ttf>; rel=preload; as=font; crossorigin")
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		return siteResponse(r, 200, "font/ttf", data)
+	})})
+	defer b.Close()
+	p := b.NewPage()
+	p.SetViewport(160, 40)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := p.Navigate(ctx, "https://a.test/"); err != nil {
+		t.Fatal(err)
+	}
+	cp := p.NewCompositor(nil)
+	opts := CompositeOptions{Live: true, Scale: 1}
+	if f, err := cp.Frame(opts); err != nil || !f.Deferred {
+		t.Fatalf("frame while preloading: deferred=%t err=%v", f.Deferred, err)
+	}
+	close(release)
+	// The first layout to need the font can be after its download.
+	eval(t, p, `requestAnimationFrame(() => { window.ready = true })`)
+	waitFor(t, p, "window.ready", "true")
+	opts.Before = func(c *Context) {
+		v, err := c.Evaluate(`label.textContent = "iiiiiiiiii"; label.offsetWidth`)
+		if err != nil || v.String() != "120" {
+			t.Errorf("first width = %v, want 120 (err %v)", v, err)
+		}
+	}
+	f, err := cp.Frame(opts)
+	if err != nil || f.Deferred {
+		t.Fatalf("first frame: deferred=%t err=%v", f.Deferred, err)
+	}
+	w := newTestWindow(t)
+	w.apply(f)
+	// 120px in the web font, 44px in Arial.
+	if got := w.compose(0, 0).RGBAAt(100, 10); got != (color.RGBA{B: 255, A: 255}) {
+		t.Errorf("first frame used fallback metrics: %v", got)
+	}
+}
+
+// A slow or late preload must not keep a page from rendering.
+func TestFontPreloadRenderTimeout(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, "<!doctype html><body>text")
+	start := time.Now()
+	if err := p.Do(func(c *Context) {
+		c.webFontState().preloads = 1
+		if !c.renderBlocked() {
+			t.Error("initial preload did not defer rendering")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eval(t, p, `requestAnimationFrame(() => { window.ready = true })`)
+	waitFor(t, p, "window.ready", "true")
+	if elapsed := time.Since(start); elapsed < fontBlockTimeout {
+		t.Errorf("frame ran before the timeout after %v", elapsed)
+	}
+	if err := p.Do(func(c *Context) {
+		if c.renderBlocked() {
+			t.Error("still waiting for a slow font")
+		}
+		wf := c.webFontState()
+		wf.preloads = 0
+		c.renderBlocked()
+		wf.preloads = 1
+		if c.renderBlocked() {
+			t.Error("late preload blocked an already rendered page")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFontPreloadOrigins(t *testing.T) {
 	const doc = `<!doctype html><link rel=preload as=font href=https://a.test/mono.ttf crossorigin
 		onload="window.result='loaded'" onerror="window.result='error'">`

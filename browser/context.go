@@ -316,6 +316,8 @@ type docState struct {
 	// renderBlocked's answer at DOM version renderBlockVer (render_blocking.go)
 	renderBlockVer                 int
 	renderBlockSet, renderBlockVal bool
+	fontBlockDone                  bool // font hints can delay only the first rendering opportunity
+	fontBlockTimer                 int
 	parsing                        bool
 	fragments                      *nodeMap[bool]
 	templateContent                nodeMap[*html.Node]

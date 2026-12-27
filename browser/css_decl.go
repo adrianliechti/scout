@@ -187,7 +187,9 @@ func (d *cssStyleDecl) setProperty(name, value, priority string) {
 			return
 		}
 	}
-	if strings.TrimSpace(value) == "" {
+	// Only the empty string removes a declaration. Whitespace can be a
+	// valid empty value for a custom property, suppressing a var() fallback.
+	if value == "" {
 		d.removeProperty(name)
 		return
 	}

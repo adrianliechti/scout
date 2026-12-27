@@ -39,25 +39,24 @@ func (p *painter) svgRef(it *layout.DisplayItem) (r *svgRef, done func()) {
 	if p.sh != nil {
 		p.sh.svg.Lock()
 	}
-	sv.prepare()
 	z := styleZoom(b.Style)
 	bb := b.BorderBox()
-	w, h := bb.W/z, bb.H/z
 	x := it.Xform
-	if x.IsIdentity() {
-		x = layout.Xform{A: 1, D: 1}
-	}
 	ex, ey := x.Point(bb.X, bb.Y)
 	k := p.s * z
-	r = &svgRef{b: &svgBuild{s: sv, vw: w, vh: h, refs: map[*html.Node]bool{}, n: new(int)},
-		n: &svgNode{src: n, m: svgIdentity, box: frect{0, 0, w, h}, hasBox: 1},
-		m: svgMatrix{x.A * k, x.B * k, x.C * k, x.D * k, p.fx(b, ex), p.fy(b, ey)}}
-	r.p = &svgPainter{px: r.m.scale()}
+	r = sv.boxRef(n, bb.W/z, bb.H/z, svgMatrix{x.A * k, x.B * k, x.C * k, x.D * k, p.fx(b, ex), p.fy(b, ey)})
 	return r, func() {
 		if p.sh != nil {
 			p.sh.svg.Unlock()
 		}
 	}
+}
+
+func (s *SVG) boxRef(n *html.Node, w, h float64, m svgMatrix) *svgRef {
+	s.prepare()
+	return &svgRef{b: &svgBuild{s: s, vw: w, vh: h, refs: map[*html.Node]bool{}, n: new(int)},
+		n: &svgNode{src: n, m: svgIdentity, box: frect{0, 0, w, h}, hasBox: 1},
+		m: m, p: &svgPainter{px: m.scale()}}
 }
 
 func refURL(id string) string { return `url("#` + id + `")` }
@@ -82,19 +81,46 @@ func (p *painter) maskRef(it *layout.DisplayItem, id string, l *layout.Backgroun
 	}
 }
 
-// clipRef returns the coverage of the <clipPath> with an id over r, nil if
-// there is none.
-func (p *painter) clipRef(it *layout.DisplayItem, id string, area image.Rectangle) *image.Alpha {
+// clipRefs returns the coverage of the box's own <clipPath> and those
+// of its ancestors in an SVG drawing, nil if there are none.
+func (p *painter) clipRefs(it *layout.DisplayItem, area image.Rectangle) *image.Alpha {
 	r, done := p.svgRef(it)
 	if r == nil {
 		return nil
 	}
 	defer done()
-	c := r.b.clipPath(r.n.src, refURL(id))
-	if c == nil {
-		return nil
+	return r.clipRefs(it.Box.Style, area)
+}
+
+// InClip tests the SVG clip paths of a box at an untransformed point.
+// As in svgHits.node, center a sample of 1/16 px on the point.
+func (s *SVG) InClip(b *layout.Box, x, y float64) bool {
+	bb, z := b.BorderBox(), styleZoom(b.Style)
+	m := svgMatrix{16 * z, 0, 0, 16 * z, .5 - (x-bb.X)*16, .5 - (y-bb.Y)*16}
+	r := s.boxRef(b.Node, bb.W/z, bb.H/z, m)
+	mask := r.clipRefs(b.Style, image.Rect(0, 0, 1, 1))
+	defer giveMask(mask)
+	return mask == nil || mask.Pix[0] >= 100
+}
+
+func (r *svgRef) clipRefs(st *layout.Style, area image.Rectangle) *image.Alpha {
+	var mask *image.Alpha
+	if st.ClipRef != "" {
+		if c := r.b.clipPath(r.n.src, refURL(st.ClipRef)); c != nil {
+			mask = r.p.clipMask(c, r.n, r.m, area)
+		}
 	}
-	return r.p.clipMask(c, r.n, r.m, area)
+	for i := range st.DrawnClips {
+		d := &st.DrawnClips[i]
+		r.b.vw, r.b.vh = d.Viewport[0], d.Viewport[1]
+		if c := r.b.clipPath(r.n.src, refURL(d.Ref)); c != nil {
+			x, b := d.To, d.Box
+			m := r.m.mul(svgMatrix{x.A, x.B, x.C, x.D, x.E, x.F})
+			n := &svgNode{box: frect{b.X, b.Y, b.Right(), b.Bottom()}, hasBox: 1}
+			mask = both(mask, r.p.clipMask(c, n, m, area))
+		}
+	}
+	return mask
 }
 
 // filterRef returns the <filter> with an id for a box, nil if there is none

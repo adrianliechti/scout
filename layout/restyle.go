@@ -61,7 +61,7 @@ var layoutFields = func() []int {
 			"Color", "Decorations", "UnderlinePos", "InkOverlap", "EmphasisColor",
 			"PointerEvents", "TextFill", "TextStroke", "TextShadow",
 			"BgColor", "BgClip", "BgLayers", "MaskLayers", "BorderImage",
-			"Filter", "BackdropFilter", "Blend", "ClipShape", "ClipRef",
+			"Filter", "BackdropFilter", "Blend", "ClipShape", "ClipRef", "DrawnClips",
 			"BoxShadow", "Outline", "Resize", "ListStyleImage", "ObjectFit",
 			"ObjectPosition", "PlaceholderColor", "CaretColor", "NativeAppearance",
 			"DarkScheme", "transformOriginIgnore", "ClipKind", "ClipBox", "twins":

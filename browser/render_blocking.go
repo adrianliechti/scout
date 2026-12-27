@@ -2,6 +2,7 @@ package browser
 
 import (
 	"strings"
+	"time"
 
 	"github.com/adrianliechti/scout/html"
 )
@@ -9,6 +10,10 @@ import (
 // renderBlockTimeout bounds, in milliseconds after the time origin, how
 // long a document stays render-blocked.
 const renderBlockTimeout = 10000
+
+// A preloaded font can avoid a layout in the fallback face. As in Chrome,
+// give those downloads up to 100 ms from the first rendering opportunity.
+const fontBlockTimeout = 100 * time.Millisecond
 
 // renderBlocked reports whether the document is render-blocked (the HTML
 // standard's term), which holds back its rendering opportunities: the
@@ -25,18 +30,37 @@ func (c *Context) renderBlocked() bool {
 	if c.cssRenderBlocking() {
 		return true
 	}
-	if c.mainParser == nil {
+	if c.mainParser != nil {
+		if docBody(c.doc) == nil {
+			return true
+		}
+		if c.renderBlockVer != c.treeVersion || !c.renderBlockSet {
+			c.renderBlockVer, c.renderBlockSet = c.treeVersion, true
+			c.renderBlockVal = c.expectBlocks(c.doc)
+		}
+		if c.renderBlockVal {
+			return true
+		}
+	}
+	// A hint added after rendering has begun must never stop it again.
+	if c.fontBlockDone {
 		return false
 	}
-	if docBody(c.doc) == nil {
+	if wf := c.webfonts; wf != nil && wf.preloads > 0 {
+		// Run the timeout in order with font completions. A frame can
+		// otherwise overtake a download queued while a script was busy.
+		if c.fontBlockTimer == 0 {
+			c.fontBlockTimer = c.MainWorld().addTask(time.Now().Add(fontBlockTimeout), func() {
+				c.fontBlockDone = true
+			})
+		}
 		return true
 	}
-	if c.renderBlockVer == c.treeVersion && c.renderBlockSet {
-		return c.renderBlockVal
+	if c.fontBlockTimer != 0 {
+		c.MainWorld().clearTimer(c.fontBlockTimer)
 	}
-	c.renderBlockVer, c.renderBlockSet = c.treeVersion, true
-	c.renderBlockVal = c.expectBlocks(c.doc)
-	return c.renderBlockVal
+	c.fontBlockDone = true
+	return false
 }
 
 // expectBlocks reports whether a render-blocking <link rel=expect> in root's

@@ -498,6 +498,59 @@ func (p *painter) maskedDecorations(dst *image.RGBA, b *layout.Box, r layout.Rec
 	draw.Draw(dst, ar, layer, ar.Min, draw.Over)
 }
 
+// layerSize resolves background-size or mask-size in device pixels. An
+// SVG's viewBox gives it a ratio, but its rendering bounds are not its
+// natural dimensions. With only a ratio, auto fits as contain does.
+func (p *painter) layerSize(l *layout.BackgroundLayer, img image.Image, pos frect) (w, h float64) {
+	var ratio float64
+	if svg, ok := img.(*SVG); ok {
+		w, h, ratio = svg.NaturalSize()
+		// A viewBox that stretches to its viewport imposes no ratio
+		// on a background whose dimensions are missing.
+		if (w == 0 || h == 0) && svg.preserveAspectRatio(svg.Root) == "none" {
+			ratio = 0
+		}
+	} else if img != nil {
+		w, h = float64(img.Bounds().Dx()), float64(img.Bounds().Dy())
+		ratio = w / h
+	}
+	if l.SizeKind == layout.SizeCover || l.SizeKind == layout.SizeContain || l.SizeKind == layout.SizeAuto && w == 0 && h == 0 {
+		if ratio == 0 {
+			return pos.w(), pos.h()
+		}
+		if (pos.w() > pos.h()*ratio) == (l.SizeKind == layout.SizeCover) {
+			return pos.w(), pos.w() / ratio
+		}
+		return pos.h() * ratio, pos.h()
+	}
+	scale := p.s
+	if l.Density > 0 {
+		scale /= l.Density
+	}
+	w, h = w*scale, h*scale
+	// One specified side sizes its auto counterpart from the ratio,
+	// else that side keeps its natural dimension or fills the area.
+	autoW := l.SizeKind == layout.SizeAuto || l.W.IsAuto()
+	autoH := l.SizeKind == layout.SizeAuto || l.H.IsAuto()
+	if !autoW {
+		w = res(l.W, pos.w()/p.s) * p.s
+	}
+	if !autoH {
+		h = res(l.H, pos.h()/p.s) * p.s
+	}
+	if autoW && ratio > 0 && (w == 0 || !autoH) {
+		w = h * ratio
+	} else if autoW && w == 0 {
+		w = pos.w()
+	}
+	if autoH && ratio > 0 && (h == 0 || !autoW) {
+		h = w / ratio
+	} else if autoH && h == 0 {
+		h = pos.h()
+	}
+	return w, h
+}
+
 // imageLayers paints image layers (background or mask) of a box, bottom
 // layer first; over canvas, if not nil, rather than in the box.
 func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.BackgroundLayer, bg *bgArea, canvas *image.Rectangle) {
@@ -534,49 +587,7 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		if pos.empty() || clip.empty() {
 			continue
 		}
-		// tile size
-		var nw, nh float64 // natural size in device px
-		if img != nil {
-			nw, nh = float64(img.Bounds().Dx())*p.s, float64(img.Bounds().Dy())*p.s
-			if l.Density > 0 {
-				nw, nh = nw/l.Density, nh/l.Density
-			}
-		} else {
-			nw, nh = pos.w(), pos.h()
-		}
-		tw, th := nw, nh
-		switch l.SizeKind {
-		case layout.SizeCover, layout.SizeContain:
-			if img != nil && nw > 0 && nh > 0 {
-				sx, sy := pos.w()/nw, pos.h()/nh
-				f := math.Max(sx, sy)
-				if l.SizeKind == layout.SizeContain {
-					f = math.Min(sx, sy)
-				}
-				tw, th = nw*f, nh*f
-			} else {
-				tw, th = pos.w(), pos.h()
-			}
-		case layout.SizeExplicit:
-			wAuto, hAuto := l.W.IsAuto(), l.H.IsAuto()
-			if !wAuto {
-				tw = res(l.W, pos.w()/p.s) * p.s
-			}
-			if !hAuto {
-				th = res(l.H, pos.h()/p.s) * p.s
-			}
-			if wAuto && !hAuto && nh > 0 {
-				tw = th * nw / nh
-				if img == nil {
-					tw = pos.w()
-				}
-			} else if hAuto && !wAuto && nw > 0 {
-				th = tw * nh / nw
-				if img == nil {
-					th = pos.h()
-				}
-			}
-		}
+		tw, th := p.layerSize(l, img, pos)
 		if tw < 0.5 || th < 0.5 {
 			continue
 		}
