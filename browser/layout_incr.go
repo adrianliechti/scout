@@ -252,6 +252,13 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				delete(ly.pseudo, k)
 			}
 		}
+		if isTag(n, "details") {
+			k := cssStyleKey{n, "details-content"}
+			if e, ok := ly.pseudo[k]; ok {
+				oldPseudo[k] = e
+				delete(ly.pseudo, k)
+			}
+		}
 		if isTag(n, "input") {
 			for _, p := range [...]string{fileButton, layout.SpinButton, layout.ClearButton, layout.PickerIndicator, layout.SwatchWrapper, layout.Swatch} {
 				k := cssStyleKey{n, p}
@@ -451,7 +458,9 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 		if !c.isConnected(k.n) || skipped(k.n) {
 			continue
 		}
-		if k.pseudo == "backdrop" { // (a box of the root's, not of its element's)
+		// These pseudo-elements aren't part of the before/after boxes
+		// restyled in place.
+		if k.pseudo == "backdrop" || k.pseudo == "details-content" {
 			if s.PseudoStyle(k.n, k.pseudo) != e.ls {
 				self[k.n] = true
 			}

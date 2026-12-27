@@ -389,3 +389,28 @@ func TestQuirksPercentageHeight(t *testing.T) {
 		t.Errorf("standards mode height %s", got)
 	}
 }
+
+// In quirks and limited-quirks modes only text on the current line
+// gives an unpadded inline its font height. A br alone still has a line.
+func TestLineHeightQuirks(t *testing.T) {
+	const markup = `<style>div{font:20px/30px Arial}span{font:10px/10px Arial}i{font:30px/40px Arial}</style>
+<div><span>X</span></div><div><i><span>X</span></i></div><div>X<i> </i></div>
+<div><img width=4 height=5><br></div><div><br></div><div><span>X</span> <span>X</span></div>
+<div>X<i style="padding-left:1px"></i></div><div><span style="vertical-align:50px">X</span></div>
+<div><i><span>X</span><br></i></div><div><i><img width=4 height=5><br></i></div>`
+	const quirks = "10 10 30 5 30 30 40 10 10 5 0"
+	for _, tc := range []struct{ doctype, want string }{
+		{"", quirks},
+		{`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">`, quirks},
+		{`<!DOCTYPE html>`, "30 40 40 30 30 30 40 66 40 40 22"},
+	} {
+		_, p := newTestPage(t)
+		if err := p.SetContent(context.Background(), tc.doctype+markup); err != nil {
+			t.Fatal(err)
+		}
+		got := eval(t, p, `[...document.querySelectorAll("div"), document.querySelector("br")].map(el=>el.getBoundingClientRect().height).join(" ")`)
+		if got != tc.want {
+			t.Errorf("%q: heights %s, want %s", tc.doctype, got, tc.want)
+		}
+	}
+}

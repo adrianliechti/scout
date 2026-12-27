@@ -428,7 +428,7 @@ func (c *Context) cssNatives() *js.Object {
 			pseudo = strings.ToLower(strings.TrimSpace(toStr(v)))
 			pseudo = strings.TrimPrefix(strings.TrimPrefix(pseudo, ":"), ":")
 			switch pseudo {
-			case "before", "after", "marker", "placeholder", "first-line", "first-letter", "selection", "backdrop", "file-selector-button":
+			case "before", "after", "marker", "details-content", "placeholder", "first-line", "first-letter", "selection", "backdrop", "file-selector-button":
 			case "":
 			default:
 				pseudo = "invalid"

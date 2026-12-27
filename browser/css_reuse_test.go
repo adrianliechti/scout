@@ -115,10 +115,11 @@ li { width: max-content }
 		{`pp.dataset.x = ''; pp.offsetWidth`, "0"},
 		{`li2.offsetWidth === li1.offsetWidth`, "true"},
 		{`const w = li2.offsetWidth; for (let i = 0; i < 9; i++) ul.prepend(document.createElement('li')); li2.offsetWidth > w`, "true"},
-		// the content of a closed <details> is not rendered
-		{`dc.offsetHeight`, "0"},
-		{`det.open = true; dc.offsetHeight > 0`, "true"},
-		{`det.open = false; dc.offsetHeight`, "0"},
+		// Closed details keep measurable contents. Only opening the
+		// disclosure makes them visible and adds to the details' height.
+		{`const closed = det.offsetHeight; !dc.checkVisibility() && dc.offsetHeight > 0`, "true"},
+		{`det.open = true; dc.checkVisibility() && det.offsetHeight === closed + dc.offsetHeight`, "true"},
+		{`det.open = false; !dc.checkVisibility() && dc.offsetHeight > 0 && det.offsetHeight === closed`, "true"},
 	}
 	for _, tc := range cases {
 		if got := eval(t, p, tc.src); got != tc.want {
@@ -408,6 +409,36 @@ func TestCSSInlineStyleKeepsMatches(t *testing.T) {
 	} {
 		if got := eval(t, p, tc.js); got != tc.want {
 			t.Errorf("%s = %q, want %q", tc.js, got, tc.want)
+		}
+	}
+}
+
+func TestDetailsContentGeometry(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+	body {margin:0; font:16px/24px Arial}
+	details {width:320px} summary {padding:4px}
+	#box, #tail {height:40px;background:red}
+	#after {height:200px;background:blue}
+	</style><details id=outer><div id=box tabindex=0>hidden</div>
+	<summary>Summary</summary>
+	<details id=child><summary>Child</summary><div id=tail>tail</div></details>
+	</details><div id=after>After</div>`)
+	const state = `(() => {
+		const s = getComputedStyle(outer,"::details-content");
+		const ys = [box, child, tail, after].map(el => el.getBoundingClientRect().y);
+		box.focus();
+		return [s.display, s.contentVisibility, outer.offsetHeight, box.offsetHeight, ...ys,
+			document.elementFromPoint(10,50).id, box.checkVisibility(), document.activeElement === box, box.innerText].join('/');
+	})()`
+	for _, tc := range []struct{ change, want string }{
+		{"", "block/hidden/32/40/32/72/104/32/after/false/false/"},
+		{"outer.open = true;", "block/visible/104/40/32/72/104/104/box/true/true/hidden"},
+		{"box.blur(); outer.open = false; box.style.height='70px';", "block/hidden/32/70/32/102/134/32/after/false/false/"},
+		{"outer.open = child.open = true;", "block/visible/174/70/32/102/134/174/box/true/true/hidden"},
+	} {
+		if got := eval(t, p, tc.change+state); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.change, got, tc.want)
 		}
 	}
 }

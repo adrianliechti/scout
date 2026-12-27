@@ -546,16 +546,45 @@ func summaryFirst(kids []*html.Node) []*html.Node {
 }
 
 func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
-	kidsOK := bd.kidsReusable(b)
-	closed := n.Namespace == "" && n.Data == "details" && !hasAttr(n, "open") // (its elements have no display)
 	kids := bd.children(n)
-	if n.Namespace == "" && n.Data == "details" {
+	if isTag(n, "details") {
 		kids = summaryFirst(kids)
+		if len(kids) > 0 && isTag(kids[0], "summary") {
+			bd.addNodes(b, n, st, kids[:1])
+			kids = kids[1:]
+		}
+		// The rest of the children are in a single ::details-content
+		// box. While closed it has size containment, so their geometry
+		// remains available without contributing height or painting.
+		var cs *Style
+		if bd.ps != nil {
+			cs = bd.ps.PseudoStyle(n, "details-content")
+		}
+		switch {
+		case cs == nil:
+			if !hasAttr(n, "open") {
+				return
+			}
+		case cs.Display == DisplayNone:
+			return
+		case cs.Display != DisplayContents:
+			pb := pseudoBox(b, n, "details-content", cs)
+			pb.skip = cs.ContentVisibility == CVHidden
+			bd.addNodes(pb, n, cs, kids)
+			bd.fixup(pb)
+			b.add(pb)
+			return
+		}
 	}
+	bd.addNodes(b, n, st, kids)
+}
+
+func (bd *builder) addNodes(b *Box, n *html.Node, st *Style, kids []*html.Node) {
+	kidsOK := bd.kidsReusable(b)
 	for _, c := range kids {
 		switch c.Type {
 		case html.TextNode:
-			if c.Data == "" || closed {
+			if c.Data == "" {
 				continue
 			}
 			t := &Box{Node: c, Style: st, kind: kText, inlineLevel: true, styleOf: n}
@@ -590,16 +619,7 @@ func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
 	}
 }
 
-// pseudo adds the box of n's ::before or ::after to b, and returns the
-// pseudo-element's style (nil: it has none).
-func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
-	if bd.ps == nil {
-		return nil
-	}
-	st := bd.ps.PseudoStyle(n, which)
-	if st == nil || st.Display == DisplayNone || st.Display == DisplayContents && st.Content == "" && st.ContentImage == "" {
-		return st
-	}
+func pseudoBox(b *Box, n *html.Node, which string, st *Style) *Box {
 	pb := &Box{Node: n, Style: st, Pseudo: which}
 	disp := st.Display
 	if st.isOutOfFlow() || st.Float != FloatNone || b.blockifiesItems() || b.kind == kReplaced {
@@ -625,6 +645,20 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind = kBlock
 		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid || b.kind == kReplaced || which == fileButton
 	}
+	return pb
+}
+
+// pseudo adds the box of n's ::before or ::after to b, and returns the
+// pseudo-element's style (nil: it has none).
+func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
+	if bd.ps == nil {
+		return nil
+	}
+	st := bd.ps.PseudoStyle(n, which)
+	if st == nil || st.Display == DisplayNone || st.Display == DisplayContents && st.Content == "" && st.ContentImage == "" {
+		return st
+	}
+	pb := pseudoBox(b, n, which, st)
 	if st.ContentImage != "" {
 		// A generated image is an inline child of the pseudo-element.
 		// The pseudo-element's own width and height don't resize it.

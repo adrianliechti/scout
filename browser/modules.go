@@ -281,9 +281,17 @@ func (c *Context) startModuleGraph(r *scriptRun) {
 			ready(nil, err)
 		}
 	}
+	// The preload scanner may already have the entry script, just
+	// as it may have an import (fetchModule). Prepare the graph now
+	// so a ready deferred module can run at the end of parsing. Its
+	// execution still follows the script element's normal ordering.
 	if r.external {
-		c.afterScript(r.fetch, load)
-	} else {
-		load()
+		select {
+		case <-r.fetch.done:
+		default:
+			c.afterScript(r.fetch, load)
+			return
+		}
 	}
+	load()
 }

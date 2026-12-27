@@ -1014,8 +1014,7 @@ type Style struct {
 	// LineHeightZero is line-height: 0 (both fields above are 0 then,
 	// which alone means normal).
 	LineHeightZero bool
-	// LineHeightMin: no line is lower than the font's normal one (Chrome:
-	// the text of an <input>).
+	// LineHeightMin applies the minimum line height of a text input.
 	LineHeightMin bool
 	LetterSpacing float64
 	WordSpacing   float64

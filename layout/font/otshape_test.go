@@ -69,3 +69,46 @@ func TestSyllableMachine(t *testing.T) {
 		}
 	}
 }
+
+// A font's kern feature can adjust the position and advance even of
+// a single glyph. Exercise the normal text path including a space.
+func TestSinglePositionKern(t *testing.T) {
+	f, err := Parse(embeddedData(t, "LiberationSans-Regular"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	space, a := f.glyph(' ').g, f.glyph('A').g
+	var data []byte
+	for _, x := range []uint16{
+		1, 0, 10, 30, 44, // GPOS header
+		1, 0x6c61, 0x746e, 8, 4, 0, 0, 0xffff, 1, 0, // latn
+		1, 0x6b65, 0x726e, 8, 0, 1, 0, // kern
+		1, 4, 1, 0, 1, 8, // SinglePos
+		1, 10, 5, 15, 30, // xPlacement and xAdvance
+		1, 2, space, a,
+	} {
+		data = append(data, byte(x>>8), byte(x))
+	}
+	o := f.ot()
+	o.gsub = otTable{}
+	o.gpos = parseOTTable(data, false, o)
+	f.kern = kernTable{}
+	for _, disabled := range []bool{false, true} {
+		r := f.NewRun(f.upem)
+		r.NoKern, r.WordSpacing = disabled, 7
+		for _, s := range []string{"A", " "} {
+			g, n, _, adv := r.GlyphCluster(s)
+			want := f.Advance(rune(s[0]), f.upem)
+			if s == " " {
+				want += 7
+			}
+			x := 0.0
+			if !disabled {
+				x, want = 15, want+30
+			}
+			if n != 1 || adv != want || g.X != x {
+				t.Errorf("%q NoKern=%t: length %d, x %g, advance %g, want 1, %g, %g", s, disabled, n, g.X, adv, x, want)
+			}
+		}
+	}
+}

@@ -101,11 +101,14 @@ func label(img *image.RGBA, x, y int, s string) {
 // Element boxes
 
 type elem struct {
-	Path  string            `json:"p"`
-	Tag   string            `json:"t"`
-	Sel   string            `json:"s"`
-	Rect  [4]float64        `json:"r"` // x, y, width, height in document coordinates
-	Style map[string]string `json:"st"`
+	Lines  int               `json:"lines"`
+	Hidden bool              `json:"hidden"`
+	View   bool              `json:"view"`
+	Path   string            `json:"p"`
+	Tag    string            `json:"t"`
+	Sel    string            `json:"s"`
+	Rect   [4]float64        `json:"r"` // x, y, width, height in document coordinates
+	Style  map[string]string `json:"st"`
 }
 
 func parseDump(s string) ([]elem, error) {

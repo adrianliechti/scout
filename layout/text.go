@@ -156,8 +156,11 @@ func (lc *lctx) metrics(st *Style) *fmetrics {
 	}
 	unit := func(v float64) float64 { return math.Floor(float64(float32(v))*64) / 64 } // (a float, then a LayoutUnit)
 	m.lh, m.normal = unit(m.lh), unit(fm.LineHeight)
-	if st.LineHeightMin {
-		m.lh = math.Max(m.lh, fm.LineHeight)
+	// A text input resets a too-small line to normal. Test the
+	// integer line height against the font size, not the often much
+	// taller normal line of the particular face.
+	if st.LineHeightMin && math.Floor(m.lh) <= math.Round(size) {
+		m.lh = m.normal
 	}
 	m.space = f.Advance(' ', size) + st.WordSpacing + st.LetterSpacing
 	if st.CentralBaseline() {
@@ -372,12 +375,13 @@ func IconLigatures(st *Style, s string) bool {
 	if !st.IconFont {
 		return false
 	}
-	if st.Face == nil {
-		return true
-	}
 	for _, r := range s {
 		switch {
-		case r == ' ' || r == '\t' || r == '\n' || r == 0xa0:
+		case r == ' ' || r == '\t' || r == '\n' || r == 0xa0 || font.IsZeroWidth(r):
+			// Icon elements often have a zero-width placeholder beside
+			// the actual icon in ::before. It never names a ligature.
+		case st.Face == nil:
+			return true
 		case r < 0x80 && (r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r == '-'):
 			return true
 		case !st.Face.Covers(r):

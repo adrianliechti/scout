@@ -848,12 +848,17 @@ func lineOverflows(atoms []atom, x, w float64) bool {
 	return false
 }
 
+// hasText tests a text atom for text other than collapsible spaces.
+func (a atom) hasText(d *ifcData) bool {
+	return a.twe > a.ts || a.w > 0 || a.forced ||
+		a.te > a.ts && !d.items[a.it].box.Style.WhiteSpace.collapsesSpaces()
+}
+
 func lineHasContent(d *ifcData, atoms []atom) bool {
 	for _, a := range atoms {
 		switch a.kind {
 		case iText:
-			if a.twe > a.ts || a.w > 0 || a.forced ||
-				a.te > a.ts && !d.items[a.it].box.Style.WhiteSpace.collapsesSpaces() {
+			if a.hasText(d) {
 				return true // a line ending in a preserved newline has a height
 			}
 		case iAtomic, iBreak:
@@ -1334,6 +1339,9 @@ trailing:
 			fr := Frag{Line: lineIdx}
 			fr.rx, fr.ry, fr.W, fr.H = cx, by+ps-m.asc, 0, m.asc+m.desc
 			fr.rb = by + ps
+			if ext.emptyBreak {
+				fr.ry, fr.H = fr.rb, 0
+			}
 			it.box.Frags = append(it.box.Frags, fr)
 		default:
 			flushText(cx)

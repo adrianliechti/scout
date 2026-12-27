@@ -110,8 +110,9 @@ type cssRule struct {
 // The many ordinary style rules need none of the fields of at-rules
 // and individual keyframes.
 type cssAtRule struct {
-	reg *cssRegProp // of @property
-	fn  *cssFunction
+	features []featureBlock // nested blocks of @font-feature-values
+	reg      *cssRegProp    // of @property
+	fn       *cssFunction
 
 	name                         string // at-rule name (unknown rules), layer name, keyframes name, keyText
 	prelude                      string // raw prelude text (unknown rules, @page selector, @container/@scope text)
@@ -444,6 +445,7 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		switch raw.name {
 		case "font-feature-values":
 			r.kind = cssRuleFontFeatureValues
+			r.features = parseFeatureBlocks(raw.srcBody)
 		case "font-palette-values":
 			r.kind = cssRuleFontPaletteValues
 		case "view-transition":
@@ -949,7 +951,7 @@ func (r *cssRule) cssText() string {
 	case cssRuleProperty:
 		return cssDescriptorText("@property "+r.name, r.decls)
 	case cssRuleFontFeatureValues:
-		return cssDescriptorText("@font-feature-values "+r.prelude, r.decls)
+		return r.featureText()
 	case cssRuleFontPaletteValues:
 		return cssDescriptorText("@font-palette-values "+r.prelude, r.decls)
 	case cssRuleViewTransition:

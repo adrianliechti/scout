@@ -151,15 +151,22 @@ func (f *Font) Featured(set string) *Font {
 	return g
 }
 
-// withFeatures returns a font of f's data with features set.
-func (f *Font) withFeatures(set string, fs []Feature) *Font {
+// derive shares the face's immutable data, with separate caches.
+func (f *Font) derive() *Font {
 	g := &Font{file: f.file, class: f.class, bold: f.bold, ital: f.ital, embedded: f.embedded,
 		sf: f.sf, data: f.data, upem: f.upem, ascent: f.ascent, descent: f.descent, lineGap: f.lineGap,
 		xHeight: f.xHeight, capHeight: f.capHeight, avgCharWidth: f.avgCharWidth, maxCharWidth: f.maxCharWidth,
-		typoAscent: f.typoAscent, typoDescent: f.typoDescent, tall: f.tall, advUpem: f.advUpem,
+		typoAscent: f.typoAscent, typoDescent: f.typoDescent, tall: f.tall, trak: f.trak, advUpem: f.advUpem,
 		kern: f.kern, lig: f.lig, ccmp: f.ccmp, color: f.color, uvs: f.uvs, lazy: f.lazy, complex: f.complex,
-		base: f, feats: set, dense: f.dense, other: map[rune]glyphInfo{}}
+		overrides: f.overrides, dense: f.dense, other: map[rune]glyphInfo{}}
 	g.once.Do(func() {})
+	return g
+}
+
+// withFeatures returns a font of f's data with features set.
+func (f *Font) withFeatures(set string, fs []Feature) *Font {
+	g := f.derive()
+	g.base, g.feats = f, set
 	if g.subst = f.singles(set, fs); g.subst != nil {
 		var buf sfnt.Buffer
 		g.dense = slices.Clone(f.dense)

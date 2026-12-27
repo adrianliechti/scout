@@ -439,7 +439,7 @@ func (p *painter) drawIcons(dst *image.RGBA, s string, f *font.Font, obl bool, s
 		}
 		gx := x + pen
 		ix := math.Floor(gx)
-		gi := p.glyph(g.Font, g.ID, size, uint8(math.Floor((gx-ix)*4)), obl || g.Oblique, g.Bold)
+		gi := p.glyph(g.Font, g.ID, g.At(size), uint8(math.Floor((gx-ix)*4)), obl || g.Oblique, g.Bold)
 		if gi.mask != nil {
 			drawGlyphMask(dst, image.Pt(int(ix)+gi.off.X, SnapPixel(y)+gi.off.Y), gi.mask, c)
 		}

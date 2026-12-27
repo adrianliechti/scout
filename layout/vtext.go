@@ -56,7 +56,7 @@ func verticalCluster(run *font.Run, st *Style, s string) (int, float64) {
 	// glyph HarfBuzz substitutes for it
 	run.Break()
 	id := g.Font.VerticalGlyph(c, g.ID)
-	w := g.Font.VerticalAdvance(id, run.Size()) + run.LetterSpacing
+	w := g.Font.VerticalAdvance(id, g.At(run.Size())) + run.LetterSpacing
 	if c == ' ' || c == 0xa0 || c == 0x3000 {
 		w += run.WordSpacing
 	}

@@ -36,8 +36,9 @@ type Options struct {
 	// ScrollX and ScrollY are the viewport's scroll position, which the
 	// offsets of sticky positioned boxes depend on (see Tree.Scroll).
 	ScrollX, ScrollY float64
-	// QuirksMode enables HTML's percentage height calculation quirk.
-	QuirksMode bool
+	// QuirksMode enables HTML's percentage and line height quirks.
+	// LimitedQuirksMode enables just the line height quirks.
+	QuirksMode, LimitedQuirksMode bool
 }
 
 // Tree is a laid-out document.
@@ -106,7 +107,7 @@ func Layout(root *html.Node, s Styler, opt Options) *Tree {
 func Relayout(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bool, opt Options) *Tree {
 	opt = opt.defaults()
 	if prev == nil || prev.Root == nil || prev.boxes == nil || dirty == nil ||
-		prev.lc == nil || prev.lc.quirks != opt.QuirksMode ||
+		prev.lc == nil || prev.lc.quirks != opt.QuirksMode || prev.lc.quirkyLines != (opt.QuirksMode || opt.LimitedQuirksMode) ||
 		prev.vertical && (prev.Viewport.W != opt.ViewportWidth || prev.Viewport.H != opt.ViewportHeight) {
 		// (orthogonal flows read the viewport's size: layoutWMRoot)
 		return Layout(root, s, opt)
@@ -165,7 +166,8 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 		clear(t.boxes)
 		return t
 	}
-	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY, quirks: opt.QuirksMode}
+	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY, quirks: opt.QuirksMode,
+		quirkyLines: opt.QuirksMode || opt.LimitedQuirksMode}
 	t.lc = lc
 	lc.scroller, _ = s.(Scroller)
 	lc.drawer, _ = s.(Drawer)
@@ -481,11 +483,11 @@ func splitRects(pieces []*Box, xform func(*Box) Xform) []Rect {
 
 // lctx is the state of one layout pass.
 type lctx struct {
-	t      *Tree
-	vw, vh float64
-	sx, sy float64 // the viewport's scroll position
-	sticky bool    // the tree has sticky positioned boxes
-	quirks bool
+	t                   *Tree
+	vw, vh              float64
+	sx, sy              float64 // the viewport's scroll position
+	sticky              bool    // the tree has sticky positioned boxes
+	quirks, quirkyLines bool
 	// Line.shift and Line.over of the line finishLine placed last
 	lineShift float64
 	lineOver  bool

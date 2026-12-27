@@ -654,6 +654,9 @@ func (w *findWalk) children(p *html.Node, skipped bool) {
 }
 
 func (w *findWalk) node(n *html.Node, skipped bool) {
+	if closedDetailsChild(n) {
+		return
+	}
 	c := w.c
 	switch n.Type {
 	case html.TextNode:

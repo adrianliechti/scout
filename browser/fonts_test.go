@@ -371,7 +371,8 @@ func TestIconFonts(t *testing.T) {
 @font-face { font-family: 'Material Icons'; src: url(icons.ttf) format('truetype'); }
 body { margin: 0; background: white }
 span { font-family: 'Material Icons'; font-size: 48px; line-height: 1; position: absolute; top: 0; color: black }
-</style><span id=lig style="left: 0">home</span><span id=pua style="left: 100px">&#xe88a;</span><span id=none style="left: 200px">nosuchicon</span>`)
+#marker::before { content: "\e88a" }
+</style><span id=marker style="left:300px">&#x200b;</span><span id=lig style="left: 0">home</span><span id=pua style="left: 100px">&#xe88a;</span><span id=none style="left: 200px">nosuchicon</span>`)
 	site.files["a.test/icons.ttf"] = siteFile{typ: "font/ttf", body: icons}
 	p := fontNavigate(t, Options{}, site)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -396,7 +397,7 @@ span { font-family: 'Material Icons'; font-size: 48px; line-height: 1; position:
 	if a, b, c := ink(0), ink(100), ink(200); a < 300 || a != b || c != 0 {
 		t.Errorf("ink: ligature %d, private use %d, unknown %d", a, b, c)
 	}
-	if got := eval(t, p, `['lig','pua','none'].map(id => document.getElementById(id).getBoundingClientRect().width).join(' ')`); got != "48 48 48" {
+	if got := eval(t, p, `['lig','pua','none','marker'].map(id => document.getElementById(id).getBoundingClientRect().width).join(' ')`); got != "48 48 48 48" {
 		t.Errorf("widths: %s", got)
 	}
 }
@@ -524,4 +525,90 @@ body { font: 20px Arial }
 	measure("120,120,210,200,180")
 	eval(t, p, `document.getElementById("face").remove()`)
 	measure("111,111,201,200,180")
+}
+
+// The same source can supply several faces with distinct sizes and
+// baselines. Only its own text scales, including on a canvas.
+func TestFontFaceMetricOverrides(t *testing.T) {
+	site := newFontSite(t, `<!doctype html><style>
+@font-face { font-family: Base; src: url(mono.ttf) }
+@font-face { font-family: Small; src: url(mono.ttf); size-adjust: 50% }
+@font-face { font-family: Altered; src: url(mono.ttf); size-adjust: 50%; ascent-override: 70%; descent-override: 20%; line-gap-override: 10% }
+@font-face { font-family: Zero; src: url(mono.ttf); size-adjust: 0% }
+div { font: 40px Base; width:max-content }
+span { display:inline-block }
+</style><div>Testing<span></span></div><div style="font:20px Base">Testing<span></span></div>
+<div style="font-family:Small">Testing<span></span></div><div style="font-family:Altered">Testing<span></span></div>
+<div style="font-family:Zero">Testing<span></span></div><canvas></canvas>`)
+	p := fontNavigate(t, Options{}, site)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := p.ScreenshotImage(ctx, ScreenshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got := eval(t, p, `(() => {
+		const c = document.querySelector('canvas').getContext('2d');
+		const metrics = [...document.querySelectorAll('div')].map(el => {
+			const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+			c.font = s.fontSize + ' ' + s.fontFamily;
+			return [Math.round(r.width), Math.round(c.measureText('Testing').width), r.height, el.firstChild.nextSibling.getBoundingClientRect().y-r.y];
+		});
+		return [metrics[0].slice(0,2), String(metrics[1]) === String(metrics[2]), metrics[3], metrics[4]].join('/');
+	})()`)
+	if got != "168,168/true/84,84,20,15/0,0,0,0" {
+		t.Fatalf("face metrics = %s", got)
+	}
+}
+
+func TestNamedFontAlternates(t *testing.T) {
+	data, err := os.ReadFile("../layout/font/testdata/ot/WorkSans-Subset.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := newFontSite(t, `<!doctype html><style>
+	@font-face { font-family: Work; src: url(work.ttf) }
+	@font-face { font-family: Other; src: url(work.ttf) }
+	@font-feature-values "wOrK", Third { @styleset { Tall: 1; invalid: -1 } }
+	@media (max-width: 5px) { @font-feature-values Work { @styleset { Tall: 2 } } }
+	span {font:100px Work; font-variant-alternates:styleset(Tall)}
+	</style>
+	<span>g</span><span style="font-family:Other">g</span><span style="font-feature-settings:'ss01' 0">g</span>
+	<span style="font-variant-alternates:styleset(tall)">g</span><span style="font-variant-alternates:styleset(invalid)">g</span>`)
+	site.files["a.test/work.ttf"] = siteFile{typ: "font/ttf", body: data}
+	p := fontNavigate(t, Options{}, site)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := p.ScreenshotImage(ctx, ScreenshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	const widths = `[...document.querySelectorAll("span")].map(el=>Math.round(el.getBoundingClientRect().width)).join(" ")`
+	if got := eval(t, p, widths); got != "63 53 53 53 53" {
+		t.Errorf("widths: %s", got)
+	}
+	if got := eval(t, p, `document.styleSheets[0].cssRules[2].fontFamily='Other';`+widths); got != "53 63 53 53 53" {
+		t.Errorf("after changing family: %s", got)
+	}
+}
+
+func TestSizeAdjustWithMetricOverrides(t *testing.T) {
+	site := newFontSite(t, `<!doctype html><style>
+		@font-face {font-family: Adjust; src: url(mono.ttf);
+			ascent-override: 70%; descent-override: 20%; line-gap-override: 10% }
+		div {font: 40px Adjust; width: max-content}
+		#larger {font-size-adjust: ch-width 1}
+		#smaller {font-size-adjust: ch-width .5}
+		#control {font-size-adjust: from-font}
+	</style><div id=larger>0</div><div id=smaller>0</div><div id=control>0</div><div>0</div>`)
+	p := fontNavigate(t, Options{}, site)
+	if _, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	const sizes = `[...document.querySelectorAll("div")].map(el =>
+		[el.offsetWidth, el.offsetHeight, getComputedStyle(el).fontSize].join(",")).join("/")`
+	if got := eval(t, p, sizes); got != "40,67,40px/20,33,40px/24,40,40px/24,40,40px" {
+		t.Errorf("adjusted and unadjusted: %s", got)
+	}
+	if got := eval(t, p, `larger.style.fontSizeAdjust="none";`+sizes); got != "24,40,40px/20,33,40px/24,40,40px/24,40,40px" {
+		t.Errorf("removed adjustment: %s", got)
+	}
 }

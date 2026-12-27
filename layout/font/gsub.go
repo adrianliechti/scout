@@ -428,7 +428,7 @@ func (f *Font) Ligature(s string, size float64) (g Glyph, adv float64, ok bool) 
 	if seg != nil {
 		g.Bold, g.Oblique = seg.Bold, seg.Oblique
 	}
-	return g, float64(u[0].adv) * size / face.advUpem, true
+	return g, float64(u[0].adv) * face.advanceScale(size), true
 }
 
 // shapeCluster sets s, the characters of a cluster, in face f: their

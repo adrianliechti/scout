@@ -58,9 +58,44 @@ func (c *Context) renderBlocked() bool {
 	}
 	if c.fontBlockTimer != 0 {
 		c.MainWorld().clearTimer(c.fontBlockTimer)
+		c.fontBlockTimer = 0
+	}
+	// A high-priority compositor request can interrupt a short parse
+	// between two scripts, or overtake the parser's continuation after
+	// a style sheet arrived. Give work already ready to run at most
+	// one frame interval to finish before showing that partial layout.
+	if c.parserRunnable() {
+		now := time.Now()
+		if c.parserFrameDeadline.IsZero() {
+			c.parserFrameDeadline = now.Add(frameInterval)
+		}
+		if now.Before(c.parserFrameDeadline) {
+			return true
+		}
 	}
 	c.fontBlockDone = true
 	return false
+}
+
+// parserRunnable excludes waits on the network. A slow script, even
+// one blocking the parser, must not hold up painting the content above it.
+func (c *Context) parserRunnable() bool {
+	lp := c.mainParser
+	if lp == nil {
+		// The parser can also yield between ready deferred scripts.
+		return c.readyState == "interactive" && c.page != nil && c.page.ctx == c && c.page.resumeScripts != nil
+	}
+	if !lp.main || lp.stopped || lp.waiting && c.cssBlocksScripts() {
+		return false
+	}
+	if b := lp.blocking; b != nil && b.fetch != nil {
+		select {
+		case <-b.fetch.done:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // expectBlocks reports whether a render-blocking <link rel=expect> in root's
