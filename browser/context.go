@@ -195,6 +195,7 @@ type docState struct {
 	imgPreloads             map[string]*imageLoad   // unconsumed speculative image downloads (image_resource.go)
 	imgLoads                map[string]weak.Pointer[imageLoad]
 	imgLoadsMax             int             // when to drop those that are gone
+	imageView               *imageView      // of an image document (image_document.go)
 	specURLs                map[string]bool // URLs fetched while parsing (speculate.go)
 	scriptPos               nodeMap[[2]int]
 	handlerPos              nodeMap[[2]int]         // where handler attributes' code starts

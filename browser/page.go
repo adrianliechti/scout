@@ -1193,6 +1193,9 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	if res.pdf != nil {
 		c.showPDF(res.pdf)
 	}
+	if res.image != nil {
+		c.showImage(res.image)
+	}
 	c.charset = res.encoding // encoding.go
 	c.referrer = res.referrer
 	c.isolated = res.coop && res.coep && potentiallyTrustworthy(res.url) // window_surface.go

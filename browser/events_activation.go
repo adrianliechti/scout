@@ -45,6 +45,8 @@ func (c *Context) hasActivationBehavior(n *html.Node) bool {
 		return true
 	case c.hasControls(n):
 		return true // (its controls: media_controls.go)
+	case c.imageView != nil && n == c.imageView.img:
+		return true
 	}
 	return false
 }
@@ -107,6 +109,10 @@ func (c *Context) runActivation(act, target *html.Node, checkedChanged bool) {
 	}
 	if isSVGAnchor(act) {
 		c.followSVGLink(act)
+		return
+	}
+	if v := c.imageView; v != nil && act == v.img {
+		c.zoomImage()
 		return
 	}
 	if isMediaElement(act) {

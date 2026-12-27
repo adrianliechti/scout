@@ -225,6 +225,9 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 	if res.pdf != nil {
 		nc.showPDF(res.pdf)
 	}
+	if res.image != nil {
+		nc.showImage(res.image)
+	}
 	if nc.sandboxed(sandboxScripts) {
 		nc.scripting = false
 	}

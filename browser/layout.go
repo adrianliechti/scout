@@ -707,6 +707,13 @@ func (c *Context) viewportChanged(vw, vh float64) {
 		if c.page != nil {
 			c.page.closePopup()
 		}
+		if c.imageView != nil {
+			c.post(func() {
+				if !c.disposed {
+					c.updateImageStyle()
+				}
+			})
+		}
 		if !c.viewportQueued && c.page != nil {
 			c.viewportQueued = true
 			c.post(func() {

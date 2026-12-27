@@ -579,7 +579,7 @@ func (c *Context) updateImage(n *html.Node, attrChanged bool) {
 	if st.near && attrChanged {
 		st.near = imgIsLazy(n) && c.imageInLastViewport(n)
 	}
-	if pu, err := url.Parse(us); err == nil && (u.scheme == "blob" || c.imgDownloads(pu)) {
+	if pu, err := url.Parse(us); err == nil && (u.scheme == "blob" || c.imgDownloads(pu) || c.imageView != nil && n == c.imageView.img) {
 		c.imgFetch(n, st, pu, attrChanged)
 		return
 	}
@@ -658,7 +658,7 @@ func (c *Context) imgFetch(n *html.Node, st *imgState, u *url.URL, attrChanged b
 			return
 		}
 	}
-	if u.Scheme == "blob" {
+	if u.Scheme == "blob" && (l == nil || c.imageView == nil) {
 		entry, ok := c.localBlob(st.url)
 		if ok {
 			st.encoded, st.mime = entry.data, entry.typ
