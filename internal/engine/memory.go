@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -26,7 +27,18 @@ const (
 	// growth is the most the heap grows beyond its size on account of
 	// being small.
 	growth = 256 << 20
+	// room is the least that the heap can grow under a memory limit.
+	room = 128 << 20
 )
+
+// memoryLimit returns the memory limit for a heap of which live bytes are
+// in use, and other memory of Go's: limit, unless that leaves the heap less
+// than half its size to grow. Go would collect all the time to stay below a
+// limit that a page does not fit in, on half of all processors, and free
+// nothing.
+func memoryLimit(limit int64, live, other uint64) int64 {
+	return max(limit, int64(live+max(live/2, room)+other))
+}
 
 // gcPercent returns how much the heap may grow before the next collection,
 // in percent of what the last one left: twice its size up to growth, and
@@ -41,6 +53,8 @@ func gcPercent(live uint64) int {
 type memoryManager struct {
 	mu        sync.Mutex
 	percent   int
+	limit     int64 // the memory limit asked for, 0: none
+	limited   int64 // the one set
 	trimming  bool
 	quiet     *time.Timer
 	trimmed   time.Time
@@ -57,6 +71,9 @@ func ManageMemory() {
 	}
 	manageMemory.Do(func() {
 		m := &memoryManager{percent: 100}
+		if l := debug.SetMemoryLimit(-1); l != math.MaxInt64 {
+			m.limit, m.limited = l, l
+		}
 		m.quiet = time.AfterFunc(quietAfter, m.rest)
 		m.collected()
 		m.watch()
@@ -83,9 +100,20 @@ func heapMetric(name string) uint64 {
 
 // collected sets how far the heap grows to the next collection.
 func (m *memoryManager) collected() {
-	p := gcPercent(heapMetric("/gc/heap/live:bytes"))
+	live := heapMetric("/gc/heap/live:bytes")
+	p := gcPercent(live)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.limit > 0 {
+		other := heapMetric("/memory/classes/total:bytes")
+		for _, name := range []string{"/memory/classes/heap/released:bytes", "/memory/classes/heap/objects:bytes", "/memory/classes/heap/free:bytes"} {
+			other -= min(other, heapMetric(name))
+		}
+		if l := memoryLimit(m.limit, live, other); l != m.limited && (l == m.limit || max(l-m.limited, m.limited-l) > 16<<20) {
+			debug.SetMemoryLimit(l)
+			m.limited = l
+		}
+	}
 	if d := p - m.percent; d > 10 || d < -10 {
 		debug.SetGCPercent(p)
 		m.percent = p

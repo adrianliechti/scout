@@ -3,6 +3,7 @@ package main
 /*
 #include <stdlib.h>
 #include <stdint.h>
+#include <os/proc.h>
 #include "ui/frame.h"
 void location(uintptr_t id, const char *url, const char *title, int back, int forward, int loading);
 void keyboard(uintptr_t id, const char *kind);
@@ -22,9 +23,11 @@ import (
 func main() {}
 
 func init() {
-	// Leave room for UIKit, image buffers and the rest of the system.
-	// Go's soft limit may be exceeded by pages with a larger live heap.
-	debug.SetMemoryLimit(min(debug.SetMemoryLimit(-1), 512<<20))
+	// Leave room for UIKit, image buffers and the rest of the system: Go
+	// gets half of what the device lets the app use. ManageMemory exceeds
+	// this soft limit for pages with a larger live heap.
+	limit := min(max(int64(C.os_proc_available_memory()/2), 512<<20), 2<<30)
+	debug.SetMemoryLimit(min(debug.SetMemoryLimit(-1), limit))
 	engine.ManageMemory()
 }
 

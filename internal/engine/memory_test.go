@@ -18,6 +18,37 @@ func TestGCPercent(t *testing.T) {
 	}
 }
 
+// A page that does not fit in the memory limit still gets room to allocate
+// between collections.
+func TestMemoryLimit(t *testing.T) {
+	const mb = 1 << 20
+	for _, c := range []struct{ limit, live, other, want int64 }{
+		{512, 20, 10, 512}, {512, 250, 10, 512}, {512, 420, 20, 650}, {512, 1000, 20, 1520}, {2048, 1000, 20, 2048},
+	} {
+		if got := memoryLimit(c.limit*mb, uint64(c.live*mb), uint64(c.other*mb)); got != c.want*mb {
+			t.Errorf("limit %d MB, %d live: %d, want %d", c.limit, c.live, got/mb, c.want)
+		}
+	}
+	defer debug.SetGCPercent(debug.SetGCPercent(100))
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(64 * mb))
+	m := &memoryManager{percent: 100, limit: 64 * mb, limited: 64 * mb}
+	m.quiet = time.AfterFunc(time.Hour, func() {})
+	defer m.quiet.Stop()
+	page := make([]byte, 100*mb)
+	runtime.GC()
+	m.collected()
+	if l := debug.SetMemoryLimit(-1); l < 228*mb {
+		t.Errorf("limit of %d MB with 100 in use", l/mb)
+	}
+	runtime.KeepAlive(page)
+	page = nil
+	runtime.GC()
+	m.collected()
+	if l := debug.SetMemoryLimit(-1); l > 180*mb {
+		t.Errorf("limit of %d MB after they were freed", l/mb)
+	}
+}
+
 // The heap's growth is set after collections, and memory is returned to
 // the system when it rests, once.
 func TestMemoryManager(t *testing.T) {
