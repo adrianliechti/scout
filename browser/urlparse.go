@@ -138,9 +138,6 @@ func inPathSet(b byte) bool {
 func inUserinfoSet(b byte) bool {
 	return inPathSet(b) || b == '/' || b == ':' || b == ';' || b == '=' || b == '@' || (b >= '[' && b <= '^') || b == '|'
 }
-func inComponentSet(b byte) bool {
-	return inUserinfoSet(b) || (b >= '$' && b <= '&') || b == '+' || b == ','
-}
 
 const upperHex = "0123456789ABCDEF"
 

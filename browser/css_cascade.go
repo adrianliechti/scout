@@ -9,9 +9,7 @@ import (
 	"cmp"
 	"fmt"
 	"net/url"
-	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"weak"
@@ -35,7 +33,6 @@ type cssState struct {
 	links        map[*html.Node]*cssLinkState
 	moduleSheets map[*scriptFetch]*cssSheet
 	// document or shadow root -> adopted sheets
-	adopted    nodeMap[[]*cssSheet]
 	adoptedArr nodeMap[*js.Object]
 
 	sheetObjs  js.ObjectMap[*cssSheet]
@@ -93,16 +90,15 @@ type cssState struct {
 	hintBlocks  map[string]*cssDeclBlock         // hint blocks by text
 	quirkBlocks map[string]*cssDeclBlock
 	// style invalidation (css_invalidate.go)
-	accounted  int  // the mutationVersion the cached styles reflect
-	dropAll    bool // a mutation dropped every style
-	stale      bool // the sheets of a scope may have changed (cssScope.stale)
-	looked     int  // what the walks for changed rules looked at since the last validation (css_invalidate_rules.go)
-	resets     int  // changes that no compiled rule or computed value outlives (cssChanged)
-	validMut   int  // mutationVersion at the last validation
-	formState  bool // a compiled selector reads form state (formStateChanged)
-	fontUnits  bool // font metrics changed since styles were last read
-	layoutSize int  // elements in the last layout (layout.go)
-	pinned     bool // validated for a layout pass (layout.go)
+	accounted int  // the mutationVersion the cached styles reflect
+	dropAll   bool // a mutation dropped every style
+	stale     bool // the sheets of a scope may have changed (cssScope.stale)
+	looked    int  // what the walks for changed rules looked at since the last validation (css_invalidate_rules.go)
+	resets    int  // changes that no compiled rule or computed value outlives (cssChanged)
+	validMut  int  // mutationVersion at the last validation
+	formState bool // a compiled selector reads form state (formStateChanged)
+	fontUnits bool // font metrics changed since styles were last read
+	pinned    bool // validated for a layout pass (layout.go)
 	// while pinned: the elements that match the start of an @scope, of an
 	// element and its ancestors, the nearest first (cssStartRoots)
 	startRoots map[cssScopeRootsKey][]*html.Node
@@ -112,8 +108,9 @@ type cssState struct {
 	droppedAll bool
 	// subtrees that were dropped whole and had nothing computed in them
 	// since: dropping them again finds nothing (cssInvalidator.drop)
-	cleared map[*html.Node]struct{}
-	candBuf []int
+	cleared       map[*html.Node]struct{}
+	candBuf       []int
+	docCandidates map[cssCandidateKey]*cssCandidates // document's current rule index only
 	// the form controls whose state changed since the last validation
 	// (formAll: too many) (css_invalidate_form.go)
 	formChanged []*html.Node
@@ -122,7 +119,6 @@ type cssState struct {
 	definedChanged []*html.Node
 	definitions    uint64
 
-	ruleSeq    int
 	registered map[string]*cssRegProp
 	delays     int      // load-event delays held by style sheet loads
 	inflight   int      // style sheet downloads not applied yet (css_link.go)
@@ -284,6 +280,8 @@ rt { line-height: normal; text-emphasis: none; text-indent: 0; }
 ruby > rt { display: ruby-text; font-size: 50%; text-align: start; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: inside disclosure-closed; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+details::details-content { display: block; }
+details:not([open])::details-content { content-visibility: hidden; }
 ::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; text-transform: none; text-indent: 0 !important; }
 slot { display: contents; }
 body { margin: 8px; }
@@ -436,11 +434,6 @@ func cssUserAgentSheet() *cssSheet {
 
 // ---------------------------------------------------------------------------
 // Sheets of a tree scope
-
-// cssTreeRoot returns the document or shadow root n is in.
-func (c *Context) cssTreeRoot(n *html.Node) *html.Node {
-	return rootOf(n)
-}
 
 // isCSSStyleElement reports whether n is a <style> that has a style sheet.
 func cssStyleTypeOK(n *html.Node) bool {
@@ -651,8 +644,8 @@ type cssScope struct {
 	partStates   bool  // one has a state after it (::part(p):hover)
 	layers       *cssLayer
 	hasState     bool
-	hasForm      bool
 	fontFaces    []*cssRule
+	fontValues   *featureValues
 	keyframes    []*cssRule
 	properties   []*cssRule
 	tryRules     []*cssRule       // @position-try rules (css_anchor.go)
@@ -821,15 +814,6 @@ func (c *Context) cssFormFingerprint() uint64 {
 	return c.formChanges
 }
 
-// cssNodeHash mixes a node's address (state fingerprints).
-func cssNodeHash(n *html.Node) uint64 {
-	x := uint64(reflect.ValueOf(n).Pointer())
-	x ^= x >> 33
-	x *= 0xff51afd7ed558ccd
-	x ^= x >> 33
-	return x
-}
-
 var cssUAScope struct {
 	once  sync.Once
 	scope *cssScope
@@ -922,6 +906,9 @@ func (c *Context) cssTreeScope(st *cssState, root *html.Node) *cssScope {
 	sc.sheets = sheets
 	sc.adopted = c.cssAdoptedSheets(root)
 	st.scopes[root] = sc
+	if root == c.doc {
+		st.docCandidates = nil
+	}
 	if old != nil {
 		st.version++
 		if root == c.doc && c.unitReads.font != 0 && (len(sc.fontFaces) != 0 || len(old.fontFaces) != 0) {
@@ -991,10 +978,9 @@ type cssCompiler struct {
 	bases map[*cssSheet]*url.URL
 	// layer statements in non-matching conditions must not register: the
 	// first pass collects the layer tree from active rules only
-	collectOnly bool
-	cq          *cssContainerCond // the @container rules around the rules added
-	entries     []cssEntry        // unused storage local to this compilation
-	added       int
+	cq      *cssContainerCond // the @container rules around the rules added
+	entries []cssEntry        // unused storage local to this compilation
+	added   int
 }
 
 func cssCompileScope(c *Context, root *html.Node, sheets []*cssSheet, ua bool) *cssScope {
@@ -1164,6 +1150,8 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			}
 		}
 		cc.addRules(r.importSheet.rules, r.importSheet, l, nil, scope, depth+1)
+	case cssRuleFontFeatureValues:
+		cc.sc.addFeatureValues(r)
 	case cssRuleFontFace:
 		cc.sc.fontFaces = append(cc.sc.fontFaces, r)
 	case cssRuleKeyframes:
@@ -1318,17 +1306,11 @@ func (sc *cssScope) indexFor(pseudo string) *cssIndex {
 	return ix
 }
 
-// candidatesFor returns the entries for pseudo whose subject compound may
-// match n, in source order.
-func (sc *cssScope) candidatesFor(n *html.Node, pseudo string, buf []int) []int {
+func (sc *cssScope) lookupIndex(pseudo string) *cssIndex {
 	if pseudo == "" {
-		return sc.candidates(n, buf)
+		return &sc.cssIndex
 	}
-	ix := sc.pseudoIdx[pseudo]
-	if ix == nil {
-		return buf
-	}
-	return ix.candidates(n, buf)
+	return sc.pseudoIdx[pseudo]
 }
 
 // cssIndex finds the entries whose subject compound may match an element
@@ -1402,6 +1384,17 @@ func (ix *cssIndex) add(key string, idx int) {
 // candidates returns the entries whose subject compound may match n, in
 // source order.
 func (ix *cssIndex) candidates(n *html.Node, buf []int) []int {
+	buf = ix.gather(n, buf)
+	slices.Sort(buf)
+	return slices.Compact(buf)
+}
+
+// gather appends the matching buckets. Callers may cheaply reject
+// impossible entries before sorting and deduplicating the rest.
+func (ix *cssIndex) gather(n *html.Node, buf []int) []int {
+	if ix == nil {
+		return buf
+	}
 	buf = append(buf, ix.other...)
 	if p := n.Parent; p != nil && p.Type == html.DocumentNode {
 		buf = append(buf, ix.root...) // (a superset of what :root matches)
@@ -1443,16 +1436,7 @@ func (ix *cssIndex) candidates(n *html.Node, buf []int) []int {
 			buf = ix.appendBucket(buf, ix.byAttr[cssLowerASCII(key)])
 		}
 	}
-	buf = ix.appendBucket(buf, ix.byTag[cssLowerASCII(n.Data)])
-	sort.Ints(buf)
-	// dedupe
-	out := buf[:0]
-	for i, v := range buf {
-		if i == 0 || v != buf[i-1] {
-			out = append(out, v)
-		}
-	}
-	return out
+	return ix.appendBucket(buf, ix.byTag[cssLowerASCII(n.Data)])
 }
 
 // ---------------------------------------------------------------------------
@@ -1852,10 +1836,19 @@ func cssSameLayers(a, b []cssMatched) bool {
 // those of b that a does not have: all of both when those they share are in
 // another order.
 func cssMatchedDiff(a, b []cssMatched) []*cssMatched {
-	var out []*cssMatched
-	var as, bs []cssMatched // the shared ones
+	// Updating element.style usually changes just the final declaration
+	// block. Borrow the common prefix, with no capacity for append to
+	// overwrite the inputs if more matches follow a difference.
 	j := 0
-	for i := range a {
+	for j < len(a) && j < len(b) && a[j].same(&b[j]) {
+		j++
+	}
+	as, bs := a[:j:j], b[:j:j]
+	var out []*cssMatched
+	if j != len(a) || j != len(b) {
+		out = make([]*cssMatched, 0, 2)
+	}
+	for i := j; i < len(a); i++ {
 		k := j
 		for k < len(b) && !a[i].same(&b[k]) {
 			k++
@@ -2096,7 +2089,7 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 		ua := c.cssUAScope()
 		m := c.newSelMatcher(n, c.doc)
 		st := c.cssState()
-		buf := ua.candidatesFor(n, pseudo, st.takeCandBuf())
+		buf := ua.lookupIndex(pseudo).candidates(n, st.takeCandBuf())
 		for _, i := range buf {
 			e := ua.entries[i]
 			if e.pseudo != pseudo {
@@ -2144,23 +2137,11 @@ func (c *Context) cssMatchInto(out []cssMatched, n *html.Node, pseudo string) []
 	if c.shadowHosts.get(root) != nil {
 		m.host, m.hostRoot = c.shadowHosts.get(root), root
 	}
-	var bloom *cssBloom
 	st := c.css
-	buf := sc.candidatesFor(n, pseudo, st.takeCandBuf())
+	buf := c.cssAuthorCandidates(sc, n, pseudo, st.takeCandBuf())
 	defer func() { st.candBuf = buf }()
 	for _, i := range buf {
 		e := sc.entries[i]
-		if e.pseudo != pseudo {
-			continue
-		}
-		if e.anc != nil {
-			if bloom == nil {
-				bloom = c.cssAncestorBloom(c.css, n, sc.ancFeat)
-			}
-			if !bloom.hasAll(e.anc) {
-				continue
-			}
-		}
 		if ok, prox := c.cssEntryMatchesProx(m, e, n); ok {
 			out = append(out, cssMatched{block: e.block, layer: e.layer.rank, spec: e.spec, order: e.order, base: e.base, prox: prox})
 		}
@@ -2649,15 +2630,6 @@ func (c *Context) cssInlineBlock(n *html.Node) *cssDeclBlock {
 // ---------------------------------------------------------------------------
 // The cascade
 
-type cssWinner struct {
-	value     string
-	important bool
-	m         *cssMatched
-	found     bool
-	shorthand string
-	raw       string
-}
-
 // cssKey orders declarations: a greater key wins.
 type cssKey struct {
 	tier   int
@@ -2821,7 +2793,7 @@ func (b *cssDeclBlock) expand() {
 	for i := range b.decls {
 		d := &b.decls[i]
 		if d.pending == nil && cssWholeShorthands[d.name] != nil {
-			b.expandShorthands()
+			b.expandShorthands(i)
 			break
 		}
 	}
@@ -2841,9 +2813,19 @@ func (b *cssDeclBlock) expand() {
 	}
 }
 
-func (b *cssDeclBlock) expandShorthands() {
-	b.expandedList = make([]cssDecl, 0, len(b.decls))
-	b.expandedIndex = make(map[string]int, len(b.decls))
+func (b *cssDeclBlock) expandShorthands(first int) {
+	// Reserve the longhands up front. Declarations before first are
+	// already longhands. Duplicates can reduce the final count.
+	n := len(b.decls)
+	for i := first; i < len(b.decls); i++ {
+		d := &b.decls[i]
+		if longs := cssWholeShorthands[d.name]; d.pending == nil && len(longs) > 1 {
+			n += len(longs) - 1
+		}
+	}
+	n = min(n, len(b.decls)+len(cssProps))
+	b.expandedList = make([]cssDecl, 0, n)
+	b.expandedIndex = make(map[string]int, n)
 	put := func(d cssDecl) {
 		if i, ok := b.expandedIndex[d.name]; ok {
 			l := b.expandedList

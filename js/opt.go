@@ -880,7 +880,7 @@ func (r *Runtime) watchRun(base int) (ret Value, done bool) {
 			case OpReturn:
 				v = fr.stack[fr.sp-1]
 			case OpDerivedReturn:
-				v = r.derivedReturn(fr.stack[fr.sp-2], fr.stack[fr.sp-1])
+				v = derivedResult(fr.stack[fr.sp-2], fr.stack[fr.sp-1])
 			}
 			if len(r.frames)-1 == base {
 				return v, true
@@ -889,6 +889,14 @@ func (r *Runtime) watchRun(base int) (ret Value, done bool) {
 			continue
 		}
 		r.watch(fr, in)
+		if in.op == OpRegExp {
+			// Collect feedback for the following call separately. The
+			// interpreter can otherwise consume it along with this literal.
+			fr.stack[fr.sp] = objVal(r.newRegExpFromLiteral(fr.code.consts[in.a].str(), fr.code.consts[in.b].str()))
+			fr.sp++
+			fr.pc++
+			continue
+		}
 		if fr.code.jit.Load() != nil {
 			switch in.op {
 			case OpCall:

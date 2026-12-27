@@ -15,10 +15,10 @@ const uriUnescaped = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345
 func (r *Runtime) initURIFunctions() {
 	g := r.global
 	r.defineFunc(g, "encodeURI", 1, func(r *Runtime, this Value, args []Value) Value {
-		return strVal(r.uriEncode(r.toString(arg(args, 0)), uriReserved+uriUnescaped+"#"))
+		return strVal(r.uriEncode(r.toString(arg(args, 0)), &uriSafe))
 	})
 	r.defineFunc(g, "encodeURIComponent", 1, func(r *Runtime, this Value, args []Value) Value {
-		return strVal(r.uriEncode(r.toString(arg(args, 0)), uriUnescaped))
+		return strVal(r.uriEncode(r.toString(arg(args, 0)), &uriComponentSafe))
 	})
 	r.defineFunc(g, "decodeURI", 1, func(r *Runtime, this Value, args []Value) Value {
 		return strVal(r.uriDecode(r.toString(arg(args, 0)), uriReserved+"#"))
@@ -165,33 +165,82 @@ func decodeBase64Lenient(s []byte) []byte {
 	return out
 }
 
+// Each table contains only ASCII. A non-ASCII code point always needs escaping.
+func uriSet(chars string) (set [128]bool) {
+	for i := range chars {
+		set[chars[i]] = true
+	}
+	return
+}
+
+var (
+	uriSafe          = uriSet(uriReserved + uriUnescaped + "#")
+	uriComponentSafe = uriSet(uriUnescaped)
+)
+
 // uriEncode implements §19.2.6.5 Encode.
-func (r *Runtime) uriEncode(s *String, unescaped string) *String {
-	var b stringBuilder
+func (r *Runtime) uriEncode(s *String, unescaped *[128]bool) *String {
+	// Count the extra bytes up front. The result can be written directly
+	// into one ASCII string, or shared if there is nothing to escape.
 	n := s.Len()
-	for k := 0; k < n; k++ {
-		c := s.At(k)
-		if c < 128 && strings.IndexByte(unescaped, byte(c)) >= 0 {
-			b.writeUnit(c)
-			continue
+	size := n
+	if s.isASCII() {
+		a := s.ascii()
+		for i := 0; i < n; i++ {
+			if !unescaped[a[i]] {
+				size += 2
+			}
 		}
-		cp, w := s.codePointAt(k)
-		if cp >= 0xd800 && cp <= 0xdfff {
-			panic(r.newErrorException(errURI, "URI malformed", nil))
-		}
-		k += w - 1
-		var buf [4]byte
-		l := utf8.EncodeRune(buf[:], cp)
-		for _, x := range buf[:l] {
-			b.writeASCII("%" + strings.ToUpper(hex2(int(x))))
+	} else {
+		for i := 0; i < n; {
+			cp, w := s.codePointAt(i)
+			i += w
+			if cp < 128 && unescaped[cp] {
+				continue
+			}
+			length := utf8.RuneLen(cp)
+			if length < 0 {
+				panic(r.newErrorException(errURI, "URI malformed", nil))
+			}
+			size += 3*length - w
+			if size > maxStringLength {
+				panic(r.newRangeError("Invalid string length"))
+			}
 		}
 	}
-	return b.String()
+	if size == n {
+		return s
+	}
+	if size > maxStringLength {
+		panic(r.newRangeError("Invalid string length"))
+	}
+	result, dst := newASCII(size)
+	const hex = "0123456789ABCDEF"
+	for i := 0; i < n; {
+		cp, w := s.codePointAt(i)
+		i += w
+		if cp < 128 && unescaped[cp] {
+			dst[0] = byte(cp)
+			dst = dst[1:]
+			continue
+		}
+		var buf [utf8.UTFMax]byte
+		l := utf8.EncodeRune(buf[:], cp)
+		for _, x := range buf[:l] {
+			dst[0], dst[1], dst[2] = '%', hex[x>>4], hex[x&15]
+			dst = dst[3:]
+		}
+	}
+	return result
 }
 
 // uriDecode implements §19.2.6.6 Decode.
 func (r *Runtime) uriDecode(s *String, reserved string) *String {
+	if s.isASCII() && strings.IndexByte(s.ascii(), '%') < 0 {
+		return s
+	}
 	var b stringBuilder
+	first := 0
 	n := s.Len()
 	fail := func() { panic(r.newErrorException(errURI, "URI malformed", nil)) }
 	hexByte := func(k int) byte {
@@ -209,25 +258,20 @@ func (r *Runtime) uriDecode(s *String, reserved string) *String {
 		return byte(hv<<4 | lv)
 	}
 	for k := 0; k < n; k++ {
-		c := s.At(k)
-		if c != '%' {
-			b.writeUnit(c)
+		if s.At(k) != '%' {
 			continue
 		}
 		start := k
-		if k+2 >= n {
-			fail()
-		}
 		x := hexByte(k)
 		k += 2
+		if x < 0x80 && strings.IndexByte(reserved, x) >= 0 {
+			// Preserve the original spelling, including the case of hex digits.
+			continue
+		}
+		b.writeRange(s, first, start)
 		if x < 0x80 {
-			if strings.IndexByte(reserved, x) >= 0 {
-				for i := start; i <= k; i++ {
-					b.writeUnit(s.At(i))
-				}
-			} else {
-				b.writeUnit(uint16(x))
-			}
+			b.writeUnit(uint16(x))
+			first = k + 1
 			continue
 		}
 		var cnt int
@@ -241,7 +285,7 @@ func (r *Runtime) uriDecode(s *String, reserved string) *String {
 		default:
 			fail()
 		}
-		octets := []byte{x}
+		octets := [utf8.UTFMax]byte{x}
 		for j := 1; j < cnt; j++ {
 			k++
 			if k+2 >= n || s.At(k) != '%' {
@@ -252,15 +296,22 @@ func (r *Runtime) uriDecode(s *String, reserved string) *String {
 				fail()
 			}
 			k += 2
-			octets = append(octets, y)
+			octets[j] = y
 		}
-		cp, size := utf8.DecodeRune(octets)
-		if cp == utf8.RuneError || size != cnt || cp >= 0xd800 && cp <= 0xdfff {
+		cp, size := utf8.DecodeRune(octets[:cnt])
+		// Invalid UTF-8 consumes just one byte. U+FFFD itself is valid
+		// when encoded as the three-byte sequence EF BF BD.
+		if size != cnt {
 			fail()
 		}
 		b.writeRune(cp)
+		first = k + 1
 	}
-	return b.String()
+	if first == 0 {
+		return s
+	}
+	b.writeRange(s, first, n)
+	return b.take()
 }
 
 // ---------------------------------------------------------------------------
@@ -463,6 +514,7 @@ func (r *Runtime) initUint8Base64() {
 	}
 	r.defineFunc(proto, "setFromBase64", 1, func(r *Runtime, this Value, args []Value) Value {
 		ta := thisU8(this)
+		ta.store.requireWritable(r)
 		s := arg(args, 0)
 		if !s.IsString() {
 			panic(r.newTypeError("setFromBase64 requires a string"))
@@ -478,6 +530,7 @@ func (r *Runtime) initUint8Base64() {
 	})
 	r.defineFunc(proto, "setFromHex", 1, func(r *Runtime, this Value, args []Value) Value {
 		ta := thisU8(this)
+		ta.store.requireWritable(r)
 		s := arg(args, 0)
 		if !s.IsString() {
 			panic(r.newTypeError("setFromHex requires a string"))

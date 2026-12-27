@@ -1,6 +1,10 @@
 package layout
 
-import "github.com/adrianliechti/scout/html"
+import (
+	"slices"
+
+	"github.com/adrianliechti/scout/html"
+)
 
 // HTML in drawings: the content of the <foreignObject>s of an inline <svg>
 // is laid out in boxes below the replaced box of the <svg>. Each is a block
@@ -16,6 +20,12 @@ type Drawer interface {
 	Place(svg *html.Node, w, h float64) []Drawn
 }
 
+// A drawer can test the clip paths of a box it placed. The point is in
+// the box's coordinates, before its transform.
+type drawnClipTester interface {
+	InDrawnClip(b *Box, x, y float64) bool
+}
+
 // Drawn is where a drawing puts the box of one of its elements.
 type Drawn struct {
 	Node *html.Node
@@ -28,8 +38,20 @@ type Drawn struct {
 	// Inset is how far in from its edges (top, right, bottom, left) what
 	// it is in clips it, nil for no clip.
 	Inset *[4]float64
+	// Clips are the clip paths of the elements it is in.
+	Clips []DrawnClip
 	// Over: something of the drawing that follows it is over it.
 	Over bool
+}
+
+// DrawnClip is a clip path applied to an ancestor in the drawing. To maps
+// the ancestor's user space to the box's, before zoom. Box and Viewport
+// are the ancestor's object bounding box and viewport in that user space.
+type DrawnClip struct {
+	Ref      string
+	To       Xform
+	Box      Rect
+	Viewport [2]float64
 }
 
 // drawnStyle is the style of the box of an element of a drawing, whose
@@ -42,6 +64,7 @@ func drawnStyle(st *Style, d *Drawn) *Style {
 	s.ZIndex, s.ZAuto, s.FixedCB = 0, true, true
 	s.Margin = [4]Length{}
 	s.Opacity *= d.Opacity
+	s.DrawnClips = d.Clips
 	corner := Length{ZeroPct: true}
 	s.Transform = &Transform{A: d.To.A, B: d.To.B, C: d.To.C, D: d.To.D, E: d.To.E, F: d.To.F, Origin: [2]Length{corner, corner}}
 	if d.Inset != nil && s.ClipKind == ClipNone && s.ClipShape == nil {
@@ -103,7 +126,7 @@ func (lc *lctx) layoutDrawn(b *Box) {
 			}
 		}
 		if st := drawnStyle(ch.fsSrc, &d); st.Opacity != ch.Style.Opacity || !st.sameTransform(ch.Style) ||
-			st.ClipKind != ch.Style.ClipKind || st.ClipBox != ch.Style.ClipBox {
+			st.ClipKind != ch.Style.ClipKind || st.ClipBox != ch.Style.ClipBox || !slices.Equal(st.DrawnClips, ch.Style.DrawnClips) {
 			ch.Style = st
 		}
 		ch.col = 0

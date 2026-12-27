@@ -385,14 +385,14 @@ func cssParseLabFn(name string, children []cssValue) ([3]float64, float64, bool)
 	var v [3]float64
 	for i := range args {
 		if polar && i == 2 {
-			h, ok := cssHue(&args[i])
+			h, ok := cssHue(args[i])
 			if !ok {
 				return xyz, 0, false
 			}
 			v[2] = h
 			continue
 		}
-		n, u, ok := cssColorNumber(&args[i])
+		n, u, ok := cssColorNumber(args[i])
 		if !ok || (u != "" && u != "%" && u != "none") {
 			return xyz, 0, false
 		}

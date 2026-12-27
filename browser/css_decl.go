@@ -187,7 +187,9 @@ func (d *cssStyleDecl) setProperty(name, value, priority string) {
 			return
 		}
 	}
-	if strings.TrimSpace(value) == "" {
+	// Only the empty string removes a declaration. Whitespace can be a
+	// valid empty value for a custom property, suppressing a var() fallback.
+	if value == "" {
 		d.removeProperty(name)
 		return
 	}
@@ -206,6 +208,23 @@ func (d *cssStyleDecl) setProperty(name, value, priority string) {
 		}
 	}
 	b := d.block()
+	// Setting a single inline property replaces it in place or appends
+	// it. Compare the declaration itself, including its unrounded value,
+	// instead of serializing the whole block twice on each animation step.
+	// Shorthands and their expanded longhands can change other entries
+	// or how the block serializes.
+	if d.kind == sdInline && cssCanonicalProperty(name) == name &&
+		cssBlockExpansion(name) == nil && cssShorthandLonghands(name) == nil && cssExpandedShorthandOf(name) == "" {
+		i := b.find(name)
+		var old cssDecl
+		if i >= 0 {
+			old = b.decls[i]
+		}
+		if cssBlockSet(b, name, vals, priority == "important", false) && (i < 0 || b.decls[i] != old) {
+			d.changed()
+		}
+		return
+	}
 	before := b.exactText()
 	if !cssBlockSet(b, name, vals, priority == "important", false) {
 		return

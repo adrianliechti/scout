@@ -10,6 +10,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/net/html/atom"
 
@@ -172,6 +173,53 @@ type Tokenizer struct {
 	convertNUL bool
 	// allowCDATA is whether CDATA sections are allowed in the current context.
 	allowCDATA bool
+	// chars and attrs are what is left of the chunks that tokens' strings
+	// and attributes are allocated from.
+	chars []byte
+	attrs []Attribute
+}
+
+// Most strings and attribute lists of a document are tiny: the tokenizer
+// allocates them together, but few enough that what lives on after the rest
+// of its document or fragment doesn't keep much of it.
+const (
+	charsChunk = 1024
+	attrsChunk = 21 // (1 KB)
+)
+
+// text returns b as a string.
+func (z *Tokenizer) text(b []byte) string {
+	n := len(b)
+	if n == 0 {
+		return ""
+	}
+	if n > cap(z.chars) {
+		// (no string is much longer than its source)
+		size := min(charsChunk, len(z.buf)-z.raw.end+n)
+		if n > size/4 {
+			return string(b)
+		}
+		z.chars = make([]byte, 0, size)
+	}
+	s := z.chars[:n]
+	copy(s, b)
+	z.chars = z.chars[n:n]
+	return unsafe.String(&s[0], n)
+}
+
+// attrList returns an empty list with room for n attributes.
+func (z *Tokenizer) attrList(n int) []Attribute {
+	if n > len(z.attrs) {
+		// (one takes 4 bytes of source at least, most far more)
+		size := min(attrsChunk, (len(z.buf)-z.raw.end)/32)
+		if n > size/2 {
+			return make([]Attribute, 0, n)
+		}
+		z.attrs = make([]Attribute, size)
+	}
+	l := z.attrs[:0:n]
+	z.attrs = z.attrs[n:]
+	return l
 }
 
 // AllowCDATA sets whether or not the tokenizer recognizes <![CDATA[foo]]> as
@@ -1377,19 +1425,23 @@ func (z *Tokenizer) Token() Token {
 	t := Token{Type: z.tt}
 	switch z.tt {
 	case TextToken, CommentToken, DoctypeToken:
-		t.Data = string(z.Text())
+		t.Data = z.text(z.Text())
 	case ProcessingInstructionToken:
-		t.Target = string(z.buf[z.piTarget.start:z.piTarget.end])
-		t.Data = string(z.Text())
+		t.Target = z.text(z.buf[z.piTarget.start:z.piTarget.end])
+		t.Data = z.text(z.Text())
 	case StartTagToken, SelfClosingTagToken, EndTagToken:
 		name, moreAttr := z.TagName()
 		if moreAttr {
-			t.Attr = make([]Attribute, 0, len(z.attr)-z.nAttrReturned)
+			t.Attr = z.attrList(len(z.attr) - z.nAttrReturned)
 		}
 		for moreAttr {
 			var key, val []byte
 			key, val, moreAttr = z.TagAttr()
-			t.Attr = append(t.Attr, Attribute{Key: atom.String(key), Val: string(val)})
+			name := atom.Lookup(key).String()
+			if name == "" {
+				name = z.text(key)
+			}
+			t.Attr = append(t.Attr, Attribute{Key: name, Val: z.text(val)})
 		}
 		if a := atom.Lookup(name); a != 0 {
 			t.DataAtom, t.Data = a, a.String()
@@ -1421,9 +1473,13 @@ func NewTokenizer(r io.Reader) *Tokenizer {
 //
 // The input is assumed to be UTF-8 encoded.
 func NewTokenizerFragment(r io.Reader, contextTag string) *Tokenizer {
+	size := 4096
+	if s, ok := r.(*strings.Reader); ok {
+		size = max(64, min(size, s.Len()))
+	}
 	z := &Tokenizer{
 		r:   r,
-		buf: make([]byte, 0, 4096),
+		buf: make([]byte, 0, size),
 	}
 	if contextTag != "" {
 		// Per the "Parsing HTML Fragments" portion of the spec:

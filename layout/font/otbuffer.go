@@ -212,13 +212,6 @@ func (b *otBuffer) nextGlyph() {
 	b.idx++
 }
 
-func (b *otBuffer) nextGlyphs(n int) {
-	if b.haveOutput {
-		b.out = append(b.out, b.info[b.idx:b.idx+n]...)
-	}
-	b.idx += n
-}
-
 func (b *otBuffer) skipGlyph() { b.idx++ }
 
 func (b *otBuffer) replaceGlyph(g uint16) {

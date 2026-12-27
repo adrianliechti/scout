@@ -54,44 +54,36 @@ func (c *Context) installStorageNatives(n *js.Object) {
 		return loadValue(vm, s.idbList()), nil
 	})
 
-	// Cache API
-	set("cacheNames", func(*js.Call) (js.Value, error) {
-		s := backend()
-		if s == nil {
-			return js.Undefined, nil
+	// Cache API. An opaque origin has a private cache for this realm only.
+	var localCache *originStorage
+	cache := func() *originStorage {
+		if s := backend(); s != nil {
+			return s
 		}
-		return loadValue(vm, s.cacheNames()), nil
+		if localCache == nil {
+			localCache = newOriginStorage()
+		}
+		return localCache
+	}
+	set("cacheNames", func(*js.Call) (js.Value, error) {
+		return loadValue(vm, cache().cacheNames()), nil
 	})
 	set("cacheOpen", func(call *js.Call) (js.Value, error) {
-		if s := backend(); s != nil {
-			s.cacheOpen(call.String(0))
-		}
+		cache().cacheOpen(call.String(0))
 		return js.Undefined, nil
 	})
 	set("cacheHas", func(call *js.Call) (js.Value, error) {
-		s := backend()
-		return js.Bool(s != nil && s.cacheGet(call.String(0)) != nil), nil
+		return js.Bool(cache().cacheHas(call.String(0))), nil
 	})
 	set("cacheDelete", func(call *js.Call) (js.Value, error) {
-		s := backend()
-		return js.Bool(s != nil && s.cacheDelete(call.String(0))), nil
+		return js.Bool(cache().cacheDelete(call.String(0))), nil
 	})
-	set("cacheGet", func(call *js.Call) (js.Value, error) {
-		s := backend()
-		if s == nil {
-			return js.Null, nil
-		}
-		e := s.cacheGet(call.String(0))
-		if e == nil {
-			return js.Null, nil
-		}
-		return loadValue(vm, e), nil
+	set("cacheQuery", func(call *js.Call) (js.Value, error) {
+		result := cache().cacheQuery(call.String(0), storeValue(call.Arg(1)), call.String(2))
+		return loadValue(vm, result), nil
 	})
-	set("cacheSet", func(call *js.Call) (js.Value, error) {
-		if s := backend(); s != nil {
-			l, _ := storeValue(call.Arg(1)).([]any)
-			s.cacheSet(call.String(0), l)
-		}
+	set("cachePut", func(call *js.Call) (js.Value, error) {
+		cache().cachePut(call.String(0), nlist(storeValue(call.Arg(1))))
 		return js.Undefined, nil
 	})
 
@@ -133,11 +125,23 @@ func (c *Context) installStorageNatives(n *js.Object) {
 		return str(backend().opfsMove(pathArg(call, 0), pathArg(call, 1), call.String(2))), nil
 	})
 	set("opfsFile", func(call *js.Call) (js.Value, error) {
-		data, mod, typ, e := backend().opfsFile(pathArg(call, 0))
+		snap, e := backend().opfsSnapshot(pathArg(call, 0))
 		if e != "" {
 			return str(e), nil
 		}
-		return toValue(vm, []any{vm.NewArrayBuffer(data).Value(), float64(mod.UnixMilli()), typ}), nil
+		var body js.Value
+		if snap.data.id == "" {
+			body = vm.NewArrayBuffer(snap.data.mem).Value()
+		} else {
+			body = newFn(vm, "read", func(call *js.Call) (js.Value, error) {
+				data, e := snap.read(num(call, 0), num(call, 1))
+				if e != "" {
+					return js.Undefined, js.DOMException(e, "The file has changed or cannot be read.")
+				}
+				return vm.NewArrayBuffer(data).Value(), nil
+			})
+		}
+		return toValue(vm, []any{body, float64(snap.modified.UnixMilli()), snap.typ, float64(snap.data.size)}), nil
 	})
 	// An open writable or sync handle ends with the document that opened
 	// it, as Chrome closes them with their context.
@@ -192,10 +196,14 @@ func (c *Context) installStorageNatives(n *js.Object) {
 		}
 		return js.Number(float64(size)), nil
 	})
+	set("opfsSyncFlush", func(call *js.Call) (js.Value, error) {
+		return str(backend().opfsSyncFlush(num(call, 0))), nil
+	})
 	set("opfsSyncClose", func(call *js.Call) (js.Value, error) {
 		backend().opfsSyncClose(num(call, 0))
 		return js.Undefined, nil
 	})
+	_ = n.Set("opfsQuota", js.Int(opfsQuota))
 	set("opfsUsage", func(call *js.Call) (js.Value, error) {
 		s := backend()
 		if s == nil {

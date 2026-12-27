@@ -204,3 +204,133 @@ func TestPreparedScript(t *testing.T) {
 		t.Fatal("did not release syntax tree")
 	}
 }
+
+func TestGlobalDeclarationChecks(t *testing.T) {
+	r := New()
+	top := r.Realm()
+	mustRun(t, top, `var touched=false, existing=7;
+        Object.preventExtensions(globalThis)`)
+	for _, src := range []string{
+		"touched=true; var missing;",
+		"function existing(){} var missing;",
+		"var toString;",
+		"eval('touched=true;var missing')",
+		"(0,eval)('touched=true;var missing')",
+	} {
+		if _, err := top.RunScript("", src); err == nil || !strings.Contains(err.Error(), "TypeError") {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+	if v := mustRun(t, top, `var existing; existing===7 && !touched`); v != True {
+		t.Fatal("declaration failure caused side effects")
+	}
+
+	// A script can use a different global environment on each run. Keep
+	// the decision about conditional block functions local to that run.
+	script, err := Compile("", `
+        { function f() { return 42 } seen=f() }
+        { function g() { return 77 } seen+=g() }
+        [seen, typeof f, typeof g].join()
+    `)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ setup, want string }{
+		{"", "119,function,function"},
+		{"let f=1", "119,number,function"},
+		{"let g='old'", "119,function,string"},
+		{"Object.preventExtensions(globalThis)", "119,undefined,undefined"},
+		{"var f;Object.preventExtensions(globalThis)", "119,function,undefined"},
+		{"", "119,function,function"},
+	} {
+		re := r.NewRealm()
+		mustRun(t, re, "var seen;"+tt.setup)
+		v, err := re.Run(script)
+		if err != nil || v.String() != tt.want {
+			t.Errorf("setup %q: %s, %v, want %s", tt.setup, v.String(), err, tt.want)
+		}
+	}
+}
+
+func TestEvalFunctionBindings(t *testing.T) {
+	for _, tt := range []struct{ src, want string }{
+		{`(function(){ return eval("g(); a: b: function g() {return 12}") })()`, "12"},
+		{`(function(){ return eval("{ g(); a: b: function g() {return 13} }") })()`, "13"},
+		{`(function(){ var o={f:()=>1};function f(){return 2}
+            with(o) {eval("{function f(){return 3}}")}
+            return [f(),o.f()].join()
+        })()`, "3,1"},
+		{`(function(){ var o={f:()=>1};
+            with(o) {eval("function f(){return 4}")}
+            return [f(),o.f(),typeof globalThis.f].join()
+        })()`, "4,1,undefined"},
+		{`(function(){ eval("delete f; {function f(){return 5}}")
+            return [f(),typeof globalThis.f].join()
+        })()`, "5,undefined"},
+		{`(function(){ var o={f:()=>1}; with(o){eval("var f=7")}
+            return [typeof f,o.f].join()
+        })()`, "undefined,7"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %s, want %s", tt.src, got, tt.want)
+		}
+	}
+}
+
+func TestStrictAssignmentReference(t *testing.T) {
+	for _, tt := range []struct{ src, want string }{
+		{`"use strict"; let result;
+            try{missing=(globalThis.missing=3,4)}catch(e){result=e.name}
+            result+":"+missing`, "ReferenceError:3"},
+		{`"use strict"; let result;
+            try{missing=(()=>{throw 7})()}catch(e){result=e}
+            result`, "7"},
+		{`"use strict"; let result;
+            try{[missing=(globalThis.missing=4,5)]=[]}catch(e){result=e.name}
+            result+":"+missing`, "ReferenceError:4"},
+		{`"use strict"; let calls=0;
+            Object.defineProperty(globalThis,"a",{get(){throw 10}, set(x){calls+=x}})
+            for(let i=0;i<300;i++){a=2} calls`, "600"},
+		{`"use strict"; let side=0;
+            try { x=(side++, 5) } catch(e){side+=e instanceof ReferenceError ? 10:100}
+            let x; side`, "11"},
+		{`"use strict"; function set(x){return target=(globalThis.target=1,x)}
+            let result=0;globalThis.target=0;
+            for(let i=0;i<1000;i++){
+                if(i%7===6)delete globalThis.target
+                try{if(set(i)!==i || target!==i)throw 1}
+                catch(e){if(!(e instanceof ReferenceError)||target!==1)throw e; result++}
+            }
+            result`, "142"},
+		{`let r; with({}) {try {eval('"use strict"; miss=(globalThis.miss=2,3)')} catch(e){r=e.name}}
+            r+":"+miss`, "ReferenceError:2"},
+		{`unresolvable=(globalThis.unresolvable=3,4); unresolvable`, "4"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %s, want %s", tt.src, got, tt.want)
+		}
+	}
+}
+
+func TestFunctionNamesAndConstructorScope(t *testing.T) {
+	for _, tt := range []struct{ src, want string }{
+		{`let x; (x)=function(){};x.name`, ""},
+		{`let x; (x)??=()=>1;x.name`, ""},
+		{`let x; x||=(function(){});x.name`, "x"},
+		{`let x=true ? (()=>0) : class {}; x.name`, ""},
+		{`for(var x=function(){} in {}){} x.name`, "x"},
+		{`const f=Function("return ()=>typeof anonymous"); [f.name,f()()].join()`, "anonymous,undefined"},
+		{`var anonymous=42;Function("return anonymous")()`, "42"},
+		{`let C=Function("return new.target"); [C()===undefined,new C()===C].join()`, "true,true"},
+		{`Function("return (function anonymous(){return typeof anonymous})()")()`, "function"},
+		{`Function("a=(()=>1)()// end","return a// end")()`, "1"},
+		{`let C=Function("a=(function(){return 7})()","return a"); C()`, "7"},
+		{`[Function,(async()=>{}).constructor,(function*(){}).constructor,(async function*(){}).constructor]
+            .every(C=>[["a/*","*/){return 1"],["a){/*","*/return 2"],["a","return 3} ); (function extra(){"],["/*","*/"]]
+            .every(([args,body])=>{try{new C(args,body)}catch(e){return e instanceof SyntaxError}}))`, "true"},
+	} {
+		if got := runJS(t, tt.src); got != tt.want {
+			t.Errorf("%s = %s, want %s", tt.src, got, tt.want)
+		}
+	}
+}

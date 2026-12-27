@@ -81,12 +81,14 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		a.Br64Imm(masm.EQ, jT0, 0, s.label())
 		c.pushObject()
 
-	case OpSuperBase:
+	case OpSuperBase, OpSuperCtor:
 		s := c.slow(pc)
 		p := c.pop()
-		if e := c.stack[len(c.stack)-1]; e.inMem() && !e.num {
-			b, o := c.address(e, jT1)
-			c.kindAt(masm.EQ, b, o, kindUninit, s.label())
+		if in.op == OpSuperBase {
+			if e := c.stack[len(c.stack)-1]; e.inMem() && !e.num {
+				b, o := c.address(e, jT1)
+				c.kindAt(masm.EQ, b, o, kindUninit, s.label())
+			}
 		}
 		c.object(jT1, p, s)
 		a.Ld64(jT0, jT1, offObjProto)
@@ -131,6 +133,15 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 		} else {
 			c.store(p, 0, c.pop(), false)
 		}
+	case OpResolveGlobal:
+		c.resolveGlobal(pc, in)
+	case OpCheckGlobal:
+		base := len(c.stack) - 2
+		if c.stack[base].how != inStack {
+			return c.step(pc, in)
+		}
+		c.kindAt(masm.EQ, c.home(), c.slotOff(base), kindUninit, c.slow(pc).throws())
+		c.permute(2, 1)
 	case OpGetGlobal, OpGetGlobalTypeof:
 		c.getGlobal(pc, in)
 	case OpPutGlobal:
@@ -283,7 +294,7 @@ func (c *jitCompiler) instr(pc int, in *instr) bool {
 	case OpRestArgs:
 		c.restArgs(pc, in)
 	case OpApply:
-		if in.a != 0 && in.a != 2 {
+		if in.a != 0 && in.a != 2 && in.a != applyForward {
 			return c.step(pc, in)
 		}
 		c.apply(pc, in)
@@ -1126,6 +1137,23 @@ func (c *jitCompiler) globalSlot(p masm.R, site int32, other masm.Label) {
 	a.Ld32S(jT0, p, site+offSiteIdx)
 	a.Ld64(p, jT1, offObjSlots)
 	a.AddMul16(p, p, jT0)
+}
+
+// Checking that a name exists must never read its value or invoke a getter.
+// The global site proves existence for a lexical or an unchanged own slot.
+func (c *jitCompiler) resolveGlobal(pc int, in *instr) {
+	a, s := c.a, c.slow(pc)
+	site := offRealmSites + int32(Atom(in.a)%Atom(len(realm{}.globalSites)))*int32(unsafe.Sizeof(globalSite{}))
+	found := a.NewLabel()
+	a.Ld64(jT0, jState, offRealm)
+	a.BrMem32Imm(masm.NE, jT0, site+offSiteKey, in.a, s.label())
+	a.BrMem64Imm(masm.NE, jT0, site+offSiteLex, 0, found)
+	a.Ld64(jT1, jT0, offRealmGlobal)
+	a.Ld64(jT1, jT1, offObjShape)
+	a.Br64Mem(masm.NE, jT1, jT0, site+offSiteShape, s.label())
+	a.Bind(found)
+	c.store(c.home(), c.slotOff(len(c.stack)), entry{how: isConst, val: Undefined}, false)
+	c.push(entry{})
 }
 
 func (c *jitCompiler) getGlobal(pc int, in *instr) {
@@ -2258,10 +2286,6 @@ func (c *jitCompiler) jumpToConstruct(pc, base, argc int, super bool) {
 	args := 1
 	if super {
 		args = 2
-		a.Ld16(masm.P(1), jT2, offObjFlags)
-		a.BrBits(masm.NE, masm.P(1), uint32(objExotic), slow)
-		a.Ld64(jT2, jT2, offObjProto)
-		a.Br64Imm(masm.EQ, jT2, 0, slow)
 		c.kindAt(masm.NE, jBase, slot(1), KindObject, slow)
 		a.Ld64(masm.P(1), jBase, slot(1)+offP)
 	} else {
@@ -2341,12 +2365,6 @@ func (c *jitCompiler) callSpread(pc int, in *instr) {
 		a.JmpAbs(jitStubs.call)
 	} else {
 		a.Ld64(jT2, jBase, c.slotOff(base)+offP)
-		if mode == spreadSuper {
-			a.Ld16(jT3, jT2, offObjFlags)
-			a.BrBits(masm.NE, jT3, uint32(objExotic), leave)
-			a.Ld64(jT2, jT2, offObjProto)
-			a.Br64Imm(masm.EQ, jT2, 0, leave)
-		}
 		a.Ld64(masm.P(1), jBase, c.slotOff(base+1)+offP)
 		a.AddImm(jT3, jBase, c.slotOff(base))
 		a.JmpAbs(jitStubs.construct)
@@ -2372,7 +2390,7 @@ func (c *jitCompiler) apply(pc int, in *instr) {
 	back := c.away(pc, len(c.stack))
 	c.exitCall()
 	c.comeBack(back, pc, len(c.stack))
-	if in.a == 0 {
+	if in.a == 0 || in.a == applyForward {
 		c.storeReturned(base)
 		c.returned(base)
 		return

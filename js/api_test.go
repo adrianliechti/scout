@@ -499,3 +499,42 @@ func TestSnapshotCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestConstructorRealms(t *testing.T) {
+	r := New()
+	top, other := r.Realm(), r.NewRealm()
+	top.Global().Set("other", objVal(other.Global()))
+	for _, src := range []string{
+		// [[Call]] checks for a class inside the callee's execution context.
+		`try { (other.eval("(class {})"))() } catch (e) { e.constructor===other.TypeError }`,
+		// Errors in the body belong to the callee, failures validating
+		// the result after it returns belong to the caller.
+		`try { new (other.eval("(class extends Object {constructor(){this.x=0}})"))() } catch(e){ e.constructor===other.ReferenceError }`,
+		`try { new (other.eval("(class extends Object {constructor(){}})"))() } catch(e){e.constructor===ReferenceError}`,
+		`try { new (other.eval("(class extends Object {constructor(){return null}})"))() } catch(e){e.constructor===TypeError}`,
+		`new (other.eval("(class extends Object {constructor(){return {ok:true}}})"))().ok`,
+		// When prototype is an object, no GetFunctionRealm follows the trap.
+		`(() => { const p={}, h=Proxy.revocable(function(){},{get(){h.revoke();return p}}); return Object.getPrototypeOf(new h.proxy())===p })()`,
+		`(() => { const h=Proxy.revocable(function(){},{get(){h.revoke();return 0}}); try{new h.proxy()} catch(e){return e.constructor===TypeError} })()`,
+		`(() => {
+            const h=Proxy.revocable(function(){},{});
+            const bound=h.proxy.bind(null);
+            Object.defineProperty(bound,"prototype",{get(){h.revoke()}});
+            try{Reflect.construct(Object,[],bound)} catch(e){return e.constructor===TypeError}
+        })()`,
+		`(() => {
+            class Parent extends Object {constructor(n){if(n===1)return null;if(n===2)return;super()}}
+            class Child extends Parent {constructor(n){super(n)}}
+            for(let i=0;i<300;i++){
+                let n=i%3;
+                try{if(!(new Child(n) instanceof Child)||n!==0)return false}
+                catch(e){if(n===0 || e.constructor!==(n===1?TypeError:ReferenceError))return false}
+            }
+            return true
+        })()`,
+	} {
+		if v := mustRun(t, top, src); v != True {
+			t.Errorf("%s = %v", src, v)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/jsport"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -612,8 +613,8 @@ func domPerformSearch(r *request) (any, error) {
 			}`, js.Undefined, js.Str(p.Query))
 			if err == nil && !v.IsUndefined() && !v.IsNull() {
 				arr := v.Object()
-				for _, k := range keysOf(arr) {
-					if n := w.NodeOf(jsGet(arr, k)); n != nil {
+				for _, k := range jsport.KeysOf(arr) {
+					if n := w.NodeOf(jsport.Get(arr, k)); n != nil {
 						found = append(found, n)
 					}
 				}

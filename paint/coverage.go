@@ -181,3 +181,77 @@ func (z *coverage) rows(evenOdd bool, f func(x, y int, cov []uint8)) {
 		}
 	}
 }
+
+// pixelRect reports whether a single subpath traces its pixel-aligned
+// bounds once. Filling also closes an open subpath.
+func (ls lines) pixelRect(r frect, bounds image.Rectangle) bool {
+	if len(ls.subs) != 1 || r.x0 != float64(bounds.Min.X) || r.y0 != float64(bounds.Min.Y) ||
+		r.x1 != float64(bounds.Max.X) || r.y1 != float64(bounds.Max.Y) {
+		return false
+	}
+	p := ls.subs[0].pts
+	if len(p) == 5 && p[4] == p[0] {
+		p = p[:4]
+	}
+	if len(p) != 4 {
+		return false
+	}
+	a, b, c, d := p[0], p[1], p[2], p[3]
+	return a[1] == b[1] && b[0] == c[0] && c[1] == d[1] && d[0] == a[0] ||
+		a[0] == b[0] && b[1] == c[1] && c[0] == d[0] && d[1] == a[1]
+}
+
+// fillRows gives f the covered rows of a fill. For pixel rectangles all
+// rows share the same coverage and f must leave it unchanged.
+func (z *coverage) fillRows(ls lines, area image.Rectangle, rect, evenOdd bool, f func(x, y int, cov []uint8)) {
+	if !rect {
+		// Vertical edges have the same x in every row. Splitting at a
+		// row boundary leaves coverage unchanged. A sloping edge would
+		// accumulate different rounding errors if restarted midway.
+		const cells = 128 << 10 // 512 KiB of winding values
+		h := area.Dy()
+		if rows := max(1, cells/(area.Dx()+2)); h > rows && ls.orthogonal(cells/8) {
+			h = rows
+		}
+		for area.Min.Y < area.Max.Y {
+			band := area
+			band.Max.Y = min(area.Min.Y+h, area.Max.Y)
+			z.reset(band)
+			z.add(ls)
+			z.rows(evenOdd, f)
+			area.Min.Y = band.Max.Y
+		}
+		return
+	}
+	if cap(z.row) < area.Dx() {
+		z.row = make([]uint8, area.Dx())
+	}
+	z.row = z.row[:area.Dx()]
+	for i := range z.row {
+		z.row[i] = 255
+	}
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		f(area.Min.X, y, z.row)
+	}
+}
+
+// orthogonal checks all edges, including the closing one. Bound the
+// work of visiting the same path for each band.
+func (ls lines) orthogonal(limit int) bool {
+	for _, s := range ls.subs {
+		if limit -= len(s.pts) + 1; limit < 0 {
+			return false
+		}
+		if len(s.pts) < 2 {
+			continue
+		}
+		a := s.pts[len(s.pts)-1]
+		for _, b := range s.pts {
+			if a[0] != b[0] && a[1] != b[1] {
+				return false
+			}
+			a = b
+		}
+	}
+	return true
+}

@@ -260,11 +260,9 @@ func (r *Runtime) toIntegerOrInfinity(v Value) float64 {
 	} else {
 		f = r.toNumber(v)
 	}
-	if f != f || f == 0 {
+	// ToIntegerOrInfinity returns positive zero, even for -0.5.
+	if f != f || f > -1 && f < 1 {
 		return 0
-	}
-	if math.IsInf(f, 0) {
-		return f
 	}
 	return math.Trunc(f)
 }
@@ -841,17 +839,6 @@ func (r *Runtime) getMethod(v Value, key Atom) Value {
 		panic(r.newTypeError("%s is not a function", r.atoms.goString(key)))
 	}
 	return f
-}
-
-// toStringForConcat is ToString used by template literals.
-func (r *Runtime) valueToGoString(v Value) string {
-	switch v.Kind() {
-	case KindSymbol:
-		return r.symbolDescriptiveString(v.sym())
-	case KindObject:
-		defer func() { recover() }()
-	}
-	return r.toString(v).String()
 }
 
 func (r *Runtime) symbolDescriptiveString(s *Symbol) string {

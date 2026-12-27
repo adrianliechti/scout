@@ -252,6 +252,13 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 				delete(ly.pseudo, k)
 			}
 		}
+		if isTag(n, "details") {
+			k := cssStyleKey{n, "details-content"}
+			if e, ok := ly.pseudo[k]; ok {
+				oldPseudo[k] = e
+				delete(ly.pseudo, k)
+			}
+		}
 		if isTag(n, "input") {
 			for _, p := range [...]string{fileButton, layout.SpinButton, layout.ClearButton, layout.PickerIndicator, layout.SwatchWrapper, layout.Swatch} {
 				k := cssStyleKey{n, p}
@@ -363,17 +370,40 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 		for n, e := range ly.styles {
 			if nl := s.refont(e.ls, e.es); nl != e.ls {
 				old[n] = e
-				ly.styles[n] = lyEntry{e.es, nl}
+				ly.styles[n] = lyEntry{es: e.es, ls: nl}
 			}
 		}
 		for k, e := range ly.pseudo {
 			if nl := s.refont(e.ls, e.es); nl != e.ls {
 				oldPseudo[k] = e
-				ly.pseudo[k] = lyEntry{e.es, nl}
+				ly.pseudo[k] = lyEntry{es: e.es, ls: nl}
 			}
 		}
 	}
 	if g := &ly.generated; g.used && (g.stale || len(ly.changes) > 0 || len(old) > 0 || len(oldPseudo) > 0) {
+		// what is above a change may count from now on
+		seen := map[*html.Node]bool{}
+		changed := func(n *html.Node) {
+			for ; n != nil && !seen[n]; n = c.lyFlatParent(n) {
+				seen[n] = true
+				if e, ok := ly.styles[n]; ok && e.quiet {
+					e.quiet = false
+					ly.styles[n] = e
+				}
+			}
+		}
+		for n := range self {
+			changed(n)
+		}
+		for n := range old {
+			changed(n)
+		}
+		for k := range oldPseudo {
+			changed(k.n)
+		}
+		for _, n := range dropped {
+			changed(n)
+		}
 		s.lyRegenerate(documentElement(c.doc), func(k cssStyleKey) {
 			if e, ok := ly.pseudo[k]; ok {
 				oldPseudo[k] = e
@@ -428,7 +458,9 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 		if !c.isConnected(k.n) || skipped(k.n) {
 			continue
 		}
-		if k.pseudo == "backdrop" { // (a box of the root's, not of its element's)
+		// These pseudo-elements aren't part of the before/after boxes
+		// restyled in place.
+		if k.pseudo == "backdrop" || k.pseudo == "details-content" {
 			if s.PseudoStyle(k.n, k.pseudo) != e.ls {
 				self[k.n] = true
 			}
@@ -470,7 +502,7 @@ func (c *Context) lyUpdate(st *cssState, vw, vh, sx, sy float64) *layout.Tree {
 	}
 	root := documentElement(c.doc)
 	tree = layout.Relayout(tree, root, s, func(n *html.Node) bool { return dirty[n] },
-		layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
+		c.layoutOptions(vw, vh, sx, sy))
 	ly.layouts++
 	st.clearStale()
 	c.lyLaidOut(tree, st, vw, vh, false)
@@ -521,7 +553,7 @@ func (c *Context) lyCheck(tree *layout.Tree, st *cssState, vw, vh, sx, sy float6
 	if g := &ly.generated; g.used && !maps.EqualFunc(g.texts, s.lyGenerate(documentElement(c.doc)), slices.Equal[[]string]) {
 		d = "other counters"
 	}
-	full := layout.Layout(documentElement(c.doc), s, layout.Options{ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy})
+	full := layout.Layout(documentElement(c.doc), s, c.layoutOptions(vw, vh, sx, sy))
 	st.unpin()
 	if d == "" {
 		d = layout.Diff(tree, full)

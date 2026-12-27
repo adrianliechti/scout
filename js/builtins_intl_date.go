@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/adrianliechti/scout/js/internal/calendar"
 	"github.com/adrianliechti/scout/js/internal/intl"
 )
 
@@ -68,6 +69,11 @@ func (r *Runtime) dateTimeOptions(locales, options Value, required string, zone 
 	const svc = "Intl.DateTimeFormat"
 	r.getStringOption(opts, "localeMatcher", svc, []string{"lookup", "best fit"}, "best fit")
 	cal := r.typeOption(opts, "calendar")
+	if cal != "" {
+		if id, ok := calendar.Parse(cal); ok {
+			cal = id.String()
+		}
+	}
 	ns := r.numberingSystemOption(opts, svc)
 	hour12 := r.getBoolOption(opts, "hour12")
 	hc := r.getStringOption(opts, "hourCycle", svc, []string{"h11", "h12", "h23", "h24"}, "")
@@ -113,15 +119,12 @@ func (r *Runtime) dateTimeOptions(locales, options Value, required string, zone 
 		} else {
 			o.TimeZone = TimeZoneID(r.zone())
 		}
-		if c, ok := intl.CanonicalZone(o.TimeZone); ok {
-			o.TimeZone = c
-		}
 	} else {
 		if zone != nil {
 			panic(r.newTypeError("Cannot specify timeZone for a ZonedDateTime"))
 		}
 		name := r.toString(tz).String()
-		c, ok := intl.CanonicalZone(name)
+		c, ok := intl.DateTimeZone(name)
 		if !ok {
 			panic(r.newRangeError("Invalid time zone specified: %s", name))
 		}
@@ -208,13 +211,13 @@ func (r *Runtime) initDateTimeFormat(ns *Object) {
 	c, ir.dateTimeFormatProto = r.intlClass(ns, "DateTimeFormat", 0, func(r *Runtime, args []Value, nt *Object) Value {
 		return objVal(r.newDateTimeFormat(arg(args, 0), arg(args, 1), "any", "date", nt))
 	}, func(r *Runtime, this Value, args []Value) Value {
-		return objVal(r.newDateTimeFormat(arg(args, 0), arg(args, 1), "any", "date", nil))
+		return r.chainIntlFormat(this, r.realm.intl.dateTimeFormatCtor, r.newDateTimeFormat(arg(args, 0), arg(args, 1), "any", "date", nil))
 	})
 	ir.dateTimeFormatCtor = c
 	r.supportedLocalesOf(c, intl.SvcDate)
 	p := ir.dateTimeFormatProto
 	r.defineFunc(p, "resolvedOptions", 0, func(r *Runtime, this Value, args []Value) Value {
-		d := thisIntl[intlDateTimeFormat](r, this, "UnwrapDateTimeFormat")
+		d := unwrapIntlFormat[intlDateTimeFormat](r, this, r.realm.intl.dateTimeFormatCtor, "UnwrapDateTimeFormat")
 		o := d.o
 		res := r.newPlainObject()
 		r.setData(res, "locale", StringValue(d.locale))
@@ -254,7 +257,7 @@ func (r *Runtime) initDateTimeFormat(ns *Object) {
 		return r.partsArray(f.Format(t), nil)
 	})
 	r.defineGetter(p, r.atoms.internGo("format"), "format", func(r *Runtime, this Value, args []Value) Value {
-		d := thisIntl[intlDateTimeFormat](r, this, "UnwrapDateTimeFormat")
+		d := unwrapIntlFormat[intlDateTimeFormat](r, this, r.realm.intl.dateTimeFormatCtor, "UnwrapDateTimeFormat")
 		return r.boundFormat(&d.bound, 1, func(r *Runtime, v Value) Value {
 			f, t := d.formatValue(r, v)
 			return StringValue(f.FormatString(t))

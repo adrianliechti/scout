@@ -161,7 +161,7 @@ func New(d Driver, v2 bool, a Attributes, w, h int) *Context {
 	}
 	c.reset()
 	c.screen.init(c, w, h)
-	c.viewport = Rect{0, 0, c.screen.w, c.screen.h}
+	c.viewport = Rect{W: c.screen.w, H: c.screen.h}
 	c.scissor = c.viewport
 	return c
 }
@@ -276,7 +276,7 @@ func (c *Context) Restore() {
 	w, h := c.screen.w, c.screen.h
 	c.screen = drawingBuffer{}
 	c.screen.init(c, w, h)
-	c.viewport = Rect{0, 0, w, h}
+	c.viewport = Rect{W: w, H: h}
 	c.scissor = c.viewport
 }
 
@@ -699,7 +699,7 @@ func (c *Context) Viewport(x, y, w, h int32) {
 		return
 	}
 	m := int32(c.info.Limits.Viewport)
-	c.viewport = Rect{int(x), int(y), int(min(w, m)), int(min(h, m))}
+	c.viewport = Rect{X: int(x), Y: int(y), W: int(min(w, m)), H: int(min(h, m))}
 }
 
 func (c *Context) Scissor(x, y, w, h int32) {
@@ -710,7 +710,7 @@ func (c *Context) Scissor(x, y, w, h int32) {
 		c.fail(gl.INVALID_VALUE, "scissor", "negative size")
 		return
 	}
-	c.scissor = Rect{int(x), int(y), int(w), int(h)}
+	c.scissor = Rect{X: int(x), Y: int(y), W: int(w), H: int(h)}
 }
 
 // sides calls f for the sides of the stencil a face names.

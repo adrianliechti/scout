@@ -26,8 +26,7 @@ import (
 
 // worldState is the docState part that lists the document's worlds.
 type worldState struct {
-	mainWorld *Context   // the document's main world
-	worlds    []*Context // its isolated worlds, in creation order
+	worlds []*Context // its isolated worlds, in creation order
 }
 
 // WorldName returns the name of c's world: "" for the main world.

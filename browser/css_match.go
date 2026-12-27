@@ -13,8 +13,120 @@ package browser
 // and with them the filters of deep elements would have every bit set.
 
 import (
+	"slices"
+
 	"github.com/adrianliechti/scout/html"
 )
+
+// A candidate list depends only on which buckets gather reads and the
+// ancestor filter. Keep the class text as a whole: tokenizing a long list
+// of utility classes and sorting all its buckets often costs more than
+// testing the selectors left over. The full matcher still checks every
+// candidate, including its attribute values, position and element state.
+type cssCandidateKey struct {
+	classes string
+	id, tag int
+	attrs   [4]int
+}
+
+type cssCandidates struct {
+	anc cssBloom
+	idx []int
+}
+
+func (ix *cssIndex) candidateKey(n *html.Node) (k cssCandidateKey, ok bool) {
+	if n.Parent == nil || n.Parent.Type == html.DocumentNode {
+		return k, false // the root has its own bucket
+	}
+	k.tag = ix.byTag[cssLowerASCII(n.Data)]
+	count := 0
+	for _, a := range n.Attr {
+		if a.Namespace != "" {
+			return k, false
+		}
+		switch a.Key {
+		case "id":
+			if k.id != 0 {
+				return k, false
+			}
+			if len(ix.byID) > 0 && a.Val != "" {
+				k.id = ix.byID[cssLowerASCII(a.Val)]
+			}
+		case "class":
+			if k.classes != "" || len(a.Val) > 1024 {
+				return k, false
+			}
+			k.classes = a.Val
+		}
+		if len(ix.byAttr) != 0 {
+			if b := ix.byAttr[cssLowerASCII(a.Key)]; b != 0 {
+				if count == len(k.attrs) {
+					return k, false
+				}
+				k.attrs[count] = b
+				count++
+			}
+		}
+	}
+	return k, true
+}
+
+func (c *Context) cssAuthorCandidates(sc *cssScope, n *html.Node, pseudo string, buf []int) []int {
+	ix := sc.lookupIndex(pseudo)
+	if ix == nil {
+		return buf
+	}
+	st := c.css
+	var key cssCandidateKey
+	var cache bool
+	var bloom *cssBloom
+	if pseudo == "" && sc.root == c.doc && len(sc.entries) >= 256 {
+		if key, cache = ix.candidateKey(n); cache {
+			if sc.ancFeat != nil {
+				bloom = c.cssAncestorBloom(st, n, sc.ancFeat)
+			}
+			if hit := st.docCandidates[key]; hit != nil && (bloom == nil || hit.anc == *bloom) {
+				return append(buf, hit.idx...)
+			}
+		}
+	}
+	buf = ix.gather(n, buf)
+	if sc.ancFeat != nil {
+		out := buf[:0]
+		for _, i := range buf {
+			if anc := sc.entries[i].anc; anc != nil {
+				if bloom == nil {
+					bloom = c.cssAncestorBloom(st, n, sc.ancFeat)
+				}
+				if !bloom.hasAll(anc) {
+					continue
+				}
+			}
+			out = append(out, i)
+		}
+		buf = out
+	}
+	slices.Sort(buf)
+	buf = slices.Compact(buf)
+	if cache && len(buf) <= 256 {
+		if st.docCandidates == nil {
+			st.docCandidates = make(map[cssCandidateKey]*cssCandidates)
+		}
+		entry := st.docCandidates[key]
+		if entry == nil {
+			if len(st.docCandidates) >= 1024 {
+				clear(st.docCandidates)
+			}
+			entry = &cssCandidates{}
+			st.docCandidates[key] = entry
+		}
+		entry.idx = append(entry.idx[:0], buf...)
+		if bloom != nil {
+			entry.anc = *bloom
+		}
+	}
+	return buf
+}
 
 // cssBloom is a 1024-bit Bloom filter with two bits per feature.
 type cssBloom [16]uint64

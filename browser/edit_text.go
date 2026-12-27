@@ -42,7 +42,6 @@ func (l *editLine) next() *caretUnit {
 // starts and ends report whether the caret is at the start or end of a
 // line that breaks set.
 func (l *editLine) starts() bool { return l.at == 0 || l.units[l.at-1].r == '\n' }
-func (l *editLine) ends() bool   { return l.at == len(l.units) || l.units[l.at].r == '\n' }
 
 func (l *editLine) pos() boundary {
 	if len(l.units) == 0 {

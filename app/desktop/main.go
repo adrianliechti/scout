@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/go-shell"
+	"github.com/adrianliechti/scout/app/desktop/rtc"
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
 	"github.com/adrianliechti/scout/internal/engine"
@@ -41,13 +42,14 @@ func desktop(args []string) shell.Options {
 	handler, shutdown := application(strings.Join(args, " "), renderer)
 	prepareSettingsMenu()
 	return shell.Options{
-		Title:      "Scout",
-		Handler:    handler,
-		Renderer:   renderer,
-		OnOpenURLs: func(urls []string) { handler.openURLs("", urls) },
-		OnClose:    func() { handler.forget("") },
-		OnShutdown: shutdown,
-		Width:      1280, Height: 800, MinWidth: 480, MinHeight: 320,
+		BackgroundColor: browserBackground(shell.DarkMode()),
+		Title:           "Scout",
+		Handler:         handler,
+		Renderer:        renderer,
+		OnOpenURLs:      func(urls []string) { handler.openURLs("", urls) },
+		OnClose:         func() { handler.forget("") },
+		OnShutdown:      shutdown,
+		Width:           1280, Height: 800, MinWidth: 480, MinHeight: 320,
 		// The page zooms, not the window's interface.
 		ZoomCommands: true,
 		// macOS centers the traffic lights on the strip, as on a toolbar
@@ -59,6 +61,7 @@ func desktop(args []string) shell.Options {
 			{Title: "New Window", Command: "window", Key: "n"},
 			{Title: "New Private Window", Command: "private-window", Key: "n", Shift: true},
 			{Title: "Close Tab", Command: "close", Key: "w", Disabled: true},
+			{Title: "Reopen Closed Tab", Command: "reopen", Key: "t", Shift: true, Disabled: true},
 			{Separator: true},
 			{Title: "Open Location…", Command: "address", Key: "l"},
 			{Title: "Open PDF…", Command: "open-pdf", Key: "o"},
@@ -67,6 +70,10 @@ func desktop(args []string) shell.Options {
 			{Title: "Show All History", Command: "history", Key: "y"},
 			{Title: "Reload Tab", Command: "reload", Key: "r"},
 			{Title: "Web Inspector", Command: "inspect", Key: "i", Alt: true},
+			{Separator: true},
+			{Title: "Find…", Command: "find", Key: "f"},
+			{Title: "Find Next", Command: "find-next", Key: "g"},
+			{Title: "Find Previous", Command: "find-previous", Key: "g", Shift: true},
 			{Separator: true},
 			{Title: "Export as PDF…", Command: "export-pdf", Key: "p"},
 			{Title: "Export as Image…", Command: "export-image", Key: "s", Shift: true},
@@ -88,11 +95,15 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 	hist := openHistoryWithAge(dir, prefs.general().HistoryAge())
 	prefs.history = hist
 	a := newApp(ctx, nil, hist, renderer)
+	// Both browsers can provide native media. The shared settings control
+	// access to each capability and start with both disabled.
+	capture := rtc.CaptureBackend()
 	options := func(private bool) browser.Options {
 		opts := browser.Options{FilePicker: pickFiles, Download: prefs.saveDownload,
 			ContentBlocker: &prefs.blocker, Developer: &prefs.developer, Autofill: prefs.passwords,
 			UserAgent: userAgent(), Languages: acceptLanguages(systemLanguages()), Device: thisDevice(),
 			LoadImages: true, LoadFonts: true, SystemFonts: true,
+			WebRTC: true, MediaCapture: capture, MediaSettings: &prefs.media,
 			ScriptTimeout: 2 * time.Minute} // (the user can close the tab)
 		if renderer != nil { // (videos show in its surfaces)
 			opts.Video, opts.Audio = mediaPlayers()
@@ -157,6 +168,7 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 		const host = `<script>
 window.devtoolsHost = {post: s => frameElement.post(s)};
 window.receive = batch => DevTools.receive(batch);
+window.focusConsole = () => DevTools.focusConsole();
 </script>`
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, strings.Replace(devtools.FrontendHTML(), "</head>", host+"</head>", 1))

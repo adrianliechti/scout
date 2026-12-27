@@ -1391,7 +1391,7 @@ func (g *gen) numeric(in *instr) bool {
 		return true
 	}
 	imm := op >= opImm && op < opImm+0x100
-	w := byte(op)
+	var w byte
 	if imm {
 		w = byte(op - opImm)
 	} else {

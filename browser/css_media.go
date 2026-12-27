@@ -103,8 +103,6 @@ func (ml *cssMediaList) setText(s string) {
 
 func cssInvalidMQ() *cssMQ { return &cssMQ{text: "not all", invalid: true} }
 
-func cssIsMQKeyword(v *cssValue, kw string) bool { return v.isIdent(kw) }
-
 func cssParseMQ(vals []cssValue) *cssMQ {
 	if len(vals) == 0 {
 		return cssInvalidMQ()

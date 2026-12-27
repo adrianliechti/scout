@@ -72,14 +72,14 @@ func (b *builder) instr(in *instr) {
 	case OpHomeRaw:
 		p := b.ofClosure(offCloHome)
 		b.push(b.objectValue(b.guard(&value{op: oGuardNot, args: []*value{p}}, noteKind)))
-	case OpSuperBase:
+	case OpSuperBase, OpSuperCtor:
 		n := len(b.stack)
 		o := b.object(b.stack[n-1])
 		if o == nil {
 			b.step(in)
 			return
 		}
-		if !b.initialized(b.stack[n-2]) {
+		if in.op == OpSuperBase && !b.initialized(b.stack[n-2]) {
 			return
 		}
 		p := b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjProto), place2{what: memProto})
@@ -127,8 +127,38 @@ func (b *builder) instr(in *instr) {
 		}
 		b.storeValue(cell, nil, 0, 0, at, v)
 
+	case OpResolveGlobal:
+		s := b.site()
+		switch {
+		case s.lex != nil:
+			b.push(b.constant(Undefined))
+		case len(s.accesses) == 1 && !s.odd:
+			x := s.accesses[0]
+			b.shaped(b.address(addressOf(x.holder), x.holder), x.shape)
+			b.push(b.constant(Undefined))
+		default:
+			b.step(in)
+		}
+	case OpCheckGlobal:
+		v := b.pop()
+		if b.initialized(b.pop()) {
+			b.push(v)
+		}
 	case OpGetGlobal, OpGetGlobalTypeof:
 		b.getGlobal(in)
+	case OpPutGlobal:
+		s := b.site()
+		switch {
+		case s.lex != nil:
+			at := b.address(addressOf(s.lex), s.lex)
+			b.storeValue(at, nil, 0, int64(offLexV), place2{memLex, 0}, b.best(b.pop()))
+		case len(s.accesses) == 1 && !s.odd:
+			x := s.accesses[0]
+			o := b.shaped(b.address(addressOf(x.holder), x.holder), x.shape)
+			b.storeValue(b.slots(o), nil, 0, int64(x.idx)*int64(valSize), place2{memSlot, int64(x.idx)}, b.best(b.pop()))
+		default:
+			b.step(in)
+		}
 	case OpGetField, OpGetField2:
 		b.getField(in)
 	case OpPutField:
@@ -231,7 +261,7 @@ func (b *builder) instr(in *instr) {
 			b.step(in)
 		}
 	case OpArray, OpArrayPush, OpClosure, OpInstanceof,
-		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem, OpPutGlobal,
+		OpDefineElem, OpTemplateObject, OpToPropKey, OpDeleteField, OpDeleteElem,
 		OpPow, OpRequireObjectCoercible, OpArrayHole, OpBuiltin:
 		b.step(in)
 	case OpIn:
@@ -304,7 +334,7 @@ func (b *builder) instr(in *instr) {
 			b.push(b.objectValue(b.fr.fn))
 		}
 	case OpGetArg, OpNewCell, OpCopyCell, OpDeleteVar, OpThrowIfInit,
-		OpCheckThisInit, OpGetSuper, OpGetSuper2, OpPutSuper, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
+		OpCheckThisInit, OpSuperRef, OpGetSuper, OpGetSuper2, OpPutSuper, OpHasPrivate, OpPrivateSym, OpArraySpread, OpDefineMethod,
 		OpDefineMethodE, OpSetProto, OpCopyDataProps, OpSetFuncName, OpSetHome, OpSetPrivateMethod, OpClass, OpSetFieldInit, OpApply, OpSuperCall,
 		OpImportMeta, OpImportCall:
 		b.step(in)
@@ -828,7 +858,7 @@ func (b *builder) getPrivate(in *instr) {
 // fastArray returns the object o, which is expected to be an array whose
 // elements are in arr.
 func (b *builder) fastArray(o *value) *value {
-	k := memKey2{place2{what: memArray}, o.plain(), nil, int64(offObjFlags)}
+	k := memKey2{place2{what: memArrayFlags}, o.plain(), nil, int64(offObjFlags)}
 	if x := b.facts.mem[k]; x != nil {
 		return x
 	}
@@ -1017,7 +1047,7 @@ func (b *builder) typedLoad(data, i *value, shift uint8, kind taKind) *value {
 // extensible returns the object o, which is expected to be an array that can
 // have more elements, all of them in arr.
 func (b *builder) extensible(o *value) *value {
-	k := memKey2{place2{what: memArray, key: 1}, o.plain(), nil, int64(offObjFlags)}
+	k := memKey2{place2{what: memArrayFlags, key: 1}, o.plain(), nil, int64(offObjFlags)}
 	if b.facts.mem[k] != nil {
 		return o
 	}
@@ -1025,7 +1055,7 @@ func (b *builder) extensible(o *value) *value {
 	o = b.memIs(o, offObjClass, 8, int64(classArray), place2{}, noteShape)
 	v := b.guard(&value{op: oGuardMask, args: []*value{o}, imm: int64(offObjFlags), aux: int64(has|not)<<32 | int64(has), at: k.place2}, noteShape)
 	b.remember(k, v)
-	b.remember(memKey2{place2{what: memArray}, o.plain(), nil, int64(offObjFlags)}, v)
+	b.remember(memKey2{place2{what: memArrayFlags}, o.plain(), nil, int64(offObjFlags)}, v)
 	return v
 }
 
@@ -1956,7 +1986,7 @@ func (b *builder) stepAs(in, as *instr) {
 func stepsInPlace(op Op) bool {
 	switch op {
 	case OpGetField, OpGetField2, OpPutField, OpGetElem, OpGetElem2, OpPutElem, OpDefineField, OpGetPrivate, OpGetPrivate2, OpPutPrivate, OpDefPrivate,
-		OpHasPrivate, OpGetGlobal, OpPutGlobal, OpObject, OpObjectLit, OpArray, OpArrayPush, OpArrayHole, OpDefineElem, OpRegExp, OpTemplateObject,
+		OpHasPrivate, OpGetGlobal, OpResolveGlobal, OpCheckGlobal, OpPutGlobal, OpObject, OpObjectLit, OpArray, OpArrayPush, OpArrayHole, OpDefineElem, OpRegExp, OpTemplateObject,
 		OpInstanceof, OpIn, OpTypeof, OpToString, OpToPropKey, OpToPropKeyRef, OpToObject, OpRequireObjectCoercible, OpDeleteField, OpDeleteElem,
 		OpCallable, OpToLength, OpBuiltin, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpPow, OpBitAnd, OpBitOr, OpBitXor, OpBitNot, OpShl, OpSar, OpShr, OpNeg, OpInc, OpDec,
 		OpEq, OpNe, OpStrictEq, OpStrictNe, OpLt, OpLe, OpGt, OpGe, OpCall:
@@ -2444,12 +2474,12 @@ func (b *builder) intrinsic(id intrinsic, s *feedback, fn, this *value, args []*
 		if len(args) != 1 || o == nil || s.notes&noteShape != 0 || b.isFunction(fn, s) == nil {
 			return nil
 		}
+		b.bare(b.load(&value{op: oLoadPtr, rep: repPtr}, o, nil, 0, int64(offObjProto), place2{what: memProto}))
 		o = b.extensible(o)
 		size := b.load(&value{op: oLoadInt, rep: repInt, hi: math.MaxInt32}, o, nil, 0, int64(offObjArr+ptrSize), place2{what: memArray})
-		v := args[0]
-		n := b.addElem(o, size, v)
-		b.kill(killKinds(memBare), nil) // (it may be Array.prototype)
-		return n
+		// The guard requires o.proto == Array.prototype, so o itself
+		// cannot be Array.prototype. The append preserves memBare.
+		return b.addElem(o, size, args[0])
 	case intrPop:
 		o := b.object(this)
 		if len(args) != 0 || o == nil || s.notes&(noteShape|noteIndex) != 0 || b.isFunction(fn, s) == nil {

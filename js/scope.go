@@ -73,7 +73,8 @@ type variable struct {
 	// variable environment (eval var declarations may reuse it).
 	inVarScope bool
 	// allocated reports whether storage has been assigned.
-	allocated bool
+	allocated      bool
+	plainBlockFunc bool // admits a second ordinary block function in sloppy code
 }
 
 // scope is a lexical environment known at compile time.
@@ -95,13 +96,8 @@ type scope struct {
 	varObj *variable
 	// funcDecls are function declarations hoisted to this scope.
 	funcDecls []*parser.FuncDecl
-	// for eval-outer scopes
-	evalWith   bool // entry is a with scope
-	evalVarObj bool // entry is a var object scope
 	// isSwitch: lexical scope of a switch statement (TDZ checks required)
 	isSwitch bool
-	// entered: codegen bookkeeping
-	cellsInit bool
 	// using declarations
 	hasUsing   bool
 	awaitUsing bool
@@ -332,6 +328,36 @@ func isArgRead(n *parser.MemberExpr) bool {
 	return ok && id.Name == "arguments" && (n.Computed || n.Name == "length" && !n.Private) && !n.Optional
 }
 
+// forwardsArgs recognizes a wrapper that forwards its own arguments. Only
+// a final statement can use this shortcut: a replacement apply must see a
+// single arguments object, even if called in a loop. With no parameters,
+// none of its elements can be changed through an alias.
+func (s *scope) forwardsArgs(n *parser.CallExpr) bool {
+	m, ok := n.Callee.(*parser.MemberExpr)
+	if !ok || m.Name != "apply" || m.Computed || m.Private || m.Optional || n.Optional || len(n.Args) != 2 {
+		return false
+	}
+	id, ok := n.Args[1].(*parser.Identifier)
+	if !ok || id.Name != "arguments" || hasSpread(n.Args) {
+		return false
+	}
+	f := s.fn.f
+	if s != s.fn.scope || f == nil || len(f.Params) != 0 || f.IsGenerator || f.IsAsync || len(f.Body) == 0 {
+		return false
+	}
+	v := s.get("arguments")
+	if v == nil || v.kind != vkArguments {
+		return false
+	}
+	switch last := f.Body[len(f.Body)-1].(type) {
+	case *parser.ReturnStmt:
+		return last.X == n
+	case *parser.ExprStmt:
+		return last.X == n
+	}
+	return false
+}
+
 // walkRef is walkExpr for a member that isn't, or not only, read.
 func (rs *resolver) walkRef(e parser.Expr, sc *scope) {
 	if n, ok := e.(*parser.MemberExpr); ok && isArgRead(n) {
@@ -355,7 +381,7 @@ func (rs *resolver) resolveArgReads() {
 			s = s.parent
 		}
 		if s != nil && s.withVar == nil && s.varObj == nil && s.fn == r.sc.fn && s.get("arguments").kind == vkArguments &&
-			!s.fn.f.IsAsync && !s.fn.f.IsGenerator { // (whose frames move)
+			s.fn.forward == nil && !s.fn.f.IsAsync && !s.fn.f.IsGenerator { // (whose frames move)
 			own = append(own, r)
 		} else {
 			rs.resolveRef("arguments", r.sc)
@@ -482,14 +508,19 @@ func (f *varFrame) addPattern(e parser.Expr) {
 	parser.WalkPatternNames(e, func(id *parser.Identifier) { f.lex[id.Name] = true })
 }
 
-func (f *varFrame) addLex(s parser.Stmt) {
+// unlabelledStatement follows a chain of labels to its declaration or statement.
+func unlabelledStatement(s parser.Stmt) parser.Stmt {
 	for {
 		ls, ok := s.(*parser.LabeledStmt)
 		if !ok {
-			break
+			return s
 		}
 		s = ls.Body
 	}
+}
+
+func (f *varFrame) addLex(s parser.Stmt) {
+	s = unlabelledStatement(s)
 	if ex, ok := s.(*parser.ExportDecl); ok {
 		if _, ok := ex.Decl.(*parser.FuncDecl); ok {
 			return
@@ -655,14 +686,14 @@ func (rs *resolver) declareLexicalStmt(s parser.Stmt, sc *scope, topLevel bool) 
 		}
 	case *parser.FuncDecl:
 		if !topLevel {
-			if old := sc.get(n.F.Name.Name); old != nil && old.kind != vkFunc {
-				rs.c.syntaxErrorAt(n.Pos(), "Identifier '"+n.F.Name.Name+"' has already been declared")
-			} else if old != nil && (sc.fn.strict || n.F.IsAsync || n.F.IsGenerator) {
+			// Annex B permits a duplicate only when both declarations are
+			// ordinary functions in a non-strict block.
+			plain := !n.F.IsAsync && !n.F.IsGenerator
+			if old := sc.find(n.F.Name.Name); old != nil && (sc.fn.strict || !plain || !old.plainBlockFunc) {
 				rs.c.syntaxErrorAt(n.Pos(), "Identifier '"+n.F.Name.Name+"' has already been declared")
 			}
 			v := sc.declare(n.F.Name.Name, vkFunc)
-			v.kind = vkFunc
-			v.tdz = false
+			v.plainBlockFunc = plain
 			sc.funcDecls = append(sc.funcDecls, n)
 		}
 	case *parser.LabeledStmt:
@@ -696,7 +727,7 @@ func (rs *resolver) blockScope(node any, stmts []parser.Stmt, parent *scope) *sc
 		case *parser.ClassDecl, *parser.FuncDecl:
 			needs = true
 		case *parser.LabeledStmt:
-			if _, ok := n.Body.(*parser.FuncDecl); ok {
+			if _, ok := unlabelledStatement(n.Body).(*parser.FuncDecl); ok {
 				needs = true
 			}
 		}
@@ -803,12 +834,29 @@ func (rs *resolver) walkStmt(s parser.Stmt, sc *scope) {
 			if n.Param != nil {
 				csc = newScope(scCatch, sc, sc.fn)
 				rs.setScope(n, csc)
-				parser.WalkPatternNames(n.Param, func(id *parser.Identifier) {
+				// Only a simple catch parameter may share its name with a
+				// var declaration. Pattern bindings also need TDZ checks.
+				if id, simple := n.Param.(*parser.Identifier); simple {
 					csc.declare(id.Name, vkCatch)
-				})
+				} else {
+					parser.WalkPatternNames(n.Param, func(id *parser.Identifier) {
+						if csc.find(id.Name) != nil {
+							rs.c.syntaxErrorAt(id.Pos(), "Identifier '"+id.Name+"' has already been declared")
+						}
+						csc.declare(id.Name, vkLet)
+					})
+					rs.checkVarConflicts(n.Handler.Body, csc)
+				}
 				rs.walkPattern(n.Param, csc)
 			}
 			inner := rs.blockScope(n.Handler, n.Handler.Body, csc)
+			if n.Param != nil && inner != csc {
+				for _, v := range csc.order {
+					if inner.find(v.name) != nil {
+						rs.c.syntaxErrorAt(n.Handler.Pos(), "Identifier '"+v.name+"' has already been declared")
+					}
+				}
+			}
 			rs.walkStmts(n.Handler.Body, inner)
 		}
 		if n.Finalizer != nil {
@@ -996,6 +1044,11 @@ func (rs *resolver) walkExpr(e parser.Expr, sc *scope) {
 		} else {
 			rs.walkRef(n.Callee, sc)
 		}
+		if sc.forwardsArgs(n) {
+			sc.fn.forward = n // any other reference or direct eval cancels this
+			rs.walkExpr(n.Args[0], sc)
+			return
+		}
 		rs.walkExprs(n.Args, sc)
 		if id, ok := n.Callee.(*parser.Identifier); ok && id.Name == "eval" && !n.Optional {
 			rs.evalSites = append(rs.evalSites, evalSite{sc, sc.fn})
@@ -1118,20 +1171,13 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 				return // B.3.2.1: F is not a parameter name
 			}
 			declareVar(fd.F.Name.Name)
-			rs.c.annexB[fd] = true
+			rs.c.annexB[fd] = -1
 		}
 	}
 	collectVarNames(f.Body, func(id *parser.Identifier) { declareVar(id.Name) }, annexB)
 	// top-level function declarations
 	for _, st := range f.Body {
-		st2 := st
-		for {
-			if ls, ok := st2.(*parser.LabeledStmt); ok {
-				st2 = ls.Body
-				continue
-			}
-			break
-		}
+		st2 := unlabelledStatement(st)
 		if fd, ok := st2.(*parser.FuncDecl); ok {
 			v := body.declare(fd.F.Name.Name, vkFunc)
 			// (a simple parameter stays one: arguments[i] is the function)
@@ -1170,7 +1216,7 @@ func (rs *resolver) walkFunc(f *parser.Func, outer *scope) *funcState {
 		rs.declareLexicalStmt(st, body, true)
 	}
 	// named function expression binding
-	if f.Name != nil && !f.IsDecl && f.Kind != parser.FuncArrow {
+	if f.Name != nil && !f.IsDecl && !f.IsDynamic && f.Kind != parser.FuncArrow {
 		if f.Name.Name == rs.c.src.handler && !rs.c.handler {
 			rs.c.handler = true
 		} else if sc.get(f.Name.Name) == nil {

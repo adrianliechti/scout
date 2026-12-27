@@ -4,13 +4,13 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/jsport"
 	"github.com/adrianliechti/scout/js"
 )
 
@@ -34,11 +34,11 @@ type objRef struct {
 
 // helpers are pristine built-ins captured before page scripts run.
 type helpers struct {
-	stringify callable
-	parse     callable
-	then      callable
-	props     callable
-	funcStr   callable
+	stringify jsport.Callable
+	parse     jsport.Callable
+	then      jsport.Callable
+	props     jsport.Callable
+	funcStr   jsport.Callable
 }
 
 type target struct {
@@ -198,9 +198,9 @@ func (t *target) contextCreated(c *browser.Context) {
 		}
 		return out;
 	}), Function.prototype.toString]`); err == nil {
-		if arr, ok := asObj(v); ok {
-			get := func(i int) callable {
-				f, _ := assertFunction(jsGet(arr, strconv.Itoa(i)))
+		if arr, ok := jsport.AsObj(v); ok {
+			get := func(i int) jsport.Callable {
+				f, _ := jsport.AssertFunction(jsport.Get(arr, strconv.Itoa(i)))
 				return f
 			}
 			h.stringify, h.parse, h.then, h.props, h.funcStr = get(0), get(1), get(2), get(3), get(4)
@@ -595,11 +595,4 @@ func originOf(u *url.URL) string {
 		return "file://"
 	}
 	return "null"
-}
-
-func trimFragment(s string) string {
-	if i := strings.IndexByte(s, '#'); i >= 0 {
-		return s[:i]
-	}
-	return s
 }

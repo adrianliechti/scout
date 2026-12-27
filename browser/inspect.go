@@ -813,7 +813,7 @@ func (c *Context) OPFS() (OPFSEntry, bool) {
 	defer s.mu.Unlock()
 	var walk func(n *opfsNode) OPFSEntry
 	walk = func(n *opfsNode) OPFSEntry {
-		e := OPFSEntry{Name: n.name, Dir: n.dir, Size: int64(len(n.data)), Modified: n.modified}
+		e := OPFSEntry{Name: n.name, Dir: n.dir, Size: n.data.size, Modified: n.modified}
 		for _, k := range n.kids {
 			ke := walk(k)
 			e.Size += ke.Size
@@ -832,11 +832,15 @@ func (c *Context) ReadOPFSFile(path []string) ([]byte, string, error) {
 	if s == nil {
 		return nil, "", errors.New("the document has no file system")
 	}
-	data, _, typ, e := s.opfsFile(path)
+	snap, e := s.opfsSnapshot(path)
 	if e != "" {
 		return nil, "", errors.New(e)
 	}
-	return data, typ, nil
+	data, e := snap.read(0, snap.data.size)
+	if e != "" {
+		return nil, "", errors.New(e)
+	}
+	return data, snap.typ, nil
 }
 
 // RemoveOPFSEntry removes the file or directory (with its entries) at path.

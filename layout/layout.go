@@ -36,6 +36,9 @@ type Options struct {
 	// ScrollX and ScrollY are the viewport's scroll position, which the
 	// offsets of sticky positioned boxes depend on (see Tree.Scroll).
 	ScrollX, ScrollY float64
+	// QuirksMode enables HTML's percentage and line height quirks.
+	// LimitedQuirksMode enables just the line height quirks.
+	QuirksMode, LimitedQuirksMode bool
 }
 
 // Tree is a laid-out document.
@@ -73,10 +76,13 @@ type Tree struct {
 	// principal: an HTML root's style, its body's, and the style its box
 	// takes from them (builder.principalStyle)
 	principal [3]*Style
-	// slab holds the boxes of a copy (Clone), and copies them by those of
-	// the tree
+	// pass counts the layouts since the first whose boxes this one may have
+	// (Relayout), and says which boxes it has (Box.pass)
+	pass uint32
+	// slab holds the boxes of a copy (Clone), and copied those of the tree
+	// that they are copies of
 	slab   []Box
-	copies map[*Box]*Box
+	copied []*Box
 }
 
 // Layout lays out the document of root (a document node or its root
@@ -101,6 +107,7 @@ func Layout(root *html.Node, s Styler, opt Options) *Tree {
 func Relayout(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bool, opt Options) *Tree {
 	opt = opt.defaults()
 	if prev == nil || prev.Root == nil || prev.boxes == nil || dirty == nil ||
+		prev.lc == nil || prev.lc.quirks != opt.QuirksMode || prev.lc.quirkyLines != (opt.QuirksMode || opt.LimitedQuirksMode) ||
 		prev.vertical && (prev.Viewport.W != opt.ViewportWidth || prev.Viewport.H != opt.ViewportHeight) {
 		// (orthogonal flows read the viewport's size: layoutWMRoot)
 		return Layout(root, s, opt)
@@ -135,7 +142,8 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 		t.takeDisplayBuffer(prev)
 		t.painted = prev.painted
 		bd.prev, bd.dirty = prev, dirty
-		bd.reused, bd.pending, bd.replaced = map[*Box]bool{}, map[*html.Node]markerSrc{}, map[*html.Node]*Box{}
+		bd.pending, bd.replaced = map[*html.Node]markerSrc{}, map[*html.Node]*Box{}
+		t.pass = prev.pass + 1
 	} else {
 		t.boxes = map[*html.Node]*Box{}
 	}
@@ -147,7 +155,7 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	bd.ps, _ = s.(PseudoStyler)
 	t.Root = bd.build(root)
 	if prev != nil {
-		if prev.Root != nil && !bd.reused[prev.Root] {
+		if prev.Root != nil && !bd.reused(prev.Root) {
 			if t.boxes[prev.Root.Node] == prev.Root {
 				delete(t.boxes, prev.Root.Node)
 			}
@@ -158,7 +166,8 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 		clear(t.boxes)
 		return t
 	}
-	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY}
+	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY, quirks: opt.QuirksMode,
+		quirkyLines: opt.QuirksMode || opt.LimitedQuirksMode}
 	t.lc = lc
 	lc.scroller, _ = s.(Scroller)
 	lc.drawer, _ = s.(Drawer)
@@ -192,7 +201,7 @@ func (lc *lctx) position() {
 	lc.anchors, lc.placed, lc.docW = nil, nil, -1
 	lc.absPass(r, 0, 0, r.Style.Position == PositionFixed)
 	lc.positionOutOfFlow(r)
-	lc.flexItems = nil // the tree outlives this pass
+	lc.flexItems, lc.floats = nil, nil // the tree outlives this pass
 	t.scrollSizes()
 }
 
@@ -474,10 +483,11 @@ func splitRects(pieces []*Box, xform func(*Box) Xform) []Rect {
 
 // lctx is the state of one layout pass.
 type lctx struct {
-	t      *Tree
-	vw, vh float64
-	sx, sy float64 // the viewport's scroll position
-	sticky bool    // the tree has sticky positioned boxes
+	t                   *Tree
+	vw, vh              float64
+	sx, sy              float64 // the viewport's scroll position
+	sticky              bool    // the tree has sticky positioned boxes
+	quirks, quirkyLines bool
 	// Line.shift and Line.over of the line finishLine placed last
 	lineShift float64
 	lineOver  bool
@@ -497,6 +507,11 @@ type lctx struct {
 	layouts    int        // boxes laid out, not from the cache
 	results    []result   // unused cache entries for this pass
 	flexItems  []flexItem // spare measurements during this layout pass
+	floats     []*floats  // spare float contexts, as many as were nested
+	// the lines laid out last, of the box linesOf, for its result (nil: they
+	// depend on more than their width)
+	lines   textLines
+	linesOf *Box
 }
 
 // cons are the constraints a box is laid out under: besides its subtree,
@@ -521,8 +536,8 @@ const tiny = 1e-9
 // constraints of equal layouts are equal: a forced width makes the
 // shrink-to-fit inputs moot, a forced or auto height ignoreH, and the
 // containing block's height matters only to percentages and stretch in b's
-// own height properties (its children's resolve against b's height).
-func (c cons) normalize(b *Box) cons {
+// own height properties and when its children also depend on it.
+func (c cons) normalize(b *Box, quirks bool) cons {
 	if c.availW == 0 && !c.shrink {
 		c.availW = c.cbW
 	}
@@ -536,7 +551,7 @@ func (c cons) normalize(b *Box) cons {
 	if c.h >= 0 || st.Height.IsAuto() && st.AspectRatio <= 0 {
 		c.ignoreH = false
 	}
-	if !st.Height.ofContainer() && !st.MinHeight.ofContainer() && !st.MaxHeight.ofContainer() && !(b.wmRoot() && b.orthogonal()) && !b.passesHeight() {
+	if !st.Height.ofContainer() && !st.MinHeight.ofContainer() && !st.MaxHeight.ofContainer() && !(b.wmRoot() && b.orthogonal()) && !b.forwardsHeight(quirks) {
 		// (an orthogonal flow's inline size fits in it, writing.go)
 		c.cbH = -1
 	}
@@ -548,6 +563,13 @@ func (c cons) normalize(b *Box) cons {
 // (CSS 2.1 §9.2.1.1).
 func (b *Box) passesHeight() bool {
 	return b.anonymous && b.kind == kBlock && !b.bfcRoot && b.Parent != nil && b.Parent.kind == kBlock
+}
+
+// In quirks mode, percentages in a descendant's height can skip
+// auto-height block containers. This does not apply to relative offsets.
+// https://quirks.spec.whatwg.org/#the-percentage-height-calculation-quirk
+func (b *Box) forwardsHeight(quirks bool) bool {
+	return b.passesHeight() || quirks && b.kind == kBlock && b.Style.Height.IsAuto() && !b.isOutOfFlow()
 }
 
 // result is what a layout under c made of a box itself, its subtree
@@ -570,6 +592,7 @@ type result struct {
 	// a block in flow: the layout placed no float in its block formatting
 	// context (else laying it out places them again)
 	noFloats bool
+	text     textLines
 }
 
 func (b *Box) result(c cons) result {
@@ -836,7 +859,7 @@ var noCache bool
 // in, (fx, fy) the BFC position of b's containing block's content left edge
 // and of b's border-box top.
 func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
-	c = c.normalize(b)
+	c = c.normalize(b, lc.quirks)
 	// a block in flow where there are no floats
 	inFlow := !b.bfcRoot && b.kind == kBlock && f != nil && len(f.list) == 0
 	if b.cur != nil && b.cur.c == c && !noCache &&
@@ -885,6 +908,9 @@ func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 		b.keep(*b.cur)
 	}
 	*b.cur = b.result(c)
+	if lc.linesOf == b {
+		b.cur.text, lc.linesOf = lc.lines, nil
+	}
 	if inFlow {
 		b.cur.noFloats = len(f.list) == 0
 		// (the room for annotations it had, and left: ruby.go)
@@ -936,6 +962,9 @@ func (b *Box) keep(r result) {
 		copy(b.earlier, b.earlier[1:])
 		b.earlier = b.earlier[:maxEarlier-1]
 	}
+	if n := len(b.earlier); n == cap(b.earlier) {
+		b.earlier = append(make([]result, 0, min(n+2, maxEarlier)), b.earlier...)
+	}
 	b.earlier = append(b.earlier, r)
 }
 
@@ -944,16 +973,16 @@ func (b *Box) keep(r result) {
 // of that layout while its subtree stays in its current one, so a caller
 // lays b out under its final constraints after.
 func (lc *lctx) measure(b *Box, c cons) result {
-	c = c.normalize(b)
+	c = c.normalize(b, lc.quirks)
 	if b.bfcRoot && b.cur != nil && !noCache {
 		if b.cur.c == c {
 			b.cur.apply(b)
 			return *b.cur
 		}
-		for _, r := range b.earlier {
-			if r.c == c {
+		for i := range b.earlier {
+			if r := &b.earlier[i]; r.c == c {
 				r.apply(b)
-				return r
+				return *r
 			}
 		}
 	}

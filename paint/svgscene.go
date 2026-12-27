@@ -99,7 +99,7 @@ type svgClip struct {
 	clip  *svgClip // that of the <clipPath> itself
 	shape *layout.ClipShape
 	zoom  float64 // of the shape's lengths
-	ref   string  // the shape's reference box
+	ref   string  // the shape's reference box, or the <clipPath>'s id
 	view  frect   // the viewport's
 }
 
@@ -184,6 +184,10 @@ func svgInitial() svgState {
 // svgBuild makes the scene of a document.
 type svgBuild struct {
 	s *SVG
+	// Every referenced gradient, clip and pattern inherits from its
+	// own ancestors. The root's declarations are common to all of them.
+	rootDecls *svgDecls
+	paths     map[string]*path
 	// vw and vh are the size of the nearest viewport in user units, for
 	// percentages and for the default size of a used <symbol>.
 	vw, vh float64
@@ -327,6 +331,7 @@ func (s *SVG) scene(w, h float64) *svgNode {
 	}
 	b.hits = s.hits
 	d := b.decls(s.Root)
+	b.rootDecls = d
 	// The root's own paint properties (fill on the <svg>, inherited by its
 	// content); its effects are the compositor's (CSS opacity of the box).
 	b.style(s.Root, d, &st)
@@ -354,12 +359,7 @@ func (s *SVG) scene(w, h float64) *svgNode {
 func (b *svgBuild) enter(n *html.Node, w, h float64, image bool) svgMatrix {
 	b.vw, b.vh = w, h
 	vb, ok := b.s.viewBox(n)
-	aspect := svgAttr(n, "preserveAspectRatio")
-	if b.s.view != nil && n == b.s.Root {
-		if a := svgAttr(b.s.view, "preserveAspectRatio"); a != "" {
-			aspect = a
-		}
-	}
+	aspect := b.s.preserveAspectRatio(n)
 	if !ok {
 		if !image {
 			return svgIdentity
@@ -705,7 +705,7 @@ func (b *svgBuild) lookup(href string) (*html.Node, *svgBuild) {
 	}
 	doc.prepare()
 	o := b.child()
-	o.s = doc
+	o.s, o.rootDecls = doc, nil
 	return n, o
 }
 
@@ -782,7 +782,8 @@ func (b *svgBuild) at(n *html.Node) (in *svgBuild, st svgState, done func(), ok 
 	b.refs[n] = true
 	in = b.child()
 	in.used, in.clipping = 0, false
-	var chain []*html.Node
+	var few [8]*html.Node
+	chain := few[:0]
 	for p := n; p != nil && p.Type == html.ElementNode && p.Namespace == n.Namespace; p = p.Parent {
 		chain = append(chain, p)
 		if p == b.s.Root {
@@ -794,7 +795,12 @@ func (b *svgBuild) at(n *html.Node) (in *svgBuild, st svgState, done func(), ok 
 		st.color = b.s.Color(chain[len(chain)-1])
 	}
 	for i := len(chain) - 1; i >= 0; i-- {
-		in.style(chain[i], in.decls(chain[i]), &st)
+		e := chain[i]
+		d := b.rootDecls
+		if e != b.s.Root || d == nil {
+			d = in.decls(e)
+		}
+		in.style(e, d, &st)
 	}
 	return in, st, func() { delete(b.refs, n) }, true
 }
@@ -812,9 +818,21 @@ func (b *svgBuild) shape(n *html.Node, d *svgDecls, st *svgState) *path {
 		} else if v != "none" {
 			v = svgAttr(n, "d")
 		}
+		// Identical path data can share geometry within a scene. Paint,
+		// clipping and transforms belong to each individual node.
+		if pa := b.paths[v]; pa != nil {
+			return pa
+		}
 		pa := parsePathData(v)
 		if len(pa.ops) == 0 {
 			return nil
+		}
+		// Single-path icons don't need a table.
+		if *b.n > 1 && len(b.paths) < 128 {
+			if b.paths == nil {
+				b.paths = make(map[string]*path)
+			}
+			b.paths[v] = &pa
 		}
 		return &pa
 	case "rect":
@@ -1203,7 +1221,8 @@ func (b *svgBuild) effects(out *svgNode, n *html.Node, d *svgDecls, st *svgState
 // clipPath resolves a clip-path; nil for none.
 func (b *svgBuild) clipPath(n *html.Node, v string) *svgClip {
 	view := frect{0, 0, b.vw, b.vh}
-	if _, _, ok := b.url(v); !ok {
+	id, _, url := b.url(v)
+	if !url {
 		if b.s.Look == nil {
 			return nil
 		}
@@ -1230,7 +1249,7 @@ func (b *svgBuild) clipPath(n *html.Node, v string) *svgClip {
 	defer done()
 	in.clipping = true
 	d := in.decls(e)
-	c := &svgClip{inBox: svgAttr(e, "clipPathUnits") == "objectBoundingBox", m: in.transform(nil, e, d), kids: in.children(e, st, 1)}
+	c := &svgClip{ref: id, view: view, inBox: svgAttr(e, "clipPathUnits") == "objectBoundingBox", m: in.transform(nil, e, d), kids: in.children(e, st, 1)}
 	if v := d.get("clip-path"); v != "" && v != "none" {
 		c.clip = in.clipPath(e, v)
 	}
@@ -1311,7 +1330,7 @@ func (b *svgBuild) transform(out *svgNode, n *html.Node, d *svgDecls) svgMatrix 
 	if n.Data == "linearGradient" || n.Data == "radialGradient" {
 		name = "gradientTransform"
 	}
-	m := svgIdentity
+	var m svgMatrix
 	if s := d.get("transform"); b.s.Look == nil && s != "" {
 		m = cssTransform(s)
 	} else {

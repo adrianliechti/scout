@@ -24,32 +24,6 @@ func (c *Context) clickFromScript(n *html.Node) {
 	c.simulatedClick(n, nil, false)
 }
 
-func (c *Context) activationTarget(n *html.Node) *html.Node {
-	for p := n; p != nil && p.Type == html.ElementNode; p = p.Parent {
-		switch {
-		case isTag(p, "a", "area") && hasAttr(p, "href"):
-			return p
-		case isTag(p, "button"):
-			if c.isDisabled(p) {
-				return nil
-			}
-			return p
-		case isTag(p, "input"):
-			if c.isDisabled(p) {
-				return nil
-			}
-			return p
-		case isTag(p, "label"):
-			return p
-		case isTag(p, "summary"):
-			if d := p.Parent; d != nil && isTag(d, "details") && firstChildTag(d, "summary") == p {
-				return p
-			}
-		}
-	}
-	return nil
-}
-
 func (c *Context) activate(act, target *html.Node, checkedChanged bool) {
 	if isTag(act, "button") && c.autoTypeInForm(act) {
 		return // (commands.go)
@@ -127,6 +101,9 @@ func (c *Context) followLink(a *html.Node) {
 	if err != nil {
 		return
 	}
+	if c.openAside(u, false, c.clickModifiers()) {
+		return
+	}
 	// target=_blank and unknown names open a popup (frames.go), which
 	// emits WindowOpenEvent.
 	target := c.hyperlinkTarget(a, "target")
@@ -151,6 +128,62 @@ func (c *Context) followLink(a *html.Node) {
 	}
 	relNoOpener(a, target, req) // (frames.go)
 	c.navigateTarget(target, req)
+}
+
+// openAside opens a link where the user's click asks to, as in Chrome: in a
+// tab behind this one with Command (Ctrl but on a Mac) or the middle button,
+// or in front of it with Shift too, and in a window with Shift alone. It
+// reports whether the click asks for one, which only a window can give.
+func (c *Context) openAside(u *url.URL, middle bool, modifiers int) bool {
+	key := modCtrl
+	if c.onMac() {
+		key = modMeta
+	}
+	tab, shift := middle || modifiers&key != 0, modifiers&modShift != 0
+	if !c.page.popups || !tab && !shift || u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file" {
+		return false
+	}
+	if !c.mayOpenPopup(u.String()) {
+		return true
+	}
+	if u, ok := c.admitPopup(&navRequest{url: u, method: http.MethodGet}); ok {
+		c.page.emit(WindowOpenEvent{URL: u.String(), Origin: c.origin(), Sandbox: Sandbox{c.popupSandbox()},
+			Background: tab && !shift, NewWindow: !tab})
+	}
+	return true
+}
+
+// clickModifiers returns the modifier keys of the user's click that runs, 0
+// for a script's.
+func (c *Context) clickModifiers() (modifiers int) {
+	e := c.clickEvent
+	if e == nil || !e.trusted {
+		return 0
+	}
+	for key, m := range map[string]int{"altKey": modAlt, "ctrlKey": modCtrl, "metaKey": modMeta, "shiftKey": modShift} {
+		if e.fields[key] == js.Bool(true) {
+			modifiers |= m
+		}
+	}
+	return modifiers
+}
+
+// middleClick opens the link that n is in, if any, in a tab.
+func (c *Context) middleClick(n *html.Node, m MouseInit) {
+	for ; n != nil; n = c.flatParentElement(n) {
+		href, ok := "", false
+		if isTag(n, "a", "area") {
+			href, ok = getAttr(n, "href")
+		} else if isSVGAnchor(n) {
+			href, ok = svgHref(n)
+		}
+		if ok {
+			if u, err := c.resolve(href); err == nil {
+				c.openAside(u, true, m.Modifiers)
+			}
+			return
+		}
+	}
 }
 
 func (c *Context) fireInputEvent(n *html.Node, typ, inputType, data string) bool {
@@ -473,12 +506,6 @@ func (c *Context) commitChange(n *html.Node) {
 
 // ---------------------------------------------------------------------------
 // Same-document navigation
-
-// fragmentNavigate navigates c's document to the fragment of u (a URL
-// equal to the document's but for the fragment); see navigateFragment.
-func (c *Context) fragmentNavigate(u *url.URL) {
-	c.navigateFragment(&navRequest{url: u, method: http.MethodGet, histIndex: -1})
-}
 
 // href is the document's URL as Location.href shows it (an empty fragment
 // keeps its "#").

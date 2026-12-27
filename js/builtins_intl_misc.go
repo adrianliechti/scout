@@ -41,7 +41,7 @@ func (r *Runtime) newCollator(locales, options Value, nt *Object) *Object {
 	res := r.intlResolve(intl.SvcCollator, req, []string{"co", "kf", "kn"}, func(k, v string, l *intl.Locale) bool {
 		switch k {
 		case "co":
-			return v == "phonebk" && strings.HasPrefix(l.Name, "de") || v == "emoji" || v == "eor"
+			return l.SupportsCollation(v)
 		case "kf":
 			return v == "upper" || v == "lower" || v == "false"
 		case "kn":
@@ -280,6 +280,7 @@ type intlDisplayNames struct {
 func (r *Runtime) initDisplayNames(ns *Object) {
 	ir := r.realm.intl
 	c, p := r.intlClass(ns, "DisplayNames", 2, func(r *Runtime, args []Value, nt *Object) Value {
+		o := r.ordinaryCreateFromConstructor(nt, r.intlR().displayNamesProto, classObject)
 		req := r.canonicalizeLocaleList(arg(args, 0))
 		opts := r.getOptionsObject(arg(args, 1))
 		const svc = "Intl.DisplayNames"
@@ -294,7 +295,6 @@ func (r *Runtime) initDisplayNames(ns *Object) {
 		dn.fallback = r.getStringOption(opts, "fallback", svc, []string{"code", "none"}, "code")
 		dn.langDisplay = r.getStringOption(opts, "languageDisplay", svc, []string{"dialect", "standard"}, "dialect")
 		dn.d = intl.NewDisplayNames(res.Data, dn.style, dn.typ, dn.langDisplay)
-		o := r.ordinaryCreateFromConstructor(nt, r.intlR().displayNamesProto, classObject)
 		o.extend().internal = dn
 		return objVal(o)
 	}, nil)
@@ -407,10 +407,11 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 		}
 		return x, true
 	}
-	if v, ok := str("language", func(x string) bool {
-		tt, err := intl.ParseTag(x)
-		return err == nil && tt.BaseName() == strings.ToLower(x) && tt.Script == "" && tt.Region == ""
-	}); ok {
+	if opts != nil {
+		// Resolve aliases using the original language before overrides.
+		t = intl.Canonicalize(t)
+	}
+	if v, ok := str("language", intl.IsLanguageSubtag); ok {
 		t.Lang = strings.ToLower(v)
 	}
 	if v, ok := str("script", func(x string) bool { return len(x) == 4 && isASCIIAlpha(x) }); ok {
@@ -438,6 +439,9 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 		} else {
 			x = r.toString(v).String()
 		}
+		if key == "fw" && len(x) == 1 && x[0] >= '0' && x[0] <= '7' {
+			x = [...]string{"sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun"}[x[0]-'0']
+		}
 		if values != nil && !contains(values, x) {
 			panic(r.newRangeError("Value %s out of range for Intl.Locale options property %s", x, opt))
 		}
@@ -456,11 +460,6 @@ func (r *Runtime) newLocale(tagV, options Value, nt *Object) *Object {
 	kw("caseFirst", "kf", []string{"upper", "lower", "false"})
 	kw("numeric", "kn", nil)
 	kw("numberingSystem", "nu", nil)
-	if fw, ok := t.Keyword("fw"); ok {
-		if d := map[string]string{"0": "sun", "7": "sun", "1": "mon", "2": "tue", "3": "wed", "4": "thu", "5": "fri", "6": "sat"}[fw]; d != "" {
-			t.SetKeyword("fw", d, false)
-		}
-	}
 	t = intl.Canonicalize(t)
 	o := r.ordinaryCreateFromConstructor(nt, r.intlR().localeProto, classObject)
 	o.extend().internal = &intlLocale{tag: t}
@@ -534,25 +533,7 @@ func (r *Runtime) initLocale(ns *Object) {
 		})
 	}
 	info("getCalendars", func(li intl.LocaleInfo) Value { return r.stringArray(li.Calendars()) })
-	info("getCollations", func(li intl.LocaleInfo) Value {
-		if v, ok := li.Tag.Keyword("co"); ok && v != "" {
-			return r.stringArray([]string{v})
-		}
-		c := []string{"emoji", "eor"}
-		switch li.Tag.Lang {
-		case "de":
-			c = []string{"emoji", "eor", "phonebk"}
-		case "zh":
-			c = []string{"emoji", "eor", "pinyin", "stroke", "zhuyin"}
-		case "ar":
-			c = []string{"compat", "emoji", "eor"}
-		case "ja":
-			c = []string{"emoji", "eor", "unihan"}
-		case "ko":
-			c = []string{"emoji", "eor", "searchjl", "unihan"}
-		}
-		return r.stringArray(c)
-	})
+	info("getCollations", func(li intl.LocaleInfo) Value { return r.stringArray(li.Collations()) })
 	info("getHourCycles", func(li intl.LocaleInfo) Value {
 		if v, ok := li.Tag.Keyword("hc"); ok && v != "" {
 			return r.stringArray([]string{v})
@@ -569,7 +550,11 @@ func (r *Runtime) initLocale(ns *Object) {
 	})
 	info("getTextInfo", func(li intl.LocaleInfo) Value {
 		o := r.newPlainObject()
-		r.setData(o, "direction", StringValue(li.TextDirection()))
+		dir := Undefined
+		if s := li.TextDirection(); s != "" {
+			dir = StringValue(s)
+		}
+		r.setData(o, "direction", dir)
 		return objVal(o)
 	})
 	info("getWeekInfo", func(li intl.LocaleInfo) Value {

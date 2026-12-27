@@ -8,6 +8,46 @@ import (
 	"time"
 )
 
+// Icon buttons often move the label out of view with text-indent. It
+// still contributes to the intrinsic size of an auto-width button.
+func TestInputButtonTextIndent(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(160, 120)
+	loadHTML(t, p, `<!doctype html><style>
+		body { margin:0 }
+		input { display:block; appearance:none; padding:0; border:0; height:24px; width:100px;
+			background:white; color:black; font:16px Arial }
+		</style>
+		<input type=submit value=Send style="text-indent:9999px">
+		<input type=reset value=Reset style="text-indent:-9999px">
+		<input type=button value=Go style="text-indent:30%; text-align:start">
+		<input id=a type=button value=Go style="width:auto">
+		<input id=b type=button value=Go style="width:auto; text-indent:15px">`)
+	if got := eval(t, p, "b.offsetWidth - a.offsetWidth"); got != "15" {
+		t.Errorf("intrinsic width difference = %s, want 15", got)
+	}
+	for _, scale := range []int{1, 2} {
+		im, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{Scale: float64(scale)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		left := im.Bounds().Dx()
+		for y := range 72 * scale {
+			for x := range im.Bounds().Dx() {
+				if im.RGBAAt(x, y).R < 128 {
+					if y < 48*scale {
+						t.Fatalf("%dx: unexpected label at %d,%d", scale, x, y)
+					}
+					left = min(left, x)
+				}
+			}
+		}
+		if left < 30*scale || left > 33*scale {
+			t.Errorf("%dx: indented label starts at %d", scale, left)
+		}
+	}
+}
+
 // newLookSteps returns a function that does something to p's document and
 // checks that both renderers then show what a new picture shows, and whether
 // it changed.

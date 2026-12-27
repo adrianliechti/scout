@@ -38,6 +38,9 @@ func TestBuiltinScripts(t *testing.T) {
 		{`new Thing().v + ''`, "1"},
 		{`String(Thing.prototype.m)`, "function m() { [native code] }"},
 		{`String(Math.max)`, "function max() { [native code] }"},
+		{`String(Object.getOwnPropertyDescriptor(RegExp, "$&").get)`, `function get ["$&"]() { [native code] }`},
+		{`Object.getOwnPropertyDescriptor(RegExp, "$&").get.name`, "get $&"},
+		{`String(Object.getOwnPropertyDescriptor(Map, Symbol.species).get)`, "function get [Symbol.species]() { [native code] }"},
 		{`String(function f() { return 1 })`, "function f() { return 1 }"},
 		// the builtin frame is left out: the stack shows the page's frames only
 		{`(() => { try { new Thing().boom(); } catch (e) { return e.stack.split('\n').slice(1).join('|'); } })()`, "    at t:1:28|    at t:1:101"}, // V8 places calls at the method name, or at the ( of a parenthesized callee
@@ -50,6 +53,36 @@ func TestBuiltinScripts(t *testing.T) {
 		}
 		if got := v.String(); got != c.want {
 			t.Errorf("%s = %q, want %q", c.expr, got, c.want)
+		}
+	}
+}
+
+// Constructor detection and actually calling [[Construct]] need not agree.
+func TestPrimitiveConstructorTargets(t *testing.T) {
+	for _, name := range []string{"BigInt", "Symbol"} {
+		got := runJS(t, `
+			const F = `+name+`;
+			class Sub extends F {}
+			const result = [Object.getPrototypeOf(Reflect.construct(Object, [], F)) === F.prototype];
+			for (const C of [F, Sub]) {
+				try { new C(1); result.push("constructed"); }
+				catch (e) { result.push(e.name); }
+			}
+			String(result)`)
+		if got != "true,TypeError,TypeError" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func TestBuiltinArgumentConversions(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`const m = new Map; const v = m.getOrInsertComputed(-0, x => 1 / x); String([v, m.get(0)])`, "Infinity,Infinity"},
+		{`let e = new SuppressedError(1,2,"msg",{get cause(){ throw Error() }}); Object.getOwnPropertyNames(e).filter(k=>k!=="stack").join()`, "message,error,suppressed"},
+		{`let d = new Date("-000001-07-01T00:00Z"); [d.toDateString().split(" ")[3], d.toString().split(" ")[3], d.toUTCString().split(" ")[3], d.toISOString().slice(0,7)].join()`, "-0001,-0001,-0001,-000001"},
+	} {
+		if got := runJS(t, tc.src); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.src, got, tc.want)
 		}
 	}
 }

@@ -54,50 +54,92 @@ func FromInt(s string) Decimal {
 	return d
 }
 
-// ParseDecimal parses a StringNumericLiteral exactly (Intl.NumberFormat
-// formats strings as the decimal they spell); ok is false for a string
-// that is not one. Non-decimal literals (0x10) convert through float64.
+// ParseDecimal implements ToIntlMathematicalValue for a StringNumericLiteral
+// after JS whitespace trimming. Preserve all significant digits within the
+// Number range. BigInt inputs go through FromInt and have no such limits.
 func ParseDecimal(s string) (Decimal, bool) {
-	s = strings.TrimSpace(s)
 	var d Decimal
 	if s == "" {
-		return d, true // 0
+		return d, true
 	}
 	if len(s) > 2 && s[0] == '0' && strings.ContainsRune("xXoObB", rune(s[1])) {
 		base := map[byte]int{'x': 16, 'X': 16, 'o': 8, 'O': 8, 'b': 2, 'B': 2}[s[1]]
+		if s[2] == '-' || s[2] == '+' {
+			return d, false
+		}
 		n, ok := new(big.Int).SetString(s[2:], base)
 		if !ok {
 			return d, false
 		}
+		if n.BitLen() >= 1024 {
+			if v, _ := n.Float64(); math.IsInf(v, 1) {
+				return Decimal{Inf: true}, true
+			}
+		}
 		return FromInt(n.String()), true
 	}
-	neg := false
 	switch s[0] {
 	case '-':
-		neg, s = true, s[1:]
+		d.Neg, s = true, s[1:]
 	case '+':
 		s = s[1:]
 	}
 	if s == "Infinity" {
-		return Decimal{Inf: true, Neg: neg}, true
+		return Decimal{Inf: true, Neg: d.Neg}, true
 	}
-	mant, exp := s, 0
+	mant := s
+	var exp int64
 	if i := strings.IndexAny(s, "eE"); i >= 0 {
 		mant = s[:i]
-		e, err := strconv.Atoi(strings.TrimPrefix(s[i+1:], "+"))
-		if err != nil || s[i+1:] == "" {
-			return d, false
+		e := s[i+1:]
+		neg := strings.HasPrefix(e, "-")
+		if neg || strings.HasPrefix(e, "+") {
+			e = e[1:]
 		}
-		exp = e
+		if e == "" {
+			return Decimal{}, false
+		}
+		// Beyond the mantissa length plus the binary64 range, only the
+		// sign of the exponent matters. Still validate every digit.
+		limit := int64(len(mant)) + 324
+		for i := 0; i < len(e); i++ {
+			if e[i] < '0' || e[i] > '9' {
+				return Decimal{}, false
+			}
+			if exp < limit {
+				exp = exp*10 + int64(e[i]-'0')
+			}
+		}
+		if neg {
+			exp = -exp
+		}
 	}
-	ip, fp, hasDot := strings.Cut(mant, ".")
-	if ip == "" && fp == "" || !allDigits(ip) || !allDigits(fp) || hasDot && strings.Contains(fp, ".") {
-		return d, false
+	ip, fp, _ := strings.Cut(mant, ".")
+	if ip == "" && fp == "" || !allDigits(ip) || !allDigits(fp) {
+		return Decimal{}, false
 	}
-	d.Neg = neg
 	d.Digits = []byte(ip + fp)
-	d.Exp = len(ip) + exp
+	d.Exp = len(ip)
 	d.trim()
+	if len(d.Digits) == 0 {
+		return d, true
+	}
+	exp += int64(d.Exp)
+	// Exp counts positions before the decimal point. Only the two
+	// boundary decades need a conversion to decide overflow or zero.
+	if exp > 309 {
+		return Decimal{Inf: true, Neg: d.Neg}, true
+	}
+	if exp < -323 {
+		return Decimal{Neg: d.Neg}, true
+	}
+	if exp == 309 || exp == -323 {
+		v, _ := strconv.ParseFloat(s, 64)
+		if math.IsInf(v, 1) || v == 0 {
+			return Decimal{Neg: d.Neg, Inf: v != 0}, true
+		}
+	}
+	d.Exp = int(exp)
 	return d, true
 }
 
@@ -144,80 +186,6 @@ func (d Decimal) Shift(n int) Decimal {
 		d.Exp += n
 	}
 	return d
-}
-
-// digitAt returns the digit for 10^p.
-func (d Decimal) digitAt(p int) byte {
-	i := d.Exp - 1 - p
-	if i < 0 || i >= len(d.Digits) {
-		return 0
-	}
-	return d.Digits[i] - '0'
-}
-
-// Cmp compares |a| and |b|.
-func cmpAbs(a, b Decimal) int {
-	if len(a.Digits) == 0 || len(b.Digits) == 0 {
-		switch {
-		case len(a.Digits) == len(b.Digits):
-			return 0
-		case len(a.Digits) == 0:
-			return -1
-		}
-		return 1
-	}
-	if a.Exp != b.Exp {
-		if a.Exp < b.Exp {
-			return -1
-		}
-		return 1
-	}
-	return strings.Compare(string(a.Digits), string(b.Digits))
-}
-
-// Cmp compares a and b (neither NaN).
-func Cmp(a, b Decimal) int {
-	switch {
-	case a.Inf && b.Inf:
-		if a.Neg == b.Neg {
-			return 0
-		}
-	case a.Inf:
-		if a.Neg {
-			return -1
-		}
-		return 1
-	case b.Inf:
-		if b.Neg {
-			return 1
-		}
-		return -1
-	}
-	az, bz := a.IsZero(), b.IsZero()
-	switch {
-	case az && bz:
-		return 0
-	case az:
-		if b.Neg {
-			return 1
-		}
-		return -1
-	case bz:
-		if a.Neg {
-			return -1
-		}
-		return 1
-	case a.Neg != b.Neg:
-		if a.Neg {
-			return -1
-		}
-		return 1
-	}
-	c := cmpAbs(a, b)
-	if a.Neg {
-		return -c
-	}
-	return c
 }
 
 // RoundingMode is an ECMA-402 rounding mode.

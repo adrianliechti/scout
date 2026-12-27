@@ -58,17 +58,26 @@ func title(s string) string {
 	return strings.ToUpper(s[:1]) + strings.ToLower(s[1:])
 }
 
+// IsLanguageSubtag checks the language alone, without script, region or variants.
+func IsLanguageSubtag(s string) bool {
+	return len(s) >= 2 && len(s) <= 8 && len(s) != 4 && isAlpha(s)
+}
+
 // ParseTag parses s as ECMA-402's IsStructurallyValidLanguageTag
 // requires and normalizes the case of its subtags.
 func ParseTag(s string) (Tag, error) {
 	var t Tag
-	if s == "" || strings.ContainsAny(s, "_ ") {
+	if IsLanguageSubtag(s) {
+		t.Lang = strings.ToLower(s)
+		return t, nil
+	}
+	if s == "" || !isASCII(s) {
 		return t, ErrInvalidTag
 	}
 	parts := strings.Split(strings.ToLower(s), "-")
 	i := 0
 	// unicode_language_subtag: alpha{2,3} | alpha{5,8}; "root" is not a tag
-	if !isAlpha(parts[0]) || len(parts[0]) == 4 || len(parts[0]) < 2 || len(parts[0]) > 8 {
+	if !IsLanguageSubtag(parts[0]) {
 		return t, ErrInvalidTag
 	}
 	t.Lang = parts[0]
@@ -131,10 +140,11 @@ func ParseTag(s string) (Tag, error) {
 				return t, err
 			}
 		case 't':
-			if !validT(sub) {
+			ext, ok := transformedExtension(sub)
+			if !ok {
 				return t, ErrInvalidTag
 			}
-			t.Exts = append(t.Exts, "t-"+strings.Join(sub, "-"))
+			t.Exts = append(t.Exts, ext)
 		default:
 			t.Exts = append(t.Exts, string(single)+"-"+strings.Join(sub, "-"))
 		}
@@ -173,36 +183,63 @@ func (t *Tag) parseU(sub []string) error {
 	return nil
 }
 
-// validT checks a -t- extension: an optional language tag, then fields.
-func validT(sub []string) bool {
-	i := 0
-	if i < len(sub) && isAlpha(sub[i]) && len(sub[i]) != 4 && (len(sub[i]) <= 3 || len(sub[i]) >= 5) {
-		i++
-		if i < len(sub) && len(sub[i]) == 4 && isAlpha(sub[i]) {
-			i++
-		}
-		if i < len(sub) && (len(sub[i]) == 2 && isAlpha(sub[i]) || len(sub[i]) == 3 && isDigit(sub[i])) {
-			i++
-		}
-		for i < len(sub) && (len(sub[i]) >= 5 || len(sub[i]) == 4 && sub[i][0] >= '0' && sub[i][0] <= '9') {
-			i++
-		}
+// transformedExtension canonicalizes the optional source language and the
+// ordered fields of a Unicode transformed content extension (UTS #35).
+func transformedExtension(sub []string) (string, bool) {
+	isKey := func(k string) bool {
+		return len(k) == 2 && k[0] >= 'a' && k[0] <= 'z' && k[1] >= '0' && k[1] <= '9'
 	}
+	i := 0
+	for i < len(sub) && !isKey(sub[i]) {
+		i++
+	}
+	var b strings.Builder
+	b.WriteByte('t')
+	if i > 0 {
+		// The outer parser stops at singletons, so tlang cannot contain
+		// nested extensions. Reuse the base tag and duplicate variant checks.
+		tag, err := ParseTag(strings.Join(sub[:i], "-"))
+		if err != nil {
+			return "", false
+		}
+		b.WriteByte('-')
+		b.WriteString(strings.ToLower(Canonicalize(tag).BaseName()))
+	}
+	var fields []string
 	for i < len(sub) {
-		k := sub[i]
-		if len(k) != 2 || !(k[0] >= 'a' && k[0] <= 'z') || !(k[1] >= '0' && k[1] <= '9') {
-			return false
+		start := i
+		if !isKey(sub[i]) {
+			return "", false
 		}
 		i++
-		start := i
 		for i < len(sub) && len(sub[i]) >= 3 {
 			i++
 		}
-		if i == start {
-			return false
+		if i == start+1 {
+			return "", false
 		}
+		field := strings.Join(sub[start:i], "-")
+		// CLDR bcp47 transform and transform-destination aliases.
+		switch field {
+		case "m0-names":
+			field = "m0-prprname"
+		case "m0-beta-metsehaf":
+			field = "m0-betamets"
+		case "m0-ies-jes":
+			field = "m0-iesjes"
+		case "m0-tekie-alibekit":
+			field = "m0-tekieali"
+		case "d0-name":
+			field = "d0-charname"
+		}
+		fields = append(fields, field)
 	}
-	return true
+	slices.SortStableFunc(fields, func(a, b string) int { return strings.Compare(a[:2], b[:2]) })
+	for _, field := range fields {
+		b.WriteByte('-')
+		b.WriteString(field)
+	}
+	return b.String(), true
 }
 
 // BaseName is the language, script, region and variants.
@@ -287,7 +324,7 @@ var keywordAliases = map[string]string{
 	"ca-ethiopic-amete-alem": "ethioaa", "ca-islamicc": "islamic-civil", "ks-primary": "level1", "ks-tertiary": "level3",
 	"ms-imperial": "uksystem", "co-dictionary": "dict", "co-gb2312han": "gb2312", "co-phonebook": "phonebk",
 	"co-traditional": "trad", "kb-yes": "", "kc-yes": "", "kh-yes": "", "kk-yes": "", "kn-yes": "",
-	"ka-yes": "", "kb-no": "false", "kc-no": "false", "kh-no": "false", "kk-no": "false", "kn-no": "false",
+	"kb-no": "false", "kc-no": "false", "kh-no": "false", "kk-no": "false", "kn-no": "false",
 	"tz-aqams": "nzakl", "tz-cnckg": "cnsha", "tz-cnhrb": "cnsha", "tz-cnkhg": "cnurc", "tz-cuba": "cuhav",
 	"tz-egypt": "egcai", "tz-eire": "iedub", "tz-est": "papty", "tz-gmt0": "gmt", "tz-hongkong": "hkhkg",
 	"tz-hst": "ushnl", "tz-iceland": "isrey", "tz-iran": "irthr", "tz-israel": "jeruslm", "tz-jamaica": "jmkin",
@@ -303,7 +340,7 @@ var keywordAliases = map[string]string{
 // CanonicalizeUnicodeLocaleId does).
 func Canonicalize(t Tag) Tag {
 	al := supp("alias")
-	// language aliases: lang-variant, lang-region, lang
+	// A wildcard "und" alias replaces just its matching variants.
 	applyLang := func(key string) bool {
 		r, ok := al["lang:"+key]
 		if !ok {
@@ -313,25 +350,37 @@ func Canonicalize(t Tag) Tag {
 		if err != nil {
 			return false
 		}
-		t.Lang = rt.Lang
+		if rt.Lang != "und" {
+			t.Lang = rt.Lang
+		}
 		if t.Script == "" {
 			t.Script = rt.Script
 		}
-		if t.Region == "" || strings.Contains(key, "-"+strings.ToLower(t.Region)) {
-			if rt.Region != "" {
-				t.Region = rt.Region
-			}
+		if t.Region == "" {
+			t.Region = rt.Region
 		}
 		return true
 	}
-	for i := 0; i < len(t.Variants); i++ {
-		if applyLang(t.Lang + "-" + t.Variants[i]) {
-			t.Variants = slices.Delete(slices.Clone(t.Variants), i, i+1)
-			i = -1
+	if len(t.Variants) > 0 {
+		t.Variants = slices.Clone(t.Variants)
+		// Match the compound alias before the single heploc variant.
+		if slices.Contains(t.Variants, "hepburn") && slices.Contains(t.Variants, "heploc") {
+			t.Variants = slices.DeleteFunc(t.Variants, func(v string) bool {
+				return v == "hepburn" || v == "heploc"
+			})
+			t.Variants = append(t.Variants, "alalc97")
+		}
+		for i := 0; i < len(t.Variants); {
+			v := t.Variants[i]
+			if applyLang(t.Lang+"-"+v) || applyLang("und-"+v) {
+				t.Variants = slices.Delete(t.Variants, i, i+1)
+			} else {
+				i++
+			}
 		}
 	}
 	if t.Region != "" {
-		if r, ok := al["lang:"+t.Lang+"-"+strings.ToLower(t.Region)]; ok {
+		if r, ok := al["lang:"+t.Lang+"-"+t.Region]; ok {
 			if rt, err := ParseTag(r); err == nil {
 				t.Lang, t.Region = rt.Lang, rt.Region
 				if t.Script == "" {
@@ -365,18 +414,21 @@ func Canonicalize(t Tag) Tag {
 	}
 	slices.Sort(t.Variants)
 	t.Variants = slices.Compact(t.Variants)
-	sort.Slice(t.UKeys, func(i, j int) bool { return t.UKeys[i][0] < t.UKeys[j][0] })
-	keys := t.UKeys[:0:0]
-	for _, kv := range t.UKeys {
+	keys := slices.Clone(t.UKeys)
+	slices.SortFunc(keys, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
+	for i, kv := range keys {
 		if kv[1] == "true" {
 			kv[1] = ""
 		}
 		if r, ok := keywordAliases[kv[0]+"-"+kv[1]]; ok {
 			kv[1] = r
 		}
-		keys = append(keys, kv)
+		keys[i] = kv
 	}
 	t.UKeys = keys
+	if len(t.UAttrs) > 1 {
+		t.UAttrs = slices.Clone(t.UAttrs)
+	}
 	slices.Sort(t.UAttrs)
 	t.UAttrs = slices.Compact(t.UAttrs)
 	return t
@@ -601,4 +653,54 @@ func ResolveLocale(svc Service, requested []string, def string, relevant []strin
 // service's negotiation (Intl.Locale's info getters).
 func LocaleData(t Tag) *Locale {
 	return dataLocale(t.BaseName())
+}
+
+// Keep the identifiers exposed by supportedValuesOf in sync with
+// locale negotiation. The phonebook collation is specific to German.
+var collations = []struct{ id, lang string }{
+	{"emoji", ""}, {"eor", ""}, {"phonebk", "de"},
+}
+
+func (l *Locale) SupportsCollation(id string) bool {
+	for _, co := range collations {
+		if co.id == id {
+			return co.lang == "" || l.lang == co.lang
+		}
+	}
+	return false
+}
+
+// Include historical currencies with names in the bundled CLDR data.
+// XXX represents an unknown currency and has no DisplayNames result.
+var namedCurrencies = sync.OnceValue(func() []string {
+	var codes []string
+	for _, key := range dataLocale("en").keysWithPrefix(catCur, "") {
+		if code, ok := strings.CutSuffix(key, "/displayName"); ok && len(code) == 3 && isAlpha(code) && code != "XXX" {
+			codes = append(codes, code)
+		}
+	}
+	slices.Sort(codes)
+	return codes
+})
+
+// SupportedValues returns the supported identifiers for Intl.supportedValuesOf(key).
+func SupportedValues(key string) []string {
+	switch key {
+	case "collation":
+		ids := make([]string, len(collations))
+		for i, co := range collations {
+			ids[i] = co.id
+		}
+		return ids
+	case "currency":
+		return namedCurrencies()
+	case "timeZone":
+		return supportedZones()
+	}
+	values := strings.Fields(supp("chrome")["values/"+key])
+	if key == "calendar" {
+		// Only include canonical calendars the formatter implements.
+		values = slices.DeleteFunc(values, func(id string) bool { return !SupportedCalendar(id) })
+	}
+	return values
 }

@@ -254,7 +254,8 @@ const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 const pick = (a) => a[Math.floor(rnd() * a.length)];
 const css = ['p { margin: 3px }', '.a { color: green; padding: 2px }', ':host { display: block; border: 1px solid }', ':host(.b) { color: navy; font-size: 18px }',
   '::slotted(*) { letter-spacing: 1px }', '::slotted(.a) { color: red; display: inline-block }', 'slot { color: purple }', 'slot[name=x] { font-weight: bold; display: block }',
-  '.a + * { text-indent: 4px }', '* > :first-child { padding-left: 5px }', 'div { line-height: 1.5 }', '.b slot { font-style: italic }', 'span { font-size: 1.2em }'];
+  '.a + * { text-indent: 4px }', '* > :first-child { padding-left: 5px }', 'div { line-height: 1.5 }', '.b slot { font-style: italic }', 'span { font-size: 1.2em }',
+  '.a { counter-increment: k }', '.b::before { content: counter(k) open-quote }', 'section::after { content: counters(k, "."); counter-reset: k 3 }'];
 const roots = () => { const out = [document.body]; for (let i = 0; i < out.length; i++) for (const e of out[i].querySelectorAll('*')) if (e.shadowRoot) out.push(e.shadowRoot); return out; };
 const els = () => roots().flatMap((r) => [...r.querySelectorAll('*:not(style)')]);
 const make = (depth) => {
@@ -349,6 +350,67 @@ const at = () => [b.getBoundingClientRect().x, r.getElementById('two').offsetHei
 	for _, c := range [][2]string{{`at()`, "58,true"}, {`r.getElementById('one').append(s0); at()`, "8,false"}, {`s0.remove(); at()`, "58,true"}} {
 		if got := eval(t, p, c[0]); got != c[1] {
 			t.Errorf("%s = %s, want %s", c[0], got, c[1])
+		}
+	}
+}
+
+// A full-height flex container below auto-height blocks uses the viewport in
+// quirks mode. The cache must follow a change to the nearest definite height.
+func TestQuirksPercentageHeight(t *testing.T) {
+	const page = `<style>
+		body { margin:8px; padding:2px }
+		#wrapper { position:relative; padding:3px }
+		#screen { display:flex; height:100% }
+		#preview { position:relative; min-height:100%; width:100% }
+		#dialog { position:absolute; inset:0; display:flex; padding:16px }
+		#card { max-height:100%; height:850px }
+	</style><div id=mount><div id=wrapper><div id=screen><div id=preview>
+	<div id=dialog><div id=card></div></div></div></div></div></div>`
+	_, p := newTestPage(t)
+	p.SetViewport(800, 600)
+	loadHTML(t, p, page)
+	const check = `[screenEl.offsetHeight,preview.offsetHeight,card.offsetHeight].join(',')`
+	const init = `window.screenEl=document.getElementById('screen');`
+	if got := eval(t, p, init+check); got != "580,580,548" {
+		t.Errorf("initial size %s", got)
+	}
+	p.SetViewport(800, 430)
+	if got := eval(t, p, check); got != "410,410,378" {
+		t.Errorf("resized %s", got)
+	}
+	if got := eval(t, p, `mount.style.height='200px';`+check); got != "200,200,168" {
+		t.Errorf("definite ancestor %s", got)
+	}
+	if got := eval(t, p, `wrapper.style.position='absolute'; screenEl.offsetHeight`); got != "0" {
+		t.Errorf("through an absolute block %s", got)
+	}
+	loadHTML(t, p, "<!doctype html>"+page)
+	if got := eval(t, p, init+`screenEl.offsetHeight`); got != "0" {
+		t.Errorf("standards mode height %s", got)
+	}
+}
+
+// In quirks and limited-quirks modes only text on the current line
+// gives an unpadded inline its font height. A br alone still has a line.
+func TestLineHeightQuirks(t *testing.T) {
+	const markup = `<style>div{font:20px/30px Arial}span{font:10px/10px Arial}i{font:30px/40px Arial}</style>
+<div><span>X</span></div><div><i><span>X</span></i></div><div>X<i> </i></div>
+<div><img width=4 height=5><br></div><div><br></div><div><span>X</span> <span>X</span></div>
+<div>X<i style="padding-left:1px"></i></div><div><span style="vertical-align:50px">X</span></div>
+<div><i><span>X</span><br></i></div><div><i><img width=4 height=5><br></i></div>`
+	const quirks = "10 10 30 5 30 30 40 10 10 5 0"
+	for _, tc := range []struct{ doctype, want string }{
+		{"", quirks},
+		{`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">`, quirks},
+		{`<!DOCTYPE html>`, "30 40 40 30 30 30 40 66 40 40 22"},
+	} {
+		_, p := newTestPage(t)
+		if err := p.SetContent(context.Background(), tc.doctype+markup); err != nil {
+			t.Fatal(err)
+		}
+		got := eval(t, p, `[...document.querySelectorAll("div"), document.querySelector("br")].map(el=>el.getBoundingClientRect().height).join(" ")`)
+		if got != tc.want {
+			t.Errorf("%q: heights %s, want %s", tc.doctype, got, tc.want)
 		}
 	}
 }

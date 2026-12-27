@@ -1,0 +1,39 @@
+# News
+https://www.blick.ch/ausland/kuba-marco-rubio-soll-trump-von-militaereinsatz-abraten/m00h938
+https://www.nzz.ch/
+https://www.srf.ch/news
+https://www.20min.ch/
+https://www.bbc.com/news
+https://www.theguardian.com/international
+https://news.ycombinator.com/
+https://www.heise.de/
+
+# Search and reference
+https://www.google.com/search?q=Z%C3%BCrich
+https://en.wikipedia.org/wiki/Switzerland
+https://www.ch.ch/de/
+https://www.gov.uk/
+https://www.myswitzerland.com/de-ch/
+https://www.postgresql.org/docs/
+
+# Shopping and travel
+https://www.galaxus.ch/de/search?q=notebook
+https://www.ikea.com/ch/de/
+https://www.migros.ch/de
+https://www.sbb.ch/de
+https://www.apple.com/chde/macbook-air/
+https://www.swiss.com/ch/de/homepage
+
+# Developer documentation
+https://developer.mozilla.org/en-US/docs/Web/CSS/grid-template
+https://go.dev/doc/
+https://docs.python.org/3/
+https://kubernetes.io/docs/home/
+https://docs.github.com/en
+https://tailwindcss.com/
+
+# Products
+https://www.mozilla.org/en-US/firefox/new/
+https://www.rust-lang.org/
+https://www.shopify.com/
+https://www.cloudflare.com/

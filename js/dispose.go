@@ -10,8 +10,11 @@ type disposeResource struct {
 }
 
 type disposeStack struct {
-	res      []disposeResource
-	disposed bool
+	res                    []disposeResource
+	disposed               bool
+	needsAwait, hasAwaited bool
+	failed                 bool
+	err                    Value
 }
 
 // getDisposeMethod implements GetDisposeMethod.
@@ -73,88 +76,100 @@ func (r *Runtime) newSuppressedError(err, suppressed Value) Value {
 	return objVal(o)
 }
 
-// disposeResources implements DisposeResources (sync). When isThrow, the
-// completion is a throw completion and the function always throws.
-func (r *Runtime) disposeResources(ds *disposeStack, completion Value, isThrow bool) {
-	errVal := completion
-	hasErr := isThrow
-	res := ds.res
-	ds.res = nil
+// suppress records a failure without stopping the remaining disposers.
+func (ds *disposeStack) suppress(r *Runtime, err Value) {
+	if ds.failed {
+		err = r.newSuppressedError(err, ds.err)
+	}
+	ds.err, ds.failed = err, true
+}
+
+// next implements DisposeResources up to the next required Await. Nullish
+// async resources request one turn, shared with the next async disposer if
+// there is one. A sync resource may not be disposed ahead of that turn.
+func (ds *disposeStack) next(r *Runtime) (Value, bool) {
 	ds.disposed = true
-	for i := len(res) - 1; i >= 0; i-- {
-		d := res[i]
+	for len(ds.res) > 0 {
+		i := len(ds.res) - 1
+		d := ds.res[i]
+		if !d.async && ds.needsAwait && !ds.hasAwaited {
+			ds.needsAwait = false
+			return Undefined, true
+		}
+		ds.res[i] = disposeResource{}
+		ds.res = ds.res[:i]
 		if d.method.IsUndefined() {
+			ds.needsAwait = true
 			continue
 		}
-		if exc := r.tryCall(func() { r.call(d.method, d.value) }); exc != nil {
-			if hasErr {
-				errVal = r.newSuppressedError(exc.val, errVal)
-			} else {
-				errVal = exc.val
-				hasErr = true
-			}
+		var result Value
+		if exc := r.tryCall(func() { result = r.call(d.method, d.value) }); exc != nil {
+			ds.suppress(r, exc.val)
+		} else if d.async {
+			ds.hasAwaited = true
+			return result, true
 		}
 	}
-	if hasErr {
-		panic(r.exception(errVal))
+	ds.res = nil
+	if ds.needsAwait && !ds.hasAwaited {
+		ds.needsAwait = false
+		return Undefined, true
+	}
+	return Undefined, false
+}
+
+// disposeResources is the synchronous case. When isThrow, the completion
+// is a throw completion and the function always throws.
+func (r *Runtime) disposeResources(ds *disposeStack, completion Value, isThrow bool) {
+	if isThrow {
+		ds.suppress(r, completion)
+	}
+	ds.next(r)
+	ds.rethrow(r)
+}
+
+func (ds *disposeStack) rethrow(r *Runtime) {
+	if ds.failed {
+		v := ds.err
+		ds.err, ds.failed = Undefined, false
+		panic(r.exception(v))
 	}
 }
 
-// disposeResourcesAsync implements DisposeResources for await using /
-// AsyncDisposableStack: resources are disposed one after another, awaiting
-// each result. Returns a promise (rejected with the final error).
-func (r *Runtime) disposeResourcesAsync(ds *disposeStack, completion Value, isThrow bool) Value {
+// AsyncDisposableStack.prototype.disposeAsync owns a promise. In contrast,
+// await using can suspend the containing function directly at each Await.
+func (r *Runtime) disposeResourcesAsync(ds *disposeStack) Value {
 	cap := r.newNativeCapability()
-	errVal := completion
-	hasErr := isThrow
-	res := ds.res
-	ds.res = nil
-	ds.disposed = true
-	record := func(v Value) {
-		if hasErr {
-			errVal = r.newSuppressedError(v, errVal)
-		} else {
-			errVal = v
-			hasErr = true
-		}
-	}
-	var step func(i int)
-	step = func(i int) {
-		for ; i >= 0; i-- {
-			d := res[i]
-			var result Value
-			if !d.method.IsUndefined() {
-				if exc := r.tryCall(func() { result = r.call(d.method, d.value) }); exc != nil {
-					record(exc.val)
-					continue
+	var step func()
+	step = func() {
+		for {
+			v, more := ds.next(r)
+			if !more {
+				if ds.failed {
+					cap.doReject(r, ds.err)
+					ds.err, ds.failed = Undefined, false
+				} else {
+					cap.doResolve(r, Undefined)
 				}
-			}
-			if !d.async {
-				continue
+				return
 			}
 			var p *Object
-			if exc := r.tryCall(func() { p = r.promiseResolveIntrinsic(result) }); exc != nil {
-				record(exc.val)
+			if exc := r.tryCall(func() { p = r.promiseResolveIntrinsic(v) }); exc != nil {
+				ds.suppress(r, exc.val)
 				continue
 			}
-			next := i - 1
 			r.performPromiseThenNative(p, func(Value) Value {
-				step(next)
+				step()
 				return Undefined
-			}, func(v Value) Value {
-				record(v)
-				step(next)
+			}, func(err Value) Value {
+				ds.suppress(r, err)
+				step()
 				return Undefined
 			})
 			return
 		}
-		if hasErr {
-			cap.doReject(r, errVal)
-		} else {
-			cap.doResolve(r, Undefined)
-		}
 	}
-	step(len(res) - 1)
+	step()
 	return cap.promise
 }
 
@@ -203,9 +218,6 @@ func (r *Runtime) initDisposableStacks() {
 				panic(r.newErrorException(errReference, "%s already disposed", []any{name}))
 			}
 			v := arg(args, 0)
-			if v.IsNullish() {
-				return v
-			}
 			r.addDisposableResource(ds, v, async)
 			return v
 		})
@@ -264,7 +276,7 @@ func (r *Runtime) initDisposableStacks() {
 					cap.doResolve(r, Undefined)
 					return cap.promise
 				}
-				return r.disposeResourcesAsync(ds, Undefined, false)
+				return r.disposeResourcesAsync(ds)
 			})
 			r.setOwn(proto, symAsyncDispose, objVal(f), propHidden)
 		} else {

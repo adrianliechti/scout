@@ -150,7 +150,7 @@ type globalLexBinding struct {
 // Runtime is a JavaScript agent: it owns the atom table, the job
 // (microtask) queue, the call stack and the interrupt state, and hosts one or
 // more realms (see Realm). A Runtime must not be used concurrently from
-// several goroutines (except Interrupt).
+// several goroutines (except Interrupt and InterruptPending).
 type Runtime struct {
 	// *realm is the current realm (the realm of the running function, or
 	// the realm entered by the embedder). Its fields (intrinsics, global
@@ -242,6 +242,7 @@ type Runtime struct {
 	inbox          *runtimeInbox
 	callPool       [][]Call
 	nativeFrames   [][]frame
+	asyncFrames    []*frame   // cleared frames of completed async bodies
 	framePool      []*frame   // the frames of ordinary calls, by depth
 	jit            jitState   // (jit.go)
 	optim          optimState // of the optimizer (opt.go)
@@ -285,9 +286,10 @@ type realm struct {
 	// globalSites is where recent globals were found (lookupGlobal)
 	globalSites [256]globalSite
 	// made are objects for the literals of compiled code (jit_ahead.go)
-	made      madeObjects
-	globalVar map[Atom]bool
-	modules   map[string]*moduleRecord
+	made        madeObjects
+	globalVar   map[Atom]bool
+	modules     map[string]*moduleRecord
+	moduleOrder int
 	// jobsDisabled drops the realm's jobs (SetJobsEnabled)
 	jobsDisabled bool
 	// callbacksDisabled drops promise reactions and microtasks whose
@@ -476,10 +478,6 @@ func (r *Runtime) safeToString(v Value) (s string) {
 // ---------------------------------------------------------------------------
 // errors
 
-func (r *Runtime) throwValue(v Value) {
-	panic(&Exception{r: r, val: v})
-}
-
 func (r *Runtime) exception(v Value) *Exception { return &Exception{r: r, val: v} }
 
 func sprintf(format string, args []any) string {
@@ -520,14 +518,6 @@ func (r *Runtime) newSyntaxError(format string, args ...any) *Exception {
 	return r.newErrorException(errSyntax, format, args)
 }
 
-func (r *Runtime) throwTypeError(format string, args ...any) {
-	panic(r.newErrorException(errType, format, args))
-}
-
-func (r *Runtime) throwRangeError(format string, args ...any) {
-	panic(r.newErrorException(errRange, format, args))
-}
-
 // ---------------------------------------------------------------------------
 // stack traces
 
@@ -559,13 +549,6 @@ func (cs *callSiteInfo) funcName(r *Runtime) string {
 	}
 	if cs.fn != nil {
 		return r.functionNameOf(cs.fn)
-	}
-	return ""
-}
-
-func (cs *callSiteInfo) fileName() string {
-	if cs.code != nil && cs.code.source != nil {
-		return cs.code.source.name()
 	}
 	return ""
 }
@@ -914,9 +897,15 @@ func (r *Runtime) receiverTypeName(this Value) string {
 			return n // a static method's class
 		}
 	}
-	if gs, ok := o.internal().(*genState); ok && gs.fr != nil && gs.fr.fnObj != nil {
-		if n := r.functionNameOf(gs.fr.fnObj); n != "" {
-			return n // (V8 takes the function for its constructor)
+	if gs, ok := o.internal().(*genState); ok {
+		f := gs.completedFn
+		if gs.fr != nil {
+			f = gs.fr.fnObj
+		}
+		if f != nil {
+			if n := r.functionNameOf(f); n != "" {
+				return n // (V8 takes the function for its constructor)
+			}
 		}
 	}
 	dataProp := func(key Atom) (Value, bool) { return r.dataPropNoSideEffects(o, key) }
@@ -1236,6 +1225,10 @@ func (r *Runtime) Interrupt(v any) {
 	r.interrupted.Store(true)
 }
 
+// InterruptPending reports whether an interrupt has been requested. Workers
+// may poll it concurrently, leaving CheckInterrupt to the runtime's goroutine.
+func (r *Runtime) InterruptPending() bool { return r.interrupted.Load() }
+
 // ClearInterrupt resets a pending interrupt.
 func (r *Runtime) ClearInterrupt() {
 	r.interrupted.Store(false)
@@ -1295,7 +1288,10 @@ func (r *Runtime) callObj(f *Object, this Value, args []Value) Value {
 	switch fi := f.internal().(type) {
 	case *closure:
 		if f.flags&objClassCtor != 0 {
-			panic(r.newTypeError("Class constructor %s cannot be invoked without 'new'", fi.code.name))
+			// [[Call]] enters the class's realm before the class check.
+			r.inRealm(fi.realm, func() {
+				panic(r.newTypeError("Class constructor %s cannot be invoked without 'new'", fi.code.name))
+			})
 		}
 		return r.callClosure(f, fi, this, args, nil)
 	case *nativeFunc:
@@ -1440,14 +1436,6 @@ func (r *Runtime) functionNameOrDesc(f *Object) string {
 	return "function"
 }
 
-// constructValue checks that f is a constructor and constructs.
-func (r *Runtime) constructValue(f Value, args []Value, newTarget *Object) Value {
-	if !f.IsObject() || f.obj().flags&objConstructor == 0 {
-		panic(r.newTypeError("%s is not a constructor", r.valueDesc(f)))
-	}
-	return r.construct(f.obj(), args, newTarget)
-}
-
 // ordinaryCreateFromConstructor implements §10.1.13: the prototype is taken
 // from newTarget.prototype, falling back to the intrinsic default.
 func (r *Runtime) ordinaryCreateFromConstructor(newTarget *Object, def *Object, class classID) *Object {
@@ -1463,7 +1451,12 @@ func (r *Runtime) getPrototypeFromConstructor(newTarget *Object, def *Object) *O
 	if p.IsObject() {
 		return p.obj()
 	}
-	if re := realmOf(newTarget); re != nil && re != r.realm && def != nil {
+	// Reading prototype can revoke the new target, even through a bound function.
+	re, revoked := functionRealm(newTarget)
+	if revoked {
+		panic(r.newTypeError("cannot perform operation on a revoked proxy"))
+	}
+	if re != nil && re != r.realm && def != nil {
 		if o := r.intrinsicIn(re, def); o != nil {
 			return o // the default of the constructor's realm
 		}
@@ -1509,7 +1502,9 @@ func (r *Runtime) intrinsicIn(re *realm, def *Object) *Object {
 func (r *Runtime) constructClosure(f *Object, c *closure, args []Value, newTarget *Object) Value {
 	code := c.code
 	if code.isDerived {
+		// [[Construct]] validates the return value after restoring the caller.
 		res := r.callClosure(f, c, uninit, args, newTarget)
+		r.checkDerivedResult(res)
 		return res
 	}
 	this := r.createThis(newTarget)
@@ -1539,8 +1534,10 @@ func (r *Runtime) initFrame(fr *frame, f *Object, c *closure, this Value, args, 
 	fr.fnObj, fr.clo, fr.code, fr.inst = f, c, code, c.inst
 	fr.buf, fr.regs, fr.stack = buf, buf[:code.nlocals:code.nlocals], buf[code.nlocals:]
 	fr.this, fr.args = this, args
-	if code.ncells > 0 {
+	if int(code.ncells) > cap(fr.cells) {
 		fr.cells = make([]*Cell, code.ncells)
+	} else {
+		fr.cells = fr.cells[:code.ncells]
 	}
 	copy(fr.regs, args[:min(int(code.nparams), len(args))])
 }
@@ -1669,6 +1666,7 @@ type job struct {
 	arg   Value
 	realm *realm
 	kind  jobKind
+	index uint32 // input number for jobElement
 }
 
 type jobKind uint8
@@ -1677,6 +1675,7 @@ const (
 	jobFunc      jobKind = iota // what is a *func()
 	jobFulfilled                // what is a reaction of a promise fulfilled with arg
 	jobRejected                 // ... rejected with arg
+	jobElement                  // what is a *combinator with a fulfilled input
 	// what is a promise:
 	jobFollow           // it becomes what the promise arg does
 	jobFollowed         // it is resolved with arg
@@ -1772,33 +1771,40 @@ func (r *Runtime) objectRealm(o *Object) *realm {
 	return r.realm
 }
 
-// realmOf implements GetFunctionRealm (§7.3.24); nil for non-functions and
-// revoked proxies.
+// realmOf is the non-throwing form of GetFunctionRealm, used by jobs
+// and the host API. A revoked proxy has no available realm there.
 func realmOf(o *Object) *realm {
 	if o != nil {
 		if c := o.closure(); c != nil {
 			return c.realm
 		}
 	}
+	re, _ := functionRealm(o)
+	return re
+}
+
+// functionRealm also reports revocation for operations that propagate
+// the abrupt completion of GetFunctionRealm (§7.3.24).
+func functionRealm(o *Object) (re *realm, revoked bool) {
 	for depth := 0; o != nil && depth < 10000; depth++ {
 		switch d := o.internal().(type) {
 		case *closure:
-			return d.realm
+			return d.realm, false
 		case *nativeFunc:
-			return d.realm
+			return d.realm, false
 		case *boundFunc:
 			o = d.target
 			continue
 		case *proxyData:
 			if d.handler == nil {
-				return nil
+				return nil, true
 			}
 			o = d.target
 			continue
 		}
-		return nil
+		return nil, false
 	}
-	return nil
+	return nil, false
 }
 
 // RunJobs runs pending microtasks until the queue is empty. Exceptions
@@ -1864,6 +1870,8 @@ func (r *Runtime) runJob(j job) {
 	switch j.kind {
 	case jobFunc:
 		(*(*func())(j.what))()
+	case jobElement:
+		(*combinator)(j.what).settled(r, int(j.index), j.arg, true)
 	case jobFollow:
 		r.follow((*Object)(j.what), j.arg.obj())
 	case jobFollowed, jobFollowedRejected:

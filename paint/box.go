@@ -111,17 +111,9 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, f i
 	if b.TablePart() {
 		bg = false // (partBackgrounds)
 	}
-	hasBorder := false
-	for i := 0; i < 4 && !b.CollapsedBorders(); i++ {
-		if b.Border[i] > 0 && st.BorderSt[i] > layout.BorderHidden && st.BorderCol[i].A > 0 {
-			hasBorder = true
-		}
-	}
-	if st.BorderImage != nil && !b.CollapsedBorders() {
-		hasBorder = true
-	}
+	border := HasBorder(b)
 	hasShadow := len(st.BoxShadow) > 0
-	if !hasBorder && (!bg || !hasBackground(st)) && !hasShadow {
+	if !border && (!bg || !hasBackground(st)) && !hasShadow {
 		return
 	}
 	native := nativeControl(b)
@@ -169,7 +161,7 @@ func (p *painter) decorations(dst *image.RGBA, b *layout.Box, r layout.Rect, f i
 	if hasShadow {
 		p.boxShadows(dst, b, o, rad, bw, true)
 	}
-	if hasBorder {
+	if border {
 		if lg := p.legend; lg != nil {
 			outside(dst, lg.gap, func(dst *image.RGBA) { p.borders(dst, b, o, rad, bw, native) })
 		} else {
@@ -506,6 +498,59 @@ func (p *painter) maskedDecorations(dst *image.RGBA, b *layout.Box, r layout.Rec
 	draw.Draw(dst, ar, layer, ar.Min, draw.Over)
 }
 
+// layerSize resolves background-size or mask-size in device pixels. An
+// SVG's viewBox gives it a ratio, but its rendering bounds are not its
+// natural dimensions. With only a ratio, auto fits as contain does.
+func (p *painter) layerSize(l *layout.BackgroundLayer, img image.Image, pos frect) (w, h float64) {
+	var ratio float64
+	if svg, ok := img.(*SVG); ok {
+		w, h, ratio = svg.NaturalSize()
+		// A viewBox that stretches to its viewport imposes no ratio
+		// on a background whose dimensions are missing.
+		if (w == 0 || h == 0) && svg.preserveAspectRatio(svg.Root) == "none" {
+			ratio = 0
+		}
+	} else if img != nil {
+		w, h = float64(img.Bounds().Dx()), float64(img.Bounds().Dy())
+		ratio = w / h
+	}
+	if l.SizeKind == layout.SizeCover || l.SizeKind == layout.SizeContain || l.SizeKind == layout.SizeAuto && w == 0 && h == 0 {
+		if ratio == 0 {
+			return pos.w(), pos.h()
+		}
+		if (pos.w() > pos.h()*ratio) == (l.SizeKind == layout.SizeCover) {
+			return pos.w(), pos.w() / ratio
+		}
+		return pos.h() * ratio, pos.h()
+	}
+	scale := p.s
+	if l.Density > 0 {
+		scale /= l.Density
+	}
+	w, h = w*scale, h*scale
+	// One specified side sizes its auto counterpart from the ratio,
+	// else that side keeps its natural dimension or fills the area.
+	autoW := l.SizeKind == layout.SizeAuto || l.W.IsAuto()
+	autoH := l.SizeKind == layout.SizeAuto || l.H.IsAuto()
+	if !autoW {
+		w = res(l.W, pos.w()/p.s) * p.s
+	}
+	if !autoH {
+		h = res(l.H, pos.h()/p.s) * p.s
+	}
+	if autoW && ratio > 0 && (w == 0 || !autoH) {
+		w = h * ratio
+	} else if autoW && w == 0 {
+		w = pos.w()
+	}
+	if autoH && ratio > 0 && (h == 0 || !autoW) {
+		h = w / ratio
+	} else if autoH && h == 0 {
+		h = pos.h()
+	}
+	return w, h
+}
+
 // imageLayers paints image layers (background or mask) of a box, bottom
 // layer first; over canvas, if not nil, rather than in the box.
 func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.BackgroundLayer, bg *bgArea, canvas *image.Rectangle) {
@@ -542,49 +587,7 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		if pos.empty() || clip.empty() {
 			continue
 		}
-		// tile size
-		var nw, nh float64 // natural size in device px
-		if img != nil {
-			nw, nh = float64(img.Bounds().Dx())*p.s, float64(img.Bounds().Dy())*p.s
-			if l.Density > 0 {
-				nw, nh = nw/l.Density, nh/l.Density
-			}
-		} else {
-			nw, nh = pos.w(), pos.h()
-		}
-		tw, th := nw, nh
-		switch l.SizeKind {
-		case layout.SizeCover, layout.SizeContain:
-			if img != nil && nw > 0 && nh > 0 {
-				sx, sy := pos.w()/nw, pos.h()/nh
-				f := math.Max(sx, sy)
-				if l.SizeKind == layout.SizeContain {
-					f = math.Min(sx, sy)
-				}
-				tw, th = nw*f, nh*f
-			} else {
-				tw, th = pos.w(), pos.h()
-			}
-		case layout.SizeExplicit:
-			wAuto, hAuto := l.W.IsAuto(), l.H.IsAuto()
-			if !wAuto {
-				tw = res(l.W, pos.w()/p.s) * p.s
-			}
-			if !hAuto {
-				th = res(l.H, pos.h()/p.s) * p.s
-			}
-			if wAuto && !hAuto && nh > 0 {
-				tw = th * nw / nh
-				if img == nil {
-					tw = pos.w()
-				}
-			} else if hAuto && !wAuto && nw > 0 {
-				th = tw * nh / nw
-				if img == nil {
-					th = pos.h()
-				}
-			}
-		}
+		tw, th := p.layerSize(l, img, pos)
 		if tw < 0.5 || th < 0.5 {
 			continue
 		}
@@ -900,19 +903,13 @@ func (p *painter) fillRoundParts(dst *image.RGBA, pa *path, c color.NRGBA, corne
 			draw.Draw(dst, a, src, image.Point{}, op)
 		}
 	}
-	for _, a := range corners {
-		if !a.Empty() {
-			p.rasterize(a, pa)
-			p.rz.DrawOp = draw.Over
-			p.rz.Draw(dst, a, src, image.Point{})
-		}
-	}
+	p.fillCurves(dst, pa, c, corners[:])
 }
 
 // roundParts splits what of a rounded rectangle is within clip into its
 // corners, whose edges are antialiased, and the rectangles between them.
-// ok is false for one with edges between pixels, and where the corners are
-// most of it.
+// Use the same split for every clip: a translucent edge must be blended
+// the same way in a partial repaint as in a full one.
 func roundParts(r frect, rad radii, clip image.Rectangle) (corners [4]image.Rectangle, rest [3]image.Rectangle, ok bool) {
 	x0, y0, x1, y1 := int(r.x0), int(r.y0), int(r.x1), int(r.y1)
 	if float64(x0) != r.x0 || float64(y0) != r.y0 || float64(x1) != r.x1 || float64(y1) != r.y1 {
@@ -928,18 +925,13 @@ func roundParts(r frect, rad radii, clip image.Rectangle) (corners [4]image.Rect
 	}
 	corners = [4]image.Rectangle{image.Rect(x0, y0, tl, top), image.Rect(tr, y0, x1, top), image.Rect(br, bottom, x1, y1), image.Rect(x0, bottom, bl, y1)}
 	rest = [3]image.Rectangle{image.Rect(tl, y0, tr, top), image.Rect(x0, top, x1, bottom), image.Rect(bl, bottom, br, y1)}
-	n, m := 0, 0
 	for i, a := range corners {
-		a = a.Intersect(clip)
-		corners[i] = a
-		n += a.Dx() * a.Dy()
+		corners[i] = a.Intersect(clip)
 	}
 	for i, a := range rest {
-		a = a.Intersect(clip)
-		rest[i] = a
-		m += a.Dx() * a.Dy()
+		rest[i] = a.Intersect(clip)
 	}
-	return corners, rest, m > n
+	return corners, rest, true
 }
 
 // roundedMask rasterizes a rounded rectangle into an alpha mask covering
@@ -964,13 +956,7 @@ func (p *painter) roundedMask(bounds image.Rectangle, r frect, rad radii) *image
 			copy(m.Pix[m.PixOffset(a.Min.X, y):], row)
 		}
 	}
-	for _, a := range cs {
-		if !a.Empty() {
-			p.rasterize(a, &pa)
-			p.rz.DrawOp = draw.Src
-			p.rz.Draw(m, a, image.Opaque, image.Point{})
-		}
-	}
+	p.maskCurves(m, &pa, cs[:])
 	return m
 }
 

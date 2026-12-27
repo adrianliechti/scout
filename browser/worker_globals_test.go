@@ -42,6 +42,77 @@ func TestWorkerNestedErrors(t *testing.T) {
 	}
 }
 
+func TestWorkerScriptURL(t *testing.T) {
+	site := &policySite{pages: map[string]string{
+		"page.test/": "\n\n<!doctype html><base href='/scripts/'>",
+		"page.test/scripts/w.js": `
+
+			Object.defineProperty(URL.prototype, 'href', {get() {return 'https://other.test/'}});
+			importScripts('helper.js');
+			postMessage(location.href + ':' + self.helper);`,
+		"page.test/scripts/helper.js": "\n\nself.helper = 'loaded'",
+	}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	// Page code can present a different base and URL to its scripts.
+	// The worker constructor still resolves against the document's base.
+	got := evalAsync(t, p, `
+		Object.defineProperty(document, "baseURI", {value:"https://other.test/"});
+		const w = new Worker("w.js");
+		const path = await new Promise(resolve => {
+			w.onmessage = e => resolve(e.data);
+			w.onerror = () => resolve("failed");
+		});
+		w.terminate(); path`)
+	if got != "https://page.test/scripts/w.js:loaded" || site.saw("https://other.test/") {
+		t.Errorf("worker script = %s", got)
+	}
+
+	// A real <base> changes resolution but never the owner's origin.
+	got = eval(t, p, `
+		document.querySelector('base').href = "https://other.test/";
+		[Worker, SharedWorker].map(C => {
+			try { new C('w.js'); return 'allowed' } catch (e) { return e.name }
+		}).join()`)
+	if got != "SecurityError,SecurityError" || site.saw("https://other.test/w.js") {
+		t.Errorf("cross-origin worker scripts = %s", got)
+	}
+}
+
+// In a worker these are inherited members. A library wrapping the
+// prototype's fetch must see calls from the worker's global environment.
+func TestWorkerGlobalScopeRequests(t *testing.T) {
+	site := &policySite{pages: map[string]string{
+		"page.test/": "\n\n<!doctype html>",
+		"page.test/w.js": `
+
+			const proto = WorkerGlobalScope.prototype;
+			const inherited = ['location', 'origin', 'navigator', 'fetch', 'self'].every(
+				k => Object.hasOwn(proto, k) && !Object.hasOwn(self, k));
+			const locationDescriptor = Object.getOwnPropertyDescriptor(proto, 'location');
+			const original = proto.fetch;
+			let intercepted = false;
+			proto.fetch = function () {
+				intercepted = true;
+				return original.call(this, './ok');
+			};
+			fetch('/other').then(response => postMessage([inherited, intercepted, response.url,
+				locationDescriptor?.get.call(self) === location, !!locationDescriptor?.set,
+				origin, navigator instanceof WorkerNavigator].join()));`,
+		"page.test/ok": "\n\nok",
+	}}
+	p, _ := policyPage(t, site, Options{}, "https://page.test/")
+	got := evalAsync(t, p, `
+		const worker = new Worker('/w.js');
+		const message = await new Promise(resolve => {
+			worker.onmessage = e => resolve(e.data);
+			worker.onerror = () => resolve('error');
+		});
+		worker.terminate(); message`)
+	if got != "true,true,https://page.test/ok,true,false,https://page.test,true" || site.saw("https://page.test/other") {
+		t.Errorf("WorkerGlobalScope request = %s", got)
+	}
+}
+
 func TestWorkerRejectsCSSImportBeforeFetching(t *testing.T) {
 	var requests atomic.Int32
 	site := siteFunc(func(r *http.Request) *http.Response {
@@ -67,22 +138,23 @@ func TestWorkerRejectsCSSImportBeforeFetching(t *testing.T) {
 	}
 }
 
-// A worker's global has none of the window's [LegacyUnforgeable] members
-// (testharness.js tells a worker from a window by 'document' in self).
+// In a worker, feature detection must not see the document or either
+// MutationObserver name. Promise polyfills use the prefixed name too
+// when deciding whether they can schedule callbacks using a text node.
 func TestWorkerGlobalHasNoWindowMembers(t *testing.T) {
 	_, p := newTestPage(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := p.SetContent(ctx, `<!doctype html><script>
 		window.result = '';
-		const src = "postMessage(['window', 'document', 'top'].map(k => k + ':' + (k in self)).join(' ') + ' ' + Object.prototype.toString.call(location))";
+		const src = "postMessage(['window', 'document', 'top', 'MutationObserver', 'WebKitMutationObserver'].map(k => k + ':' + (k in self)).join(' ') + ' ' + Object.prototype.toString.call(location))";
 		const w = new Worker(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})));
 		w.onmessage = e => { window.result = e.data; };
 		w.onerror = e => { window.result = 'error: ' + e.message; };
 	</script>`); err != nil {
 		t.Fatal(err)
 	}
-	want := "window:false document:false top:false [object WorkerLocation]"
+	want := "window:false document:false top:false MutationObserver:false WebKitMutationObserver:false [object WorkerLocation]"
 	var got string
 	for i := 0; i < 100; i++ {
 		got = evalIn(t, p, "", "window.result")

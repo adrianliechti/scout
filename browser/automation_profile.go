@@ -112,6 +112,15 @@ var (
 	desktopScreens = []screenSize{{1366, 768, 1}, {1536, 864, 1.25}, {1920, 1080, 1}, {2560, 1440, 1}, {3840, 2160, 1}}
 )
 
+// A trailing compatibility comment is visible in the header and navigator,
+// but its tokens do not select browser features or client hints.
+func userAgentProducts(ua string) string {
+	if base, comment, ok := strings.Cut(ua, " (like "); ok && strings.HasSuffix(comment, ")") {
+		return base
+	}
+	return ua
+}
+
 // DeriveProfile computes the profile for a user agent, the preferred
 // languages (nil means en-US, en) and the viewport (inner window) size.
 func DeriveProfile(ua string, languages []string, viewportW, viewportH int) Profile {
@@ -119,6 +128,7 @@ func DeriveProfile(ua string, languages []string, viewportW, viewportH int) Prof
 		UserAgent: ua, Languages: languages, HardwareConcurrency: 8, DeviceMemory: 8, ColorDepth: 24,
 		DevicePixelRatio: 1, Platform: "MacIntel", Vendor: "Google Inc.",
 	}
+	ua = userAgentProducts(ua)
 	if len(p.Languages) == 0 {
 		p.Languages = []string{"en-US", "en"}
 	}

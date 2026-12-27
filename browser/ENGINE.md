@@ -2,8 +2,7 @@
 
 The browser runs JavaScript on scout's own engine, `scout/js`. Before that it
 ran on goja, with esbuild lowering modern syntax and converting ES modules to
-CommonJS. This file describes how the bindings sit on the engine, and how to
-port code that was written for goja. `tools/gojaport` does most of that work.
+CommonJS. This file describes how the bindings sit on the engine.
 
 ## Event loop
 
@@ -13,7 +12,9 @@ frames and its workers all run on it.
 - Timers and queued tasks run one at a time, in the order they became due:
   a timer when it is due, a task when it was queued. `Context.post` queues a
   task of a document's, `Page.post` one of the page's. `Page.DoFirst` goes
-  ahead of both, for a window's frames and input.
+  ahead of both, for a window's frames and input. After a frame the page's
+  own tasks have a turn of up to 100 ms (`firstTurn`): a busy page still
+  shows how far it is, and isn't slowed down by more frames than that takes.
 - Chrome runs other sites' frames in processes and workers on threads of
   their own. Here both are in a second lane, which gets a quarter of the
   time while the page has work waiting (`asideShare`) and all of it
@@ -185,7 +186,7 @@ methods. They back exotic host objects:
 
 ## Helpers (internal/jsport)
 
-The code that `tools/gojaport` emits calls short unexported helpers:
+The bindings call short unexported helpers:
 
 - conversions: `toStr`, `toNum`, `toInt`, `toObj`, `exportValue`, `toValue`,
   `exportTo`;
@@ -194,11 +195,9 @@ The code that `tools/gojaport` emits calls short unexported helpers:
 - functions: `newFn`, `assertFunction`, `jsConstruct`;
 - errors: `must`, `throwErr`, and the others.
 
-They are implemented once in `internal/jsport`. Each package that uses them
-has a wrapper file: `browser/jsbind.go`, `cdp/jsport.go`, `agent/jsport.go`
-and `ax/jsport.go`. A wrapper file is identical in every package except for
-its package clause. `catchThrow` has to call `recover` itself, so each
-package defines its own copy.
+They are implemented in `internal/jsport`, which the other packages use
+directly; `browser/jsbind.go` has the short names. `catchThrow` has to call
+`recover` itself, so it is a copy of `jsport.CatchThrow`.
 
 Conversions that run user code (`toStr` of an object, `jsGet` of a getter)
 throw through `*hostThrow`. Use them only inside bindings, or defer
@@ -310,30 +309,46 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
   outer document's frames (`sizeFrames`), so reading its own layout does not
   lay out the page around it. Painting uses the size of the moment.
 
-## WebGL
+## WebGPU and WebGL
 
-Four packages and three files:
-
-- `webgl/glsl` is the front end of the shading languages (GLSL ES 1.00 and
-  3.00 with WebGL's limits): preprocessor, parser with all checks, constant
-  folding, linker. It gives a checked tree; whoever draws makes code of it.
-  `testdata/rules.txt` has small shaders that Chrome accepts or refuses,
-  `chrome.mjs` records what it says to them (`TestRules`).
-- `webgl` is a context as the page sees it (`Context`): objects, state,
-  WebGL's rules and errors with Chrome's messages, texel conversion. It
-  knows no JavaScript, and draws through a `Driver`, whose calls are
-  complete and checked: a driver keeps no state of the page's.
-- `webgl/soft` is the driver that draws in software. Shaders become code for
-  a register machine that handles 64 pixels or vertices at once; draws are
-  kept until someone looks, then drawn tile by tile on all cores.
-- A driver for a GPU implements `webgl.Driver` and comes in through
-  `Options.WebGL`. It gets `glsl.Program`s to translate for its shading
-  language; what is on the canvas comes back through `Read`.
-- webgl.go connects contexts to canvases, webgl_calls.go and
-  webgl_extensions.go have the functions, gpu.js the interfaces.
-- A canvas shows what was drawn at the end of a frame (`endGLFrame`), and
-  its drawing buffer is erased before the next draw unless the page asked
-  to preserve it. Nothing is read back that nothing paints.
+- `webgpu` owns devices, buffers, texture views, bind groups, pipelines,
+  render bundles and command buffers. A pass records each draw or dispatch
+  with its bindings. Queue submission validates all referenced resources
+  before running the commands. Each dispatch has its own usage scope,
+  while draws and bundles in a render pass share one.
+- `webgpu/wgsl` resolves WGSL types, bindings and entry points, computes
+  buffer layouts and builds checked shader trees. Runtime array lengths
+  and the byte limits for WGSL buffer views come from the bound range.
+  `gpu/shader` defines those trees and the linker. It also compiles
+  WebGL's GLSL ES 1.00 and 3.00. The GLSL checks against Chrome remain
+  in `webgl/glsl`.
+- `gpu.Driver` provides rendering and resource operations.
+  `gpu.ComputeDriver` adds compute. `Options.WebGPU` supplies a driver
+  for each adapter and WebGL context. `Options.WebGL` can override the
+  choice for WebGL. Both APIs submit checked commands directly to the
+  shared drivers. The old `webgl` driver types remain available as aliases.
+- `gpu/soft` lowers shaders to a vector machine that processes 64 vertices,
+  fragments or compute invocations at once. Independent tiles render in
+  parallel. Independent compute waves also run in parallel. Dispatches
+  with shared memory or atomics and tiles with fragment storage writes
+  run in order. A barrier suspends each wave until the others arrive.
+- `gpu/metal` lowers shaders to Metal Shading Language and submits them
+  through the system Metal framework on Apple silicon. The `metal` build
+  tag selects this driver by default, with software fallback.
+- With `timestamp-query` enabled, pass timestamps come from completed
+  Metal command buffers or the software driver's monotonic clock.
+  Query resolution rounds these to 100 microsecond intervals.
+- `gpu.js` installs the Web IDL prototypes. `webgpu*.go` converts
+  descriptors, manages error scopes, promises and mapped ranges, and
+  presents canvas textures. The current texture expires at the end of
+  the frame. An `OffscreenCanvas` transferred to a worker shares the
+  placeholder canvas's surface. WebGPU and WebGL share the image source
+  checks in `canvas.js` for texture uploads from images, canvases and
+  `VideoFrame` objects.
+- `webgl` handles WebGL state, validation and errors. `webgl.go`,
+  `webgl_calls.go` and `webgl_extensions.go` connect it to JavaScript.
+  `endGLFrame` presents the drawing buffer and clears it before the next
+  draw unless the page asked to preserve it.
 
 ## What pages see
 
@@ -385,14 +400,27 @@ the browser the User-Agent claims, Chrome by default. After the polyfills,
 - The device profile (automation_profile.go) derives from the User-Agent
   the navigator, screen, client hints, media features (hover, pointer,
   resolution, color-gamut), plugins and `window.chrome`.
-- What scout cannot do is there as Chrome has it on a machine without
-  the hardware or service, rather than missing: WebRTC that negotiates
-  but gathers no ICE candidate (webrtc.js, with a real DTLS certificate
-  from rtc.go), media streams and recorders that carry no frames
-  (rtc.js), WebAuthn with no authenticator (credentials.js), WebGPU with
-  no adapter (gpu.js has the interfaces' members from a table generated
-  from Chrome), push, sync and background fetch with no push service or installed app
-  (swservices.js), no gamepad, no report, no paint timing.
+- `Options.MediaCapture` supplies encoded camera and microphone samples,
+  and `Page.SetMediaHost` supplies decoding and presentation for HTML media
+  elements, including live tracks assigned through `srcObject`. A backend
+  implementing `DeviceCapture` also supports named input selection and
+  can provide PCM to a connected Web Audio analyser. Capture sessions
+  for the same device are shared within a document. `MediaRecorder`
+  packages a single Opus or AAC microphone track without transcoding.
+- `Options.WebRTC` enables IPv4 and IPv6 ICE, STUN, TURN, and Scout's
+  DTLS-SRTP transport. ICE restarts can replace the candidate pair
+  while the existing media session stays in place.
+  With it disabled, descriptions and signaling remain available without
+  an active network transport.
+- `Options.MediaSettings` can further restrict these capabilities across
+  browsers. Scout's desktop app shares one instance across regular and
+  private windows. Enabling takes effect in new documents. Disabling
+  cancels the selected feature in open documents, including live streams
+  or connections. Neither setting controls ordinary media playback.
+- For unavailable hardware or services, Scout models how Chrome behaves
+  without them. Examples include WebAuthn with no authenticator
+  (credentials.js), push, sync and background fetch with no push service
+  or installed app (swservices.js), no gamepad, no report, no paint timing.
 - The time zone (timezone.go) is per page: `Options.TimeZone`,
   `Page.SetTimeZone`, CDP `Emulation.setTimezoneOverride`, BiDi
   `emulation.setTimezoneOverride`.
@@ -521,99 +549,3 @@ Automation clients are not visible either:
 `world_test.go`, `input_mouse_test.go`, `cdp/serialize_test.go`,
 `webdriver/bidi_serialize_test.go`, `TestCDPFlow`, `TestHelpersInvisible`
 and `TestAgentInputTrusted` check this.
-
-## tools/gojaport
-
-The codemod type-checks goja-era sources with go/types and rewrites the
-patterns that repeat. Run it from a goja-era tree:
-
-    go build -o gojaport tools/gojaport/main.go   # //go:build ignore: not part of ./...
-    ./gojaport -src <goja-era root> -dst <out root> [-stats] browser cdp agent ax
-
-It handles the following patterns:
-
-- **Types:** `goja.Value` and `*goja.Object` become `js.Value` and
-  `*js.Object`, and similarly for the other types.
-- **Function signatures:**
-  - natives: `func(goja.FunctionCall) goja.Value` becomes
-    `func(*js.Call) (js.Value, error)`;
-  - getters and setters, detected from their call sites or from a first
-    parameter named `this`;
-  - constructors: `this` becomes a parameter;
-  - function types in parameters, fields and variables.
-- **Returns:** return statements gain the error result. Natives, getters
-  and setters that panic with `vm.NewTypeError` or `NewGoError`, or that
-  call `c.throwType` or `c.throwDOM`, return the error instead. Return
-  statements made unreachable by that are dropped.
-- **Arguments:** `call.Argument(i)` becomes `call.Arg(i)`, and the typed
-  argument accessors are rewritten too.
-- **Method calls:**
-  - Value methods: `String`, `ToInteger`, `Export`, `SameAs` and so on;
-  - Object methods: `Get`, `Set`, `Keys`, `DefineDataProperty` and so on;
-  - Runtime methods: `ToValue` by static type, `NewArray`, `NewTypeError`,
-    `RunString`, `New` and so on.
-- **Assertions and comparisons:**
-  - `x.(*goja.Object)` assertions;
-  - `v == nil` checks;
-  - Value-to-Object comparisons.
-- **Field and map access:**
-  - `c.nodes[o]` becomes `c.nodeOfObj(o)` or `o.SetHost(n)`;
-  - `c.vm` becomes `c.realm`.
-- **Promises and conversions:**
-  - promise resolve calls;
-  - implicit `*Object`-to-Value conversions;
-  - calls to converted natives are wrapped in `must`.
-
-### Merging new goja-era code
-
-`tools/gojaport/remerge.sh BASE NEW pkg...` merges a new codemod output
-into the working tree file by file, as a three-way merge:
-
-- **base**: the codemod output that the port started from. That is
-  commit `3bb5ece`, "raw codemod output". You can also regenerate it with
-  the codemod that was current then.
-- **theirs**: the codemod output of the new goja-era sources.
-- **mine**: the hand-fixed port in the working tree.
-
-Edits that were made by hand show up as conflicts only where the new code
-touched the same lines.
-
-The merge of main 54362f6 (commit 3487ffe) used it this way: base = the
-codemod output of 33c1b08, theirs = the codemod output of 54362f6, both
-completed with the unchanged (goja-free) files of their trees; 104 browser
-files merged, 8 with conflicts.
-
-### Hand-fix patterns (not automated)
-
-1. `goja.DynamicObject` implementations: add `dynLen()` if the type is
-   indexed, and create the object with `c.newDynamic(kind, d, proto)`.
-2. Helpers called from constructors that used `call.This`: add a
-   `this *js.Object` parameter. The codemod leaves `GOJAPORT_CTOR_THIS`
-   placeholders, for example in `htmlConstruct` and `constructEvent`.
-3. `Export().(goja.ArrayBuffer)` and views: use `o.Bytes()` or
-   `arrayBufferBytes`.
-4. `vm.ExportTo(v, &dst)`: use `exportTo`, which supports `*[]string` and
-   `*[][]string`.
-5. Type checks on values:
-   - `.(*goja.Symbol)` becomes `v.IsSymbol()`;
-   - `ExportType()` checks become `v.IsString()` and the like;
-   - `Export().(*goja.Promise)` becomes `v.Object().IsPromise()`;
-   - `o.GetSymbol(sym)` becomes `o.GetAtom(js.SymbolX)`.
-6. Building a call object: `goja.FunctionCall{Arguments: ...}` becomes
-   "pass the `*js.Call` through".
-7. Promise resolvers stored in fields or maps: `func(interface{}) error`
-   becomes `func(js.Value)`.
-8. `switch o := v.(type) { case *goja.Object: ... }` becomes
-   `switch o := v.Object(); { case o != nil: ... }`.
-9. `js.Value(nil)` becomes `js.Undefined`.
-10. `*goja.CompilerSyntaxError`: use `*parser.SyntaxError` from
-    `js.Compile`. `RunScript` throws a SyntaxError `*js.Exception` instead.
-11. One native function object installed on two prototypes: share the Go
-    closure instead.
-12. Files that use goja values without importing goja are not rewritten.
-    Examples are callers of the browser API in agent/ and cmd/ that call
-    `ToBoolean` or `ToInteger`. Fix them by hand.
-13. The goja-era membrane, the `requireNew` wrappers, esbuild lowering and
-    the CommonJS module emulation are gone. Code that relied on them needs
-    the engine-native equivalent: shared objects, `ClassSpec.Call`, native
-    syntax, and `LoadModule` or `import()`.

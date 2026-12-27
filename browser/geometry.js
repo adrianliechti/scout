@@ -440,8 +440,7 @@
   defineGlobal('WebKitCSSMatrix', DOMMatrix);
 
   // ---------------------------------------------------------------- ImageData (HTML canvas)
-  const ID = new WeakMap();
-  const idr = (o) => ID.get(o) || (() => { throw new TypeError('Illegal invocation'); })();
+  const imageColorSpaces = ['srgb', 'display-p3', 'srgb-linear', 'display-p3-linear'];
   const u32 = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) >>> 0 : 0; };
   const isImageDataArray = (x) => x instanceof Uint8ClampedArray || (typeof Float16Array === 'function' && x instanceof Float16Array);
   const idFail = (msg, name) => new DOMException("Failed to construct 'ImageData': " + msg, name);
@@ -449,12 +448,13 @@
     if (s !== undefined && s !== null && (typeof s !== 'object' && typeof s !== 'function')) throw new TypeError("Failed to construct 'ImageData': The provided value is not of type 'ImageDataSettings'.");
     const o = s || {};
     const colorSpace = o.colorSpace === undefined ? 'srgb' : String(o.colorSpace);
-    if (!['srgb', 'display-p3', 'srgb-linear', 'display-p3-linear'].includes(colorSpace)) throw new TypeError(`Failed to construct 'ImageData': The provided value '${colorSpace}' is not a valid enum value of type PredefinedColorSpace.`);
+    if (!imageColorSpaces.includes(colorSpace)) throw new TypeError(`Failed to construct 'ImageData': The provided value '${colorSpace}' is not a valid enum value of type PredefinedColorSpace.`);
     const pixelFormat = o.pixelFormat === undefined ? 'rgba-unorm8' : String(o.pixelFormat);
     if (pixelFormat !== 'rgba-unorm8' && pixelFormat !== 'rgba-float16') throw new TypeError(`Failed to construct 'ImageData': The provided value '${pixelFormat}' is not a valid enum value of type ImageDataPixelFormat.`);
     return { colorSpace, pixelFormat };
   }
   class ImageData {
+    #data; #width; #height; #settings;
     constructor(a, b, c = undefined, d = undefined) {
       if (arguments.length < 2) throw new TypeError(`Failed to construct 'ImageData': 2 arguments required, but only ${arguments.length} present.`);
       let data, width, height, settings;
@@ -480,16 +480,18 @@
         data = settings.pixelFormat === 'rgba-float16' && typeof Float16Array === 'function'
           ? new Float16Array(width * height * 4) : new Uint8ClampedArray(width * height * 4);
       }
-      ID.set(this, { data, width, height, colorSpace: settings.colorSpace, pixelFormat: settings.pixelFormat });
+      this.#data = data;
+      this.#width = width;
+      this.#height = height;
+      this.#settings = settings;
     }
-    get width() { return idr(this).width; }
-    get height() { return idr(this).height; }
-    get data() { return idr(this).data; }
-    get colorSpace() { return idr(this).colorSpace; }
-    get pixelFormat() { return idr(this).pixelFormat; }
+    get width() { return this.#width; }
+    get height() { return this.#height; }
+    get data() { return this.#data; }
+    get colorSpace() { return this.#settings.colorSpace; }
+    get pixelFormat() { return this.#settings.pixelFormat; }
     [cloneSym]() {
-      const r = idr(this);
-      return new ImageData(r.data.slice(), r.width, r.height, { colorSpace: r.colorSpace, pixelFormat: r.pixelFormat });
+      return new ImageData(this.#data.slice(), this.#width, this.#height, this.#settings);
     }
   }
   for (const k of ['width', 'height', 'data', 'colorSpace', 'pixelFormat']) {

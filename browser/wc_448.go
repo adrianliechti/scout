@@ -28,13 +28,6 @@ type c448Key struct {
 	pub  []byte
 }
 
-func (k *c448Key) name() string {
-	if k.ed {
-		return "Ed448"
-	}
-	return "X448"
-}
-
 func (k *c448Key) oid() asn1.ObjectIdentifier {
 	if k.ed {
 		return oidEd448

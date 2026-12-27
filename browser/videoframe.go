@@ -73,12 +73,6 @@ func (f *vfFormat) planeSize(i, w, h int) int {
 }
 func (f *vfFormat) sampleBytes(i int) int { return f.planes[i].n * f.bytes }
 func (f *vfFormat) stride(i, w int) int   { return f.planes[i].rowBytes(w, f.bytes) }
-func (f *vfFormat) frameSize(w, h int) (n int) {
-	for i := range f.planes {
-		n += f.planeSize(i, w, h)
-	}
-	return n
-}
 
 // vfColor is how a frame's YUV samples map to RGB.
 type vfColor struct {
@@ -162,7 +156,6 @@ func (fr *vfFrame) sample(i, x, y, k int) int {
 type yuvCoeffs struct {
 	yOff, cOff                 int
 	yMul, rv, gu, gv, bu, maxv int
-	shift                      int // from the samples' depth to 8 bits, after the factors
 }
 
 func (fr *vfFrame) coeffs() yuvCoeffs {

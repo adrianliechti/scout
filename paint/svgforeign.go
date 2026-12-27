@@ -21,9 +21,10 @@ type SVGForeign struct {
 	// Opacity is that of the elements it is in.
 	Opacity float64
 	// Inset is how far in from its edges (top, right, bottom, left) the
-	// <svg>s it is in and the boxes around <clipPath>s of those elements
-	// clip it, nil if there are none.
+	// viewports of nested <svg>s clip it, nil if there are none.
 	Inset *[4]float64
+	// Clips are the clip paths of its ancestors, in the box's coordinates.
+	Clips []layout.DrawnClip
 	// Over: something that follows it is over it, for the eye or the
 	// pointer.
 	Over bool
@@ -42,40 +43,46 @@ func (s *SVG) Foreigns(w, h float64) []SVGForeign {
 		after int // how many of out are below it
 	}
 	var leaves []leaf
-	var walk func(n *svgNode, m svgMatrix, opacity float64, view *frect)
-	walk = func(n *svgNode, m svgMatrix, opacity float64, view *frect) {
+	var walk func(n *svgNode, m svgMatrix, opacity float64, view *frect, clips []layout.DrawnClip)
+	walk = func(n *svgNode, m svgMatrix, opacity float64, view *frect, clips []layout.DrawnClip) {
 		m = m.mul(n.m)
 		if n.foreign {
 			b := n.box
 			to := m.mul(svgMatrix{1, 0, 0, 1, b.x0, b.y0})
 			f := SVGForeign{Node: n.src, W: b.w(), H: b.h(), To: to.xform(), Opacity: opacity}
-			if view != nil {
-				if in, ok := f.To.Invert(); ok {
+			if in, ok := f.To.Invert(); ok {
+				if view != nil {
 					r := in.Rect(layout.Rect{X: view.x0, Y: view.y0, W: view.w(), H: view.h()})
 					f.Inset = &[4]float64{r.Y, f.W - r.Right(), f.H - r.Bottom(), r.X}
+				}
+				// The box will paint under its own transform. Undo it when
+				// mapping each ancestor's clip into the box.
+				f.Clips = slices.Clone(clips)
+				for i := range f.Clips {
+					f.Clips[i].To = clips[i].To.Then(in)
 				}
 			}
 			out = append(out, f)
 			return
 		}
-		clip := func(r frect) {
+		if n.view != nil {
+			r := m.box(*n.view)
 			if view != nil {
-				r = frect{max(r.x0, view.x0), max(r.y0, view.y0), min(r.x1, view.x1), min(r.y1, view.y1)}
+				r = r.intersect(*view)
 				r.x1, r.y1 = max(r.x0, r.x1), max(r.y0, r.y1)
 			}
 			view = &r
 		}
-		if n.view != nil {
-			clip(m.box(*n.view))
-		}
 		if n.fx != nil {
 			opacity *= n.fx.opacity
 			if c := n.fx.clip; c != nil && c.shape == nil {
-				clip(c.bounds(n, m))
+				r, _ := n.bounds()
+				clips = append(clips, layout.DrawnClip{Ref: c.ref, To: m.xform(),
+					Box: layout.Rect{X: r.x0, Y: r.y0, W: r.w(), H: r.h()}, Viewport: [2]float64{c.view.w(), c.view.h()}})
 			}
 		}
 		for _, k := range n.kids {
-			walk(k, m, opacity, view)
+			walk(k, m, opacity, view, clips)
 		}
 		if len(out) > 0 {
 			if r, ok := n.covers(); ok {
@@ -83,7 +90,7 @@ func (s *SVG) Foreigns(w, h float64) []SVGForeign {
 			}
 		}
 	}
-	walk(root, svgIdentity, 1, nil)
+	walk(root, svgIdentity, 1, nil, nil)
 	for i := range out {
 		f := &out[i]
 		b := f.To.Rect(layout.Rect{W: f.W, H: f.H})
@@ -95,25 +102,6 @@ func (s *SVG) Foreigns(w, h float64) []SVGForeign {
 		}
 	}
 	return out
-}
-
-// bounds returns the box around a <clipPath> of n, whose space m maps to the
-// viewport.
-func (c *svgClip) bounds(n *svgNode, m svgMatrix) (r frect) {
-	cm, ok := c.matrix(n, m)
-	if !ok {
-		return r
-	}
-	for i, k := range c.kids {
-		b, _ := k.bounds()
-		b = cm.mul(k.m).box(b)
-		if i == 0 {
-			r = b
-		} else {
-			r = frect{min(r.x0, b.x0), min(r.y0, b.y0), max(r.x1, b.x1), max(r.y1, b.y1)}
-		}
-	}
-	return r
 }
 
 // covers returns the box that a shape, text or image paints in or takes the
@@ -150,7 +138,7 @@ func (s *SVG) Slice(i int) *SVG {
 	}
 	l := s.slices[i]
 	if l == nil {
-		l = &SVG{Root: s.Root, W: s.W, H: s.H, Props: s.Props, Raster: s.Raster, of: s, slice: i}
+		l = &SVG{Root: s.Root, W: s.W, H: s.H, Props: s.Props, Overflow: s.Overflow, Raster: s.Raster, of: s, slice: i}
 		s.slices[i] = l
 	}
 	if s.Sig != 0 {

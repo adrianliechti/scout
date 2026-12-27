@@ -3,9 +3,9 @@
   // The 2D context: state, paths and argument checks live here; the bitmap
   // and the drawing model (paint, shadows, compositing, clipping, images,
   // pixel access) are in canvas2d.go, reached through the N.cv* natives;
-  // fonts, text metrics and text drawing in canvas_text.go. The WebGL
-  // contexts are made in webgl.go; WebGPU has no adapter (gpu.js has the
-  // interfaces of both), and bitmaprenderer shows ImageBitmaps.
+  // fonts, text metrics and text drawing in canvas_text.go. WebGL and
+  // WebGPU use the same surfaces. Their interfaces are in gpu.js.
+  // The bitmaprenderer context shows ImageBitmaps.
   const G = globalThis;
   if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
@@ -29,7 +29,7 @@
   const imageDataSettings = (o, c) => {
     if (o !== undefined && o !== null && typeof o !== 'object' && typeof o !== 'function') throw new TypeError("The provided value is not of type 'ImageDataSettings'.");
     const colorSpace = o && o.colorSpace !== undefined ? String(o.colorSpace) : c.settings.colorSpace;
-    if (!['srgb', 'display-p3', 'srgb-linear', 'display-p3-linear'].includes(colorSpace)) throw new TypeError(`The provided value '${colorSpace}' is not a valid enum value of type PredefinedColorSpace.`);
+    if (!COLOR_SPACES.includes(colorSpace)) throw new TypeError(`The provided value '${colorSpace}' is not a valid enum value of type PredefinedColorSpace.`);
     const pixelFormat = o && o.pixelFormat !== undefined ? String(o.pixelFormat) : 'rgba-unorm8';
     if (pixelFormat !== 'rgba-unorm8' && pixelFormat !== 'rgba-float16') throw new TypeError(`The provided value '${pixelFormat}' is not a valid enum value of type ImageDataPixelFormat.`);
     return { colorSpace, pixelFormat };
@@ -144,8 +144,11 @@
     // The unit circle's points u, v are at ox + ax u + bx v, oy + ay u + by v.
     let ax = rx * cr, ay = rx * sr, bx = -ry * sr, by = ry * cr, ox = x, oy = y;
     if (m) {
-      const [a, b, c, d, e, f] = m;
-      [ax, ay, bx, by, ox, oy] = [a * ax + c * ay, b * ax + d * ay, a * bx + c * by, b * bx + d * by, a * x + c * y + e, b * x + d * y + f];
+      const a = m[0], b = m[1], c = m[2], d = m[3];
+      const ux = ax, vx = bx;
+      ax = a * ux + c * ay; ay = b * ux + d * ay;
+      bx = a * vx + c * by; by = b * vx + d * by;
+      ox = a * x + c * y + m[4]; oy = b * x + d * y + m[5];
     }
     const n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2) - 1e-9));
     const step = sweep / n;
@@ -767,7 +770,7 @@
         const c = ctxOf(this);
         need(arguments.length, 4, 'fillRect', iface);
         x = +x; y = +y; w = +w; h = +h;
-        if (finite4(x, y, w, h) && w && h) N.cvFill(c.surface, rectPath(x, y, w, h), c.state.matrix, false, c.state, paintOf(c.state.fillStyle));
+        if (finite4(x, y, w, h) && w && h) N.cvFillRect(c.surface, x, y, w, h, c.state, paintOf(c.state.fillStyle));
       },
       strokeRect(x, y, w, h) {
         const c = ctxOf(this);
@@ -897,13 +900,18 @@
         need(arguments.length, 3, 'putImageData', iface);
         if (n > 3 && n < 7) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': No function was found that matched the signature provided.`);
         if (!(imagedata instanceof ImageData)) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': parameter 1 is not of type 'ImageData'.`);
-        const v = [dx, dy, dirtyX, dirtyY, dirtyWidth, dirtyHeight].slice(0, n - 1).map(Number);
-        if (!finiteAll(...v)) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': The provided double value is non-finite.`);
-        let data = imagedata.data;
+        dx = Number(dx); dy = Number(dy);
+        if (n >= 7) {
+          dirtyX = Number(dirtyX); dirtyY = Number(dirtyY);
+          dirtyWidth = Number(dirtyWidth); dirtyHeight = Number(dirtyHeight);
+        }
+        if (!finite2(dx, dy) || (n >= 7 && !finite4(dirtyX, dirtyY, dirtyWidth, dirtyHeight))) throw new TypeError(`Failed to execute 'putImageData' on '${iface}': The provided double value is non-finite.`);
+        const data = imagedata.data;
         if (data.buffer.detached || (data.length === 0 && imagedata.width)) throw domErr(`Failed to execute 'putImageData' on '${iface}': The source data has been detached.`, 'InvalidStateError');
         const iw = imagedata.width, ih = imagedata.height;
-        const [x0, y0, w, h] = n >= 7 ? v.slice(2).map(Math.trunc) : [0, 0, iw, ih];
-        N.cvPutImageData(c.surface, data, iw, ih, Math.trunc(v[0]), Math.trunc(v[1]), x0, y0, w, h, imagedata.colorSpace, !(data instanceof Uint8ClampedArray));
+        const x0 = n >= 7 ? Math.trunc(dirtyX) : 0, y0 = n >= 7 ? Math.trunc(dirtyY) : 0;
+        const w = n >= 7 ? Math.trunc(dirtyWidth) : iw, h = n >= 7 ? Math.trunc(dirtyHeight) : ih;
+        N.cvPutImageData(c.surface, data, iw, ih, Math.trunc(dx), Math.trunc(dy), x0, y0, w, h, imagedata.colorSpace, !(data instanceof Uint8ClampedArray));
       },
     });
     return { props, methods };
@@ -1012,11 +1020,12 @@
     }
     return r;
   };
-  // glSource finds the pixels of what texImage2D gets, for webgl.go:
+  // WebGPU external image copies and WebGL texture uploads use the
+  // same image sources and origin checks. Return
   // undefined for no image; ['data', …] for an ImageData; [reason] for one
   // without pixels to give; else what canvas2d.go reads them from, and
   // whether it is an ImageBitmap.
-  const glSource = (v) => {
+  N.gpuImageSource = (v) => {
     if (ImageData && v instanceof ImageData) return ['data', v.data, v.width, v.height, v.colorSpace, v.pixelFormat === 'rgba-float16'];
     if (!isImageSource(v)) return undefined;
     if ((BITMAPS.has(v) && BITMAPS.get(v).closed) || closedFrame(v)) return ['The source data has been detached.'];
@@ -1031,7 +1040,7 @@
   // newGL makes a context of a canvas, or fires the error and returns null.
   const newGL = (canvas, surface, id, options, where) => {
     const settings = glSettings(options, where);
-    const ctx = N.newGLContext(canvas, surface, id === 'webgl2', settings, glSource, fireGL);
+    const ctx = N.newGLContext(canvas, surface, id === 'webgl2', settings, fireGL);
     if (!ctx) noGPU(canvas);
     return ctx;
   };
@@ -1096,7 +1105,7 @@
           s.context = ctx;
         } else if (id === '2d') s.context = newContext(OffscreenCanvasRenderingContext2D, this, s.surface, ctxSettings(options, "Failed to execute 'getContext' on 'OffscreenCanvas'"));
         else if (id === 'bitmaprenderer') s.context = newBitmapRenderer(this, s.surface);
-        else s.context = N.gpuCanvasContext(this);
+        else s.context = N.gpuCanvasContext(this, s.surface);
         s.kind = id;
       }
       return s.kind === id ? s.context : null;
@@ -1136,6 +1145,28 @@
     for (const t of ['contextlost', 'contextrestored']) N.defineEventHandler(OffscreenCanvas.prototype, t);
   }
   tag(OffscreenCanvas, 'OffscreenCanvas');
+  // An OffscreenCanvas with no rendering context can move, including the
+  // connection to the original HTMLCanvasElement's presentation surface.
+  const movedCanvas = (surface, width, height) => {
+    const canvas = new OffscreenCanvas(width, height);
+    offState(canvas).surface = surface;
+    return canvas;
+  };
+  if (N.transferSym) {
+    define(OffscreenCanvas.prototype, N.transferSym, function () {
+      const s = offState(this);
+      if (s.detached) throw domErr('OffscreenCanvas is detached.', 'DataCloneError');
+      if (s.kind !== null) throw domErr('Cannot transfer an OffscreenCanvas with an existing context.', 'InvalidStateError');
+      const canvas = movedCanvas(s.surface, s.width, s.height);
+      s.detached = true; s.surface = null; s.width = s.height = 0;
+      return canvas;
+    });
+    Object.defineProperty(OffscreenCanvas.prototype, N.detachedSym, {
+      get() { return offState(this).detached; }, configurable: true,
+    });
+    N.offscreenSurface = (v) => OFFSCREEN.get(v)?.surface;
+    N.offscreenFromSurface = movedCanvas;
+  }
 
   // ---------------------------------------------------------------- ImageBitmap
   const bmState = (o) => { const s = BITMAPS.get(o); if (!s) throw new TypeError('Illegal invocation'); return s; };
@@ -1329,7 +1360,8 @@
           s.surface = N.cvNew(this, this.width, this.height);
           s.context = newBitmapRenderer(this, s.surface);
         } else if (id === 'webgpu' && N.gpuCanvasContext) {
-          s.context = N.gpuCanvasContext(this);
+          s.surface = N.cvNew(this, this.width, this.height);
+          s.context = N.gpuCanvasContext(this, s.surface);
         } else return null;
         s.kind = id;
       }
@@ -1358,7 +1390,8 @@
       const s = elState(this);
       if (s.kind !== null || s.offscreen) throw domErr("Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas that has a rendering context or has already transferred.", 'InvalidStateError');
       s.offscreen = true;
-      return new OffscreenCanvas(this.width, this.height);
+      s.surface = N.cvNew(this, this.width, this.height, true);
+      return movedCanvas(s.surface, this.width, this.height);
     });
     // Setting the width or height clears the bitmap and resets the context.
     for (const k of ['width', 'height']) {
@@ -1366,7 +1399,12 @@
       if (d && d.set) {
         const set = d.set;
         Object.defineProperty(CP, k, Object.assign({}, d, {
-          set: Object.getOwnPropertyDescriptor({ set [k](v) { set.call(this, v); const s = ELSTATE.get(this); if (s && s.context) resetCtx(s.context, true); } }, k).set,
+          set: Object.getOwnPropertyDescriptor({ set [k](v) {
+            const s = ELSTATE.get(this);
+            if (s?.offscreen) throw domErr('Canvas size is controlled by an OffscreenCanvas.', 'InvalidStateError');
+            set.call(this, v);
+            if (s?.context) resetCtx(s.context, true);
+          } }, k).set,
         }));
       }
     }

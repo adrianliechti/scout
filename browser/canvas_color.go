@@ -295,11 +295,16 @@ func (s *cvSurface) readPixels(out []byte, rect image.Rectangle, cs *colorSpace,
 	x0, y0 := rect.Min.X, rect.Min.Y
 	if !float && !s.float && sameSpace(s.cs, cs) {
 		for y := r.Min.Y; y < r.Max.Y; y++ {
-			for x := r.Min.X; x < r.Max.X; x++ {
-				p := s.img.Pix[s.img.PixOffset(x, y):]
-				o := out[((y-y0)*w+x-x0)*4:]
+			row := s.img.Pix[s.img.PixOffset(r.Min.X, y):][:4*r.Dx()]
+			dst := out[((y-y0)*w+r.Min.X-x0)*4:][:len(row)]
+			for i := 0; i < len(row); i += 4 {
+				p, o := row[i:i+4], dst[i:i+4]
 				a := p[3]
-				if a == 0 {
+				switch a {
+				case 0:
+					continue
+				case 255:
+					copy(o, p)
 					continue
 				}
 				o[3] = a
@@ -347,28 +352,35 @@ func (s *cvSurface) readPixels(out []byte, rect image.Rectangle, cs *colorSpace,
 // space cs; data is bytes, or little-endian half floats.
 func (s *cvSurface) writePixels(data []byte, iw int, r image.Rectangle, dx, dy int, cs *colorSpace, float bool) {
 	s.changed()
-	exact := !float && !s.float && sameSpace(s.cs, cs)
+	r = r.Intersect(s.bounds().Sub(image.Pt(dx, dy)))
+	if !float && !s.float && sameSpace(s.cs, cs) {
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			row := data[(y*iw+r.Min.X)*4:][:4*r.Dx()]
+			dst := s.img.Pix[s.img.PixOffset(r.Min.X+dx, y+dy):][:len(row)]
+			for i := 0; i < len(row); i += 4 {
+				src, d := row[i:i+4], dst[i:i+4]
+				a := int(src[3])
+				switch {
+				case s.opaque || a == 255:
+					copy(d, src)
+					d[3] = 255
+				case a == 0:
+					clear(d)
+				default:
+					d[3] = uint8(a)
+					for k := 0; k < 3; k++ {
+						d[k] = uint8((int(src[k])*a + 127) / 255)
+					}
+				}
+			}
+		}
+		return
+	}
 	xf := newColorXform(cs, s.cs)
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
 			tx, ty := x+dx, y+dy
-			if tx < 0 || ty < 0 || tx >= s.w || ty >= s.h {
-				continue
-			}
 			i := (y*iw + x) * 4
-			if exact {
-				src := data[i:]
-				d := s.img.Pix[s.img.PixOffset(tx, ty):]
-				a := int(src[3])
-				if s.opaque { // alpha is ignored
-					a = 255
-				}
-				d[3] = uint8(a)
-				for k := 0; k < 3; k++ {
-					d[k] = uint8((int(src[k])*a + 127) / 255)
-				}
-				continue
-			}
 			var c [4]float32
 			for k := 0; k < 4; k++ {
 				if float {

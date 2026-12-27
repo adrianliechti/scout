@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -89,5 +90,21 @@ func TestWorkerModuleDependencies(t *testing.T) {
 	defer mu.Unlock()
 	if got != "42,error,microtask/error,error" || requests["/ignored.js"] != 0 || requests["/shared.js"] != 1 || requests["/sheet.css"] != 0 {
 		t.Fatalf("worker results %q, requests %v", got, requests)
+	}
+}
+
+func TestRejectBytesModuleBeforeFetching(t *testing.T) {
+	var requests atomic.Int32
+	site := siteFunc(func(r *http.Request) *http.Response {
+		if r.URL.Path == "/data" {
+			requests.Add(1)
+			return siteResponse(r, 200, "application/octet-stream", []byte{42})
+		}
+		return siteResponse(r, 200, "text/html", []byte("<!doctype html>"))
+	})
+	p := openStream(t, Options{Transport: site}, "https://shop.test/")
+	got := evalAsync(t, p, `await import("/data",{with:{type:"bytes"}}).then(()=>"loaded",e=>e.name)`)
+	if got != "TypeError" || requests.Load() != 0 {
+		t.Fatalf("result %q, requests %d", got, requests.Load())
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/png"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/adrianliechti/scout/html"
@@ -116,6 +117,95 @@ func TestPaintSmoke(t *testing.T) {
 		var buf bytes.Buffer
 		png.Encode(&buf, img)
 		os.WriteFile(os.Getenv("PAINT_OUT"), buf.Bytes(), 0o644)
+	}
+}
+
+func TestInlineSVGLayer(t *testing.T) {
+	for _, shape := range []string{`<rect width="60" height="40"/>`, `<circle cx="20" cy="22" r="12"/>`, ""} {
+		s := ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40">` + shape + `</svg>`))
+		s.Props = func(n *html.Node, set func(string, string)) { set("fill", "red") }
+		for _, opacity := range []float64{1, 0.4} {
+			paint := func(still bool) []byte {
+				p := painter{alpha: opacity, s: 1, sh: &shared{}}
+				dst := image.NewRGBA(image.Rect(3, 2, 95, 60))
+				fillRect(dst, dst.Rect, color.NRGBA{R: 42, G: 57, A: 192})
+				p.drawImage(dst, s, frect{-2, 4, 100, 67}, still)
+				return dst.Pix
+			}
+			if !bytes.Equal(paint(false), paint(true)) {
+				t.Fatalf("inline SVG differs from cached image: %q at opacity %g", shape, opacity)
+			}
+		}
+	}
+}
+
+// Only the overflow reaches this tile. Its negative raster origin must
+// neither move the SVG nor change the scale of the viewBox.
+func TestInlineSVGLayerOverflow(t *testing.T) {
+	s := ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">
+		<rect x="-12" y="-4" width="10" height="12"/>
+	</svg>`))
+	s.W, s.H = 40, 20
+	s.Props = func(n *html.Node, set func(string, string)) { set("fill", "red") }
+	s.ShowOverflow(true, false)
+	for _, still := range []bool{false, true} {
+		p := painter{alpha: 1, s: 2, sh: &shared{}}
+		dst := image.NewRGBA(image.Rect(0, 0, 64, 64))
+		p.drawImage(dst, s, frect{80, 8, 160, 48}, still)
+		for y := range 64 {
+			for x := range 64 {
+				var want color.RGBA
+				if x >= 32 && y >= 8 && y < 40 {
+					want = color.RGBA{R: 255, A: 255}
+				}
+				if got := dst.RGBAAt(x, y); got != want {
+					t.Fatalf("still=%t at %d,%d: got %v, want %v", still, x, y, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestInlineSVGMeasuredScene(t *testing.T) {
+	s := ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="8">
+		<defs><linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>
+		<path d="M0 0h8v8H0Z" transform="translate(-8)" fill="url(#g)"/>
+		<path d="M0 0h8v8H0Z" transform="translate(8)" fill="red"/>
+		<path d="M0 0h8v8H0Z" transform="translate(16)" fill="blue"/>
+	</svg>`))
+	roots := 0
+	s.Props = func(n *html.Node, set func(string, string)) {
+		if n == s.Root {
+			roots++
+		}
+		for _, a := range n.Attr {
+			if svgPresentation[a.Key] {
+				set(a.Key, a.Val)
+			}
+		}
+	}
+	s.ShowOverflow(true, true)
+	want := s.Render(24, 8)
+	if want.RGBAAt(-7, 3).R == 0 || want.RGBAAt(10, 3).R != 255 || want.RGBAAt(18, 3).B != 255 {
+		t.Fatal("repeated path lost its own transform or fill")
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			got := s.Locked(&mu).Render(24, 8)
+			if got.Rect != want.Rect || !bytes.Equal(got.Pix, want.Pix) {
+				t.Error("a tile painter changed the measured scene")
+			}
+		})
+	}
+	wg.Wait()
+	if roots != 1 {
+		t.Fatalf("looked up the same root's properties %d times", roots)
+	}
+	s.Locked(&mu).RenderAt(24, 8, 48, 16)
+	if roots != 2 {
+		t.Fatal("reused the measured scene at another CSS viewport size")
 	}
 }
 

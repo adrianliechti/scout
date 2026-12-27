@@ -13,9 +13,9 @@ import (
 )
 
 func TestDesktopUserAgent(t *testing.T) {
-	want := "Mozilla/5.0 (Macintosh) Scout/1.0.0"
+	want := "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Scout/1.0.0 Safari/605.1.15 (like Chrome/159.0.0.0)"
 	if runtime.GOOS == "windows" {
-		want = "Mozilla/5.0 (Windows NT 10.0) Scout/1.0.0"
+		want = "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/605.1.15 Scout/1.0.0 Safari/605.1.15 (like Chrome/159.0.0.0)"
 	}
 	for _, value := range []string{"", "  ", "invalid\r\nInjected: header"} {
 		t.Setenv("SCOUT_USER_AGENT", value)
@@ -34,6 +34,9 @@ func TestDesktopUserAgent(t *testing.T) {
 			site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if got := r.UserAgent(); got != tt.want {
 					t.Errorf("User-Agent = %q, want %q", got, tt.want)
+				}
+				if got := r.Header.Get("Sec-CH-UA"); got != "" {
+					t.Errorf("unexpected Sec-CH-UA = %q", got)
 				}
 				if r.URL.Path == "/" {
 					http.Redirect(w, r, "/signin", http.StatusFound)
@@ -56,8 +59,36 @@ func TestDesktopUserAgent(t *testing.T) {
 				if got := p.Title(); got != tt.want {
 					t.Errorf("navigator.userAgent = %q, want %q", got, tt.want)
 				}
+				if tt.env == "" {
+					checkDesktopProfile(t, p)
+				}
 			}
 		})
+	}
+}
+
+// Check the desktop profile separately from headless Scout's default profile.
+func checkDesktopProfile(t *testing.T, p *browser.Page) {
+	t.Helper()
+	if profile := p.Profile(); profile.Engine != "scout" || profile.Chromium {
+		t.Fatalf("desktop engine = %q, want Scout", profile.Engine)
+	}
+	if err := p.Do(func(c *browser.Context) {
+		v, err := c.Evaluate(`typeof navigator.userAgentData === "undefined" && typeof window.chrome === "undefined" &&
+			/Chrome\/[0-9]+\./.test(navigator.userAgent) &&
+			/WebKit\/[\d.]+/i.test(navigator.userAgent)`)
+		if err != nil || !v.Truthy() {
+			t.Errorf("desktop compatibility profile = %v, err = %v", v, err)
+		}
+		// Jitsi checks for the WebRTC APIs as well as the engine in the user agent.
+		v, err = c.Evaluate(`typeof RTCPeerConnection === "function" &&
+			typeof navigator.mediaDevices?.getUserMedia === "function" &&
+			typeof navigator.mediaDevices?.enumerateDevices === "function"`)
+		if err != nil || !v.Truthy() {
+			t.Errorf("desktop WebRTC detection = %v, err = %v", v, err)
+		}
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

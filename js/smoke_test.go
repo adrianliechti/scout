@@ -4,7 +4,11 @@ import "testing"
 
 func runJS(t *testing.T, src string) string {
 	t.Helper()
-	r := New()
+	return runJSIn(t, New(), src)
+}
+
+func runJSIn(t *testing.T, r *Runtime, src string) string {
+	t.Helper()
 	v, err := r.RunScript("test.js", src)
 	if err != nil {
 		t.Fatalf("error: %v", err)

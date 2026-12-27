@@ -128,11 +128,13 @@ type evalScope struct {
 }
 
 type globalDecl struct {
-	vars    []Atom // var names
-	funcs   []Atom // function names (values assigned by code)
-	lexical []Atom
-	consts  []bool
-	isEval  bool
+	vars      []Atom // var names
+	annexB    []Atom // conditional var bindings for block-level functions
+	annexBase int    // first register holding the corresponding decisions
+	funcs     []Atom // function names (values assigned by code)
+	lexical   []Atom
+	consts    []bool
+	isEval    bool
 }
 
 // funcCode is a compiled function template (QuickJS "function bytecode").
@@ -353,8 +355,9 @@ type funcState struct {
 	strict   bool
 	isArrow  bool
 	hasEval  bool
-	dummy    bool // eval-outer dummy parent
-	inParams bool // emitting non-simple parameter initializers
+	dummy    bool             // eval-outer dummy parent
+	inParams bool             // emitting non-simple parameter initializers
+	forward  *parser.CallExpr // final f.apply(receiver, arguments) without other uses
 	// body is the scope of what the body declares, if it isn't in scope
 	body    *scope
 	kind    parser.FuncKind
@@ -384,7 +387,7 @@ type funcState struct {
 	ncache        int
 	litKeys       [][]Atom
 	chainL        *label
-	// completionReg receives expression statement values in programs (-1)
+	// completionReg holds the result of a script or eval, -1 elsewhere.
 	completionReg int
 	// evalVarDefs lists var/function names declared by a sloppy direct eval
 	evalVarDefs []string
@@ -403,8 +406,6 @@ func (fs *funcState) isDerivedCtor() bool {
 	return false
 }
 
-func (fs *funcState) needsArgumentsForParams() bool { return false }
-
 type compileError struct{ err *parser.SyntaxError }
 
 type compiler struct {
@@ -416,13 +417,13 @@ type compiler struct {
 	classInit  map[*parser.ClassDef][2]*parser.Func
 	defCtors   map[*parser.ClassDef]*parser.Func
 	ctorClass  map[*parser.Func]*parser.ClassDef // of the constructors
-	lines      parser.LineIndex
 	evalOuter  *evalScope
 	module     *moduleInfo
 	handler    bool // the function of sourceInfo.handler was seen
 	// annexB: block-level function declarations hoisted to a var binding
-	// (Annex B.3.2)
-	annexB map[*parser.FuncDecl]bool
+	// (Annex B.3.2). -1 for local vars. Global entries are the register
+	// plus one that says whether the extra binding was allowed.
+	annexB map[*parser.FuncDecl]int
 	// argReads are the reads of arguments.length and arguments[i] that need
 	// no object
 	argReads map[*parser.MemberExpr]bool
@@ -450,7 +451,7 @@ func newCompiler(r *Runtime, prog *parser.Program, src *sourceInfo) *compiler {
 	return &compiler{
 		r: r, prog: prog, src: src,
 		scopes:     map[any]*scope{},
-		annexB:     map[*parser.FuncDecl]bool{},
+		annexB:     map[*parser.FuncDecl]int{},
 		funcStates: map[*parser.Func]*funcState{},
 		classInit:  map[*parser.ClassDef][2]*parser.Func{},
 		defCtors:   map[*parser.ClassDef]*parser.Func{},
@@ -579,7 +580,7 @@ func (fs *funcState) emit3(op Op, a, b, c int32) int {
 		fs.insts = append(make([]instr, 0, 2*n), fs.insts...)
 		fs.pos = append(make([]int32, 0, 2*n), fs.pos...)
 	}
-	fs.insts = append(fs.insts, instr{op: op, a: a, b: b, c: c})
+	fs.insts = append(fs.insts, instr{op: op, strict: fs.strict, a: a, b: b, c: c})
 	fs.pos = append(fs.pos, int32(fs.curPos))
 	switch op {
 	case OpArray:
@@ -670,7 +671,7 @@ func (fs *funcState) jump(op Op, l *label, b int32) {
 		target = fs.depth - 1 - int(b)
 	case OpFieldInit:
 		target = fs.depth - 2
-	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete:
+	case OpWithGet, OpWithGetRef, OpWithResolve, OpWithPut, OpWithDelete:
 		// handled by caller
 		target = -1
 	default:
@@ -1005,8 +1006,9 @@ func (fs *funcState) emitPutVar(v *variable) {
 // resolution of an identifier: dynamic scopes (with objects / eval var
 // objects) to probe, then a static variable or global.
 type resolution struct {
-	dyn []*variable
-	v   *variable
+	dyn         []*variable
+	v           *variable
+	checkGlobal bool
 }
 
 func (fs *funcState) resolve(name string, sc *scope) resolution {
@@ -1077,17 +1079,88 @@ func (fs *funcState) emitGetNameRef(name string, sc *scope) {
 	}
 }
 
-// emitPutName assigns the value on the stack to identifier name (consumes).
-func (fs *funcState) emitPutName(name string, sc *scope) {
+type nameUse uint8
+
+const (
+	nameStore  nameUse = iota // declaration or value already evaluated
+	nameAssign                // simple or destructuring assignment
+	nameUpdate                // read before writing
+)
+
+// emitNameTarget resolves an assignment before evaluating its right hand
+// side. Keep the selected with or eval object below the value on the stack,
+// or undefined if the reference reached the static binding. In particular,
+// a getter may delete the property while it is being read.
+func (fs *funcState) emitNameTarget(name string, sc *scope, use nameUse) resolution {
+	read := use == nameUpdate
 	res := fs.resolve(name, sc)
-	var end *label
-	if len(res.dyn) > 0 {
-		end = fs.newLabel()
+	// An unresolvable strict reference throws on PutValue, even if the
+	// right hand side created the property. A read already checks the name.
+	res.checkGlobal = use == nameAssign && fs.strict && res.v == nil
+	var found *label
+	if len(res.dyn) != 0 {
+		found = fs.newLabel()
+		var load int32
+		if read {
+			load = 1
+		}
 		for _, d := range res.dyn {
 			fs.emitGetVarRaw(d)
-			i := fs.emit(OpWithPut, fs.atom(name), 0)
-			fs.labelRef(i, end, 1)
+			i := fs.emit3(OpWithResolve, fs.atom(name), 0, load)
+			fs.labelRef(i, found, 1)
 		}
+	}
+	if res.checkGlobal {
+		fs.emit(OpResolveGlobal, fs.atom(name), 0)
+	} else if found != nil {
+		fs.op(OpUndef)
+	}
+	if read {
+		if res.v != nil {
+			fs.emitGetVar(res.v)
+		} else {
+			fs.emit(OpGetGlobal, fs.atom(name), 0)
+		}
+	}
+	if found != nil {
+		fs.bind(found)
+	}
+	return res
+}
+
+// emitPutName assigns a value already on the stack.
+func (fs *funcState) emitPutName(name string, sc *scope) {
+	res := fs.emitNameTarget(name, sc, nameStore)
+	if len(res.dyn) != 0 {
+		fs.op(OpSwap)
+	}
+	fs.emitTargetPut(name, res, false)
+}
+
+// keepNameValue leaves a copy of the value below the reference.
+func (fs *funcState) keepNameValue(res resolution) {
+	if len(res.dyn) != 0 {
+		fs.op(OpInsert2)
+	} else {
+		fs.op(OpDup)
+	}
+}
+
+func (fs *funcState) emitTargetPut(name string, res resolution, keep bool) {
+	if len(res.dyn) == 0 {
+		fs.noteExecLocal(res.v)
+	}
+	if res.checkGlobal && len(res.dyn) == 0 {
+		fs.emit(OpCheckGlobal, fs.atom(name), 0)
+	}
+	if keep {
+		fs.keepNameValue(res)
+	}
+	var end *label
+	if len(res.dyn) != 0 {
+		end = fs.newLabel()
+		i := fs.emit(OpWithPut, fs.atom(name), 0)
+		fs.labelRef(i, end, 1)
 	}
 	if res.v != nil {
 		fs.emitPutVar(res.v)
@@ -1106,24 +1179,27 @@ func (fs *funcState) emitPutName(name string, sc *scope) {
 // emitInitName initializes a declared binding (let/const/var declarations).
 func (fs *funcState) emitInitName(name string, sc *scope) {
 	res := fs.resolve(name, sc)
-	if res.v == nil && len(res.dyn) == 0 && fs.program && !fs.isEval && !fs.module {
-		// script top-level lexical declaration
-		fs.emit(OpPutGlobal, fs.atom(name), 2)
-		return
-	}
-	if res.v == nil || (res.v.sc.kind == scEvalOuter) && len(res.dyn) > 0 {
+	if len(res.dyn) > 0 && (res.v == nil || res.v.sc.kind == scEvalOuter || res.v.kind == vkVar) {
 		fs.emitPutName(name, sc)
 		return
 	}
-	if len(res.dyn) > 0 && res.v.kind == vkVar {
-		// var declared in a with body: assignment semantics
-		fs.emitPutName(name, sc)
+	fs.emitInitBinding(name, res.v)
+}
+
+func (fs *funcState) emitInitBinding(name string, v *variable) {
+	if v == nil {
+		if fs.program && !fs.isEval && !fs.module {
+			fs.emit(OpPutGlobal, fs.atom(name), 2)
+		} else {
+			fs.emitTargetPut(name, resolution{}, false)
+		}
 		return
 	}
-	fs.emitInitVar(res.v)
-	switch res.v.kind {
+	fs.noteExecLocal(v)
+	fs.emitInitVar(v)
+	switch v.kind {
 	case vkLet, vkConst, vkClass:
-		res.v.ready = !res.v.sc.isSwitch
+		v.ready = !v.sc.isSwitch
 	}
 }
 
@@ -1182,13 +1258,7 @@ func (c *compiler) checkRedeclarations(body []parser.Stmt) {
 	}
 	collectVarNames(body, func(id *parser.Identifier) { ds = append(ds, bodyDecl{id.Pos(), id.Name, false}) }, nil)
 	for _, st := range body {
-		for {
-			ls, ok := st.(*parser.LabeledStmt)
-			if !ok {
-				break
-			}
-			st = ls.Body
-		}
+		st = unlabelledStatement(st)
 		if n, ok := st.(*parser.FuncDecl); ok {
 			ds = append(ds, bodyDecl{n.Pos(), n.F.Name.Name, false})
 		}
@@ -1246,13 +1316,7 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 	declareStrictLocal := func() {
 		collectVarNames(prog.Body, func(id *parser.Identifier) { top.declare(id.Name, vkVar) }, nil)
 		for _, st := range prog.Body {
-			for {
-				if ls, ok := st.(*parser.LabeledStmt); ok {
-					st = ls.Body
-					continue
-				}
-				break
-			}
+			st = unlabelledStatement(st)
 			if fd, ok := st.(*parser.FuncDecl); ok {
 				top.declare(fd.F.Name.Name, vkFunc)
 				top.funcDecls = append(top.funcDecls, fd)
@@ -1279,18 +1343,15 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 			gd.vars = append(gd.vars, Atom(fs.atom(id.Name)))
 		}, func(fd *parser.FuncDecl) {
 			if !fs.strict && !fd.F.IsAsync && !fd.F.IsGenerator {
-				gd.vars = append(gd.vars, Atom(fs.atom(fd.F.Name.Name)))
-				c.annexB[fd] = true
+				if len(gd.annexB) == 0 {
+					gd.annexBase = fs.nregs
+				}
+				gd.annexB = append(gd.annexB, Atom(fs.atom(fd.F.Name.Name)))
+				c.annexB[fd] = fs.newReg() + 1
 			}
 		})
 		for _, st := range prog.Body {
-			for {
-				if ls, ok := st.(*parser.LabeledStmt); ok {
-					st = ls.Body
-					continue
-				}
-				break
-			}
+			st = unlabelledStatement(st)
 			if fd, ok := st.(*parser.FuncDecl); ok {
 				gd.funcs = append(gd.funcs, Atom(fs.atom(fd.F.Name.Name)))
 				top.funcDecls = append(top.funcDecls, fd)
@@ -1329,7 +1390,7 @@ func (c *compiler) compileProgram(kind int, ev *evalContext) (fc *funcCode, err 
 	fc.isModule = fs.module
 	fc.isEvalCode = fs.isEval
 	fc.isAsync = fs.isAsync
-	if len(gd.vars)+len(gd.funcs)+len(gd.lexical) > 0 {
+	if len(gd.vars)+len(gd.funcs)+len(gd.lexical)+len(gd.annexB) > 0 {
 		x := fc.more()
 		x.globalDecls = append(x.globalDecls, gd)
 		fs.emit(OpGlobalDecl, 0, 0)
@@ -1401,13 +1462,21 @@ func (fs *funcState) newCode() *funcCode {
 }
 
 func (fs *funcState) finish(fc *funcCode) {
+	var matches, handlers bool
 	for i := range fs.insts {
 		switch fs.insts[i].op {
+		case OpCall:
+			matches = matches || fs.insts[i].c < 0
+		case OpTry, OpGosub, OpRet:
+			handlers = true
 		case OpAwait:
 			fc.awaits = true
 		case OpArguments, OpRestArgs, OpArgCount, OpGetArg, OpEval:
 			fc.readsArgs = true
 		}
+	}
+	if matches {
+		fs.planMatches(handlers)
 	}
 	// (the code outlives the compiler: it is kept without the slack the
 	// slices grew by, and they are the next function's)
@@ -1517,7 +1586,11 @@ func (fs *funcState) hoistFunctions(sc *scope) {
 		}
 		fs.emitFunction(fd.F, "")
 		if fs.program && sc == fs.scope && !fs.isEvalLocal(fd.F.Name.Name) {
-			fs.emitPutName(fd.F.Name.Name, sc)
+			if fs.isEval {
+				fs.emitEvalFunctionBinding(fd.F.Name.Name)
+			} else {
+				fs.emitPutName(fd.F.Name.Name, sc)
+			}
 		} else {
 			fs.emitInitName(fd.F.Name.Name, sc)
 		}
@@ -1596,6 +1669,9 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	// mapped arguments object: parameters must be cells
 	argsVar := sc.find("arguments")
 	usesArgs := argsVar != nil && argsVar.kind == vkArguments && argsVar.used
+	if usesArgs {
+		fs.forward = nil
+	}
 	mapped := usesArgs && fs.mapsArguments()
 	if mapped {
 		for _, p := range f.Params {
@@ -1742,6 +1818,14 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	fs.emitVarObj(sc)
 	// other variables of the function scope
 	fs.enterScopeVars(sc, true)
+	// Base constructors initialize instance elements before parameter
+	// defaults or destructuring can observe this. Derived constructors
+	// initialize them in emitSuperBind, after super() returns.
+	if fs.kind == parser.FuncClassConstructor && fs.classHasFields() {
+		fs.emitGetVar(sc.get("this"))
+		fs.emitGetVar(sc.get("<func>"))
+		fs.emitFieldInitCall()
+	}
 	// non-simple parameters: defaults and destructuring
 	if !f.SimpleParams {
 		// parameter bindings start uninitialized (TDZ) until their
@@ -1798,12 +1882,6 @@ func (fs *funcState) functionBody(f *parser.Func) {
 			fs.emitBindingInit(rest.Target, sc, true)
 		}
 	}
-	// class constructors: initialize fields
-	if fs.kind == parser.FuncClassConstructor && fs.classHasFields() {
-		fs.emitGetVar(sc.get("this"))
-		fs.emitGetVar(sc.get("<func>"))
-		fs.emitFieldInitCall()
-	}
 	if fs.body != nil {
 		sc = fs.body
 		fs.emitVarObj(sc)
@@ -1822,7 +1900,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 	if f.ExprBody != nil {
 		fs.setPos(f.ExprBody)
 		fs.emitExpr(f.ExprBody, sc)
-		fs.emitReturn(f.ExprBody)
+		fs.emitReturn()
 		return
 	}
 	switch fs.kind {
@@ -1834,6 +1912,7 @@ func (fs *funcState) functionBody(f *parser.Func) {
 		if fs.f.Class != nil && fs.f.Class.Constructor == nil {
 			// default derived constructor: super(...args)
 			fs.emitGetVar(sc.get("<func>"))
+			fs.op(OpSuperCtor)
 			fs.emitGetVar(sc.get("new.target"))
 			fs.emit(OpSuperCall, 0, 1)
 			fs.emitSuperBind(sc)
@@ -1892,10 +1971,7 @@ func (fs *funcState) emitFieldInitCall() {
 
 // emitReturn emits a return of the value on the stack, running enclosing
 // finally blocks and closing iterators.
-func (fs *funcState) emitReturn(n parser.Node) {
-	if fs.isAsync && fs.isGen {
-		fs.op(OpAwait)
-	}
+func (fs *funcState) emitReturn() {
 	needCleanup := false
 	for e := fs.ctrl; e != nil; e = e.parent {
 		if e.kind == ctrlTry || e.kind == ctrlFinally || e.kind == ctrlIter || e.kind == ctrlDispose {
@@ -1994,6 +2070,16 @@ func (fs *funcState) leaveBlock(inner, outer *scope) {
 	}
 }
 
+// resetCompletion starts a statement whose empty result becomes undefined
+// (UpdateEmpty). Blocks and declarations can instead leave the preceding
+// value intact. A loop resets once, before the first iteration.
+func (fs *funcState) resetCompletion() {
+	if fs.completionReg >= 0 {
+		fs.op(OpUndef)
+		fs.emit(OpPutLoc, int32(fs.completionReg), 0)
+	}
+}
+
 func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	fs.setPos(s)
 	switch n := s.(type) {
@@ -2009,8 +2095,24 @@ func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	case *parser.FuncDecl:
 		// hoisted; Annex B: copy block function value to the var binding
 		if fs.isAnnexBBlockFunc(n, sc) {
-			fs.emitGetName(n.F.Name.Name, sc, false)
-			fs.emitPutName(n.F.Name.Name, fs.annexBVarScope(n, sc))
+			name := n.F.Name.Name
+			if reg := fs.c.annexB[n]; reg > 0 {
+				// The block function still exists when the global binding
+				// is disallowed. Only the copy to that binding is conditional.
+				skip := fs.newLabel()
+				fs.emit(OpGetLoc, int32(reg-1), 0)
+				fs.jump(OpJmpFalse, skip, 0)
+				fs.emitGetName(name, sc, false)
+				fs.emit(OpPutGlobal, fs.atom(name), 0)
+				fs.bind(skip)
+			} else {
+				fs.emitGetName(name, sc, false)
+				if fs.program && fs.isEval {
+					fs.emitEvalFunctionBinding(name)
+				} else {
+					fs.emitPutName(name, fs.annexBVarScope(n, sc))
+				}
+			}
 		}
 	case *parser.ClassDecl:
 		fs.emitClass(n.C, sc, "")
@@ -2039,10 +2141,14 @@ func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	case *parser.ReturnStmt:
 		if n.X != nil {
 			fs.emitExpr(n.X, sc)
+			// A bare return skips the Await of a return expression.
+			if fs.isAsync && fs.isGen {
+				fs.op(OpAwait)
+			}
 		} else {
 			fs.op(OpUndef)
 		}
-		fs.emitReturn(n)
+		fs.emitReturn()
 	case *parser.ThrowStmt:
 		fs.emitExpr(n.X, sc)
 		fs.setPos(n)
@@ -2054,6 +2160,7 @@ func (fs *funcState) emitStmt(s parser.Stmt, sc *scope) {
 	case *parser.LabeledStmt:
 		fs.emitLabeled(n, sc)
 	case *parser.WithStmt:
+		fs.resetCompletion()
 		fs.emitExpr(n.Obj, sc)
 		fs.op(OpToObject)
 		wsc := fs.c.scopeOf(n)
@@ -2090,7 +2197,7 @@ func (fs *funcState) isAnnexBBlockFunc(n *parser.FuncDecl, sc *scope) bool {
 	if sc == fs.varScope() {
 		return false
 	}
-	return fs.c.annexB[n] && fs.annexBVarScope(n, sc) != nil
+	return fs.c.annexB[n] != 0 && fs.annexBVarScope(n, sc) != nil
 }
 
 func (fs *funcState) annexBVarScope(n *parser.FuncDecl, sc *scope) *scope {
@@ -2132,6 +2239,10 @@ func (fs *funcState) emitVarDecl(n *parser.VarDecl, sc *scope) {
 		name := ""
 		if id, ok := d.Target.(*parser.Identifier); ok {
 			name = id.Name
+			if n.Kind == parser.DeclVar {
+				fs.emitSimpleAssign(id, d.Init, d.Pos(), sc, false)
+				continue
+			}
 		}
 		if fs.emitSwap(d.Target, d.Init, sc, true) {
 			continue
@@ -2147,6 +2258,7 @@ func (fs *funcState) emitVarDecl(n *parser.VarDecl, sc *scope) {
 }
 
 func (fs *funcState) emitIf(n *parser.IfStmt, sc *scope) {
+	fs.resetCompletion()
 	elseL := fs.newLabel()
 	fs.emitJumpIf(n.Test, sc, false, elseL)
 	fs.emitStmt(n.Cons, sc)
@@ -2162,6 +2274,7 @@ func (fs *funcState) emitIf(n *parser.IfStmt, sc *scope) {
 }
 
 func (fs *funcState) loopEntry(labels []string) *ctrlEntry {
+	fs.resetCompletion()
 	return fs.pushCtrl(&ctrlEntry{kind: ctrlLoop, labels: labels, breakL: fs.newLabel(), continueL: fs.newLabel()})
 }
 
@@ -2271,8 +2384,7 @@ func (fs *funcState) emitForIn(n *parser.ForInStmt, sc *scope, labels []string) 
 			inner = fs.enterBlock(n, sc)
 		} else if d.List[0].Init != nil {
 			// Annex B: for (var x = init in obj)
-			fs.emitExpr(d.List[0].Init, sc)
-			fs.emitBindingInit(d.List[0].Target, sc, false)
+			fs.emitVarDecl(d, sc)
 		}
 	}
 	fs.emitExpr(n.Right, inner)
@@ -2453,6 +2565,7 @@ func (fs *funcState) emitLabeled(n *parser.LabeledStmt, sc *scope) {
 }
 
 func (fs *funcState) emitSwitch(n *parser.SwitchStmt, sc *scope, labels []string) {
+	fs.resetCompletion()
 	fs.emitExpr(n.Disc, sc)
 	disc := fs.newReg()
 	fs.emit(OpPutLoc, int32(disc), 0)
@@ -2486,6 +2599,7 @@ func (fs *funcState) emitSwitch(n *parser.SwitchStmt, sc *scope, labels []string
 }
 
 func (fs *funcState) emitTry(n *parser.TryStmt, sc *scope) {
+	fs.resetCompletion()
 	var fin *ctrlEntry
 	if n.Finalizer != nil {
 		fin = &ctrlEntry{kind: ctrlFinally, finallyL: fs.newLabel(), retLoc: fs.newReg()}
@@ -2507,6 +2621,7 @@ func (fs *funcState) emitTry(n *parser.TryStmt, sc *scope) {
 	var finCatch *label
 	if n.Handler != nil {
 		fs.bindDepth(catchL, 1)
+		fs.resetCompletion()
 		csc := fs.c.scopeOf(n)
 		bind := n.Param != nil && csc != nil
 		if !bind {
@@ -2564,9 +2679,22 @@ func (fs *funcState) emitTry(n *parser.TryStmt, sc *scope) {
 		fs.op(OpThrow)
 		// finally body as a subroutine
 		fs.bindDepth(fin.finallyL, 0)
+		// A normal finally preserves the value of try or catch. An abrupt
+		// exit from finally bypasses the restore and supplies its own.
+		saved := -1
+		if fs.completionReg >= 0 {
+			saved = fs.newReg()
+			fs.emit(OpGetLoc, int32(fs.completionReg), 0)
+			fs.emit(OpPutLoc, int32(saved), 0)
+			fs.resetCompletion()
+		}
 		fsc := fs.enterBlock(n.Finalizer, sc)
 		fs.emitStatements(n.Finalizer.Body, fsc)
 		fs.leaveBlock(fsc, sc)
+		if saved >= 0 {
+			fs.emit(OpGetLoc, int32(saved), 0)
+			fs.emit(OpPutLoc, int32(fs.completionReg), 0)
+		}
 		fs.emit(OpRet, 0, int32(fin.retLoc))
 		fs.bindDepth(end, 0)
 	} else {

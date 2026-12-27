@@ -4,6 +4,7 @@ import (
 	"mime"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ type originStorage struct {
 	mu     sync.Mutex
 	idb    map[string]*idbDatabase
 	opfs   *opfsNode // the root directory, created on first use
+	files  opfsFiles
 	caches []*cacheList
 	// edits counts the changes to the IndexedDB databases, the caches and
 	// the file system, for the profile to write
@@ -56,6 +58,7 @@ func (b *Browser) originStorage(origin string) *originStorage {
 	s := b.origins[origin]
 	if s == nil {
 		s = newOriginStorage()
+		s.files = b.opfsFiles(origin)
 		if b.profile != nil {
 			b.profile.load(origin, s)
 		}
@@ -373,7 +376,7 @@ func (s *originStorage) idbList() []any {
 }
 
 // ---------------------------------------------------------------------------
-// Cache API (cache.js keeps the matching; this keeps the entries)
+// Cache API (cache.js makes requests and responses from the entries)
 
 // cacheList is a named cache: its entries, stored values ({url, method,
 // headers, parts, bytes}) in insertion order.
@@ -423,21 +426,109 @@ func (s *originStorage) cacheDelete(name string) bool {
 	return false
 }
 
-// cacheGet is a cache's entries, nil when there is no such cache.
-func (s *originStorage) cacheGet(name string) []any {
+func (s *originStorage) cacheHas(name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.cache(name); c != nil {
-		return append([]any{}, c.entries...)
-	}
-	return nil
+	return s.cache(name) != nil
 }
 
-func (s *originStorage) cacheSet(name string, entries []any) {
+// A missing header differs from a present header with an empty value.
+// Fetch stores header names in lower case, sometimes on more than one line.
+func cacheHeader(headers []any, name string) (string, bool) {
+	var value strings.Builder
+	var present bool
+	for _, line := range headers {
+		pair := nlist(line)
+		if len(pair) != 2 || nstr(pair[0]) != name {
+			continue
+		}
+		if present {
+			value.WriteString(", ")
+		}
+		value.WriteString(nstr(pair[1]))
+		present = true
+	}
+	return value.String(), present
+}
+
+// https://w3c.github.io/ServiceWorker/#request-matches-cached-item-algorithm
+func cacheMatches(query, entry any) bool {
+	if query == nil {
+		return true
+	}
+	want, url := nstr(nget(query, "url")), nstr(nget(entry, "url"))
+	if nget(query, "ignoreSearch") == true {
+		want, _, _ = strings.Cut(want, "?")
+		url, _, _ = strings.Cut(url, "?")
+	}
+	if want != url {
+		return false
+	}
+	if nget(query, "ignoreVary") == true {
+		return true
+	}
+	vary, _ := cacheHeader(nlist(nget(nget(entry, "parts"), "headers")), "vary")
+	for field := range strings.SplitSeq(vary, ",") {
+		name := strings.ToLower(strings.TrimSpace(field))
+		if name == "" {
+			continue
+		}
+		a, hasA := cacheHeader(nlist(nget(query, "headers")), name)
+		b, hasB := cacheHeader(nlist(nget(entry, "headers")), name)
+		if name == "*" || hasA != hasB || a != b {
+			return false
+		}
+	}
+	return true
+}
+
+// Entries are immutable. Copy the matching references under the lock and
+// build the JS values after releasing it, even for matchAll.
+func (s *originStorage) cacheQuery(name string, query any, mode string) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.cache(name); c != nil {
-		c.entries = entries
+	c := s.cache(name)
+	if mode == "delete" {
+		if c == nil {
+			return false
+		}
+		n := len(c.entries)
+		c.entries = slices.DeleteFunc(c.entries, func(e any) bool { return cacheMatches(query, e) })
+		if len(c.entries) == n {
+			return false
+		}
+		s.edits[partCaches]++
+		return true
+	}
+	var results []any
+	if c == nil {
+		return results
+	}
+	for _, e := range c.entries {
+		if !cacheMatches(query, e) {
+			continue
+		}
+		if mode == "keys" {
+			e = nobj([]string{"url", "headers"}, nget(e, "url"), nget(e, "headers"))
+		}
+		results = append(results, e)
+		if mode == "first" {
+			break
+		}
+	}
+	return results
+}
+
+// Apply the whole put/addAll batch atomically with respect to other pages
+// and workers. Unrelated entries keep their original bodies and order.
+func (s *originStorage) cachePut(name string, items []any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.cache(name); c != nil && len(items) > 0 {
+		for _, item := range items {
+			c.entries = slices.DeleteFunc(c.entries, func(e any) bool { return cacheMatches(item, e) })
+			c.entries = append(c.entries, item)
+		}
 		s.edits[partCaches]++
 	}
 }
@@ -453,7 +544,7 @@ type opfsNode struct {
 	dir      bool
 	parent   *opfsNode
 	kids     []*opfsNode // in creation order
-	data     []byte
+	data     opfsData
 	modified time.Time
 }
 
@@ -461,7 +552,7 @@ type opfsNode struct {
 // swap copy that replaces the file's data when the stream closes.
 type opfsWritable struct {
 	node *opfsNode
-	data []byte
+	data opfsData
 	pos  int64
 }
 
@@ -478,10 +569,6 @@ const (
 	opfsAccessHandle   = "AccessHandleLocked"
 	opfsInvalidState   = "InvalidStateError"
 	opfsQuotaExceeded  = "QuotaExceededError"
-
-	// Files and their writable copies live in memory. Bound a single
-	// allocation even when a page probes free space by growing a file.
-	maxOPFSFileSize = 64 << 20
 )
 
 func (s *originStorage) root() *opfsNode {
@@ -617,6 +704,7 @@ func (s *originStorage) remove(n *opfsNode, recursive bool) string {
 	}
 	n.detach()
 	s.edits[partOPFS]++
+	s.files.remove(n, s.edits[partOPFS])
 	return ""
 }
 
@@ -657,6 +745,7 @@ func (s *originStorage) opfsMove(p []string, to []string, name string) string {
 			return opfsInvalidMod
 		}
 		x.detach()
+		s.files.remove(x, s.edits[partOPFS]+1)
 	}
 	n.detach()
 	n.name, n.parent = name, d
@@ -666,27 +755,22 @@ func (s *originStorage) opfsMove(p []string, to []string, name string) string {
 	return ""
 }
 
-// opfsResolve is the path from the directory at dir to the entry at p,
-// nil if it is not inside it.
-func opfsResolve(dir, p []string) []string {
-	if len(p) < len(dir) {
-		return nil
-	}
-	for i := range dir {
-		if dir[i] != p[i] {
-			return nil
-		}
-	}
-	return append([]string{}, p[len(dir):]...)
+// Disk snapshots retain only the identity and modification time. A File
+// must not silently return bytes from a later version of the file.
+type opfsSnapshot struct {
+	s        *originStorage
+	path     []string
+	data     opfsData
+	modified time.Time
+	typ      string
 }
 
-// opfsFile is getFile(): the file's bytes, modification time and type.
-func (s *originStorage) opfsFile(p []string) ([]byte, time.Time, string, string) {
+func (s *originStorage) opfsSnapshot(p []string) (*opfsSnapshot, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, e := s.lookupKind(p, false)
 	if e != "" {
-		return nil, time.Time{}, "", e
+		return nil, e
 	}
 	typ := ""
 	if ext := path.Ext(n.name); ext != "" {
@@ -694,7 +778,22 @@ func (s *originStorage) opfsFile(p []string) ([]byte, time.Time, string, string)
 			typ, _, _ = strings.Cut(t, ";")
 		}
 	}
-	return append([]byte{}, n.data...), n.modified, typ, ""
+	d := n.data
+	d.mem = append([]byte(nil), d.mem...)
+	return &opfsSnapshot{s, p, d, n.modified, typ}, ""
+}
+
+func (snap *opfsSnapshot) read(at, length int64) ([]byte, string) {
+	s := snap.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if snap.data.id != "" {
+		n := s.lookup(snap.path)
+		if n == nil || n.data.id != snap.data.id || !n.modified.Equal(snap.modified) {
+			return nil, "NotReadableError"
+		}
+	}
+	return s.files.read(&snap.data, at, length)
 }
 
 func (s *originStorage) id() int64 {
@@ -716,7 +815,10 @@ func (s *originStorage) opfsOpenWritable(p []string, keep bool) (int64, string) 
 	}
 	w := &opfsWritable{node: n}
 	if keep {
-		w.data = append([]byte{}, n.data...)
+		w.data, e = s.files.clone(&n.data)
+		if e != "" {
+			return 0, e
+		}
 	}
 	id := s.id()
 	s.writes[id] = w
@@ -736,11 +838,10 @@ func (s *originStorage) opfsWrite(id, position int64, data []byte) string {
 	if position < 0 {
 		position = w.pos
 	}
-	if position > maxOPFSFileSize-int64(len(data)) {
+	if e := s.files.write(&w.data, position, data, false); e != "" {
 		s.discardWritable(id, w)
-		return opfsQuotaExceeded
+		return e
 	}
-	w.data = writeAt(w.data, position, data)
 	w.pos = position + int64(len(data))
 	return ""
 }
@@ -778,11 +879,10 @@ func (s *originStorage) opfsTruncate(id, size int64) string {
 	if w == nil {
 		return opfsInvalidState
 	}
-	if size > maxOPFSFileSize {
+	if e := s.files.write(&w.data, size, nil, true); e != "" {
 		s.discardWritable(id, w)
-		return opfsQuotaExceeded
+		return e
 	}
-	w.data = truncateTo(w.data, size)
 	if w.pos > size {
 		w.pos = size
 	}
@@ -792,6 +892,7 @@ func (s *originStorage) opfsTruncate(id, size int64) string {
 // A failed write errors the stream, so it will no longer close or abort.
 // Release the shared lock and swap copy on failure as well as on close.
 func (s *originStorage) discardWritable(id int64, w *opfsWritable) {
+	s.files.drop(&w.data, 0)
 	delete(s.writes, id)
 	if s.writeIDs[w.node]--; s.writeIDs[w.node] <= 0 {
 		delete(s.writeIDs, w.node)
@@ -807,16 +908,17 @@ func (s *originStorage) opfsCloseWritable(id int64, commit bool) string {
 	if w == nil {
 		return ""
 	}
-	s.discardWritable(id, w)
+	defer s.discardWritable(id, w)
 	if !commit {
 		return ""
 	}
 	if w.node.parent == nil && w.node != s.opfs {
 		return opfsNotFound // removed meanwhile
 	}
-	w.node.data = w.data
-	w.node.modified = time.Now()
 	s.edits[partOPFS]++
+	s.files.drop(&w.node.data, s.edits[partOPFS])
+	w.node.data, w.data = w.data, opfsData{}
+	w.node.modified = time.Now()
 	return ""
 }
 
@@ -837,12 +939,6 @@ func (s *originStorage) opfsOpenSync(p []string) (int64, string) {
 	return id, ""
 }
 
-func (s *originStorage) syncHandle(id int64) *opfsSyncHandle {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.syncs[id]
-}
-
 // opfsSyncRead reads up to n bytes at at.
 func (s *originStorage) opfsSyncRead(id, at, n int64) ([]byte, string) {
 	s.mu.Lock()
@@ -851,12 +947,7 @@ func (s *originStorage) opfsSyncRead(id, at, n int64) ([]byte, string) {
 	if h == nil {
 		return nil, opfsInvalidState
 	}
-	d := h.node.data
-	if at >= int64(len(d)) {
-		return nil, ""
-	}
-	end := min(at+n, int64(len(d)))
-	return append([]byte{}, d[at:end]...), ""
+	return s.files.read(&h.node.data, at, n)
 }
 
 func (s *originStorage) opfsSyncWrite(id, at int64, data []byte) string {
@@ -866,10 +957,9 @@ func (s *originStorage) opfsSyncWrite(id, at int64, data []byte) string {
 	if h == nil {
 		return opfsInvalidState
 	}
-	if at > maxOPFSFileSize-int64(len(data)) {
-		return opfsQuotaExceeded
+	if e := s.files.write(&h.node.data, at, data, false); e != "" {
+		return e
 	}
-	h.node.data = writeAt(h.node.data, at, data)
 	h.node.modified = time.Now()
 	s.edits[partOPFS]++
 	return ""
@@ -882,10 +972,9 @@ func (s *originStorage) opfsSyncTruncate(id, size int64) string {
 	if h == nil {
 		return opfsInvalidState
 	}
-	if size > maxOPFSFileSize {
-		return opfsQuotaExceeded
+	if e := s.files.write(&h.node.data, size, nil, true); e != "" {
+		return e
 	}
-	h.node.data = truncateTo(h.node.data, size)
 	h.node.modified = time.Now()
 	s.edits[partOPFS]++
 	return ""
@@ -898,7 +987,7 @@ func (s *originStorage) opfsSyncSize(id int64) (int64, string) {
 	if h == nil {
 		return 0, opfsInvalidState
 	}
-	return int64(len(h.node.data)), ""
+	return h.node.data.size, ""
 }
 
 func (s *originStorage) opfsSyncClose(id int64) {
@@ -918,16 +1007,5 @@ func (s *originStorage) opfsSyncClose(id int64) {
 func (s *originStorage) opfsUsage() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var walk func(n *opfsNode) int64
-	walk = func(n *opfsNode) int64 {
-		t := int64(len(n.data))
-		for _, k := range n.kids {
-			t += walk(k)
-		}
-		return t
-	}
-	if s.opfs == nil {
-		return 0
-	}
-	return walk(s.opfs)
+	return s.files.used
 }

@@ -197,7 +197,7 @@ func (c *Context) framePartImage(n *html.Node, part framePart, scale float64) im
 	items = append(items, list[start:end]...)
 	ly := cc.lyState()
 	sx, sy := cc.windowScroll()
-	images := cc.paintImages(nil, scale, 1)
+	images := cc.paintImages(nil, scale, 1, nil)
 	bg := frameCanvas(b, tree)
 	if part.from != nil {
 		bg = color.NRGBA{} // (over the video)

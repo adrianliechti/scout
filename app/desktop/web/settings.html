@@ -73,13 +73,18 @@
             <label><input type="checkbox" id="cookie_banners">Hide cookie notices</label>
             <a data-source="fanboy-cookiemonster.txt" href="https://easylist.to/">EasyList Cookie List</a>
           </div>
-          <div class="consent">
-            <label><input type="checkbox" id="cookie_consent" aria-describedby="consent-info">Automatically answer cookie prompts</label>
-          </div>
-          <p id="consent-info">Scout prefers Reject or Necessary only. It may accept all cookies if neither is available.</p>
           <div class="updates">
-            <p id="list-status">Filters update automatically. Reload open pages after changes.</p>
+            <p id="list-status">Filters update automatically. Reload to apply changes.</p>
             <button type="button" id="update" disabled>Update Now</button>
+          </div>
+          <div class="permission">
+            <label><input type="checkbox" id="cookie_consent" aria-describedby="consent-info">Automatically answer cookie prompts</label>
+            <p id="consent-info">Scout prefers Reject or Necessary only. It may accept all cookies if neither is available.</p>
+          </div>
+          <div class="permission">
+            <label><input type="checkbox" id="webrtc" aria-describedby="media-info">Allow WebRTC peer connections</label>
+            <label><input type="checkbox" id="media_capture" aria-describedby="media-info">Let sites request camera and microphone access</label>
+            <p id="media-info">Reload to enable. Turning either off takes effect when you save.</p>
           </div>
         </section>
         <section id="passwords-panel" role="tabpanel" aria-labelledby="passwords" hidden>

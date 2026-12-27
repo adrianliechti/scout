@@ -30,7 +30,10 @@ func TestLikeV8(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, want := strings.Split(runJS(t, string(src)), "\n"), strings.Split(strings.TrimSuffix(string(txt), "\n"), "\n")
+		// The V8 fixtures include local Date strings recorded in UTC.
+		r := New()
+		r.SetTimeZone(time.UTC)
+		got, want := strings.Split(runJSIn(t, r, string(src)), "\n"), strings.Split(strings.TrimSuffix(string(txt), "\n"), "\n")
 		if len(got) != len(want) {
 			t.Fatalf("%s: %d lines, want %d", name, len(got), len(want))
 		}

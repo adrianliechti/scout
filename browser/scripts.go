@@ -2,7 +2,6 @@ package browser
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"hash/maphash"
@@ -19,33 +18,6 @@ import (
 	"github.com/adrianliechti/scout/internal/htmlparse"
 	"github.com/adrianliechti/scout/js"
 )
-
-// ---------------------------------------------------------------------------
-// Compilation with a shared cache, for the browser's own scripts (compiled
-// scripts are shared by every runtime; page scripts are compiled by the
-// realm that runs them).
-
-type programCache struct {
-	mu    sync.Mutex
-	items map[[32]byte]*js.Script
-}
-
-var progCache = &programCache{items: map[[32]byte]*js.Script{}}
-
-func (b *Browser) compile(name, src string) (*js.Script, error) {
-	key := sha256.Sum256([]byte(name + "\x00" + src))
-	progCache.mu.Lock()
-	defer progCache.mu.Unlock()
-	if p := progCache.items[key]; p != nil {
-		return p, nil
-	}
-	prg, err := js.Compile(name, src)
-	if err != nil {
-		return nil, err
-	}
-	progCache.items[key] = prg
-	return prg, nil
-}
 
 // scriptText is the text of a script, one for all the documents that
 // fetched it as long as one of them is there.

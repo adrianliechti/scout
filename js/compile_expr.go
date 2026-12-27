@@ -219,10 +219,10 @@ func (fs *funcState) emitExprNamed(e parser.Expr, sc *scope, name string) {
 		elseL := fs.newLabel()
 		end := fs.newLabel()
 		fs.emitJumpIf(n.Test, sc, false, elseL)
-		fs.emitExprNamed(n.Cons, sc, name)
+		fs.emitExpr(n.Cons, sc)
 		fs.jump(OpJmp, end, 0)
 		fs.bind(elseL)
-		fs.emitExprNamed(n.Alt, sc, name)
+		fs.emitExpr(n.Alt, sc)
 		fs.bind(end)
 	case *parser.CallExpr:
 		fs.emitCall(n, sc)
@@ -489,16 +489,20 @@ func (fs *funcState) emitDelete(x parser.Expr, sc *scope) {
 		}
 	case *parser.MemberExpr:
 		if _, ok := t.Obj.(*parser.SuperExpr); ok {
-			// delete super.x: evaluate this, then throw ReferenceError
+			// Evaluate the reference, but never coerce its key.
 			fs.emitThis(sc)
 			fs.op(OpPop)
+			if t.Computed {
+				fs.emitExpr(t.Prop, sc)
+				fs.op(OpPop)
+			}
 			fs.emit(OpThrowError, errReference, fs.stringIdx("unsupported reference to 'super'"))
 			fs.op(OpTrue)
 			return
 		}
 		fs.emitExpr(t.Obj, sc)
 		if t.Optional {
-			fs.jump(OpJmpNullish, fs.chainL, 0)
+			fs.jumpIfNullish()
 		}
 		fs.setPos(t)
 		if t.Computed {
@@ -645,8 +649,8 @@ func (fs *funcState) emitMember(n *parser.MemberExpr, sc *scope, keep bool) {
 			return
 		}
 		fs.emitExpr(n.Prop, sc)
-		fs.op(OpToPropKey)
 		fs.setPos(n)
+		fs.op(OpSuperRef)
 		if keep {
 			fs.op(OpGetSuper2)
 		} else {
@@ -670,7 +674,7 @@ func (fs *funcState) emitMember(n *parser.MemberExpr, sc *scope, keep bool) {
 	}
 	fs.emitExpr(n.Obj, sc)
 	if n.Optional {
-		fs.jump(OpJmpNullish, fs.chainL, 0)
+		fs.jumpIfNullish()
 	}
 	if n.Private {
 		fs.emitGetName("#"+n.Name, sc, false)
@@ -771,8 +775,15 @@ func (fs *funcState) emitCall(n *parser.CallExpr, sc *scope) {
 		isEval = id.Name == "eval" && !n.Optional // (eval?.() is an indirect one)
 	}
 	fs.emitCalleeRef(n.Callee, sc)
+	if n == fs.forward {
+		fs.code.readsArgs = true
+		fs.emitExpr(n.Args[0], sc)
+		fs.setPos(n)
+		fs.emit(OpApply, applyForward, fs.calleeAtom(n.Callee))
+		return
+	}
 	if n.Optional {
-		fs.jump(OpJmpNullish, fs.chainL, 1)
+		fs.jumpIfNullish()
 	}
 	var evalIdx int32 = -1
 	if isEval {
@@ -795,7 +806,10 @@ func (fs *funcState) emitCall(n *parser.CallExpr, sc *scope) {
 	if isEval {
 		fs.emit(OpEval, int32(len(n.Args)), evalIdx)
 	} else {
-		fs.emit(OpCall, int32(len(n.Args)), fs.calleeAtom(n.Callee))
+		pc := fs.emit(OpCall, int32(len(n.Args)), fs.calleeAtom(n.Callee))
+		if m, ok := n.Callee.(*parser.MemberExpr); ok && !m.Computed && m.Name == "exec" && len(n.Args) == 1 {
+			fs.insts[pc].c = execTestOnly
+		}
 	}
 }
 
@@ -875,7 +889,10 @@ func (fs *funcState) emitNew(n *parser.NewExpr, sc *scope) {
 }
 
 func (fs *funcState) emitSuperCall(n *parser.CallExpr, sc *scope) {
+	// GetSuperConstructor precedes ArgumentListEvaluation. The check
+	// for a constructible parent belongs to the call, after its arguments.
 	fs.emitPseudo("<func>", sc)
+	fs.op(OpSuperCtor)
 	fs.emitPseudo("new.target", sc)
 	fs.setPos(n)
 	if hasSpread(n.Args) {
@@ -907,12 +924,18 @@ func (fs *funcState) emitSuperBind(sc *scope) {
 	}
 }
 
+// A chain like f?.()() has pending receivers for both calls. Discard
+// everything above the chain's entry depth, preserving any enclosing call.
+func (fs *funcState) jumpIfNullish() {
+	fs.jump(OpJmpNullish, fs.chainL, int32(fs.depth-fs.chainL.depth-1))
+}
+
 // emitOptChain emits an optional chain. mode 0: value; 1: (this, func) for
 // a call; 2: delete (true on short circuit).
 func (fs *funcState) emitOptChain(n *parser.OptionalChain, sc *scope, mode int) {
 	saved := fs.chainL
 	fs.chainL = fs.newLabel()
-	base := fs.depth
+	fs.chainL.depth = fs.depth
 	switch mode {
 	case 1:
 		fs.emitCalleeRef(n.X, sc)
@@ -923,7 +946,7 @@ func (fs *funcState) emitOptChain(n *parser.OptionalChain, sc *scope, mode int) 
 	}
 	end := fs.newLabel()
 	fs.jump(OpJmp, end, 0)
-	fs.bindDepth(fs.chainL, base)
+	fs.bind(fs.chainL)
 	switch mode {
 	case 1:
 		fs.op(OpUndef)
@@ -953,14 +976,11 @@ func (fs *funcState) emitAssign(n *parser.AssignExpr, sc *scope, needValue bool)
 	op := compoundOp(n.Op)
 	switch t := n.Target.(type) {
 	case *parser.Identifier:
-		fs.emitGetName(t.Name, sc, false)
+		res := fs.emitNameTarget(t.Name, sc, nameUpdate)
 		fs.emitExpr(n.Value, sc)
 		fs.setPos(n)
 		fs.op(op)
-		if needValue {
-			fs.op(OpDup)
-		}
-		fs.emitPutName(t.Name, sc)
+		fs.emitTargetPut(t.Name, res, needValue)
 	case *parser.MemberExpr:
 		fs.emitMemberRef(t, sc, false)
 		fs.emitRefDup(t)
@@ -986,8 +1006,7 @@ func (fs *funcState) emitAssign(n *parser.AssignExpr, sc *scope, needValue bool)
 	}
 }
 
-// member reference helpers: a reference occupies 2 (obj name), 3 (obj key)
-// or 3 (this home key) / (obj sym) stack slots.
+// A reference holds an object, an object and key, or this, super base and key.
 
 // emitMemberRef emits a member reference. A computed key is converted when
 // the reference is first used: by the store of an assignment (set), after
@@ -998,11 +1017,14 @@ func (fs *funcState) emitMemberRef(t *parser.MemberExpr, sc *scope, set bool) {
 		fs.emitPseudo("<home>", sc)
 		if t.Computed {
 			fs.emitExpr(t.Prop, sc)
-			if !set {
-				fs.op(OpToPropKey)
-			}
 		} else {
 			fs.emitString(t.Name)
+		}
+		// GetSuperBase follows the key expression but precedes both
+		// key conversion and the RHS. Retain it through the store.
+		fs.op(OpSuperRef)
+		if t.Computed && !set {
+			fs.op(OpToPropKeyRef)
 		}
 		return
 	}
@@ -1103,11 +1125,9 @@ func (fs *funcState) emitRefPut(t *parser.MemberExpr, needValue bool) {
 func (fs *funcState) emitSimpleAssign(target, value parser.Expr, at int, sc *scope, needValue bool) {
 	switch t := target.(type) {
 	case *parser.Identifier:
-		fs.emitExprNamed(value, sc, t.Name)
-		if needValue {
-			fs.op(OpDup)
-		}
-		fs.emitPutName(t.Name, sc)
+		res := fs.emitNameTarget(t.Name, sc, nameAssign)
+		fs.emitExprNamed(value, sc, t.AssignmentName())
+		fs.emitTargetPut(t.Name, res, needValue)
 	case *parser.MemberExpr:
 		fs.emitMemberRef(t, sc, true)
 		fs.emitExpr(value, sc)
@@ -1146,13 +1166,21 @@ func (fs *funcState) emitLogicalAssign(n *parser.AssignExpr, sc *scope, needValu
 	}
 	switch t := n.Target.(type) {
 	case *parser.Identifier:
-		fs.emitGetName(t.Name, sc, false)
-		end := fs.newLabel()
-		fs.jump(jop, end, 0)
-		fs.emitExprNamed(n.Value, sc, t.Name)
-		fs.op(OpDup)
-		fs.emitPutName(t.Name, sc)
-		fs.bind(end)
+		res := fs.emitNameTarget(t.Name, sc, nameUpdate)
+		skip := fs.newLabel()
+		fs.jump(jop, skip, 0)
+		fs.emitExprNamed(n.Value, sc, t.AssignmentName())
+		fs.emitTargetPut(t.Name, res, true)
+		if len(res.dyn) == 0 {
+			fs.bind(skip)
+		} else {
+			end := fs.newLabel()
+			fs.jump(OpJmp, end, 0)
+			fs.bind(skip)
+			fs.op(OpSwap)
+			fs.op(OpPop)
+			fs.bind(end)
+		}
 	case *parser.MemberExpr:
 		size := refSize(t)
 		fs.emitMemberRef(t, sc, false)
@@ -1189,18 +1217,13 @@ func (fs *funcState) emitUpdate(n *parser.UpdateExpr, sc *scope, needValue bool)
 	fs.setPos(n)
 	switch t := n.X.(type) {
 	case *parser.Identifier:
-		fs.emitGetName(t.Name, sc, false)
-		if n.Prefix || !needValue {
-			fs.op(op)
-			if needValue {
-				fs.op(OpDup)
-			}
-		} else {
+		res := fs.emitNameTarget(t.Name, sc, nameUpdate)
+		if !n.Prefix && needValue {
 			fs.op(OpToNumeric)
-			fs.op(OpDup)
-			fs.op(op)
+			fs.keepNameValue(res)
 		}
-		fs.emitPutName(t.Name, sc)
+		fs.op(op)
+		fs.emitTargetPut(t.Name, res, n.Prefix && needValue)
 	case *parser.MemberExpr:
 		fs.emitMemberRef(t, sc, false)
 		fs.emitRefDup(t)
@@ -1259,19 +1282,11 @@ func (fs *funcState) emitPattern(target parser.Expr, sc *scope, decl bool) {
 		fs.emit(OpGetLoc, int32(tmp), 0)
 		fs.emitRefPut(t, false)
 	case *parser.AssignPattern:
-		// value; if undefined use default
-		fs.op(OpDup)
-		fs.op(OpUndef)
-		fs.op(OpStrictEq)
-		skip := fs.newLabel()
-		fs.jump(OpJmpFalse, skip, 0)
-		fs.op(OpPop)
 		name := ""
 		if id, ok := t.Target.(*parser.Identifier); ok {
 			name = id.Name
 		}
-		fs.emitExprNamed(t.Default, sc, name)
-		fs.bind(skip)
+		fs.emitDefault(t.Default, sc, name)
 		fs.emitPattern(t.Target, sc, decl)
 	case *parser.ObjectPattern:
 		fs.emitObjectPattern(t, sc, decl)
@@ -1290,43 +1305,95 @@ func (fs *funcState) emitPattern(target parser.Expr, sc *scope, decl bool) {
 	}
 }
 
+// emitPatternValue prepares the target reference before reading a property
+// or advancing an iterator. A nested pattern instead starts after the value
+// has been read and its default evaluated.
+func (fs *funcState) emitPatternValue(el parser.Expr, sc *scope, decl bool, load func()) {
+	target := el
+	var def parser.Expr
+	switch t := el.(type) {
+	case *parser.AssignPattern:
+		target, def = t.Target, t.Default
+	case *parser.RestElement:
+		target = t.Target
+	}
+	switch t := target.(type) {
+	case *parser.MemberExpr:
+		fs.emitMemberRef(t, sc, true)
+		load()
+		if def != nil {
+			fs.emitDefault(def, sc, "")
+		}
+		fs.emitRefPut(t, false)
+	case *parser.Identifier:
+		use := nameAssign
+		if decl {
+			use = nameStore
+		}
+		res := fs.emitNameTarget(t.Name, sc, use)
+		load()
+		if def != nil {
+			fs.emitDefault(def, sc, t.AssignmentName())
+		}
+		if decl && len(res.dyn) == 0 {
+			fs.emitInitBinding(t.Name, res.v)
+		} else {
+			fs.emitTargetPut(t.Name, res, false)
+		}
+	default:
+		load()
+		if def != nil {
+			fs.emitDefault(def, sc, "")
+		}
+		fs.emitPattern(target, sc, decl)
+	}
+}
+
 func (fs *funcState) emitObjectPattern(t *parser.ObjectPattern, sc *scope, decl bool) {
 	fs.op(OpRequireObjectCoercible)
 	src := fs.newReg()
 	fs.emit(OpPutLoc, int32(src), 0)
 	var keyRegs []int
+	key := -1
 	for _, p := range t.Props {
-		fs.emit(OpGetLoc, int32(src), 0)
-		if p.Computed {
-			fs.emitExpr(p.KeyExpr, sc)
-			fs.op(OpToPropKey)
-			if t.Rest != nil {
-				kr := fs.newReg()
-				fs.emit(OpSetLoc, int32(kr), 0)
-				keyRegs = append(keyRegs, kr)
-			}
-			fs.op(OpGetElem)
-		} else {
-			fs.emit(OpGetField, fs.atomKey(p.Key), fs.newCache())
+		if !p.Computed {
+			fs.emitPatternValue(p.Value, sc, decl, func() {
+				fs.emit(OpGetLoc, int32(src), 0)
+				fs.emit(OpGetField, fs.atomKey(p.Key), fs.newCache())
+			})
+			continue
 		}
-		fs.emitPattern(p.Value, sc, decl)
+		// The source key precedes the target and is converted only once.
+		fs.emitExpr(p.KeyExpr, sc)
+		fs.op(OpToPropKey)
+		if key < 0 || t.Rest != nil {
+			key = fs.newReg()
+		}
+		if t.Rest != nil {
+			keyRegs = append(keyRegs, key)
+		}
+		fs.emit(OpPutLoc, int32(key), 0)
+		fs.emitPatternValue(p.Value, sc, decl, func() {
+			fs.emit(OpGetLoc, int32(src), 0)
+			fs.emit(OpGetLoc, int32(key), 0)
+			fs.op(OpGetElem)
+		})
 	}
 	if t.Rest != nil {
-		fs.op(OpObject)
-		fs.emit(OpGetLoc, int32(src), 0)
-		n := 0
-		ki := 0
-		for _, p := range t.Props {
-			if p.Computed {
-				fs.emit(OpGetLoc, int32(keyRegs[ki]), 0)
-				ki++
-			} else {
-				fs.emitString(p.Key)
+		fs.emitPatternValue(t.Rest, sc, decl, func() {
+			fs.op(OpObject)
+			fs.emit(OpGetLoc, int32(src), 0)
+			ki := 0
+			for _, p := range t.Props {
+				if p.Computed {
+					fs.emit(OpGetLoc, int32(keyRegs[ki]), 0)
+					ki++
+				} else {
+					fs.emitString(p.Key)
+				}
 			}
-			n++
-		}
-		fs.emit(OpCopyDataProps, int32(n), 0)
-		fs.emitPattern(t.Rest, sc, decl)
+			fs.emit(OpCopyDataProps, int32(len(t.Props)), 0)
+		})
 	}
 }
 
@@ -1520,30 +1587,7 @@ func (fs *funcState) emitElems(elems []parser.Expr, sc *scope, decl bool, next f
 			fs.op(OpPop)
 			continue
 		}
-		// member targets: evaluate the reference before stepping
-		target := el
-		var def parser.Expr
-		if ap, ok := el.(*parser.AssignPattern); ok {
-			target, def = ap.Target, ap.Default
-		}
-		if m, ok := target.(*parser.MemberExpr); ok && !decl {
-			fs.emitMemberRef(m, sc, true)
-			next(i)
-			if def != nil {
-				fs.emitDefault(def, sc, "")
-			}
-			fs.emitRefPut(m, false)
-			continue
-		}
-		next(i)
-		if def != nil {
-			name := ""
-			if id, ok := target.(*parser.Identifier); ok {
-				name = id.Name
-			}
-			fs.emitDefault(def, sc, name)
-		}
-		fs.emitPattern(target, sc, decl)
+		fs.emitPatternValue(el, sc, decl, func() { next(i) })
 	}
 }
 
@@ -1560,20 +1604,19 @@ func (fs *funcState) emitIterPattern(t *parser.ArrayPattern, sc *scope, decl boo
 	catchL := fs.newLabel()
 	ti := fs.emit(OpTry, 0, 0)
 	fs.labelRef(ti, catchL, 0)
+	if fs.isGen {
+		// A return while a target or default is suspended at yield must
+		// pop the handler and close this iterator before unwinding further.
+		fs.pushCtrl(&ctrlEntry{kind: ctrlIter, iterLoc: iter})
+		fs.pushCtrl(&ctrlEntry{kind: ctrlTry})
+	}
 	fs.emitElems(t.Elems, sc, decl, func(int) { fs.emit(OpIterStep, int32(iter), 0) })
 	if t.Rest != nil {
-		target := t.Rest
-		if r, ok := target.(*parser.RestElement); ok {
-			target = r.Target
-		}
-		if m, ok := target.(*parser.MemberExpr); ok && !decl {
-			fs.emitMemberRef(m, sc, true)
-			fs.emit(OpIterRest, int32(iter), 0)
-			fs.emitRefPut(m, false)
-		} else {
-			fs.emit(OpIterRest, int32(iter), 0)
-			fs.emitPattern(target, sc, decl)
-		}
+		fs.emitPatternValue(t.Rest, sc, decl, func() { fs.emit(OpIterRest, int32(iter), 0) })
+	}
+	if fs.isGen {
+		fs.popCtrl()
+		fs.popCtrl()
 	}
 	fs.op(OpEndTry)
 	fs.emit(OpIterClose, int32(iter), 0)
@@ -1628,7 +1671,7 @@ func (fs *funcState) emitResume() {
 	d := fs.depth
 	fs.jump(OpJmp, over, 0)
 	fs.bindDepth(retPath, d)
-	fs.emitReturn(nil)
+	fs.emitReturn()
 	fs.bindDepth(over, d)
 }
 
@@ -1648,9 +1691,14 @@ func (fs *funcState) emitYieldStar(n *parser.YieldExpr, sc *scope) {
 	ret := fs.newLabel()
 	d := fs.depth
 	fs.bind(loop)
-	// received -> innerResult (or jump to ret with received)
+	// Only a missing return method requires another Await of the
+	// received value. A delegated return result is already resolved.
+	noMethod := ret
+	if async != 0 {
+		noMethod = fs.newLabel()
+	}
 	i := fs.emit3(OpYieldStar, int32(iter), 0, async)
-	fs.labelRef(i, ret, 1)
+	fs.labelRef(i, noMethod, 1)
 	if async != 0 {
 		fs.op(OpAwait)
 	}
@@ -1659,8 +1707,12 @@ func (fs *funcState) emitYieldStar(n *parser.YieldExpr, sc *scope) {
 	fs.labelRef(j, ret, 1)
 	fs.emit(OpYieldRaw, async, 0)
 	fs.jump(OpJmp, loop, 0)
+	if async != 0 {
+		fs.bindDepth(noMethod, d)
+		fs.op(OpAwait)
+	}
 	fs.bindDepth(ret, d)
-	fs.emitReturn(nil)
+	fs.emitReturn()
 	fs.bindDepth(done, d)
 }
 
@@ -1668,6 +1720,11 @@ func (fs *funcState) emitYieldStar(n *parser.YieldExpr, sc *scope) {
 // classes
 
 func (fs *funcState) emitClass(cd *parser.ClassDef, sc *scope, nameHint string) {
+	// Heritage and computed names run in this function, but every
+	// expression in a class definition is strict code.
+	outerStrict := fs.strict
+	fs.strict = true
+	defer func() { fs.strict = outerStrict }()
 	csc := fs.c.scopeOf(cd)
 	fs.setPos(cd)
 	fs.enterScopeVars(csc, false)

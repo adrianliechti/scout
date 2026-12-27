@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json/v2"
 	"flag"
 	"fmt"
@@ -25,9 +26,15 @@ import (
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
 	"github.com/adrianliechti/scout/internal/engine"
+	"github.com/adrianliechti/scout/test/internal/replay"
+	"github.com/adrianliechti/scout/test/internal/stability"
 )
 
 type options struct {
+	shifts, reload bool
+	watch, via     string
+	frames         string
+
 	dir            string
 	record         bool
 	w, h           int
@@ -40,11 +47,14 @@ type options struct {
 	scrollProfile  bool
 	images, fonts  bool
 	systemFonts    bool
+	delay          replay.Delay
 }
 
 // result is one run of a page.
 type result struct {
-	URL string `json:"url"`
+	URL    string  `json:"url"`
+	Shifts []phase `json:"shifts,omitempty"`
+	Frames string  `json:"frames,omitempty"`
 	// ms from the navigation to its first frame with content, DOMContentLoaded and load
 	Frame float64 `json:"frame"`
 	DCL   float64 `json:"dcl"`
@@ -95,12 +105,28 @@ func main() {
 	flag.BoolVar(&o.images, "images", true, "load images for their elements, as the desktop app does")
 	flag.BoolVar(&o.fonts, "fonts", true, "load fonts for layout, as the desktop app does")
 	flag.BoolVar(&o.systemFonts, "systemfonts", false, "set text in the installed fonts, as the desktop app does (results then depend on the computer)")
+	o.delay.Flags(flag.CommandLine)
+	flag.BoolVar(&o.shifts, "shifts", false, "sample visible element positions during loading and scrolling")
+	flag.StringVar(&o.watch, "watch", "", "CSS selector to track instead of the default landmarks (implies -shifts)")
+	flag.BoolVar(&o.reload, "reload", false, "also sample a reload with a warm HTTP cache")
+	flag.StringVar(&o.via, "via", "", "also navigate to this URL, back and forward and sample each load")
+	flag.StringVar(&o.frames, "frames", "", "save the first composited frames of the initial navigation to this directory")
 	list := flag.String("list", "", "file with a page per line (# comments)")
 	n := flag.Int("n", 3, "runs of each page; the medians count")
 	out := flag.String("json", "", "write the medians to this file, as JSON lines")
 	base := flag.String("base", "", "compare with the results of an earlier -json")
 	child := flag.Bool("child", false, "measure one page in this process (internal)")
 	flag.Parse()
+	o.shifts = o.shifts || o.watch != "" || o.reload || o.via != ""
+	if o.w <= 0 || o.h <= 0 || o.scale <= 0 || o.timeout <= 0 || o.settle < 0 || !o.delay.Valid() {
+		log.Fatal("invalid timing or viewport size")
+	}
+	if o.record && o.delay != (replay.Delay{}) {
+		log.Fatal("response delays require replay without -record")
+	}
+	if *n < 1 {
+		log.Fatal("-n must be positive")
+	}
 	urls := flag.Args()
 	if *list != "" {
 		data, err := os.ReadFile(*list)
@@ -117,7 +143,7 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := os.MkdirAll(o.dir, 0o755); err != nil {
+	if err := os.MkdirAll(o.dir, 0o700); err != nil {
 		log.Fatal(err)
 	}
 	if *child || o.cpu != "" || o.mem != "" || o.heap != "" {
@@ -137,11 +163,13 @@ func main() {
 	}
 	fmt.Printf("%-44s %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s %4s %5s\n", "page", "frame", "dcl", "load", "cpu", "scr50", "scrmax", "scrcpu", "alloc", "live", "rss", "rest", "gcs", "miss")
 	var results []result
+	failed := 0
 	for _, u := range urls {
 		var runs []result
 		for range *n {
 			r, err := runChild(u)
 			if err != nil {
+				failed++
 				log.Printf("%s: %v", u, err)
 				continue
 			}
@@ -153,6 +181,16 @@ func main() {
 		r := medians(runs)
 		results = append(results, r)
 		show(r, before)
+		if r.Frames != "" {
+			fmt.Printf("  frames: %s\n", r.Frames)
+		}
+		for i, phase := range r.Shifts {
+			fmt.Printf("  %s: %s", phase.Name, phase)
+			if old := before[r.URL].Shifts; i < len(old) && phase.Name == old[i].Name {
+				fmt.Printf(" (was %s)", old[i])
+			}
+			fmt.Println()
+		}
 	}
 	if len(results) > 1 {
 		t, bt := result{URL: "TOTAL"}, result{URL: "TOTAL"}
@@ -169,12 +207,19 @@ func main() {
 			log.Fatal(err)
 		}
 		for _, r := range results {
-			_ = json.MarshalWrite(f, r)
-			fmt.Fprintln(f)
+			if err := json.MarshalWrite(f, r); err != nil {
+				log.Fatal(err)
+			}
+			if _, err := fmt.Fprintln(f); err != nil {
+				log.Fatal(err)
+			}
 		}
 		if err := f.Close(); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if failed > 0 {
+		log.Fatalf("%d runs failed", failed)
 	}
 }
 
@@ -226,6 +271,16 @@ func (r *result) fields() []*float64 {
 
 func medians(runs []result) result {
 	out := runs[0]
+	out.Shifts = slices.Clone(out.Shifts)
+	for i := range out.Shifts {
+		// Keep the example responsible for the median peak displacement.
+		phases := make([]phase, 0, len(runs))
+		for _, r := range runs {
+			phases = append(phases, r.Shifts[i])
+		}
+		slices.SortStableFunc(phases, func(a, b phase) int { return cmp.Compare(a.Move.Pixels, b.Move.Pixels) })
+		out.Shifts[i] = phases[len(phases)/2]
+	}
 	for i, p := range out.fields() {
 		var vs []float64
 		for j := range runs {
@@ -284,15 +339,15 @@ func show(r result, before map[string]result) {
 
 // view is a window that shows nothing: it notes when frames come.
 type view struct {
-	mu     sync.Mutex
-	frames int
-	first  time.Time // the first frame that shows something of the page
-	h      float64
-	vw     float64 // the viewport's width
-	shift  float64 // engine.ScrollState.Shift
-	more   bool
-	tick   chan struct{}
-	loaded chan struct{}
+	mu      sync.Mutex
+	frames  int
+	first   time.Time // the first frame that shows something of the page
+	h       float64
+	vw      float64 // the viewport's width
+	shift   float64 // engine.ScrollState.Shift
+	more    bool
+	tick    chan struct{}
+	capture *capture
 }
 
 // shows reports whether a frame has anything but the page's background.
@@ -325,6 +380,9 @@ func (v *view) ShowFrame(f browser.CompositorFrame, s engine.ScrollState) {
 	if v.first.IsZero() && shows(f) {
 		v.first = time.Now()
 	}
+	if v.capture != nil {
+		v.capture.apply(f)
+	}
 	v.mu.Unlock()
 	select {
 	case v.tick <- struct{}{}:
@@ -353,7 +411,7 @@ const seeded = `{
 
 func measure(o options, url string) (result, error) {
 	r := result{URL: url}
-	tr := &replay{dir: o.dir, record: o.record, next: http.DefaultTransport}
+	tr := &replay.Transport{Dir: o.dir, Record: o.record, Next: http.DefaultTransport, Delay: o.delay}
 	profile := func() error {
 		f, err := os.Create(o.cpu)
 		if err != nil {
@@ -373,14 +431,15 @@ func measure(o options, url string) (result, error) {
 		runtime.MemProfileRate = 64 << 10
 	}
 	engine.ManageMemory()
-	b := browser.New(browser.Options{Transport: tr, LoadImages: o.images, LoadFonts: o.fonts, SystemFonts: o.systemFonts})
+	opts := browser.Options{Transport: tr, LoadImages: o.images, LoadFonts: o.fonts, SystemFonts: o.systemFonts}
+	if o.reload || o.via != "" {
+		opts.Cache = browser.MemoryCache()
+	}
+	b := browser.New(opts)
 	defer b.Close()
-	v := &view{tick: make(chan struct{}, 1), loaded: make(chan struct{})}
-	start := time.Now()
-	cpu0 := cpuTime()
+	v := &view{tick: make(chan struct{}, 1)}
 	tab := engine.NewTab(b, v, browser.Window{}, float64(o.w), float64(o.h), o.scale, false, "about:blank")
 	defer tab.Close()
-	var mu sync.Mutex
 	pages := b.Pages()
 	if len(pages) != 1 {
 		return r, fmt.Errorf("%d pages", len(pages))
@@ -389,49 +448,37 @@ func measure(o options, url string) (result, error) {
 		// (what ads and experiments a page shows is up to chance)
 		pages[0].AddInitScript(fmt.Sprintf(seeded, o.seed))
 	}
-	committed := false // (the page's document, not the blank one before)
-	pages[0].Subscribe(func(ev browser.Event) {
-		mu.Lock()
-		defer mu.Unlock()
-		if n, ok := ev.(browser.NavigatedEvent); ok && n.URL != "about:blank" {
-			committed = true
-		}
-		l, ok := ev.(browser.LifecycleEvent)
-		if !ok || !committed {
-			return
-		}
-		switch at := ms(time.Since(start)); l.Name {
-		case "DOMContentLoaded":
-			if r.DCL == 0 {
-				r.DCL = at
-			}
-		case "load":
-			if r.Load == 0 {
-				r.Load = at
-				close(v.loaded)
-			}
-		}
-	})
+	if o.shifts {
+		pages[0].AddInitScript(stability.Init(o.watch))
+	}
 	time.Sleep(100 * time.Millisecond) // (the blank page)
 	v.mu.Lock()
 	v.first = time.Time{}
-	v.mu.Unlock()
-	mu.Lock()
-	start, cpu0 = time.Now(), cpuTime()
-	mu.Unlock()
-	tab.Navigate(url)
-	select {
-	case <-v.loaded:
-	case <-time.After(o.timeout):
+	if o.frames != "" {
+		v.capture = &capture{start: time.Now()}
 	}
+	v.mu.Unlock()
+	start, cpu0 := time.Now(), cpuTime()
+	timing, err := awaitLoad(pages[0], start, o.timeout, func() { tab.Navigate(url) })
+	if err != nil {
+		return r, err
+	}
+	r.DCL, r.Load = timing.dcl, timing.load
 	time.Sleep(o.settle)
 	r.CPU = ms(cpuTime() - cpu0)
 	v.mu.Lock()
+	film := v.capture
+	v.capture = nil
 	if !v.first.IsZero() {
 		r.Frame = ms(v.first.Sub(start))
 	}
 	v.mu.Unlock()
 
+	if o.shifts {
+		if err := r.sample(pages[0], "load", o.scroll > 0); err != nil {
+			return r, err
+		}
+	}
 	if o.cpu != "" && o.scrollProfile {
 		if err := profile(); err != nil {
 			return r, err
@@ -444,6 +491,7 @@ func measure(o options, url string) (result, error) {
 	}
 	cpu1 := cpuTime()
 	var waits []float64
+	var scrolled float64
 steps:
 	for i := range o.scroll {
 		at := time.Now()
@@ -451,7 +499,14 @@ steps:
 		v.mu.Lock()
 		end, shift := v.h-float64(o.h), v.shift
 		v.mu.Unlock()
-		if y > end {
+		if o.shifts {
+			// Include a final short step on a page shorter than a viewport
+			// of scrolling. There may be no room to scroll at all.
+			y = min(y, end)
+			if y <= scrolled {
+				break
+			}
+		} else if y > end {
 			break
 		}
 		// A step is done once the page is there and no tile near it waits
@@ -471,8 +526,11 @@ steps:
 			more := v.more
 			end := v.h - float64(o.h)
 			v.mu.Unlock()
-			if y > end {
+			if y > end+0.5 {
 				break steps // (a dialog of the page's locks the scrolling)
+			}
+			if o.shifts && now > scrolled {
+				scrolled = now
 			}
 			if math.Abs(now-y) < 1 && !more {
 				break
@@ -492,6 +550,20 @@ steps:
 		r.ScrollP50, r.ScrollMax = waits[len(waits)/2], waits[len(waits)-1]
 	}
 	r.ScrollCPU = ms(cpuTime() - cpu1)
+	if o.shifts && o.scroll > 0 {
+		if scrolled > 0 {
+			time.Sleep(o.settle)
+		}
+		if err := r.sample(pages[0], "scroll", false); err != nil {
+			return r, err
+		}
+		phase := &r.Shifts[len(r.Shifts)-1]
+		phase.Steps = len(waits)
+		if scrolled == 0 {
+			phase.Skipped = "page did not scroll"
+			phase.Trace = stability.Trace{}
+		}
+	}
 
 	cpu1 = cpuTime()
 	waits = waits[:0]
@@ -538,9 +610,17 @@ steps:
 			return r, err
 		}
 	}
-	r.Hits, r.Misses = tr.hits.Load(), tr.misses.Load()
-	mu.Lock()
-	defer mu.Unlock()
+	if film != nil {
+		dir, err := film.save(o.frames)
+		if err != nil {
+			return r, err
+		}
+		r.Frames = dir
+	}
+	if err := r.journey(o, tab, pages[0]); err != nil {
+		return r, err
+	}
+	r.Hits, r.Misses = tr.Hits.Load(), tr.Misses.Load()
 	return r, nil
 }
 

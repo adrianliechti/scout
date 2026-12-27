@@ -592,7 +592,7 @@ func (w *cssRuleWalk) check(n *html.Node, idx []int) {
 		}
 		pseudo = true
 		switch e.pseudo {
-		case "before", "after", "marker", "placeholder", "backdrop", "file-selector-button":
+		case "before", "after", "marker", "details-content", "placeholder", "backdrop", "file-selector-button":
 		case "-webkit-slider-runnable-track", "-webkit-slider-thumb", "-webkit-progress-bar", "-webkit-progress-value",
 			"-webkit-meter-bar", "-webkit-meter-optimum-value", "-webkit-meter-suboptimum-value", "-webkit-meter-even-less-good-value",
 			layout.SpinButton, layout.ClearButton, layout.PickerIndicator, layout.SwatchWrapper, layout.Swatch:

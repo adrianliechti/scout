@@ -45,6 +45,8 @@ func (c *Context) hasActivationBehavior(n *html.Node) bool {
 		return true
 	case c.hasControls(n):
 		return true // (its controls: media_controls.go)
+	case c.imageView != nil && n == c.imageView.img:
+		return true
 	}
 	return false
 }
@@ -109,6 +111,10 @@ func (c *Context) runActivation(act, target *html.Node, checkedChanged bool) {
 		c.followSVGLink(act)
 		return
 	}
+	if v := c.imageView; v != nil && act == v.img {
+		c.zoomImage()
+		return
+	}
 	if isMediaElement(act) {
 		// where the click was, when it was the user's
 		var x, y float64
@@ -126,6 +132,21 @@ func (c *Context) runActivation(act, target *html.Node, checkedChanged bool) {
 
 // followSVGLink follows an SVG <a> (href, or the SVG 1.1 xlink:href).
 func (c *Context) followSVGLink(a *html.Node) {
+	href, ok := svgHref(a)
+	if !ok {
+		return
+	}
+	u, err := c.resolve(href)
+	if err != nil {
+		return
+	}
+	if c.openAside(u, false, c.clickModifiers()) {
+		return
+	}
+	c.navigateTarget(c.hyperlinkTarget(a, "target"), &navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(a), histIndex: -1})
+}
+
+func svgHref(a *html.Node) (string, bool) {
 	href, ok := getAttr(a, "href")
 	if !ok {
 		for _, at := range a.Attr {
@@ -134,12 +155,5 @@ func (c *Context) followSVGLink(a *html.Node) {
 			}
 		}
 	}
-	if !ok {
-		return
-	}
-	u, err := c.resolve(href)
-	if err != nil {
-		return
-	}
-	c.navigateTarget(c.hyperlinkTarget(a, "target"), &navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(a), histIndex: -1})
+	return href, ok
 }

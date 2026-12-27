@@ -398,7 +398,14 @@ func (r scriptRequest) acceptsType(t string) bool {
 // Both the scanner and the link use the same request as the face.
 func (c *Context) fontPreload(u *url.URL, n *html.Node, then func(*fontLoad)) {
 	ref := c.navigationReferrer(n)
-	c.fontDownload(u, referrerFor(ref.policy, ref.source, u), then)
+	wf := c.webFontState()
+	wf.preloads++
+	c.fontDownload(u, referrerFor(ref.policy, ref.source, u), func(ld *fontLoad) {
+		wf.preloads--
+		if then != nil {
+			then(ld)
+		}
+	})
 }
 
 // imgHintURL resolves a responsive link both in the scanner and when

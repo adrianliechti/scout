@@ -77,6 +77,39 @@ func newCORSSite(t *testing.T) *corsSite {
 	return s
 }
 
+// Page code may expose different URLs to scripts. Internal requests and
+// origin checks must still use the actual records, including for redirects.
+func TestCORSInternalURLRecords(t *testing.T) {
+	s := newCORSSite(t)
+	b := New(Options{})
+	defer b.Close()
+	p := b.NewPage()
+	if err := p.Navigate(t.Context(), s.site+"/"); err != nil {
+		t.Fatal(err)
+	}
+	got := await(t, p, fmt.Sprintf(`(async () => {
+		Object.defineProperties(URL.prototype, {
+			href: {get() { return %q + '/rewritten' }},
+			origin: {get() { return %q }}
+		});
+		const request = new Request('/ok', {referrer: %q + '/ref'});
+		const response = await fetch(request);
+		const xhrURL = await new Promise(resolve => {
+			const xhr = new XMLHttpRequest();
+			xhr.open('GET', '/ok');
+			xhr.onloadend = () => resolve(xhr.responseURL);
+			xhr.send();
+		});
+		const closed = await fetch(%q + '/closed').then(() => 'allowed', () => 'blocked');
+		return [request.url, request.referrer, Response.redirect('/r').headers.get('location'),
+			response.type, xhrURL, closed].join();
+	})()`, s.api, s.site, s.api, s.api))
+	want := s.site + "/ok,about:client," + s.site + "/r,basic," + s.site + "/ok,blocked"
+	if requests := s.take(); got != want || requests != "GET /closed" {
+		t.Errorf("request results = %q, want %q, other origin got %q", got, want, requests)
+	}
+}
+
 // What goes to another origin after a preflight only, and what of it the
 // server's answer allows. (As recorded from Chrome.)
 func TestCORSPreflight(t *testing.T) {

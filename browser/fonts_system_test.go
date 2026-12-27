@@ -55,7 +55,8 @@ func TestSystemFonts(t *testing.T) {
 			<span style="font-family: Roboto">iiii</span>
 			<span style="font-family: sans-serif">iiii</span>
 			<span style="font-family: serif">iiii</span>
-			<span>iiii</span><canvas></canvas>`); err != nil {
+			<span>iiii</span>
+			<span style="font-family: 'Liberation Sans', 'Avenir Nxt Wide', serif">iiii</span><canvas></canvas>`); err != nil {
 			t.Fatal(err)
 		}
 		got := eval(t, p, `(() => {
@@ -66,9 +67,9 @@ func TestSystemFonts(t *testing.T) {
 			}).join(' ');
 		})()`)
 		// Wide's i is 0.6 em, Arial's 0.222, Times' 0.278
-		want := "22.2/22.2 22.2/22.2 17.8/17.8 17.8/17.8 17.8/17.8 22.2/22.2 22.2/22.2"
+		want := "22.2/22.2 22.2/22.2 17.8/17.8 17.8/17.8 17.8/17.8 22.2/22.2 22.2/22.2 17.8/17.8"
 		if system {
-			want = "48.0/48.0 48.0/48.0 17.8/17.8 22.2/22.2 17.8/17.8 22.2/22.2 22.2/22.2"
+			want = "48.0/48.0 48.0/48.0 17.8/17.8 22.2/22.2 17.8/17.8 22.2/22.2 22.2/22.2 48.0/48.0"
 		}
 		if got != want {
 			t.Errorf("SystemFonts %v: %s, want %s", system, got, want)

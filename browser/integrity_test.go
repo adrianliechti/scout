@@ -84,6 +84,15 @@ func TestIntegrityPreload(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitEval(t, p, "[runs,failed.sort().join(''),getComputedStyle(document.body).color].join('|')", "1|bce|rgb(0, 0, 255)")
+	// (nothing on the page waits for the preload of d that it can't use)
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		mu.Lock()
+		d := counts["/d"]
+		mu.Unlock()
+		if d == 2 {
+			break
+		}
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	for path, want := range map[string]int{"/a": 1, "/b": 1, "/c": 1, "/d": 2, "/e": 1} {

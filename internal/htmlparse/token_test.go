@@ -1,8 +1,12 @@
 package htmlparse
 
 import (
+	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // Attribute names compare without ASCII case only. The first spelling
@@ -30,6 +34,46 @@ func TestTokenAttributes(t *testing.T) {
 		}
 		if len(want) > 0 {
 			t.Errorf("missing: %v", want)
+		}
+	}
+}
+
+// Tokens share the memory of their strings and attributes, but nothing they
+// can change of each other's: also those of a stream, whose buffer moves.
+func TestTokensKeep(t *testing.T) {
+	var src strings.Builder
+	n := 3000
+	for i := range n {
+		fmt.Fprintf(&src, "<p id=i%d class='%s'>text %d &amp;\r\n%s</p>", i, strings.Repeat("c", i%300), i, strings.Repeat("t", i*7%600))
+	}
+	for name, r := range map[string]io.Reader{
+		"string": strings.NewReader(src.String()),
+		"stream": iotest.OneByteReader(strings.NewReader(src.String())),
+	} {
+		var tags, texts []Token
+		z := NewTokenizer(r)
+		for tt := z.Next(); tt != ErrorToken; tt = z.Next() {
+			tok := z.Token()
+			switch tt {
+			case StartTagToken:
+				tok.Attr[0].Val += "!"
+				tok.Attr = append(tok.Attr, Attribute{Key: "added", Val: "x"})
+				tags = append(tags, tok)
+			case TextToken:
+				texts = append(texts, tok)
+			}
+		}
+		if len(tags) != n || len(texts) != n {
+			t.Fatalf("%s: %d tags and %d texts", name, len(tags), len(texts))
+		}
+		for i := range n {
+			want := []Attribute{{Key: "id", Val: fmt.Sprintf("i%d!", i)}, {Key: "class", Val: strings.Repeat("c", i%300)}, {Key: "added", Val: "x"}}
+			if !slices.Equal(tags[i].Attr, want) {
+				t.Fatalf("%s: tag %d has %v", name, i, tags[i].Attr)
+			}
+			if want := fmt.Sprintf("text %d &\n%s", i, strings.Repeat("t", i*7%600)); texts[i].Data != want {
+				t.Fatalf("%s: text %d is %q", name, i, texts[i].Data)
+			}
 		}
 	}
 }

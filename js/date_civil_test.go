@@ -84,3 +84,17 @@ func TestCompiledToInt32OfAny(t *testing.T) {
 		t.Fatalf("NaN | 0 = %d", got)
 	}
 }
+
+func TestLegacyDateParsing(t *testing.T) {
+	for _, s := range []string{"1997-3-8T11:19:20", "1997-03-8t11:19", "+001997-3-08T11:19", "1997-03-08T1:19", "1997-3-8 1 11:19:20"} {
+		if got := parseDate(time.UTC, s); !math.IsNaN(got) {
+			t.Errorf("parseDate(%q) = %v, wanted NaN", s, got)
+		}
+	}
+	want := float64(time.Date(1997, 3, 8, 11, 19, 20, 0, time.UTC).UnixMilli())
+	for _, s := range []string{"1997-03-08T11:19:20", "1997-3-8 11:19:20", "Sat, 08 MaR 1997 11:19:20 GMT", "8\u00a0March\u202f1997 6:19:20 am Est", "sATURDAY March 08 1997 12:19:20 GMT+0100 (Zürich)"} {
+		if got := parseDate(time.UTC, s); got != want {
+			t.Errorf("parseDate(%q) = %v, want %v", s, got, want)
+		}
+	}
+}

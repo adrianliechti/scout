@@ -72,13 +72,6 @@ func parseSerOpts(raw jsontext.Value) (serOpts, error) {
 	return o, nil
 }
 
-func jsDepth(n int) js.Value {
-	if n < 0 {
-		return js.Null
-	}
-	return js.Int(int64(n))
-}
-
 // realmOf returns the realm of document c (and sandbox) of browsing
 // context b, announcing a new sandbox realm. It runs on the page loop.
 func (ss *Session) realmOf(c *browser.Context, sandbox string, b *bctx) *realm {

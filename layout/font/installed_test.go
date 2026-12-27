@@ -201,3 +201,46 @@ func TestLargeInstalledFace(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// Older collections can have only a Unicode 1.1 format 4 record, as
+// Helvetica Neue does on macOS. Keep the glyphs of the selected face.
+func TestInstalledUnicodeBMP(t *testing.T) {
+	src := embeddedData(t, "LiberationSans-Regular")
+	tabs := tableDir(src)
+	c := tabs["cmap"]
+	var sub []byte
+	for i := range int(u16(c, 2)) {
+		p := int(u32(c, 8+8*i))
+		if u16(c, p) == 4 {
+			sub = c[p : p+int(u16(c, p+2))]
+			break
+		}
+	}
+	if len(sub) == 0 {
+		t.Fatal("no format 4 subtable")
+	}
+	tabs["cmap"] = append([]byte{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12}, sub...)
+	path := filepath.Join(t.TempDir(), "legacy.ttc")
+	if err := os.WriteFile(path, collection(sfntFromTables(u32(src, 0), tabs)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	face := loadInstalled(path, -1)
+	if face == nil || !face.HasGlyph('a') || !face.HasGlyph('ü') {
+		t.Fatal("legacy face missing glyphs")
+	}
+}
+
+func TestMacGenericFamilies(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS font selection")
+	}
+	if _, ok := GenericFamilies("-apple-system"); ok {
+		t.Error("expected the next font in the CSS family list")
+	}
+	if a, ok := GenericFamilies("BlinkMacSystemFont"); !ok || !slices.Equal(a, macGenerics["system-ui"]) {
+		t.Errorf("BlinkMacSystemFont resolved to %v", a)
+	}
+	if a, ok := GenericFamilies("monospace"); !ok || !slices.Equal(a, []string{"courier"}) {
+		t.Errorf("monospace resolved to %v", a)
+	}
+}

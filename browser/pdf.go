@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"mime"
 	"net/url"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,11 +113,7 @@ func pdfSource(n *html.Node) string {
 }
 
 func readPDF(ctx context.Context, res *resourceResponse) *pdfView {
-	_, params, _ := mime.ParseMediaType(res.headers.Get("Content-Disposition"))
-	v := &pdfView{title: params["filename"]}
-	if v.title == "" && res.url != nil && res.url.Path != "" && !strings.HasSuffix(res.url.Path, "/") && res.url.Scheme != "data" {
-		v.title = path.Base(res.url.Path)
-	}
+	v := &pdfView{title: res.documentName()}
 	if v.title == "" {
 		v.title = "PDF document"
 	}

@@ -64,7 +64,7 @@ func (s *lyStyler) controlParts(st *layout.Style, n *html.Node) *layout.ControlP
 	}
 	if _, ok := s.styles[n]; !ok {
 		// (the parts' styles read that of n, which is being computed)
-		s.styles[n] = lyEntry{s.c.cssStyleOf(n, ""), st}
+		s.styles[n] = lyEntry{es: s.c.cssStyleOf(n, ""), ls: st}
 		defer delete(s.styles, n)
 	}
 	ps := &layout.ControlParts{Track: s.compute(ts, n, track), Value: s.compute(vs, n, value)}

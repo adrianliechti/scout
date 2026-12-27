@@ -218,8 +218,11 @@ var fontVariantFeatures = map[string]string{
 // fontFeatures are the OpenType features a style sets that its fonts
 // apply (font.Font.Featured).
 type fontFeatures struct {
-	set  string // font.FeatureSet
-	caps string // font-variant-caps, which only fonts with such glyphs do; "" for normal
+	adjust               sizeAdjustment
+	values               *featureValues
+	alternates, settings string
+	set                  string // font.FeatureSet
+	caps                 string // font-variant-caps, which only fonts with such glyphs do; "" for normal
 }
 
 // cssIsZeroSpacing reports whether a computed letter-spacing is none.
@@ -311,6 +314,7 @@ func (ff fontFeatures) featured(f *font.Font) (g *font.Font, caps bool) {
 	if f == nil || ff == (fontFeatures{}) {
 		return f, false
 	}
+	f = ff.adjust.apply(f)
 	set := ff.set
 	if ff.caps != "" {
 		var tags []string
@@ -323,4 +327,65 @@ func (ff fontFeatures) featured(f *font.Font) (g *font.Font, caps bool) {
 		}
 	}
 	return f.Featured(set), caps
+}
+
+// font-size-adjust sets the ratio of a face's x height (or another
+// chosen metric) to the specified size, including on fallback faces.
+// The CSS font size itself, and lengths in em, remain unchanged.
+type sizeAdjustment struct {
+	metric string
+	ratio  float64
+}
+
+func parseSizeAdjustment(v string) sizeAdjustment {
+	if v == "none" || v == "" {
+		return sizeAdjustment{}
+	}
+	parts := strings.Fields(v)
+	metric := "ex-height"
+	switch len(parts) {
+	case 2:
+		metric = parts[0]
+		switch metric {
+		case "ex-height", "cap-height", "ch-width", "ic-width", "ic-height":
+		default:
+			return sizeAdjustment{}
+		}
+	case 1:
+	default:
+		return sizeAdjustment{}
+	}
+	value := parts[len(parts)-1]
+	if value == "from-font" {
+		return sizeAdjustment{metric, -1}
+	}
+	ratio, err := strconv.ParseFloat(value, 64)
+	if err != nil || ratio < 0 || math.IsNaN(ratio) || math.IsInf(ratio, 0) {
+		return sizeAdjustment{}
+	}
+	return sizeAdjustment{metric, ratio}
+}
+
+func (a sizeAdjustment) aspect(f *font.Font) float64 {
+	switch a.metric {
+	case "cap-height":
+		return f.Metrics(1).CapHeight
+	case "ch-width":
+		return f.UntrackedAdvance('0', 1)
+	case "ic-width":
+		return f.UntrackedAdvance('水', 1)
+	case "ic-height":
+		const em = 1024
+		return f.VerticalAdvance(uint16(f.Glyph('水')), em) / em
+	}
+	return f.Metrics(1).XHeight
+}
+
+func (a sizeAdjustment) apply(f *font.Font) *font.Font {
+	if a.metric != "" && a.ratio >= 0 {
+		if actual := a.aspect(f); actual > 0 {
+			return f.Scaled(a.ratio / actual)
+		}
+	}
+	return f
 }

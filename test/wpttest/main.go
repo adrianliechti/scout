@@ -1,5 +1,5 @@
 // Command wpttest runs web-platform-tests (https://web-platform-tests.org)
-// testharness.js tests against scout.
+// testharness.js tests or visual reference tests against scout.
 //
 // The tests are not vendored. It needs a WPT checkout (-dir or WPT_DIR) with
 // a MANIFEST.json (./wpt manifest) and a running WPT server for it:
@@ -127,12 +127,14 @@ type testCase struct {
 	url       string // path + query, as in the manifest
 	long      bool
 	testdrive bool
+	refs      *referenceSet
 }
 
 func main() {
 	dir := flag.String("dir", os.Getenv("WPT_DIR"), "WPT checkout with MANIFEST.json (or set WPT_DIR)")
 	dirs := flag.String("dirs", strings.Join(defaultDirs, ","), "comma-separated test directories to run")
-	all := flag.Bool("all", false, "run all browser testharness and Test262 pages, including intl (overrides -dirs)")
+	reftest := flag.Bool("reftest", false, "compare rendered pages with the visual references in the WPT manifest")
+	all := flag.Bool("all", false, "run all tests of the selected kind including intl (overrides -dirs)")
 	filter := flag.String("run", "", "only run tests whose URL matches this regexp")
 	skip := flag.String("skip", "", "skip tests whose URL matches this regexp")
 	withIntl := flag.Bool("intl", false, "include internationalization and RTL tests")
@@ -168,7 +170,10 @@ func main() {
 		fatal(err)
 	}
 
-	tests, err := loadManifest(filepath.Join(root, "MANIFEST.json"), *all || *summary)
+	if *reftest && *extra != "" {
+		fatal(fmt.Errorf("-reftest needs manifest references, use -run instead of -url"))
+	}
+	tests, err := loadManifest(filepath.Join(root, "MANIFEST.json"), *all || *summary, *reftest)
 	if err != nil {
 		fatal(err)
 	}
@@ -300,7 +305,9 @@ func main() {
 				}
 				timeout = time.Duration(float64(timeout) * *mult)
 				var r testResult
-				if t.testdrive && *useWebDriver {
+				if t.refs != nil {
+					r = runReference(t, testURL(t, *host), timeout, transport)
+				} else if t.testdrive && *useWebDriver {
 					r = runOneWebDriver(t, testURL(t, *host), timeout, wd)
 				} else {
 					r = runOne(t, testURL(t, *host), timeout, transport, *verbose)
@@ -339,7 +346,7 @@ func main() {
 // minus the jsshell and ShadowRealm scopes, which browsers do not run, and
 // the WebSocket-over-HTTP/3 variants, which need wpt serve's optional QUIC
 // server.
-func loadManifest(path string, includeTest262 bool) ([]testCase, error) {
+func loadManifest(path string, includeTest262, reftest bool) ([]testCase, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%w (generate it with ./wpt manifest)", err)
@@ -373,6 +380,9 @@ func loadManifest(path string, includeTest262 bool) ([]testCase, error) {
 			if err := json.Unmarshal(v, &entries, wire.Decode); err != nil {
 				return err
 			}
+			if len(entries) < 1 {
+				return fmt.Errorf("%s: missing file hash", p)
+			}
 			for _, e := range entries[1:] { // entries[0] is the file hash
 				var item []jsontext.Value
 				if err := json.Unmarshal(e, &item, wire.Decode); err != nil || len(item) < 2 {
@@ -385,10 +395,19 @@ func loadManifest(path string, includeTest262 bool) ([]testCase, error) {
 					Testdriver bool   `json:"testdriver"`
 					JSShell    bool   `json:"jsshell"`
 				}
-				_ = json.Unmarshal(item[1], &extras, wire.Decode)
+				if err := json.Unmarshal(item[len(item)-1], &extras, wire.Decode); err != nil {
+					return fmt.Errorf("%s: bad metadata: %w", p, err)
+				}
 				tc := testCase{path: p, url: "/" + p, long: extras.Timeout == "long", testdrive: extras.Testdriver}
 				if u != nil {
 					tc.url = "/" + strings.TrimPrefix(*u, "/")
+				}
+				if reftest {
+					var err error
+					tc.refs, err = parseReferences(item)
+					if err != nil {
+						return fmt.Errorf("%s: %w", p, err)
+					}
 				}
 				if extras.JSShell || strings.Contains(tc.url, ".shadowrealm") || strings.Contains(tc.url, "wpt_flags=websocket-h3") {
 					continue
@@ -401,7 +420,9 @@ func loadManifest(path string, includeTest262 bool) ([]testCase, error) {
 	// WPT serves Test262 as generated testharness pages. Use the manifest
 	// URL for each one, not the path of its JavaScript source.
 	kinds := []string{"testharness"}
-	if includeTest262 {
+	if reftest {
+		kinds = []string{"reftest"}
+	} else if includeTest262 {
 		kinds = append(kinds, "test262")
 	}
 	for _, kind := range kinds {
@@ -749,7 +770,7 @@ func summarize(w io.Writer, tests []testCase, results []testResult, elapsed time
 		for _, a := range []*agg{g, &all} {
 			a.tests++
 			switch r.Status {
-			case "OK":
+			case "OK", "PASS", "FAIL":
 				a.ok++
 			case "TIMEOUT":
 				a.timeout++
@@ -769,13 +790,13 @@ func summarize(w io.Writer, tests []testCase, results []testResult, elapsed time
 			}
 			if n == 0 {
 				n = 1
-				if r.Status == "OK" {
+				if r.Status == "OK" || r.Status == "PASS" {
 					p = 1
 				}
 			}
 			a.pass += p
 			a.total += n
-			if p == n && r.Status == "OK" {
+			if p == n && (r.Status == "OK" || r.Status == "PASS") {
 				a.allPass++
 			}
 		}

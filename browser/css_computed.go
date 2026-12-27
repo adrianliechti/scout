@@ -164,6 +164,11 @@ func (c *Context) cssResolvedValue(n *html.Node, pseudo, name string) string {
 		}
 	}
 	switch name {
+	case "animation-duration":
+		// CSSOM resolves auto to zero only on the single default timeline.
+		if strings.Contains(v, "auto") && c.cssGet(es, "animation-timeline") == "auto" {
+			return strings.ReplaceAll(v, "auto", "0s")
+		}
 	case "text-align":
 		if v == "-internal-center" {
 			return "center"
@@ -278,6 +283,15 @@ func (c *Context) cssIsFlexOrGridItem(es *cssElemStyle) bool {
 
 // cssComputedShorthand serializes a shorthand from its computed longhands.
 func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
+	get := func(l string) string { return c.cssComputedValue(es.n, es.pseudo, l) }
+	switch name {
+	case "transition":
+		return cssComputedTransition(get)
+	case "animation":
+		return cssComputedAnimation(get)
+	case "animation-range":
+		return cssAnimationRangeText(get("animation-range-start"), get("animation-range-end"))
+	}
 	if longs := cssBlockShorthands[name]; longs != nil {
 		vals := make([]string, len(longs))
 		for i, l := range longs {
@@ -300,7 +314,6 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 		}
 		return vals[0] + " " + vals[1]
 	}
-	get := func(l string) string { return c.cssComputedValue(es.n, es.pseudo, l) }
 	switch name {
 	case "all":
 		return "" // as Chrome
@@ -383,31 +396,6 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 		return cssComputedFont(get)
 	case "font-variant":
 		return cssComputedFontVariant(get)
-	case "transition":
-		return cssComputedTransition(get)
-	case "animation":
-		return cssComputedAnimation(get)
-	case "animation-range":
-		start := cssSplitTopCommas(get("animation-range-start"))
-		end := cssSplitTopCommas(get("animation-range-end"))
-		if len(start) != len(end) {
-			return ""
-		}
-		for i, v := range start {
-			first, _, _ := strings.Cut(v, " ")
-			switch first {
-			case "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing":
-				if end[i] == first {
-					continue
-				}
-			default:
-				if end[i] == "normal" || end[i] == "100%" {
-					continue
-				}
-			}
-			start[i] += " " + end[i]
-		}
-		return strings.Join(start, ", ")
 	case "columns":
 		if v := cssJoin(cssUnless(get("column-width"), "auto"), cssUnless(get("column-count"), "auto")); v != "" {
 			return v
@@ -1011,7 +999,7 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	fst := c.cssGet(es, "font-style")
 	fams := lyFamilies(c.cssGet(es, "font-family"))
 	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
-	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size), fontFeatures{}); wf != nil {
+	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size), fontFeatures{adjust: parseSizeAdjustment(c.cssGet(es, "font-size-adjust"))}); wf != nil {
 		f = wf
 	}
 	// A face added to document.fonts can also replace the fallback.
@@ -1368,7 +1356,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 		// colors compute; a paint server's url() resolves, unless it is
 		// a fragment of this document
 		var parts []string
-		for _, p := range cssSplitSpaces(cssTrimWS(cssParseComponents(spec))) {
+		for _, p := range cssSplitSeq(cssTrimWS(cssParseComponents(spec)), tkWhitespace) {
 			t := cssSerializeValues(p)
 			switch {
 			case len(p) != 1 || p[0].isIdent("none") || p[0].isIdent("context-fill") || p[0].isIdent("context-stroke"):
@@ -1499,7 +1487,7 @@ func (c *Context) cssCompute(es *cssElemStyle, prop string) string {
 	case pkImage:
 		return c.cssComputeImages(es, spec, base)
 	case pkTime:
-		return cssComputeTimes(spec)
+		return c.cssComputeTimes(es, spec, strings.HasSuffix(prop, "-duration"))
 	}
 	return c.cssComputeAny(es, prop, spec, base)
 }
@@ -1534,31 +1522,52 @@ func cssComputeMathValue(v *cssValue) (string, bool) {
 	default:
 		return "", false
 	}
-	x, ok := cl.eval(func(float64, string) (float64, bool) { return 0, false })
+	x, ok := cl.eval(nil)
 	if !ok || math.IsNaN(x) || math.IsInf(x, 0) {
 		return "", false
 	}
 	return cssNum(x) + unit, true
 }
 
-// cssComputeTimes computes the math functions of a <time> list to seconds.
-func cssComputeTimes(spec string) string {
-	if !strings.Contains(spec, "(") {
+// cssComputeTimes converts time lists to seconds. Delays may be negative,
+// while a duration calculated below zero clamps at computed-value time.
+func (c *Context) cssComputeTimes(es *cssElemStyle, spec string, duration bool) string {
+	if !strings.ContainsAny(spec, "mMS(") {
 		return spec
 	}
 	vals := cssParseOwned(spec)
+	unit := c.cssUnitsOf(es)
 	changed := false
 	for i := range vals {
 		v := &vals[i]
-		if !v.fn || !cssMathFunctions[strings.ToLower(v.tok.value)] {
+		var seconds float64
+		switch {
+		case v.isToken(tkDimension):
+			seconds = v.tok.num
+			if strings.EqualFold(v.tok.value, "ms") {
+				seconds /= 1000
+			}
+		case v.fn && cssMathFunctions[strings.ToLower(v.tok.value)]:
+			cl, ok := cssParseCalc(v)
+			if !ok || cl.kind() != "time" {
+				continue
+			}
+			// A time can depend on a length, e.g. sign(1em - 10px) * 1s.
+			seconds, ok = cl.eval(unit)
+			if !ok {
+				continue
+			}
+			seconds = min(seconds, cssMaxSeconds)
+			if duration {
+				seconds = max(0, seconds)
+			} else {
+				seconds = max(-cssMaxSeconds, seconds)
+			}
+		default:
 			continue
 		}
-		if cl, ok := cssParseCalc(v); ok && cl.kind() == "time" {
-			if s, ok := cl.eval(nil); ok {
-				*v = cssValue{tok: cssTk{typ: tkDelim, value: cssNum(math.Max(0, s)) + "s"}}
-				changed = true
-			}
-		}
+		*v = cssValue{tok: cssTk{typ: tkDelim, value: cssNum(seconds) + "s"}}
+		changed = true
 	}
 	if !changed {
 		return spec
@@ -1665,6 +1674,12 @@ func cssCalcPct(v *cssValue, unit func(x float64, u string) (float64, bool)) (st
 }
 
 func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.URL) string {
+	switch prop {
+	case "animation-iteration-count":
+		return c.cssIterationCounts(es, spec)
+	case "transition-timing-function", "animation-timing-function":
+		return c.cssComputeEasings(es, spec)
+	}
 	if strings.Contains(spec, "url(") || strings.Contains(spec, "image-set(") {
 		return c.cssResolveURLs(es, spec, base)
 	}
@@ -1687,7 +1702,13 @@ func (c *Context) cssComputeAny(es *cssElemStyle, prop, spec string, base *url.U
 		hasLen = cssHasRelLengthMemo.get(spec, func(s string) bool { return cssHasRelLength(s) })
 	}
 	if hasLen {
-		return c.cssComputeLengths(es, spec, false)
+		computed := c.cssComputeLengths(es, spec, false)
+		if prop == "animation-range-start" || prop == "animation-range-end" {
+			if s, ok := cssAnimationRange(cssParseComponents(computed), prop == "animation-range-end"); ok {
+				return s
+			}
+		}
+		return computed
 	}
 	return spec
 }
@@ -2790,7 +2811,7 @@ func (c *Context) cssTransformCompose(es *cssElemStyle, spec string, bw, bh floa
 			return fail()
 		}
 		var args []cssValue
-		for _, a := range cssSplitCommas(f.children) {
+		for _, a := range cssSplitSeq(f.children, tkComma) {
 			a = cssTrimWS(a)
 			if len(a) != 1 {
 				return fail()
@@ -2808,9 +2829,26 @@ func (c *Context) cssTransformCompose(es *cssElemStyle, spec string, bw, bh floa
 			case v.isToken(tkPercentage):
 				return v.tok.num / 100, true
 			case v.fn:
-				if cl, ok := cssParseCalc(v); ok && cl.opaque == "" && cl.isNum {
-					return cl.terms[""], true
+				// Ratios of lengths can be numbers that still depend on
+				// the viewport or font, e.g. scale(calc(25vh / 200px)).
+				cl, ok := cssParseCalc(v)
+				if !ok {
+					return 0, false
 				}
+				kind := cl.kind()
+				if kind != "number" && kind != "percentage" {
+					return 0, false
+				}
+				n, ok := cl.eval(func(x float64, u string) (float64, bool) {
+					if u == "%" {
+						return x, true
+					}
+					return c.cssLengthPx(es, &cssValue{tok: cssTk{typ: tkDimension, num: x, value: u}}, fs, -1)
+				})
+				if kind == "percentage" {
+					n /= 100
+				}
+				return n, ok && !math.IsNaN(n) && !math.IsInf(n, 0)
 			}
 			return 0, false
 		}

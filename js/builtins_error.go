@@ -34,7 +34,6 @@ func (r *Runtime) initSymbol() {
 	}, func(r *Runtime, args []Value, nt *Object) Value {
 		panic(r.newTypeError("Symbol is not a constructor"))
 	}, proto)
-	ctor.flags &^= objConstructor
 	r.symbolCtor = ctor
 	r.setOwn(r.global, atomSymbol, objVal(ctor), propHidden)
 	wk := []struct {
@@ -159,10 +158,6 @@ func (r *Runtime) initErrors() {
 			case errSuppressed:
 				msgIdx = 2
 			}
-			if kind == errSuppressed {
-				r.addProp(o, atomError2, arg(args, 0), propHidden)
-				r.addProp(o, atomSuppressed, arg(args, 1), propHidden)
-			}
 			if m := arg(args, msgIdx); !m.IsUndefined() {
 				msg := r.toString(m)
 				if kind == errType {
@@ -170,7 +165,10 @@ func (r *Runtime) initErrors() {
 				}
 				r.addProp(o, atomMessage, strVal(msg), propHidden)
 			}
-			if opts := arg(args, msgIdx+1); opts.IsObject() && r.hasProperty(opts.obj(), atomCause) {
+			if kind == errSuppressed {
+				r.addProp(o, atomError2, arg(args, 0), propHidden)
+				r.addProp(o, atomSuppressed, arg(args, 1), propHidden)
+			} else if opts := arg(args, msgIdx+1); opts.IsObject() && r.hasProperty(opts.obj(), atomCause) {
 				r.addProp(o, atomCause, r.get(opts.obj(), atomCause, opts), propHidden)
 			}
 			if kind == errAggregate {

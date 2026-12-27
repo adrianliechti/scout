@@ -43,19 +43,18 @@ func TestWebRTC(t *testing.T) {
 		{`(async () => { const pc = new RTCPeerConnection(); pc.addTransceiver('audio'); pc.addTransceiver('video', { direction: 'recvonly' });
 		   return (await pc.createOffer()).sdp.split('\r\n').filter(l => /^(m=|a=extmap:1[34] |a=(sendrecv|recvonly)|a=msid:)/.test(l)).map(l => l.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, 'T')).join('|'); })()`,
 			"m=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126|a=sendrecv|a=msid:- T|m=video 9 UDP/TLS/RTP/SAVPF 96 97 98 99 100 101 35 36 37 38 102 103 104 107 108 109 114 115 116 117 39 40 41 42 43 44 45 46 47 48 118 119 120 49|a=extmap:14 urn:ietf:params:rtp-hdrext:toffset|a=extmap:13 urn:3gpp:video-orientation|a=recvonly"},
-		// negotiation's events. ICE gathering finds no candidate and ends
-		// with the null candidate after icegatheringstatechange, in Blink's
-		// order (rtc_peer_connection.cc); Chromium measured on hosts without
-		// a usable interface stayed "gathering" instead.
+		// Wait for negotiationneeded before starting the offer. Gathering
+		// without networking still ends the m-section, then the generation.
 		{`(async () => { const pc = new RTCPeerConnection(); const ev = [];
 		   for (const t of ['negotiationneeded', 'signalingstatechange', 'icegatheringstatechange', 'icecandidate', 'iceconnectionstatechange', 'connectionstatechange'])
 		     pc.addEventListener(t, (e) => ev.push(t + (t === 'icecandidate' ? ':' + e.candidate : '') + '/' + pc.signalingState + '/' + pc.iceGatheringState));
 		   pc.createDataChannel('x');
+		   await new Promise(r => pc.addEventListener('negotiationneeded', r, { once: true }));
 		   await pc.setLocalDescription(await pc.createOffer());
 		   ev.push('sld/' + pc.sctp.state + '/' + pc.sctp.maxMessageSize + '/' + pc.sctp.transport.iceTransport.gatheringState);
 		   await new Promise((r) => setTimeout(r, 200));
 		   return ev.join(' ') + ' ' + pc.iceConnectionState + '/' + pc.connectionState; })()`,
-			"negotiationneeded/stable/new signalingstatechange/have-local-offer/new sld/connecting/Infinity/new icegatheringstatechange/have-local-offer/gathering icegatheringstatechange/have-local-offer/complete icecandidate:null/have-local-offer/complete new/new"},
+			"negotiationneeded/stable/new signalingstatechange/have-local-offer/new sld/connecting/Infinity/new icegatheringstatechange/have-local-offer/gathering icecandidate:[object RTCIceCandidate]/have-local-offer/gathering icegatheringstatechange/have-local-offer/complete icecandidate:null/have-local-offer/complete new/new"},
 		// two connections negotiate but never connect
 		{`(async () => { const a = new RTCPeerConnection(), b = new RTCPeerConnection(); const ev = [];
 		   b.ontrack = (e) => ev.push('track:' + e.track.kind + '/' + e.streams.length + '/' + e.transceiver.mid);

@@ -47,6 +47,10 @@ type loopFrame struct {
 	// (nil: there are none). The loop stops it: whoever waits for the frame
 	// needn't wake up before it is done.
 	late *time.Ticker
+	// Before takes the window's scroll position before layout. Frames off
+	// the loop can see newer input during layout, even in the same clock tick.
+	reading  atomic.Bool // the loop has started Before
+	advanced bool        // raster saw a later position (under the Compositor's mu)
 	// set on the loop, with the Compositor's mu held: ran, the frame ran
 	// (a frame off the loop then gives way to it)
 	ran atomic.Bool
@@ -73,6 +77,7 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 		if c != nil && !(o.Live && c.renderBlocked()) {
 			// the window's scroll position and the layout, before the
 			// frames off the loop give way (they paint meanwhile)
+			q.reading.Store(true)
 			if o.Before != nil {
 				o.Before(c)
 			}
@@ -89,7 +94,7 @@ func (cp *Compositor) queue(o CompositeOptions) *loopFrame {
 			q.err = errors.New("composite: no document")
 			return
 		}
-		q.f, q.err = cp.frame(c, o)
+		q.f, q.err = cp.frame(c, o, q.advanced)
 	}, func(panicked any) {
 		if panicked != nil {
 			cp.mu.Lock()
@@ -131,14 +136,17 @@ func (cp *Compositor) wait(q *loopFrame) {
 func (cp *Compositor) take(q *loopFrame) (CompositorFrame, error) {
 	cp.mu.Lock()
 	cp.more = false
-	readings, fades := cp.readings, cp.fades
-	cp.readings, cp.fades = nil, nil
+	readings, fades, overlays := cp.readings, cp.fades, cp.overlays
+	cp.readings, cp.fades, cp.overlays = nil, nil, nil
 	cp.mu.Unlock()
 	for _, r := range readings { // (the page goes on meanwhile)
 		r.finish()
 	}
 	if q.err != nil {
 		return CompositorFrame{}, q.err
+	}
+	if overlays != nil {
+		overlays(&q.f)
 	}
 	for _, d := range fades {
 		c := &q.f.Contents[d.at]
@@ -163,10 +171,10 @@ type compSnap struct {
 	commit, gen uint64
 	y           float64 // the viewport's scroll position (reach)
 	tree        *layout.Tree
-	// items are the display items of the document layers that frames off
-	// the loop paint (not those that paint what is below them, or the
-	// parts of frames and videos)
-	items map[*compLayer][]layout.DisplayItem
+	// items are the display items of document layers for scrolling and,
+	// for overlays, the fixed layers painted after the GPU read completes.
+	overlays bool
+	items    map[*compLayer][]layout.DisplayItem
 	// loopOnly are the areas (device px of the document) of a layer's
 	// items that only frames on the loop paint: canvases, videos, frames,
 	// live items, SVG images too large to sign
@@ -202,8 +210,8 @@ func (cp *Compositor) animating(now time.Time, changed, scrolls bool) bool {
 // snapshot leaves frames off the loop a snapshot of the frame just
 // rendered, when the layers changed since the last, or the viewport moved
 // a screen away from where it was (the images it renders are near it).
-func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options) {
-	if s := cp.snap; s != nil && s.commit == cp.commits && s.gen == cp.gen && math.Abs(cp.sy-s.y) < cp.last.ViewportHeight {
+func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options, overlays bool) {
+	if s := cp.snap; s != nil && s.commit == cp.commits && s.gen == cp.gen && (!overlays || s.overlays) && math.Abs(cp.sy-s.y) < cp.last.ViewportHeight {
 		return
 	}
 	old := cp.snap
@@ -211,7 +219,7 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 	if tree == nil || tree.Root == nil {
 		return
 	}
-	s := &compSnap{commit: cp.commits, gen: cp.gen, y: cp.sy, items: map[*compLayer][]layout.DisplayItem{},
+	s := &compSnap{commit: cp.commits, gen: cp.gen, y: cp.sy, overlays: overlays, items: map[*compLayer][]layout.DisplayItem{},
 		loopOnly: map[*compLayer][]image.Rectangle{}}
 
 	// the elements whose attributes painting reads, copied: the page may
@@ -274,29 +282,34 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 
 	// the clips, with the boxes of the clone; nil if it hasn't one
 	cloned := map[*layout.Clipping]*layout.Clipping{}
+	var slab []layout.Clipping
 	var clips func(cl *layout.Clipping) *layout.Clipping
 	clips = func(cl *layout.Clipping) *layout.Clipping {
 		if n, ok := cloned[cl]; ok {
 			return n
 		}
-		n := *cl
+		if len(slab) == 0 {
+			slab = make([]layout.Clipping, 32)
+		}
+		n := &slab[0]
+		slab = slab[1:]
+		*n = *cl
 		n.Box = box(cl.Box)
 		ok := n.Box != nil
 		if cl.Up != nil {
 			n.Up = clips(cl.Up)
 			ok = ok && n.Up != nil
 		}
-		out := &n
 		switch {
 		case !ok:
-			out = nil
+			n = nil
 		case cl.Shaped == cl:
-			n.Shaped = out
+			n.Shaped = n
 		case cl.Shaped != nil:
 			n.Shaped = clips(cl.Shaped)
 		}
-		cloned[cl] = out
-		return out
+		cloned[cl] = n
+		return n
 	}
 
 	// what the callbacks answer, for the replaced elements of the layers
@@ -306,7 +319,7 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 	sc := opt.Scale
 	reach := cp.reach()
 	for _, l := range cp.layers {
-		if l.Kind != DocumentLayer || l.backdrop || l.frameParts != nil || l.videoParts != nil {
+		if (l.Kind != DocumentLayer || l.backdrop) && !(overlays && l.Kind == FixedLayer) || l.frameParts != nil || l.videoParts != nil {
 			continue
 		}
 		items := spare[l.ID]
@@ -367,7 +380,10 @@ func (cp *Compositor) snapshot(c *Context, tree *layout.Tree, opt paint.Options)
 				}
 			}
 		}
-		s.items[l], s.loopOnly[l] = items, loopOnly
+		s.items[l] = items
+		if len(loopOnly) != 0 {
+			s.loopOnly[l] = loopOnly
+		}
 	}
 
 	urls := maps.Clone(c.lyState().images)
@@ -431,15 +447,17 @@ func (cp *Compositor) inlineSVG(b *layout.Box, opt paint.Options, sc float64) (i
 			ims[i] = cp.cache.SVG(s, kw, kh)
 		}
 	}
-	return &paint.SVG{W: sv.W, H: sv.H, Over: sv.Over, Raster: func(slice, w, h int) *image.RGBA {
+	raster := &paint.SVG{W: sv.W, H: sv.H, Over: sv.Over, Overflow: sv.Overflow}
+	raster.Raster = func(slice, w, h int) *image.RGBA {
 		im := ims[slice]
 		if im == nil || w == kw && h == kh {
 			return im
 		}
-		scaled := image.NewRGBA(image.Rect(0, 0, max(w, 1), max(h, 1)))
+		scaled := image.NewRGBA(raster.RasterBounds(w, h))
 		draw.CatmullRom.Scale(scaled, scaled.Bounds(), im, im.Bounds(), draw.Src, nil)
 		return scaled
-	}}, true
+	}
+	return raster, true
 }
 
 // copyNode returns a copy of an element without parent and siblings:
@@ -460,6 +478,7 @@ func copyNode(n *html.Node, deep bool) *html.Node {
 // meanwhile (its frame comes first), or there is no snapshot of the
 // layers as they are.
 func (cp *Compositor) raster(o CompositeOptions, q *loopFrame) (f CompositorFrame, ok bool) {
+	duringLayout := q.reading.Load()
 	x, y, scrolled := o.Window()
 	if !scrolled || q.ran.Load() {
 		return f, false // (without waiting for q's frame, which holds mu)
@@ -475,7 +494,8 @@ func (cp *Compositor) raster(o CompositeOptions, q *loopFrame) (f CompositorFram
 	vw, vh := f.ViewportWidth, f.ViewportHeight
 	x = min(max(x, 0), max(f.Width-vw, 0))
 	y = min(max(y, 0), max(f.Height-vh, 0))
-	cp.track(y, time.Now())
+	q.advanced = q.advanced || duringLayout
+	cp.track(y-f.ScrollShift, time.Now())
 	jobs := cp.jobs(o, f.TileSize, x, y, vw, vh, &f, s)
 	if len(jobs) == 0 && len(f.Drops) == 0 {
 		if cp.more {

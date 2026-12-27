@@ -26,7 +26,7 @@ func TestLoadManifestBrowserPages(t *testing.T) {
 		if all {
 			want = append([]testCase{{path: "third_party/foo.js", url: "/third_party/foo.test262.html"}}, want...)
 		}
-		got, err := loadManifest(path, all)
+		got, err := loadManifest(path, all, false)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -22,13 +22,13 @@ type scoutPage struct {
 
 	mu     sync.Mutex
 	errors []pageError
+	status int
 }
 
 func newScout(o options) *scoutPage {
-	dev := &browser.DeveloperSettings{}
-	dev.DisableCORS.Store(o.snapshot) // (as startChrome)
 	b := browser.New(browser.Options{
-		Developer:         dev,
+		SystemFonts:       o.systemFonts,
+		Transport:         o.transport,
 		ViewportWidth:     o.w,
 		ViewportHeight:    o.h,
 		NavigationTimeout: o.timeout,
@@ -43,6 +43,11 @@ func newScout(o options) *scoutPage {
 	// (color-gamut: p3) where Chrome does not.
 	pp.p.SetDeviceScaleFactor(1)
 	pp.p.Subscribe(func(ev browser.Event) {
+		if n, ok := ev.(browser.NavigatedEvent); ok && !n.SameDocument {
+			pp.mu.Lock()
+			pp.status = n.Status
+			pp.mu.Unlock()
+		}
 		if e, ok := ev.(browser.ExceptionEvent); ok {
 			stack := e.Stack
 			// the stack repeats the message on its first line
@@ -74,12 +79,20 @@ func (pp *scoutPage) load(ctx context.Context, o options, url string) error {
 	lctx, cancel := context.WithTimeout(ctx, o.timeout)
 	err := pp.p.Navigate(lctx, url)
 	cancel()
-	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && o.recording == "" {
 		fmt.Fprintf(errOut, "pagecompare: scout: no load event after %s, comparing anyway\n", o.timeout)
 	} else if err != nil {
 		return err
 	}
-	return sleep(ctx, o.wait)
+	if err := sleep(ctx, o.wait); err != nil {
+		return err
+	}
+	pp.mu.Lock()
+	defer pp.mu.Unlock()
+	if pp.status >= 400 {
+		return fmt.Errorf("document returned HTTP %d", pp.status)
+	}
+	return nil
 }
 
 // eval evaluates an expression that returns a string. It works with the
@@ -159,6 +172,7 @@ const snapshotJS = `((scripted) => {
       else if (s.textContent.trim()) inline.push(s.textContent);
     } catch (e) {}
   }
+  const baseURL = document.baseURI;
   for (const s of document.querySelectorAll(scripted ? 'script, base, noscript' : 'script, base')) s.remove();
   // (through Element.prototype: a bot check may trap an element's own
   // properties, as walmart.com's does on an iframe, whose attributes is
@@ -174,9 +188,13 @@ const snapshotJS = `((scripted) => {
   for (const f of document.querySelectorAll('iframe')) f.setAttribute('sandbox', '');
   const head = document.head || document.documentElement;
   const base = document.createElement('base');
-  base.href = document.baseURI;
+  base.href = baseURL;
   head.prepend(base);
-  const dt = document.doctype ? '<!DOCTYPE ' + document.doctype.name + '>' : '';
+  const d = document.doctype;
+  const quoted = s => s.includes('"') ? "'" + s + "'" : '"' + s + '"';
+  const dt = d ? '<!DOCTYPE ' + d.name +
+    (d.publicId ? ' PUBLIC ' + quoted(d.publicId) : d.systemId ? ' SYSTEM' : '') +
+    (d.systemId ? ' ' + quoted(d.systemId) : '') + '>' : '';
   return JSON.stringify({ html: dt + document.documentElement.outerHTML, links, inline });
 })`
 
@@ -194,6 +212,7 @@ type snap struct {
 	html   string
 	sheets []sheetSrc
 	errors []pageError
+	status int
 }
 
 // snapshot loads url in scout (scripts per o.noJS) and returns static HTML.
@@ -232,7 +251,7 @@ func snapshot(ctx context.Context, o options, url string) (snap, error) {
 		}
 		end += at
 		src := sheetSrc{URL: href, Text: s.html[at+len(marker) : end]}
-		if text, ok := fetchCSS(ctx, href); ok {
+		if text, ok := fetchCSS(ctx, o.transport, href); ok {
 			src.Text, src.Raw = text, true
 			body := absCSS(text, href)
 			body = strings.ReplaceAll(body, "</style", `<\/style`)

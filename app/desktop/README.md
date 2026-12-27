@@ -22,7 +22,7 @@ task test            # run the window and engine tests
 ```
 
 On Apple silicon Macs, the desktop build and the Homebrew `scout-app`
-cask use Metal for WebGL 1 and 2. The build sets the `metal` Go tag
+cask use Metal for WebGPU and WebGL 1 and 2. The build sets the `metal` Go tag
 automatically. If Metal cannot open a device, Scout draws in software.
 
 On macOS, `task setup:signing` creates a **Scout** identity in Keychain
@@ -52,6 +52,41 @@ Links from other apps open in regular tabs. When launching Scout, the
 first link replaces the start page. Opening a local HTML or XHTML file
 allows Scout to load that document for this session. Other local files
 remain subject to the [developer settings](#developer).
+
+## Audio and video
+
+WebRTC and device access are separate, opt-in [Privacy settings](#privacy).
+Ordinary audio and video playback works with both turned off.
+
+Scout plays supported files and camera or microphone preview streams
+through `<audio>` and `<video>`. Capture uses AVFoundation on macOS and
+Media Foundation on Windows. Scout asks for camera and microphone access
+for each document. After access is granted, the page can list the permitted
+inputs by name and select one with a `deviceId` constraint. Microphones and
+cameras are sorted by name within each group. With no device preference,
+Scout uses the system default. Each site gets its own device identifiers
+for the session. The default microphone uses the identifier `default`.
+
+A page can connect a microphone to a Web Audio analyser for a live level
+meter or record a single audio track with `MediaRecorder`. Scout packages
+the native audio packets as Opus in WebM on macOS and AAC in MP4 on
+Windows. Pages can also request MP4 for Opus. The recorder buffers up to
+16 MiB between chunks. For longer recordings, pass a timeslice to
+`start()` or periodically call `requestData()`.
+
+WebRTC calling is experimental. Scout uses IPv4 and IPv6 ICE, STUN, TURN
+and DTLS-SRTP. TURN supports UDP, TCP and TLS connections to the relay.
+An ICE restart gathers a new path for the existing call. Scout receives
+H.264 video and Opus audio. Both desktop platforms
+can send H.264 video. macOS sends Opus audio. Windows needs the peer to
+negotiate G.711 PCMU to send microphone audio.
+
+Scout can request and resend missing video packets when the peer negotiates
+NACK feedback. PCMU reception and adaptive congestion control remain
+unavailable. Data channels, screen sharing,
+video recording, simulcast and encoded media transforms for
+application-level end-to-end encryption are unavailable. Closing the
+tab releases its capture devices.
 
 ## Viewing PDFs
 
@@ -83,6 +118,19 @@ clear them. For downloads, Scout can ask for a destination each time
 (the default) or save to your Downloads folder.
 
 ### Privacy
+
+Both calling options start off in regular and private windows.
+
+- **Allow WebRTC peer connections** (`webrtc`) lets sites connect to
+  peers over the network. It does not give sites access to your devices.
+- **Let sites request camera and microphone access** (`media_capture`)
+  lets Scout ask for permission before sharing a device. This also works
+  for local previews and audio recording with WebRTC off. When disabled,
+  sites see an empty device list and cannot start capture.
+
+For a two-way video call, turn on both options, save, and reload the
+calling page. Turning either option off stops the corresponding active
+connections or capture streams as soon as you save.
 
 All [content filters](../../README.md#content-blocking) and automatic
 cookie responses start off. Scout downloads only the selected lists.
@@ -213,7 +261,9 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
   },
   "privacy": {
     "cookie_banners": true,
-    "cookie_consent": false
+    "cookie_consent": false,
+    "webrtc": false,
+    "media_capture": false
   },
   "passwords": {
     "provider": "proton",
@@ -264,9 +314,16 @@ visits and runs. Set `SCOUT_CACHE` to use another directory, or
 
 ### What pages see of the computer
 
-Scout identifies itself as `Mozilla/5.0 (Macintosh) Scout/1.0.0` on macOS
-and `Mozilla/5.0 (Windows NT 10.0) Scout/1.0.0` on Windows. On Windows 11,
-Scout keeps `Windows NT 10.0` for compatibility,
+Scout identifies itself as
+`Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Scout/1.0.0 Safari/605.1.15 (like Chrome/159.0.0.0)`
+on macOS, and with `(Windows NT 10.0)` on Windows. Like Chrome and Edge, it
+has the `AppleWebKit` and `Safari` tokens only for compatibility: without
+them Google serves old versions of its home page and sign-in. WebKit has
+said `605.1.15` since 2018, whatever its version. The comment at the end is for
+Teams. Scout keeps its own engine and omits Chromium client hints. It
+doesn't pose as Chrome, which
+[Google sign-in rejects](https://developers.googleblog.com/2020/08/guidance-for-our-effort-to-block-less-secure-browser-and-apps.html).
+On Windows 11, Scout keeps `Windows NT 10.0` for compatibility,
 [as Edge does](https://learn.microsoft.com/en-us/microsoft-edge/web-platform/user-agent-guidance/).
 Sites such as Google Accounts use the browser identity to choose a
 sign-in form. YouTube sign-in stays in the same Scout tab.
@@ -296,6 +353,8 @@ The profile keeps what you would expect a browser to remember, in
 - `Storage`: what pages store, through `browser.Options.Storage`. It
   holds cookies that have an expiry, and each origin's localStorage,
   IndexedDB databases, Cache API caches and origin private file system.
+  Scout stores OPFS files separately on disk so a site can read part of
+  a large file without loading the full file into memory.
   Session cookies, sessionStorage and service worker registrations end
   when Scout quits, as in Chrome when it doesn't restore the session.
   Changes are written within a second and when Scout quits.
@@ -303,7 +362,10 @@ The profile keeps what you would expect a browser to remember, in
 - `settings.json` holds the [settings](#settings).
 
 Set `SCOUT_PROFILE` to use another directory, or `SCOUT_PROFILE=off` to
-keep nothing on disk. Only one Scout should use a profile at a time.
+disable the persistent profile. With the disk cache enabled, OPFS then
+uses temporary files in the cache directory until Scout quits. Set
+`SCOUT_CACHE=off` as well to disable the HTTP cache and keep OPFS in
+memory. Only one Scout should use a profile at a time.
 
 File › New Private Window (⇧⌘N, Ctrl+Shift+N) opens a window with dark
 bars and a Private badge. As with Chrome's incognito windows, its tabs
@@ -507,24 +569,57 @@ The engine renders a magnified page at the window's scale with
 shown first. go-shell's `ZoomCommands` gives the View menu's zoom items to
 Scout rather than zooming the window's interface.
 
+### Find in page
+
+File › Find… (⌘F; Ctrl+F on Windows) opens a bar under the toolbar, as in
+Safari. The page dims around the matches: the current one is yellow, the
+others are outlined. Return and ⇧Return, or ⌘G and ⇧⌘G, go to the next
+and the previous match, around the ends of the page. Begins with finds the
+text only at the start of a word. Escape or Done closes the bar and leaves
+the match selected.
+
+The search covers the text that shows, also in frames and shadow trees, but
+not what is typed in form fields. Case makes no difference, and neither do
+accents that the search text lacks: "uber" finds "Über". The matches follow
+the page as it changes. Each tab has its own search, which ends when the tab
+goes to another page. The engine's part is `browser.Context.Find`.
+
 ### Shortcuts
+
+The keys are Chrome's on each platform.
 
 | Action | macOS | Windows |
 |---|---|---|
-| New / close tab | ⌘T / ⌘W | Ctrl+T / Ctrl+W |
+| New / close tab | ⌘T / ⌘W | Ctrl+T / Ctrl+W or Ctrl+F4 |
+| Reopen closed tab | ⇧⌘T | Ctrl+Shift+T |
+| Next / previous tab | ⌃Tab, ⌥⌘→ or ⇧⌘] / ⌃⇧Tab, ⌥⌘← or ⇧⌘[ | Ctrl+Tab or Ctrl+PgDn / Ctrl+Shift+Tab or Ctrl+PgUp |
+| First to eighth / last tab | ⌘1 to ⌘8 / ⌘9 | Ctrl+1 to Ctrl+8 / Ctrl+9 |
 | New window | ⌘N | Ctrl+N |
-| Address bar | ⌘L | Ctrl+L or Alt+D |
+| New private window | ⇧⌘N | Ctrl+Shift+N |
+| Address bar | ⌘L or ⌥⌘F | Ctrl+L, Ctrl+K, Ctrl+E, Alt+D or F6 |
+| Open what the address bar has in a new tab | ⌘Return (behind) | Alt+Enter (in front) |
+| Link in a new tab / in front | ⌘-click or middle-click / ⇧⌘-click | Ctrl+click or middle-click / Ctrl+Shift+click |
+| Link in a new window | ⇧-click | Shift+click |
+| Back / forward | ⌘[ or ⌘← / ⌘] or ⌘→ | Alt+Left / Alt+Right |
+| Home page | ⇧⌘H | Alt+Home |
+| Reload tab | ⌘R | Ctrl+R or F5 |
+| Stop loading | Esc | Esc |
+| Find in page | ⌘F | Ctrl+F or F3 |
+| Find next / previous | ⌘G / ⇧⌘G | Ctrl+G or F3 / Ctrl+Shift+G or Shift+F3 |
 | Select all | ⌘A | Ctrl+A |
 | Cut / copy / paste | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V |
-| Back / forward | ⌘[ / ⌘] | Alt+Left / Alt+Right |
-| Show all history | ⌘Y | Ctrl+H |
-| Settings | ⌘, | Ctrl+, |
-| New private window | ⇧⌘N | Ctrl+Shift+N |
-| Export as PDF / image | ⌘P / ⇧⌘S | Ctrl+P / Ctrl+Shift+S |
-| Reload tab | ⌘R | Ctrl+R or F5 |
 | Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
 | Actual size | ⌘0 | Ctrl+0 |
+| Show all history | ⌘Y | Ctrl+H |
+| Clear history | ⇧⌘⌫ | Ctrl+Shift+Delete |
+| Open PDF | ⌘O | Ctrl+O |
+| Export as PDF / image | ⌘P / ⇧⌘S | Ctrl+P / Ctrl+Shift+S |
+| Settings | ⌘, | Ctrl+, |
 | Toggle Scout's inspector | ⌥⌘I | Ctrl+Shift+I or F12 |
+| Console | ⌥⌘J | Ctrl+Shift+J |
+
+A window reopens up to 25 closed tabs, each at the address it showed. A
+private window keeps none.
 
 The start page shows [Scout](../../internal/engine/standing.svg) above a search field
 and follows the window's light or dark appearance. Its tab and the app

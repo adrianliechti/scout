@@ -120,3 +120,80 @@ func TestParseInvalid(t *testing.T) {
 		}
 	}
 }
+
+// These forms start as valid expressions. Only the enclosing assignment
+// or arrow tells the parser which rules to apply.
+func TestCoverGrammar(t *testing.T) {
+	for _, src := range []string{
+		`0, [...xs,] = []`,
+		`0, {...x,} = {}`,
+		`([{...x,}]) => 1`,
+		`async (...args,) => 1`,
+		`async (x = await) => 1`,
+		`async (x = {await}) => 1`,
+		`async (x = (...await) => 1) => 1`,
+		`async (x = await => 1) => 1`,
+		`async () => { (x = await/r/g) => 1 }`,
+		`function* g() { (x = yield) => 1 }`,
+		`function* g() { (x = yield y, z = function*(){yield 0}) => 1 }`,
+		`class C { #x; f(){ return #x in () => 1 } }`,
+		`a && async () => 1`,
+		`a ** () => 1`,
+		`new () => 1`,
+		`!() => 1`,
+		`async function f(){return await x ** 2}`,
+	} {
+		if _, err := Parse(src, Options{}); err == nil {
+			t.Errorf("accepted %q", src)
+		}
+	}
+	for _, src := range []string{
+		`0, [...xs,], {...o,}, async(...args,)`,
+		`[...xs] = []; ({...x} = {})`,
+		`async (x, y,) => 1`,
+		`async (x = {await:1}, y = o.await) => x`,
+		`async (x = () => await, y = function(await){}) => x`,
+		`async (x = async () => await f()) => x`,
+		`function* g() {yield; (x = function*(){yield 0}) => x}`,
+		`async function f(){await 0; (x = () => 0) => x; return (await x) ** 2}`,
+		`class C { #x; f(){ return #x in (() => 1) } }`,
+		`a && (async () => 1)`,
+	} {
+		if _, err := Parse(src, Options{}); err != nil {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+}
+
+func TestDeclarationContexts(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		opts Options
+		ok   bool
+	}{
+		{`for (var k \u0069n obj) { }`, Options{}, false},
+		{`for (k i\u006e obj) { }`, Options{}, false},
+		{`for (let k o\u0066 list) { }`, Options{}, false},
+		{`try {} catch (let) {}`, Options{}, true},
+		{`try {} catch ({x: let}) {}`, Options{}, true},
+		{`"use strict"; try {} catch (let) {}`, Options{}, false},
+		{`try {} catch ([let]) {}`, Options{Module: true}, false},
+		{`const {x: let} = obj`, Options{}, false},
+		{`"use strict"; using x = null`, Options{}, false},
+		{`{ using x = null }`, Options{}, true},
+		{`using x = null`, Options{Module: true}, true},
+		{`using x = null`, Options{AllowReturn: true}, true},
+		{"import './x.js'\nwith { type: 'json' };", Options{Module: true}, true},
+		{"export * from './x.js'\nwith {};", Options{Module: true}, true},
+		{"class A { get\n*f(){} static set\n*g(){} }", Options{}, true},
+		{"class A { get\nx(){} set\nx(y){} }", Options{}, true},
+		{`class A { static { (function await(await){}); (function* await(){}); } }`, Options{}, true},
+		{`class A { static { (function await(){}); } }`, Options{Module: true}, false},
+		{`class A { static { await: 0; } }`, Options{}, false},
+		{`class A { static { (x = await) => 0; } }`, Options{}, false},
+	} {
+		if _, err := Parse(tc.src, tc.opts); (err == nil) != tc.ok {
+			t.Errorf("%s with %+v: want valid=%t, got %v", tc.src, tc.opts, tc.ok, err)
+		}
+	}
+}

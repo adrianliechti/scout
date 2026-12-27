@@ -7,6 +7,27 @@ import (
 	"unicode/utf16"
 )
 
+// interpreted returns re without what is known of how matches start, so that
+// nothing but the program decides.
+func interpreted(re *Regexp) *Regexp {
+	plain := &Regexp{ngroups: re.ngroups, names: re.names, flags: re.flags, unicode: re.unicode,
+		prog: re.prog, classes: re.classes, lits: re.lits, brefs: re.brefs, nregs: re.nregs}
+	plain.once.Do(func() {})
+	for i := range plain.code {
+		plain.code[i].uses.Store(-1)
+	}
+	return plain
+}
+
+// generated returns a regular expression with its program.
+func generated(pattern, flags string) (*Regexp, error) {
+	re, err := Compile(utf16.Encode([]rune(pattern)), flags)
+	if err == nil {
+		re.once.Do(re.generate)
+	}
+	return re, err
+}
+
 func randomPattern(rnd *rand.Rand, depth int) string {
 	atoms := []string{"a", "b", "c", "[ab]", "[^a]", ".", "\\w", "\\b", "^", "$", "(?=a)", "(?!b)", "(?<=a)", "é", "\\u{1f600}", "\\W", "ab", ""}
 	if depth <= 0 {
@@ -32,13 +53,11 @@ func TestFilters(t *testing.T) {
 	for range 20000 {
 		pattern := randomPattern(rnd, 4)
 		flags := []string{"", "i", "u", "m", "iu", "s"}[rnd.Intn(6)]
-		re, err := Compile(utf16.Encode([]rune(pattern)), flags)
+		re, err := generated(pattern, flags)
 		if err != nil {
 			continue
 		}
-		plain := *re
-		plain.prefix, plain.required = lit{}, lit{}
-		plain.useFirst, plain.anchored, plain.ahead = false, false, nil
+		plain := interpreted(re)
 		if re.ahead != nil {
 			filters++
 		}
@@ -60,7 +79,7 @@ func TestFilters(t *testing.T) {
 				u = []uint16{}
 			}
 			var m, p Machine
-			got, want := m.Exec(re, s, u, start, sticky, nil), p.Exec(&plain, s, u, start, sticky, nil)
+			got, want := m.Exec(re, s, u, start, sticky, nil), p.Exec(plain, s, u, start, sticky, nil)
 			if !slices.Equal(got, want) {
 				t.Fatalf("/%s/%s of %q %x from %d (sticky: %v): %v, want %v", pattern, flags, s, u, start, sticky, got, want)
 			}
@@ -68,5 +87,31 @@ func TestFilters(t *testing.T) {
 	}
 	if filters < 1000 {
 		t.Errorf("only %d patterns had a lookahead", filters)
+	}
+}
+
+func TestBufferBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		source, flags, input string
+		want                 []int
+	}{
+		{`\A.\z`, "mu", "😀", []int{0, 2}},
+		{`\Ax`, "mu", "\nx", nil},
+		{`x\z`, "mv", "x\n", nil},
+		{`\Z`, "u", "x\r\n", []int{1, 1}},
+		{`\Z`, "v", "x\n\n", []int{2, 2}},
+		{`\Z`, "mu", "x\ny\u2028", []int{3, 3}},
+		{`\Z`, "u", "", []int{0, 0}},
+		{`x\r\Z\n`, "u", "x\r\n", []int{0, 3}},
+		{`(?<=x\Z).`, "sv", "x\u2029", []int{1, 2}},
+		{`\A\Z\z`, "m", "AZz", []int{0, 3}},
+	} {
+		re, err := Compile(utf16.Encode([]rune(tc.source)), tc.flags)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := re.Match(utf16.Encode([]rune(tc.input)), 0, false, nil); !slices.Equal(tc.want, got) {
+			t.Errorf("/%s/%s on %q: %v, want %v", tc.source, tc.flags, tc.input, got, tc.want)
+		}
 	}
 }

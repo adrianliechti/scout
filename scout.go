@@ -25,6 +25,7 @@ const (
 	// (CDP, Chromium error messages, navigator.userAgentData, client hints).
 	UserAgent = ChromeUserAgent
 
-	ChromeUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+	ChromeVersion   = "159.0.0.0"
+	ChromeUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + ChromeVersion + " Safari/537.36"
 	SafariUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15"
 )

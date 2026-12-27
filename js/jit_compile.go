@@ -339,26 +339,6 @@ func (j jitJob) compile(background bool) bool {
 	return true
 }
 
-// jumps returns whether an instruction jumps to in.a and in.b, and whether
-// the next one follows it.
-func jumps(in *instr) (a, b, next bool) {
-	switch in.op {
-	case OpJmp:
-		return true, false, false
-	case OpGosub: // (a finally block comes back by OpRet)
-		return true, false, true
-	case OpJmpFalse, OpJmpTrue, OpJmpFalseKeep, OpJmpTrueKeep, OpJmpNotNullishKeep, OpJmpNullish, OpTry, OpResume, OpFieldInit:
-		return true, false, true
-	case OpWithGet, OpWithGetRef, OpWithPut, OpWithDelete, OpForInNext, OpIterNext, OpListNext, OpUnpack, OpUnpackable, OpIterResult, OpAsyncIterClose, OpYieldStar:
-		return false, true, true
-	case OpYieldStarResult:
-		return true, true, true
-	case OpReturn, OpReturnUndef, OpDerivedReturn, OpThrow, OpThrowError, OpThrowConst, OpRet:
-		return false, false, false
-	}
-	return false, false, true
-}
-
 // stackEffect returns how many values in takes and leaves when the next
 // instruction follows, and the height it leaves for in.a and in.b.
 func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
@@ -400,6 +380,8 @@ func stackEffect(in *instr, sp int32) (pop, next, a, b int32) {
 		return 1, sp - 1, 0, sp
 	case OpWithGetRef:
 		return 1, sp - 1, 0, sp + 1
+	case OpWithResolve:
+		return 1, sp - 1, 0, sp + in.c
 	case OpWithPut:
 		return 2, sp - 1, 0, sp - 2
 	case OpForInNext, OpIterNext:
@@ -958,7 +940,7 @@ func (c *jitCompiler) reserve(p, f int) {
 				usedP |= 1 << e.reg
 			}
 		}
-		full := func(e *entry) bool { return false }
+		var full func(e *entry) bool
 		switch {
 		case np+p > masm.NumP:
 			full = (*entry).usesP
@@ -1506,7 +1488,7 @@ func (c *jitCompiler) exitData(pc, sp int) {
 
 func (c *jitCompiler) exitDataOf(in *instr, pc, sp int) {
 	a := c.a
-	a.Word(uint32(in.op) | uint32(in.dispatch)<<16)
+	a.Word(in.headerWord())
 	for _, v := range []int32{in.a, in.b, in.c, int32(pc), int32(sp), c.place} {
 		a.Word(uint32(v))
 	}
@@ -1544,6 +1526,8 @@ func (c *jitCompiler) step(pc int, in *instr) bool {
 	switch in.op {
 	case OpCreateDisposeStack:
 		c.locals[in.a] = local{freg: noReg}
+	case OpDisposeAsync:
+		c.locals[in.c] = local{freg: noReg}
 	}
 	c.resumes = true
 	return false

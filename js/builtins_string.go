@@ -3,7 +3,6 @@ package js
 import (
 	"math"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/adrianliechti/scout/internal/uni"
 )
@@ -773,35 +772,6 @@ func u16Runes(u []uint16) []rune {
 		out = append(out, c)
 	}
 	return out
-}
-
-func localeCompare(a, b string) int {
-	ra := utf16.Encode([]rune(a))
-	rb := utf16.Encode([]rune(b))
-	// simple: compare case-insensitively first, then by code units
-	la, lb := strings.ToLower(a), strings.ToLower(b)
-	if la != lb {
-		if la < lb {
-			return -1
-		}
-		return 1
-	}
-	for i := 0; i < len(ra) && i < len(rb); i++ {
-		if ra[i] != rb[i] {
-			// lowercase sorts before uppercase
-			if ra[i] > rb[i] {
-				return -1
-			}
-			return 1
-		}
-	}
-	switch {
-	case len(ra) < len(rb):
-		return -1
-	case len(ra) > len(rb):
-		return 1
-	}
-	return 0
 }
 
 // normalizeString implements String.prototype.normalize (UAX #15).

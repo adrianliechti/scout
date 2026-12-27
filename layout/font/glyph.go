@@ -163,6 +163,7 @@ func (f *Font) EmBox(size float64) (ascent, descent float64) {
 	if !(h > 0) || a < 0 || a > h {
 		return 0, 0
 	}
+	size = f.adjustedSize(size)
 	ascent = layoutUnit(a * size / h)
 	return ascent, layoutUnit(size) - ascent
 }

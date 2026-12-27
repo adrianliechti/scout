@@ -351,30 +351,6 @@ func rootOf(n *html.Node) *html.Node {
 	return n
 }
 
-func detach(n *html.Node) {
-	if n.Parent != nil {
-		n.Parent.RemoveChild(n)
-	}
-}
-
-func cloneNode(n *html.Node, deep bool) *html.Node {
-	c := &html.Node{
-		Type:      n.Type,
-		DataAtom:  n.DataAtom,
-		Data:      n.Data,
-		Namespace: n.Namespace,
-	}
-	if len(n.Attr) > 0 {
-		c.Attr = append([]html.Attribute(nil), n.Attr...)
-	}
-	if deep {
-		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-			c.AppendChild(cloneNode(ch, true))
-		}
-	}
-	return c
-}
-
 func newElement(tag, ns string) *html.Node {
 	if ns == "" {
 		tag = strings.ToLower(tag)
@@ -418,23 +394,6 @@ func docBody(doc *html.Node) *html.Node {
 		}
 	}
 	return nil
-}
-
-func renderNode(n *html.Node) string {
-	var sb strings.Builder
-	_ = html.Render(&sb, n)
-	return sb.String()
-}
-
-func renderChildren(n *html.Node) string {
-	var sb strings.Builder
-	if isTag(n, "template") || n.Type == html.DocumentNode {
-		// fallthrough to children rendering
-	}
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		_ = html.Render(&sb, c)
-	}
-	return sb.String()
 }
 
 func renderDocument(doc *html.Node) string {

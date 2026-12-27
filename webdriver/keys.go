@@ -7,7 +7,6 @@ import (
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/html"
-	"github.com/adrianliechti/scout/js"
 )
 
 // Modifier bits of browser.KeyInit and MouseInit (CDP's bit field).
@@ -278,11 +277,4 @@ func activationTarget(c *browser.Context) bool {
 		}
 	}
 	return false
-}
-
-func valueString(v js.Value) string {
-	if s, ok := v.AsString(); ok {
-		return s
-	}
-	return ""
 }

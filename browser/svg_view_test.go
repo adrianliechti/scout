@@ -8,6 +8,43 @@ import (
 	"testing"
 )
 
+// A viewBox alone gives a background image an aspect ratio. The icon
+// fits its positioning area even if its user coordinates are much larger.
+func TestSVGBackgroundAutoSize(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(160, 40)
+	icon := func(attrs string) string {
+		data := `<svg xmlns="http://www.w3.org/2000/svg" ` + attrs + `><rect width="100%" height="100%" fill="blue"/></svg>`
+		return "url(data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(data)) + ")"
+	}
+	loadHTML(t, p, `<!doctype html><style>
+		body { margin:0; display:flex }
+		i { width:40px; height:40px; background: `+icon(`viewBox="0 0 400 200"`)+` no-repeat center }
+		i:nth-child(2) { background-size:50% }
+		i:nth-child(3) { background-image:`+icon(`width="12"`)+` }
+		i:last-child { background-image:`+icon(`viewBox="0 0 400 200" preserveAspectRatio="none"`)+` }
+		</style><i></i><i></i><i></i><i></i>`)
+	for _, scale := range []int{1, 2} {
+		im, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{Scale: float64(scale)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, r := range []image.Rectangle{
+			image.Rect(0, 10, 40, 30), image.Rect(10, 15, 30, 25),
+			image.Rect(14, 0, 26, 40), image.Rect(0, 0, 40, 40),
+		} {
+			for y := range 40 {
+				for x := range 40 {
+					got := im.RGBAAt((40*i+x)*scale, y*scale)
+					if blue := got == (color.RGBA{B: 255, A: 255}); blue != image.Pt(x, y).In(r) {
+						t.Fatalf("%dx icon %d at %d,%d: got %v, want blue inside %v", scale, i, x, y, got, r)
+					}
+				}
+			}
+		}
+	}
+}
+
 // Blick's player uses CSS backgrounds on inline SVGs. Each URL points
 // at a different <view> of one file, including when a control changes.
 func TestSVGViewBackground(t *testing.T) {

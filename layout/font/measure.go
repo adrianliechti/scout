@@ -91,7 +91,7 @@ func (f *Font) NewRun(size float64) Run {
 	}
 	r := Run{f: f, size: size, Ligatures: DefaultFeatures, cplx: true}
 	if f.comp == nil {
-		r.scale = size / f.advUpem
+		r.scale = f.advanceScale(size)
 		r.ctx = f.contextual()
 		r.cplx = f.complex || r.ctx
 	} else {
@@ -162,7 +162,7 @@ func (r *Run) arabic(c rune, n int, s string) (g Glyph, size int, kern, adv floa
 	var seg *segment
 	if f.comp != nil {
 		f, seg = f.comp.pick(c)
-		scale = r.size / f.advUpem
+		scale = f.advanceScale(r.size)
 		r.use(f)
 	}
 	gi := f.glyph(form)
@@ -217,7 +217,7 @@ func ligating(t *ligTable, feats Features) bool {
 // run's scale in it.
 func (r *Run) face(c rune) (*Font, *segment, glyphInfo, float64) {
 	f, s := r.f.comp.pick(c)
-	return f, s, f.glyph(c), r.size / f.advUpem
+	return f, s, f.glyph(c), f.advanceScale(r.size)
 }
 
 // kerns reports whether the glyph of face f kerns against the previous
@@ -259,7 +259,7 @@ func (r *Run) KernOf(c rune) float64 {
 		if f, _ = f.comp.pick(c); f != r.prevFace {
 			return 0
 		}
-		scale = r.size / f.advUpem
+		scale = f.advanceScale(r.size)
 	}
 	if !f.kern.any {
 		return 0
@@ -292,7 +292,7 @@ func (r *Run) Next(c rune) float64 {
 	}
 	r.prev = gi.g
 	w := adv * r.scale
-	w += r.LetterSpacing
+	w += r.LetterSpacing + r.f.tracking(r.size)
 	if c == ' ' || c == 0xa0 {
 		w += r.WordSpacing
 	}
@@ -356,7 +356,7 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		adv += float64(r.f.kern.kern(r.prev, gi.g))
 	}
 	r.prev = gi.g
-	w = adv*r.scale + r.LetterSpacing
+	w = adv*r.scale + r.LetterSpacing + r.f.tracking(r.size)
 	if c == ' ' || c == 0xa0 {
 		w += r.WordSpacing
 	}
@@ -426,14 +426,14 @@ func (r *Run) Glyphs(s string, out []Glyph) (gs []Glyph, n int, kern, adv float6
 	var seg *segment
 	if f.comp != nil {
 		f, seg = f.comp.pick(c)
-		scale = r.size / f.advUpem
+		scale = f.advanceScale(r.size)
 	}
 	if t := f.lig; t != nil && r.Ligatures != 0 {
 		if gi := f.glyph(c); int(gi.g) < len(t.role) && t.role[gi.g]&roleFirst != 0 {
 			if u := r.ligature(f, s, gi); u.n > 0 {
 				kern, adv := r.ligatureAdvance(f, scale, u)
 				r.joinPrev = false
-				g := Glyph{Font: f, ID: u.g}
+				g := Glyph{Font: f, ID: u.g, X: f.tracking(r.size) / 2}
 				if seg != nil {
 					g.Bold, g.Oblique = seg.Bold, seg.Oblique
 					r.use(f)
@@ -472,7 +472,7 @@ func (r *Run) emoji(s string, c rune, cn int, out []Glyph) (gs []Glyph, n int, a
 		return out, 0, 0, false
 	}
 	units := f.shapeCluster(seq, r.Ligatures, r.ubuf[:0])
-	scale := r.size / f.advUpem
+	scale := f.advanceScale(r.size)
 	x := 0.0
 	start := len(out)
 	for _, u := range units {
@@ -561,7 +561,7 @@ func (r *Run) ligatureAdvance(f *Font, scale float64, u ligUnit) (kern, adv floa
 		kern = float64(f.kern.kern(r.prev, u.g)) * scale
 	}
 	r.prev, r.prevFace = u.g, f
-	return kern, float64(u.adv)*scale + r.LetterSpacing
+	return kern, float64(u.adv)*scale + r.LetterSpacing + f.tracking(r.size)
 }
 
 // Kern returns the kerning between two runes at size px.
@@ -579,11 +579,21 @@ func (f *Font) Kern(a, b rune, size float64) float64 {
 	if ga == 0 || gb == 0 {
 		return 0
 	}
-	return float64(fa.kern.kern(ga, gb)) * size / fa.upem
+	return float64(fa.kern.kern(ga, gb)) * fa.adjustedSize(size) / fa.upem
 }
 
 // Advance returns the advance of a single rune at size px (no kerning).
 func (f *Font) Advance(c rune, size float64) float64 {
+	return f.advance(c, size, true)
+}
+
+// UntrackedAdvance returns the font metric before any size-dependent
+// tracking. Text controls use this to size columns.
+func (f *Font) UntrackedAdvance(c rune, size float64) float64 {
+	return f.advance(c, size, false)
+}
+
+func (f *Font) advance(c rune, size float64, track bool) float64 {
 	f.load()
 	if f.comp != nil {
 		f, _ = f.comp.pick(c)
@@ -592,7 +602,11 @@ func (f *Font) Advance(c rune, size float64) float64 {
 	if gi.g == 0 {
 		return Fallback(c) * size
 	}
-	return float64(gi.adv) * size / f.advUpem
+	adv := float64(gi.adv) * f.advanceScale(size)
+	if track {
+		adv += f.tracking(size)
+	}
+	return adv
 }
 
 // Measure returns the width of s at size px, with the font's default
@@ -727,7 +741,9 @@ func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
 	if hinted {
 		adv = math.Round(adv)
 	}
-	adv += r.LetterSpacing
+	tracking := f.tracking(r.size)
+	g.X = tracking / 2
+	adv += r.LetterSpacing + tracking
 	if c == ' ' || c == 0xa0 {
 		adv += r.WordSpacing
 	}

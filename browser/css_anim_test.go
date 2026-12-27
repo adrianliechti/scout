@@ -201,6 +201,33 @@ func TestCSSScrollAnimationInvalidation(t *testing.T) {
 	}
 }
 
+// A style change that starts no effect can leave the last sample several
+// frames behind. A later transition starts on the frame of the change.
+func TestCSSTransitionAfterIdle(t *testing.T) {
+	_, p := newTestPage(t)
+	if err := p.SetContent(t.Context(), `<!doctype html><style>
+	header { height: 80px; transition: height 10s linear }
+	</style><header id="bar"></header>`); err != nil {
+		t.Fatal(err)
+	}
+	advance := func(d time.Duration) {
+		t.Helper()
+		if err := p.Do(func(c *Context) { c.timeOrigin = c.timeOrigin.Add(-d) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	advance(time.Second)
+	if got := eval(t, p, `getComputedStyle(bar).height; bar.style.color = "red"; getComputedStyle(bar).height`); got != "80px" {
+		t.Fatalf("initial height = %s", got)
+	}
+	advance(time.Minute)
+	eval(t, p, `bar.style.height = "64px"; getComputedStyle(bar).height`)
+	advance(time.Second)
+	if got := eval(t, p, `const h = parseFloat(getComputedStyle(bar).height); h > 64 && h < 80 ? 'running' : h`); got != "running" {
+		t.Fatalf("expected a running transition after idle, height = %s", got)
+	}
+}
+
 // Transitions run without anything reading styles, fire their events once,
 // and an infinite animation does not keep the page busy.
 func TestCSSTransitionEvents(t *testing.T) {
@@ -422,5 +449,50 @@ func TestTransitionsLikeChrome(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// animationend observes the document timeline of the frame that finished
+// the animation, even for an effect shorter than one frame.
+func TestCSSAnimationEndFrame(t *testing.T) {
+	_, p := newTestPage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!doctype html><style>
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+</style><div id=q></div>`); err != nil {
+		t.Fatal(err)
+	}
+	got := await(t, p, `new Promise(resolve => {
+		const q = document.getElementById('q');
+		q.addEventListener('animationend', () => {
+			resolve([q.getAnimations().length, getComputedStyle(q).opacity].join(' '));
+		});
+		q.style.animation = 'fade 1ms linear';
+	})`)
+	if got != "0 1" {
+		t.Fatalf("at animationend, got %q, want no running animation and opacity 1", got)
+	}
+}
+
+// The clock is coarser than the frame timestamps. Rounding must neither
+// skip a frame at an exact boundary nor dispatch on the preceding frame.
+func TestCSSAnimationEventWait(t *testing.T) {
+	for _, tc := range []struct {
+		frame, ms, now float64
+		wait           time.Duration
+	}{
+		{0, 1, 0, 16700 * time.Microsecond},
+		{0, 10, 15, 1700 * time.Microsecond},
+		{0, 16.667, 10, 6700 * time.Microsecond},
+		{0, 16.668, 5, 28400 * time.Microsecond},
+		{16.667, 10, 23, 10400 * time.Microsecond},
+		{33.333, 1, 40, 10 * time.Millisecond},
+		{0, 50, 80, 0},
+		{0, 0, 0, 0},
+	} {
+		if got := cssAnimWait(tc.frame, tc.ms, tc.now); got != tc.wait {
+			t.Errorf("cssAnimWait(%g, %g, %g) = %v, want %v", tc.frame, tc.ms, tc.now, got, tc.wait)
+		}
 	}
 }

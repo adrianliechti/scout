@@ -64,6 +64,7 @@ func (c *Context) mediaRequest(n *html.Node, u *url.URL) resourceRequest {
 		}
 	}
 	setFetchMetadata(&r, r.headers)
+	c.bindBlob(&r)
 	return r
 }
 
@@ -278,17 +279,6 @@ func (r *mediaResource) ReadAt(p []byte, off int64) (int, error) {
 		n += copy(p[n:], b[i:])
 	}
 	return n, nil
-}
-
-// buffered returns how much of the resource has been read: the end of the
-// furthest range.
-func (r *mediaResource) buffered() int64 {
-	if r.whole != nil {
-		return r.size
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.read
 }
 
 // head returns the resource's first bytes (for sniffing).

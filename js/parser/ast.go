@@ -245,6 +245,15 @@ type PatternProp struct {
 	Value    Expr // target pattern, possibly *AssignPattern
 }
 
+// AssignmentName is the name inferred for an anonymous function assigned
+// to id. Only a bare identifier is an IdentifierReference for this purpose.
+func (id *Identifier) AssignmentName() string {
+	if id.paren() >= 0 {
+		return ""
+	}
+	return id.Name
+}
+
 func (*Identifier) exprNode()     {}
 func (*NumberLit) exprNode()      {}
 func (*StringLit) exprNode()      {}
@@ -308,6 +317,7 @@ type Func struct {
 	IsAsync     bool
 	IsGenerator bool
 	IsDecl      bool
+	IsDynamic   bool // Function constructor: the synthetic name has no local binding
 	Strict      bool
 	// SimpleParams is true when all params are plain identifiers without
 	// defaults or rest.
@@ -497,7 +507,8 @@ type (
 	// ExportAll: export * from "src"; export * as ns from "src"
 	ExportAll struct {
 		pos
-		Exported string // "" for plain export *
+		HasName  bool // export * as name, including the empty string
+		Exported string
 		Source   string
 		Attrs    map[string]string
 	}

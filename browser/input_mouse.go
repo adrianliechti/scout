@@ -912,7 +912,9 @@ func (c *Context) clickAfterRelease(pressed, target *html.Node, part partPlace, 
 		return
 	}
 	if m.Button != 0 {
-		c.fireMouse(mouseEv{typ: "auxclick", target: t, button: m.Button, detail: m.ClickCount}, m)
+		if c.fireMouse(mouseEv{typ: "auxclick", target: t, button: m.Button, detail: m.ClickCount}, m) && m.Button == 1 && !c.disposed {
+			c.middleClick(t, m)
+		}
 		return
 	}
 	if c.clicking.get(t) {

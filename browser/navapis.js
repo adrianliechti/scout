@@ -428,7 +428,9 @@
     // (e.g. a CDP grant); without one, a permission has Chrome's default.
     const stateOf = (name) => {
       const s = typeof N.permissionState === 'function' ? N.permissionState(name) : undefined;
-      return s === 'granted' || s === 'denied' ? s : TABLE[name] ? TABLE[name][1] : 'prompt';
+      if (s === 'granted' || s === 'denied') return s;
+      if (N.rtcPermission && (name === 'camera' || name === 'microphone')) return N.rtcPermission(name);
+      return TABLE[name] ? TABLE[name][1] : 'prompt';
     };
     N.stateOfPermission = stateOf;
     class Permissions {
@@ -464,7 +466,7 @@
       estimate() {
         // The origin private file system's files count (opfs.js).
         const usage = N.opfsAvailable && N.opfsAvailable() ? N.opfsUsage() : 0;
-        return Promise.resolve({ quota: 1024 * 1024 * 1024, usage, usageDetails: usage > 0 ? { fileSystem: usage } : {} });
+        return Promise.resolve({ quota: N.opfsQuota, usage, usageDetails: usage > 0 ? { fileSystem: usage } : {} });
       }
       persist() { return Promise.resolve(false); }
       persisted() { return Promise.resolve(false); }
@@ -630,11 +632,8 @@
   }
 
   // ---------------------------------------------------------------- MediaDevices
-  // The devices of a machine with no camera, microphone or speakers
-  // attached, as Chrome lists them on one: none. Capture finds no device,
-  // so the camera and microphone permissions stay "prompt". MediaDevices,
-  // MediaDeviceInfo and navigator.mediaDevices are secure-context only;
-  // InputDeviceInfo is exposed everywhere, as in Chrome.
+  // MediaDevices and MediaDeviceInfo are secure-context only.
+  // Without a capture backend, there are no devices to enumerate.
   {
     const secure = !!G.isSecureContext;
     const own = new WeakSet();
@@ -642,18 +641,21 @@
     const info = new WeakMap();
     const fields = (o) => info.get(o) || illegalInvocation();
     class MediaDeviceInfo {
-      constructor(k, kind) { if (k !== KEY) illegal(); info.set(this, { kind }); }
+      constructor(k, kind, deviceId, label) {
+        if (k !== KEY) illegal();
+        info.set(this, { kind, deviceId, label, groupId: '' });
+      }
     }
     attributes(MediaDeviceInfo.prototype, {
-      get deviceId() { fields(this); return ''; },
+      get deviceId() { return fields(this).deviceId; },
       get kind() { return fields(this).kind; },
-      get label() { fields(this); return ''; },
+      get label() { return fields(this).label; },
       get groupId() { fields(this); return ''; },
-      toJSON() { const f = fields(this); return { deviceId: '', kind: f.kind, label: '', groupId: '' }; },
+      toJSON() { const f = fields(this); return { deviceId: f.deviceId, kind: f.kind, label: f.label, groupId: f.groupId }; },
     });
     tag(MediaDeviceInfo, 'MediaDeviceInfo');
     class InputDeviceInfo extends MediaDeviceInfo {
-      constructor(k, kind) { if (k !== KEY) illegal(); super(k, kind); }
+      constructor(k, kind, deviceId, label) { if (k !== KEY) illegal(); super(k, kind, deviceId, label); }
     }
     attributes(InputDeviceInfo.prototype, {
       getCapabilities() { fields(this); return {}; },
@@ -672,6 +674,7 @@
     attributes(MediaDevices.prototype, {
       enumerateDevices() {
         if (!own.has(this)) return Promise.reject(new TypeError('Illegal invocation'));
+        if (N.rtcDevices) return N.rtcDevices().then(list => list.map(([kind, id, label]) => new InputDeviceInfo(KEY, kind, id, label)));
         return Promise.resolve([]);
       },
       getSupportedConstraints() {
@@ -685,6 +688,9 @@
         const c = arguments[0];
         if (c === undefined || c === null || typeof c !== 'object' || (!c.audio && !c.video)) {
           return Promise.reject(new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested"));
+        }
+        if (N.rtcCapture && N.rtcMedia) {
+          return N.rtcMedia.capture(c);
         }
         return Promise.reject(new DOMException('Requested device not found', 'NotFoundError'));
       },
@@ -706,7 +712,7 @@
 
   // ---------------------------------------------------------------- Chrome's other navigator members
   // The devices, sessions and system integrations of a desktop Chrome with
-  // nothing attached and nothing granted: no GPU adapter, no HID, serial or
+  // nothing attached and nothing granted: no HID, serial or
   // USB devices, no XR session, no key systems, no MIDI; [SecureContext]
   // ones only in secure contexts.
   {
@@ -881,11 +887,8 @@
       const devicePosture = one(iface('DevicePosture', EventTarget, { get type() { return 'continuous'; } }, ['change']));
       accessor('devicePosture', function () { return devicePosture(); });
 
-      // WebGPU without an adapter
-      const WGSL = ['packed_4x8_integer_dot_product', 'subgroup_uniformity', 'immediate_address_space', 'linear_indexing', 'subgroup_id',
-        'readonly_and_readwrite_storage_textures', 'swizzle_assignment', 'unrestricted_pointer_parameters', 'buffer_view',
-        'texture_formats_tier1', 'pointer_composite_access', 'texture_and_sampler_let', 'uniform_buffer_standard_layout'];
-      const features = new Set(WGSL);
+      // WebGPU adapters and resources are installed lazily by gpu.js.
+      const features = new Set(N.wgslLanguageFeatures);
       const WGSLLanguageFeatures = iface('WGSLLanguageFeatures', null, {
         get size() { return features.size; },
         entries() { return features.entries(); },
@@ -900,14 +903,15 @@
       const gpu = one(iface('GPU', null, {
         get wgslLanguageFeatures() { return wgsl(); },
         getPreferredCanvasFormat() { return canvasFormat; },
-        // no adapter
         requestAdapter: op(0, (options = undefined) => {
-          if (options === undefined || options === null) return null;
+          if (options === undefined || options === null) options = {};
           if (!isObject(options)) throw typeError(fail('requestAdapter', 'GPU', "The provided value is not of type 'GPURequestAdapterOptions'."));
           if (options.powerPreference !== undefined && !['low-power', 'high-performance'].includes(String(options.powerPreference))) {
             throw typeError(fail('requestAdapter', 'GPU', `Failed to read the 'powerPreference' property from 'GPURequestAdapterOptions': The provided value '${options.powerPreference}' is not a valid enum value of type GPUPowerPreference.`));
           }
-          return null;
+          const level = options.featureLevel === undefined ? 'core' : String(options.featureLevel);
+          if (level !== 'core' && level !== 'compatibility') return null;
+          return N.gpuAdapter(!!options.forceFallbackAdapter);
         }),
       }));
       accessor('gpu', function () { return gpu(); });

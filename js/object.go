@@ -85,9 +85,10 @@ type Object struct {
 	// objects that their size decides how long that takes.
 	ext *objExt
 	// alen is the length of an array in slow (dictionary element) mode.
-	alen  uint32
-	class classID
-	flags objFlags
+	alen      uint32
+	class     classID
+	sharedExt bool // literal RegExps share immutable data until extend
+	flags     objFlags
 }
 
 // objExt extends an Object.
@@ -126,6 +127,10 @@ func (p *extObject) init(o Object, x objExt) *Object {
 func (o *Object) extend() *objExt {
 	if o.ext == nil {
 		o.ext = new(objExt)
+	} else if o.sharedExt {
+		// A WeakMap key or RegExp.prototype.compile needs its own extension.
+		x := *o.ext
+		o.ext, o.sharedExt = &x, false
 	}
 	return o.ext
 }
@@ -514,10 +519,6 @@ func (r *Runtime) newArrayFrom(vals []Value) *Object {
 	return new(arrayObject).init(r.rootShape, r.arrayProto, vals)
 }
 
-func (r *Runtime) newArray(n int) *Object {
-	return r.newArrayFrom(make([]Value, 0, n))
-}
-
 // ---------------------------------------------------------------------------
 // raw own-property manipulation (no checks)
 
@@ -713,7 +714,7 @@ func (r *Runtime) preventExtensions(o *Object) bool {
 	if pe, ok := o.exotic().(protoExotic); ok {
 		return pe.preventExtensions(r, o)
 	}
-	if ta, ok := o.internal().(*typedArray); ok && ta.isLengthTracking() {
+	if ta, ok := o.internal().(*typedArray); ok && !ta.isFixedLength() {
 		return false
 	}
 	o.flags &^= objExtensible
@@ -1099,17 +1100,24 @@ func (r *Runtime) arrayDefineOwnProperty(o *Object, key Atom, d *PropertyDescrip
 func (r *Runtime) setArrayLengthProp(o *Object, v, receiver Value) bool {
 	r.lengthSets++
 	defer func() { r.lengthSets-- }()
+	// Arrays always own length. For a direct assignment its descriptor
+	// can stay on the stack.
+	if o.class == classArray && r.filling == nil {
+		if o.flags&objLengthReadonly != 0 {
+			return false
+		}
+		return r.arraySetLength(o, &PropertyDescriptor{Value: v, HasValue: true})
+	}
 	return r.ordinarySet(o, atomLength, v, receiver)
 }
 
 // arraySetLength implements §10.4.2.4 ArraySetLength.
 func (r *Runtime) arraySetLength(o *Object, d *PropertyDescriptor) bool {
-	curWritable := o.flags&objLengthReadonly == 0
 	if !d.HasValue {
 		if d.HasConfigurable && d.Configurable || d.HasEnumerable && d.Enumerable || d.isAccessor() {
 			return false
 		}
-		if d.HasWritable && d.Writable && !curWritable {
+		if d.HasWritable && d.Writable && o.flags&objLengthReadonly != 0 {
 			return false
 		}
 		if d.HasWritable && !d.Writable {
@@ -1128,8 +1136,9 @@ func (r *Runtime) arraySetLength(o *Object, d *PropertyDescriptor) bool {
 	if d.HasConfigurable && d.Configurable || d.HasEnumerable && d.Enumerable || d.isAccessor() {
 		return false
 	}
+	// Either numeric coercion can change the old length descriptor.
 	oldLen := arrayLen(o)
-	if !curWritable {
+	if o.flags&objLengthReadonly != 0 {
 		if d.HasWritable && d.Writable {
 			return false
 		}
@@ -1353,6 +1362,9 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 	}
 	if receiver.IsObject() && receiver.obj() == o && !o.isExotic() {
 		// own data property fast path
+		if o.class == classArray && key == atomLength {
+			return r.setArrayLengthProp(o, v, receiver)
+		}
 		if a := o.dense(); a != nil && key.isIndex() {
 			i := int(key.index())
 			if i < len(a.arr) && !a.arr[i].isEmpty() {
@@ -1405,15 +1417,9 @@ func (r *Runtime) set(o *Object, key Atom, v Value, receiver Value) bool {
 		}
 		// add a new own property
 		if o.flags&objExtensible == 0 {
-			if o.class == classArray && key == atomLength {
-				return r.setArrayLengthProp(o, v, receiver)
-			}
 			return false
 		}
 		if o.class == classArray {
-			if key == atomLength {
-				return r.setArrayLengthProp(o, v, receiver)
-			}
 			if a := o.dense(); a != nil && key.isIndex() {
 				i := int(key.index())
 				if o.flags&objLengthReadonly != 0 && i >= len(a.arr) {

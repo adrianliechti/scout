@@ -179,6 +179,57 @@ li:last-of-type, li:nth-of-type(2) { color: rgb(255, 0, 0) }
 	})
 }
 
+// An insertion can change the subject's position, but its ancestors'
+// classes are stable. Changing an ancestor class still crosses the anchor.
+func TestCSSInvalidationHasStaticAncestors(t *testing.T) {
+	_, p := newTestPage(t)
+	const items = 500
+	loadHTML(t, p, `<!doctype html><style>
+.box { width: 10px }
+.box:has(.action:not(.hidden > section .skip):first-child) { width: 20px }
+</style><main id=wrap><section><div id=panel class=box></div></section></main>`+
+		strings.Repeat("<div></div>", items))
+	p.Do(func(c *Context) {
+		n := findByID(c.doc, "panel")
+		c.Box(n)
+		for _, tc := range []struct {
+			change string
+			width  float64
+			local  bool
+		}{
+			{`panel.innerHTML = '<i class="action skip"></i>'`, 20, true},
+			{`wrap.className = "hidden"`, 10, false},
+			{`wrap.className = ""`, 20, false},
+			{`panel.prepend(document.createElement("i"))`, 10, true},
+			{`panel.firstChild.remove()`, 20, true},
+			{`panel.firstChild.remove()`, 10, true},
+		} {
+			c.css.looked = 0
+			if _, err := c.Evaluate(tc.change); err != nil {
+				t.Error(err)
+			}
+			if tc.local && (c.css.looked >= items || c.css.dropAll) {
+				t.Errorf("after %s: %d checks, dropAll=%v", tc.change, c.css.looked, c.css.dropAll)
+			}
+			if _, _, w, _ := c.Box(n); w != tc.width {
+				t.Errorf("after %s: width %g, want %g", tc.change, w, tc.width)
+			}
+		}
+	})
+}
+
+func TestCSSInvalidationHasOutsideTree(t *testing.T) {
+	testCSSInvalidation(t, `<!doctype html><style>
+.box { width: 10px; height: 10px }
+.box:has(.action:is(.wrap:first-child .action)) { width: 20px }
+.box:has(.action:is(.before + .wrap .action)) { height: 30px }
+</style><main><section class=wrap id=wrap><div class=box id=panel><i class=action></i></div></section></main>`, nil, []cssEvalCase{
+		{`panel.offsetWidth + "," + panel.offsetHeight`, "20,10"},
+		{`wrap.insertAdjacentHTML("beforebegin", '<i class=before></i>'); panel.offsetWidth + "," + panel.offsetHeight`, "10,30"},
+		{`wrap.previousSibling.remove(); panel.offsetWidth + "," + panel.offsetHeight`, "20,10"},
+	})
+}
+
 // Sibling :has() anchors are dropped when a change is within the reach of
 // their relative selectors.
 func TestCSSInvalidationHas(t *testing.T) {

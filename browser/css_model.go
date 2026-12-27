@@ -66,7 +66,6 @@ type cssSheet struct {
 	constructed  bool
 	ua           bool
 	quirks       bool // owned by a quirks mode document
-	alternate    bool
 	// A sheet parsed before attachment records what its document must track.
 	animRules, transRules bool
 	// adopters are the documents/shadow roots whose adoptedStyleSheets hold it
@@ -111,8 +110,9 @@ type cssRule struct {
 // The many ordinary style rules need none of the fields of at-rules
 // and individual keyframes.
 type cssAtRule struct {
-	reg *cssRegProp // of @property
-	fn  *cssFunction
+	features []featureBlock // nested blocks of @font-feature-values
+	reg      *cssRegProp    // of @property
+	fn       *cssFunction
 
 	name                         string // at-rule name (unknown rules), layer name, keyframes name, keyText
 	prelude                      string // raw prelude text (unknown rules, @page selector, @container/@scope text)
@@ -325,7 +325,7 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		}
 		bc.buildChildren(r, raw, depth, true)
 	case "starting-style":
-		if !raw.hasBody {
+		if !raw.hasBody || len(prelude) != 0 {
 			return nil
 		}
 		r.kind = cssRuleStartingStyle
@@ -357,6 +357,9 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 			}
 			r.name = name
 		case prelude[0].isToken(tkString):
+			if prelude[0].tok.value == "" {
+				return nil
+			}
 			r.name = prelude[0].tok.value
 		default:
 			return nil
@@ -442,6 +445,7 @@ func (bc *cssBuildCtx) buildRule(raw *cssRawRule, parent *cssRule, depth int, to
 		switch raw.name {
 		case "font-feature-values":
 			r.kind = cssRuleFontFeatureValues
+			r.features = parseFeatureBlocks(raw.srcBody)
 		case "font-palette-values":
 			r.kind = cssRuleFontPaletteValues
 		case "view-transition":
@@ -947,7 +951,7 @@ func (r *cssRule) cssText() string {
 	case cssRuleProperty:
 		return cssDescriptorText("@property "+r.name, r.decls)
 	case cssRuleFontFeatureValues:
-		return cssDescriptorText("@font-feature-values "+r.prelude, r.decls)
+		return r.featureText()
 	case cssRuleFontPaletteValues:
 		return cssDescriptorText("@font-palette-values "+r.prelude, r.decls)
 	case cssRuleViewTransition:
@@ -1153,6 +1157,18 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 	if name == "" || b.rule != nil && b.rule.kind == cssRulePositionTry && !cssPositionTryAllowed(name) {
 		return false
 	}
+	if b.rule != nil && b.rule.kind == cssRuleKeyframe {
+		// A keyframe cannot set the properties that define the animation.
+		// Timing, composition and timeline are allowed.
+		if parsing && important {
+			return false
+		}
+		switch name {
+		case "animation", "animation-name", "animation-duration", "animation-delay", "animation-iteration-count",
+			"animation-direction", "animation-fill-mode", "animation-play-state", "animation-range", "animation-range-start", "animation-range-end":
+			return false
+		}
+	}
 	vals = cssSeparate(cssTrimWS(vals))
 	if len(vals) == 0 {
 		return false
@@ -1219,7 +1235,7 @@ func cssBlockSet(b *cssDeclBlock, name string, vals []cssValue, important bool, 
 	// it (a fallback). One that stands for a single longhand is stored as
 	// that longhand, as Chrome does (-webkit-column-break-inside: avoid
 	// is break-inside: avoid).
-	if subs := cssWholeShorthands[name]; subs != nil && name != "all" {
+	if subs := cssWholeShorthands[name]; subs != nil && !cssShorthandFromTokens(name) {
 		exp, ok := cssExpandWholeText(name, v)
 		if !ok {
 			return false
@@ -1349,7 +1365,8 @@ func (b *cssDeclBlock) priority(name string) string {
 
 // shorthandValue serializes an expanded shorthand from its longhands.
 func (b *cssDeclBlock) shorthandValue(name string, longs []string) (string, bool, bool) {
-	vals := make([]string, len(longs))
+	var small [4]string
+	vals := small[:0]
 	imp := false
 	var pending *cssPending
 	for i, l := range longs {
@@ -1372,7 +1389,7 @@ func (b *cssDeclBlock) shorthandValue(name string, longs []string) (string, bool
 		if !pending.equal(d.pending) {
 			return "", false, false
 		}
-		vals[i] = d.value
+		vals = append(vals, d.value)
 	}
 	if pending != nil {
 		return pending.text, imp, true
@@ -1410,13 +1427,32 @@ func (b *cssDeclBlock) cssText() string { return b.serialize(true) }
 func (b *cssDeclBlock) exactText() string { return b.serialize(false) }
 
 func (b *cssDeclBlock) serialize(round bool) string {
-	value := func(name, v string) string {
-		if round {
-			return cssExposedValue(name, v)
+	// Reserve the longhands' text once. Shorthands and rounding may
+	// change its length.
+	var out strings.Builder
+	size := 0
+	for _, d := range b.decls {
+		size += len(d.name) + len(d.value) + 4 // ": ", ";" and a space
+		if d.important {
+			size += len(" !important")
 		}
-		return v
 	}
-	var parts []string
+	out.Grow(size)
+	write := func(name, v string, important bool) {
+		if out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteString(name)
+		out.WriteString(": ")
+		if round {
+			v = cssExposedValue(name, v)
+		}
+		out.WriteString(v)
+		if important {
+			out.WriteString(" !important")
+		}
+		out.WriteByte(';')
+	}
 	done := map[string]bool{}
 	for _, d := range b.decls {
 		if done[d.name] {
@@ -1425,11 +1461,7 @@ func (b *cssDeclBlock) serialize(round bool) string {
 		if sh := cssExpandedShorthandOf(d.name); sh != "" && !b.descriptors {
 			longs := cssBlockExpansion(sh)
 			if v, imp, ok := b.shorthandValue(sh, longs); ok {
-				s := sh + ": " + value(sh, v)
-				if imp {
-					s += " !important"
-				}
-				parts = append(parts, s+";")
+				write(sh, v, imp)
 				for _, l := range longs {
 					done[l] = true
 				}
@@ -1440,14 +1472,10 @@ func (b *cssDeclBlock) serialize(round bool) string {
 				continue
 			}
 		}
-		s := d.name + ": " + value(d.name, d.value)
-		if d.important {
-			s += " !important"
-		}
-		parts = append(parts, s+";")
+		write(d.name, d.value, d.important)
 		done[d.name] = true
 	}
-	return strings.Join(parts, " ")
+	return out.String()
 }
 
 // setCSSText replaces all declarations.

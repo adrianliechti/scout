@@ -34,3 +34,19 @@ let mine; try { f.call([1], 5); } catch (e) { mine = e instanceof TypeError; }
 		t.Error(got)
 	}
 }
+
+func TestIteratorJoin(t *testing.T) {
+	got := runJS(t, `
+ const log=[], join=Iterator.prototype.join;
+ const it={get next(){log.push("next");return ()=>({value:Symbol()})},
+           return(){log.push("close");throw Error("ignored")}};
+ try{join.call(it,{toString(){log.push("sep");return "!"}})}catch(e){log.push(e.name)}
+ try{join.call(it,Symbol())}catch(e){log.push(e.name)}
+ try{join.call({next(){throw Error("next")},return(){log.push("extra")}})}catch(e){log.push(e.message)}
+ [log.join(":"), [null,"",undefined,1,"😀",4n].values().join("|"),
+ [].values().join(), Iterator.from(["a", "b"]).join()].join("/")
+ `)
+	if got != "sep:next:close:TypeError:close:TypeError:next/|||1|😀|4//a,b" {
+		t.Fatal(got)
+	}
+}

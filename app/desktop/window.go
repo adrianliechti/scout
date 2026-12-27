@@ -102,6 +102,15 @@ func (a *app) renderer(window string) *shell.Renderer {
 	return a.renderers[window]
 }
 
+// Match main in scout.css and the Start Page until the first frame sets
+// the viewport color. Private windows darken only the toolbars.
+func browserBackground(dark bool) string {
+	if dark {
+		return "#1a1c20"
+	}
+	return "#faf9f6"
+}
+
 // newWindow opens a window showing url, or the start page for "", private
 // or not. It returns when the native window has opened.
 func (a *app) newWindow(url string, private bool) error {
@@ -138,7 +147,9 @@ func (a *app) openWindow(url, origin string, private bool, links *windowLinks) e
 	if origin != "" {
 		params["origin"] = origin
 	}
-	opts := shell.WindowOptions{Params: params, Renderer: r, OnClose: func() { a.forget(id) }, Auxiliary: private}
+	// A new window can open after the system appearance changed.
+	opts := shell.WindowOptions{Params: params, Renderer: r, OnClose: func() { a.forget(id) }, Auxiliary: private,
+		BackgroundColor: browserBackground(shell.DarkMode())}
 	if !private {
 		opts.OnOpenURLs = func(urls []string) { a.openURLs(id, urls) }
 	}

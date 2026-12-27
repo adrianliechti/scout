@@ -2,6 +2,7 @@ package js
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/adrianliechti/scout/js/parser"
@@ -395,9 +396,10 @@ func (r *Runtime) initFunction() {
 	r.setOwn(fp, symHasInstance, objVal(f), 0)
 	r.hasInstance = f
 	// %ThrowTypeError%
-	tte := r.newNativeFunc("", 0, func(r *Runtime, this Value, args []Value) Value {
+	throwRestricted := func(r *Runtime, this Value, args []Value) Value {
 		panic(r.newTypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))
-	})
+	}
+	tte := r.newNativeFunc("", 0, throwRestricted)
 	r.preventExtensions(tte)
 	tte.shape = r.rootShape
 	tte.slots = nil
@@ -406,16 +408,20 @@ func (r *Runtime) initFunction() {
 	r.throwTypeErrorFn = tte
 	// caller and arguments: V8's accessors, which answer for sloppy
 	// functions (a permitted extension, §17.1) and throw for the others.
-	for _, key := range []Atom{atomCaller, atomArguments} {
-		key := key
+	for _, key := range []Atom{atomArguments, atomCaller} {
 		name := r.atoms.goString(key)
 		get := r.newNativeFunc("get "+name, 0, func(r *Runtime, this Value, args []Value) Value {
-			if v, ok := r.sloppyFuncProp(this, key); ok {
-				return v
+			if f := legacyFunction(this); f != nil {
+				return r.sloppyFuncProp(f, key)
 			}
-			panic(r.newTypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))
+			return throwRestricted(r, this, args)
 		})
-		set := r.newNativeFunc("set "+name, 1, func(r *Runtime, this Value, args []Value) Value { return Undefined })
+		set := r.newNativeFunc("set "+name, 1, func(r *Runtime, this Value, args []Value) Value {
+			if legacyFunction(this) == nil {
+				return throwRestricted(r, this, args)
+			}
+			return Undefined
+		})
 		r.setOwnAccessor(fp, key, get, set, propConfigurable)
 	}
 
@@ -479,7 +485,44 @@ func (r *Runtime) functionToString(f *Object) string {
 }
 
 func nativeFunctionString(name string) string {
+	// The optional name in NativeFunction must be a PropertyName. For
+	// non-identifiers (e.g. RegExp's legacy $& getter), use a computed
+	// string key without changing the function's observable name.
+	key := name
+	if strings.HasPrefix(name, "get ") || strings.HasPrefix(name, "set ") {
+		key = name[4:]
+	}
+	if key != "" && !nativePropertyName(key) {
+		name = name[:len(name)-len(key)] + "[" + strconv.Quote(key) + "]"
+	}
 	return "function " + name + "() { [native code] }"
+}
+
+func nativePropertyName(s string) bool {
+	// Keep the well-known symbol names supplied by the builtins.
+	if strings.HasPrefix(s, "[Symbol.") && strings.HasSuffix(s, "]") {
+		s = s[len("[Symbol.") : len(s)-1]
+	}
+	for i, c := range s {
+		if i == 0 && !parser.IsIDStart(c) || i != 0 && !parser.IsIDPart(c) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// canForward reports whether f.apply(receiver, arguments) may borrow the
+// caller's argument slice. The method has already been read, so an own
+// property, getter or replaced prototype method is respected on every call.
+func (r *Runtime) canForward(f, method Value, args []Value) bool {
+	if !method.isCallable() || !f.isCallable() || Trace != nil || len(args) > 1<<24 {
+		return false
+	}
+	if n := method.obj().native(); n == nil || n.intr != intrApply || n.realm != r.realm {
+		return false
+	}
+	c := f.obj().closure()
+	return c != nil && c.realm == r.realm && !c.code.isAsync && !c.code.isGen
 }
 
 // createListFromArrayLike implements §7.3.19.
@@ -488,25 +531,43 @@ func (r *Runtime) createListFromArrayLike(v Value) []Value {
 		panic(r.newTypeError("CreateListFromArrayLike called on non-object"))
 	}
 	o := v.obj()
-	if !o.isExotic() && o.flags&objFastArray != 0 && (o.class == classArray || o.class == classArguments) {
-		if o.class == classArray || int(r.toLength(r.get(o, atomLength, v))) == len(o.elements()) {
-			elems := o.elements()
-			out := make([]Value, len(elems))
-			for i, x := range elems {
-				if x.isEmpty() {
-					x = r.get(o, indexAtom(uint32(i)), v)
-				}
-				out[i] = x
+	if !o.isExotic() && o.flags&objFastArray != 0 && o.class == classArray {
+		elems := o.elements()
+		out := make([]Value, len(elems))
+		for i, x := range elems {
+			if x.isEmpty() {
+				x = r.get(o, indexAtom(uint32(i)), v)
 			}
-			return out
+			out[i] = x
 		}
+		return out
 	}
 	n := r.toLength(r.get(o, atomLength, v))
 	if n > 1<<24 {
 		panic(r.newRangeError("too many arguments"))
 	}
 	out := make([]Value, n)
-	for i := int64(0); i < n; i++ {
+	// f.apply(this, arguments) can copy the dense elements directly.
+	// A mapped parameter is read from its cell. A hole can invoke a
+	// prototype getter and change later elements, so resume ordinary
+	// property reads there, without reading length again.
+	start := 0
+	if o.class == classArguments && o.flags&objFastArray != 0 {
+		elems := o.elements()
+		var cells []*Cell
+		if d, ok := o.internal().(*argumentsData); ok {
+			cells = d.cells
+		}
+		for start < len(out) && start < len(elems) && !elems[start].isEmpty() {
+			x := elems[start]
+			if start < len(cells) && cells[start] != nil {
+				x = cells[start].v
+			}
+			out[start] = x
+			start++
+		}
+	}
+	for i := int64(start); i < n; i++ {
 		out[i] = r.get(o, r.indexKey(uint32(i)), v)
 	}
 	return out
@@ -575,37 +636,4 @@ func (r *Runtime) syntaxError(err error, script bool) *Exception {
 		return e
 	}
 	return r.newSyntaxError("%s", err.Error())
-}
-
-// addSourcePositions gives Function.prototype QuickJS's lineNumber,
-// columnNumber and fileName getters (its test suite reads them; V8 has
-// none).
-func (r *Runtime) addSourcePositions() {
-	fp := r.functionProto
-	r.defineGetter(fp, r.atoms.internGo("lineNumber"), "lineNumber", func(r *Runtime, this Value, args []Value) Value {
-		if this.IsObject() {
-			if c := this.obj().closure(); c != nil {
-				l, _ := c.code.source.position(int(c.code.funcPos))
-				return Int(int64(l))
-			}
-		}
-		return Undefined
-	}, nil)
-	r.defineGetter(fp, r.atoms.internGo("columnNumber"), "columnNumber", func(r *Runtime, this Value, args []Value) Value {
-		if this.IsObject() {
-			if c := this.obj().closure(); c != nil {
-				_, col := c.code.source.position(int(c.code.funcPos))
-				return Int(int64(col))
-			}
-		}
-		return Undefined
-	}, nil)
-	r.defineGetter(fp, r.atoms.internGo("fileName"), "fileName", func(r *Runtime, this Value, args []Value) Value {
-		if this.IsObject() {
-			if c := this.obj().closure(); c != nil {
-				return StringValue(c.code.source.file)
-			}
-		}
-		return Undefined
-	}, nil)
 }

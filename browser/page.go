@@ -34,6 +34,8 @@ type Page struct {
 	wasm           *wasmAgent               // the realms' WebAssembly heap (wasm.go)
 	wasmFuncs      js.ObjectMap[*wasm.Func] // the realms' exported functions
 
+	find *finder // the user's search of the page (find.go; nil: none)
+
 	mediaMu   sync.Mutex
 	mediaHost MediaHost // plays the media (media_host.go)
 
@@ -77,7 +79,9 @@ type Page struct {
 	laterRan       time.Time    // when the last of them ran
 	firstNext      time.Time    // until then the page's queued tasks go before DoFirst's (firstShare)
 	resumeScripts  func()       // the rest of a script batch that yielded to DoFirst
-	clicked        bool         // a trusted click in the current priority task
+	discreteInput  bool         // a trusted click, key or button transition in the current priority task
+	unseen         bool         // the current priority task is a frame that shows nothing new (unseenTurn)
+	busy           bool         // the event loop has not waited since the last priority task (busyShare)
 	scrollShift    float64      // see Context.ScrollShift
 	userScrolled   time.Time    // when the window last scrolled a viewport (scrollShare)
 	fx             *pageFrames  // browsing contexts (frames.go)
@@ -439,22 +443,31 @@ func (p *Page) do(queue func(task func()), fn func(c *Context)) error {
 // tasks of its own. After a DoFirst task that took d, those tasks keep the
 // event loop for firstShare×d, up to firstTurn, before the next DoFirst
 // task can go ahead of them. A window's frames lay the page out again as
-// it changes. They thus take about a seventh of a busy page's time, as
-// much as they had behind its queue, but evenly: one comes at least every
-// firstTurn plus the task running (but see scrollShare). When the page
-// has nothing queued, a DoFirst task runs at once.
+// it changes. They thus don't slow down a short burst of work, but one comes
+// at least every firstTurn plus the task running (but see scrollShare), as
+// Chrome's scheduler also puts a frame before all other tasks 100 ms after
+// the last one. When the page has nothing queued, a DoFirst task runs at
+// once. A page that stays busy, without a pause since the DoFirst task
+// before, only has a turn of busyShare×d, for frames that follow closer.
 const (
 	firstShare = 6
-	firstTurn  = 250 * time.Millisecond
+	busyShare  = 2
+	firstTurn  = 100 * time.Millisecond
 )
+
+// After a frame that showed nothing new in the viewport, such as one of a
+// page that loads what is below it, the page's turn is up to unseenTurn:
+// likely the next ones show nothing either, and the page is done sooner
+// without them.
+const unseenTurn = 250 * time.Millisecond
 
 // While the user scrolls (the window scrolled a viewport in the last
 // scrollingFor), the page's turn is scrollShare×d, up to scrollTurn: the
 // window needs a frame at every refresh of the display for the tiles that
-// come into view, which a turn of firstShare×d would hold back for a
-// quarter of a second each time. Chrome's scheduler likewise gives
-// rendering priority over the page's timers and loading during a scroll.
-// So it is while the window still waits for the page's initial content.
+// come into view, which a turn of firstShare×d would hold back. Chrome's
+// scheduler likewise gives rendering priority over the page's timers and
+// loading during a scroll. So it is while the window still waits for the
+// page's initial content.
 const (
 	scrollShare  = 1
 	scrollTurn   = 16 * time.Millisecond
@@ -478,17 +491,24 @@ func (p *Page) runFirst() {
 // runFirstTask runs a DoFirst task and starts the page's turn after it.
 func (p *Page) runFirstTask(fn func()) {
 	start := time.Now()
-	p.clicked = false
+	p.discreteInput, p.unseen = false, false
 	p.runTask(fn)
 	end := time.Now()
-	// A click can spend its whole task running page script. Give the
+	// A key or button can spend its whole task running page script. Give the
 	// window a chance to show the result at the next task boundary
 	// before charging the usual share for that frame.
-	if p.clicked {
+	if p.discreteInput {
 		p.firstNext = end
 		return
 	}
 	share, turn := time.Duration(firstShare), firstTurn
+	switch {
+	case p.unseen:
+		turn = unseenTurn
+	case p.busy:
+		share = busyShare
+	}
+	p.busy = true
 	awaited := p.ctx != nil && !p.ctx.disposed && p.ctx.awaitingPaint()
 	if awaited || end.Sub(p.userScrolled) < scrollingFor {
 		share, turn = scrollShare, scrollTurn
@@ -669,13 +689,13 @@ func (p *Page) SetUserAgent(ua string) {
 	p.userAgent = ua
 }
 
-func (p *Page) userAgentString() string {
+func (p *Page) userAgentProducts() string {
 	p.cfgMu.Lock()
 	defer p.cfgMu.Unlock()
 	if p.userAgent != "" {
-		return p.userAgent
+		return userAgentProducts(p.userAgent)
 	}
-	return p.b.opts.UserAgent
+	return userAgentProducts(p.b.opts.UserAgent)
 }
 
 func (p *Page) config() ([]InitScript, []Binding, http.Header) {
@@ -1174,6 +1194,9 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	c.reloadScroll = reloadScroll
 	if res.pdf != nil {
 		c.showPDF(res.pdf)
+	}
+	if res.image != nil {
+		c.showImage(res.image)
 	}
 	c.charset = res.encoding // encoding.go
 	c.referrer = res.referrer

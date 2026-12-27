@@ -1,22 +1,12 @@
-// Package metal implements webgl.Driver on Apple silicon Macs. It translates
-// linked GLSL ES shaders to Metal Shading Language and draws offscreen.
-//
-// Use browser.Options{WebGL: metal.New} to request a GPU for each context.
-// Metal is loaded at run time. No cgo, window or main-thread event loop is
-// needed.
+// Package metal retains the WebGL entry point to Scout's Metal driver.
+// New users can import github.com/adrianliechti/scout/gpu/metal directly.
 package metal
 
 import (
-	"errors"
-
-	"github.com/adrianliechti/scout/webgl"
+	"github.com/adrianliechti/scout/gpu"
+	"github.com/adrianliechti/scout/gpu/metal"
 )
 
-// ErrUnavailable means that the platform or device does not support this backend.
-var ErrUnavailable = errors.New("metal: an Apple silicon Mac with Metal is required")
+var ErrUnavailable = metal.ErrUnavailable
 
-// New opens a driver. Its caller owns the driver and must call Close when done.
-// This is also the signature of browser.Options.WebGL.
-func New() (webgl.Driver, error) {
-	return newDriver()
-}
+func New() (gpu.Driver, error) { return metal.New() }

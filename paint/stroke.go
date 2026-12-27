@@ -194,7 +194,14 @@ func (s *strokeStyle) outline(out *lines, pts [][2]float64, closed bool) {
 			l[i], l[j] = l[j], l[i]
 		}
 	}
-	left, right := side(nil, 1), side(nil, -1)
+	// (up to 3 points where segments meet, but for arcs; an open line's left
+	// side goes on around it)
+	size := 3*segs + 4
+	right := side(make([][2]float64, 0, size), -1)
+	if !closed {
+		size += len(right)
+	}
+	left := side(make([][2]float64, 0, size), 1)
 	if closed {
 		reverse(right)
 		out.subs = append(out.subs, line{pts: left, closed: true}, line{pts: right, closed: true})

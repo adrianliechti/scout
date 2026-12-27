@@ -191,9 +191,6 @@ func (r *Runtime) atomicRMW(ta *typedArray, i int, op atomicsOp, v uint64, cas b
 		}
 		return op.apply(old, v) & mask
 	}
-	if ab.immutable {
-		panic(r.newTypeError("cannot modify an immutable ArrayBuffer"))
-	}
 	if !ab.shared || size < 4 {
 		if ab.shared {
 			smallAtomicsMu.Lock()
@@ -474,6 +471,7 @@ func (r *Runtime) initAtomics() {
 	rmw := func(name string, op atomicsOp) {
 		r.defineFunc(at, name, 3, func(r *Runtime, this Value, args []Value) Value {
 			ta := r.validateIntegerTA(arg(args, 0), false)
+			ta.store.requireWritable(r)
 			i := r.validateAtomicAccess(ta, arg(args, 1))
 			v, _ := r.atomicsOperand(ta, arg(args, 2))
 			r.atomicsRevalidate(ta, i)
@@ -484,6 +482,7 @@ func (r *Runtime) initAtomics() {
 	rmw("and", atomicsAnd)
 	r.defineFunc(at, "compareExchange", 4, func(r *Runtime, this Value, args []Value) Value {
 		ta := r.validateIntegerTA(arg(args, 0), false)
+		ta.store.requireWritable(r)
 		i := r.validateAtomicAccess(ta, arg(args, 1))
 		expect, _ := r.atomicsOperand(ta, arg(args, 2))
 		repl, _ := r.atomicsOperand(ta, arg(args, 3))
@@ -507,6 +506,7 @@ func (r *Runtime) initAtomics() {
 	rmw("or", atomicsOr)
 	r.defineFunc(at, "store", 3, func(r *Runtime, this Value, args []Value) Value {
 		ta := r.validateIntegerTA(arg(args, 0), false)
+		ta.store.requireWritable(r)
 		i := r.validateAtomicAccess(ta, arg(args, 1))
 		v, ret := r.atomicsOperand(ta, arg(args, 2))
 		r.atomicsRevalidate(ta, i)

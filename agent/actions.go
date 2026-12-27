@@ -13,6 +13,7 @@ import (
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/browser/ax"
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/jsport"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/markdown"
 )
@@ -246,20 +247,20 @@ func (s *Session) selectOption(ctx context.Context, t *Tab, id int, option, what
 		if err != nil {
 			return err
 		}
-		o := toObj(v)
-		if jsGet(o, "ok").Truthy() {
-			chosen = toStr(jsGet(o, "label"))
+		o := jsport.ToObj(v)
+		if jsport.Get(o, "ok").Truthy() {
+			chosen = jsport.ToStr(jsport.Get(o, "label"))
 			c.Focus(n)
-			return c.PickOption(w.NodeOf(jsGet(o, "option")))
+			return c.PickOption(w.NodeOf(jsport.Get(o, "option")))
 		}
-		if d := jsGet(o, "disabled"); !d.IsUndefined() {
-			fail = fmt.Errorf("option %q of %s is disabled", toStr(d), what)
+		if d := jsport.Get(o, "disabled"); !d.IsUndefined() {
+			fail = fmt.Errorf("option %q of %s is disabled", jsport.ToStr(d), what)
 			return nil
 		}
 		var labels []string
-		_ = exportTo(jsGet(o, "options"), &labels)
+		_ = jsport.ExportTo(jsport.Get(o, "options"), &labels)
 		msg := fmt.Sprintf("no option matching %q in %s; options: %s", option, what, strings.Join(labels, " | "))
-		if total := toInt(jsGet(o, "total")); int(total) > len(labels) {
+		if total := jsport.ToInt(jsport.Get(o, "total")); int(total) > len(labels) {
 			msg += fmt.Sprintf(" | …(%d more)", int(total)-len(labels))
 		}
 		fail = errors.New(msg)
@@ -420,7 +421,7 @@ func (s *Session) Scroll(ctx context.Context, id int, down bool, pages float64) 
 		}
 		h := vh
 		if v, err := helperCall(c, `function () { return this.clientHeight; }`, n); err == nil && v.Truthy() {
-			h = toNum(v)
+			h = jsport.ToNum(v)
 		}
 		c.Wheel(n, 0, math.Round(h*pages))
 		return nil
@@ -467,12 +468,12 @@ func (s *Session) Eval(ctx context.Context, src string, timeout time.Duration) (
 		for {
 			var state js.PromiseState
 			_ = t.do(func(c *browser.Context) error {
-				state = promiseState(p)
+				state = jsport.PromiseState(p)
 				switch state {
 				case js.PromiseFulfilled:
-					out = format(c, promiseResult(p))
+					out = format(c, jsport.PromiseResult(p))
 				case js.PromiseRejected:
-					evalErr = fmt.Errorf("promise rejected: %s", c.FormatValue(promiseResult(p), 2))
+					evalErr = fmt.Errorf("promise rejected: %s", c.FormatValue(jsport.PromiseResult(p), 2))
 				}
 				return nil
 			})
@@ -509,7 +510,7 @@ func format(c *browser.Context, v js.Value) string {
 			try { const s = JSON.stringify(v, null, 1); return s === undefined ? undefined : s; } catch (e) { return undefined; }
 		}`, js.Undefined, v)
 		if err == nil && !j.IsUndefined() && !j.IsUndefined() {
-			return toStr(j)
+			return jsport.ToStr(j)
 		}
 	}
 	return c.FormatValue(v, 3)

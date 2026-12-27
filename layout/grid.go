@@ -1492,7 +1492,7 @@ func (lc *lctx) layoutGrid(b *Box, c cons) {
 			rows = sizeRows(b.H - b.bpV())
 		}
 	}
-	b.gridCols, b.gridRows = cols, rows
+	b.tracks = &gridTracks{cols, rows}
 	rowPos := trackPositions(rows, rowGap, b.H-b.bpV(), st.AlignContent)
 	b.hasBaseline, b.hasFirstBL = false, false
 	aligned := false // the baseline is one its items share

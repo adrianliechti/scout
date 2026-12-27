@@ -1,0 +1,144 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scout Three.js WebGPU test</title>
+<canvas width="400" height="300"></canvas>
+<script type="module">
+const THREE = await import('./three.webgpu.js');
+const canvas = document.querySelector('canvas');
+const renderer = new THREE.WebGPURenderer({canvas, antialias: true});
+await renderer.init();
+if (renderer.backend.isWebGPUBackend !== true) throw new Error('Three.js fell back to WebGL');
+const device = renderer.backend.device;
+device.addEventListener('uncapturederror', e => scoutGPUFailed(e.error.message));
+device.lost.then(info => scoutGPUFailed(info.message));
+device.pushErrorScope('validation');
+
+// Check that a compute graph actually runs and writes the expected values.
+const {Fn, instanceIndex, storage} = THREE.TSL;
+const count = 65536;
+const values = new THREE.StorageBufferAttribute(count, 1, Uint32Array);
+const words = storage(values, 'uint', count);
+const compute = Fn(() => {
+  words.element(instanceIndex).assign(instanceIndex.mul(3).add(1));
+})().compute(count);
+globalThis.runCompute = () => {
+  renderer.compute(compute);
+  return device.queue.onSubmittedWorkDone();
+};
+await runCompute();
+const result = new Uint32Array(await renderer.getArrayBufferAsync(values));
+if (result.length !== count || !result.every((v, i) => v === i*3+1)) {
+  throw new Error('Incorrect TSL compute result ' + result.slice(0, 5));
+}
+
+// A grid of lit, instanced meshes. Changing the transform every frame exercises
+// the uniform upload, depth test and the output color conversion pass.
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x102030);
+const camera = new THREE.PerspectiveCamera(42, 4/3, 0.1, 100);
+camera.position.z = 9;
+const lamp = new THREE.DirectionalLight(0xffffff, 3);
+lamp.position.set(2, 5, 7);
+scene.add(lamp, new THREE.AmbientLight(0xffffff, 0.5));
+const mesh = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(0.67, 0.67, 0.67),
+  new THREE.MeshStandardMaterial({roughness:0.55}), 63
+);
+const transform = new THREE.Object3D();
+for (let i=0; i<mesh.count; ++i) {
+  transform.position.set(i%9-4, Math.floor(i/9)-3, 0);
+  transform.rotation.set(i * 0.13, i * 0.22, 0);
+  transform.updateMatrix();
+  mesh.setMatrixAt(i, transform.matrix);
+  mesh.setColorAt(i, new THREE.Color(i%2 ? 0xf05026 : 0x45c4ec));
+}
+scene.add(mesh);
+
+let frame = 0;
+globalThis.drawFrame = () => {
+  mesh.rotation.y = 0.45 * Math.sin(frame++ * 0.05);
+  renderer.render(scene, camera);
+  return device.queue.onSubmittedWorkDone();
+};
+const pixels = document.createElement('canvas');
+pixels.width = canvas.width;
+pixels.height = canvas.height;
+const ctx = pixels.getContext('2d');
+function readPixels() {
+  ctx.drawImage(canvas, 0, 0);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+}
+function checkFrame() {
+  const rgba = readPixels();
+  let blue=0, orange=0, sum=0;
+  for (let i=0; i<rgba.length; i+=4) {
+    if (rgba[i+2] > 100 && rgba[i+2] > 1.5 * rgba[i]) ++blue;
+    if (rgba[i] > 100 && rgba[i] > 1.5 * rgba[i+2]) ++orange;
+    sum = (sum + (i+1)*(rgba[i]+rgba[i+2])) >>> 0;
+  }
+  if (blue < 5000 || orange < 5000) throw new Error('Missing geometry, pixel counts '+blue+'/'+orange);
+  return sum;
+}
+await drawFrame();
+const first = checkFrame();
+await drawFrame();
+if (checkFrame() === first) throw new Error('Frame did not change');
+
+// Feed the compute result directly into the next draw as vertex data.
+// The CPU supplies only a phase angle. There is no buffer readback in
+// this workload, even during the initial correctness checks.
+const {float, instancedArray, positionLocal, sin, uniform, vec4} = THREE.TSL;
+const grid = new THREE.Scene();
+grid.background = new THREE.Color(0);
+const ortho = new THREE.OrthographicCamera(0, 400, 300, 0, 0.1, 10);
+ortho.position.z = 1;
+const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(4, 4));
+geometry.instanceCount = 64 * 44;
+const offsets = instancedArray(geometry.instanceCount, 'vec4');
+const phase = uniform(0);
+const wave = Fn(() => {
+  const column = float(instanceIndex.mod(64));
+  const row = float(instanceIndex.div(64));
+  const displacement = sin(column.mul(0.2).add(phase)).mul(12);
+  const x = column.mul(6).add(11);
+  const y = row.mul(6).add(21).add(displacement);
+  offsets.element(instanceIndex).assign(vec4(x, y, 0, 1));
+})().compute(geometry.instanceCount);
+const green = new THREE.MeshBasicNodeMaterial({color: 0x3dea83});
+green.positionNode = positionLocal.add(offsets.toAttribute().xyz);
+const squares = new THREE.Mesh(geometry, green);
+squares.frustumCulled = false;
+grid.add(squares);
+
+globalThis.drawWave = () => {
+  renderer.compute(wave);
+  renderer.render(grid, ortho);
+  phase.value += 0.1;
+  return device.queue.onSubmittedWorkDone();
+};
+function firstColumnY() {
+  const rgba = readPixels();
+  let lit = 0, n = 0, sum = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i+1] < 150 || rgba[i+1] < 2 * rgba[i]) continue;
+    ++lit;
+    if (i / 4 % canvas.width < 14) {
+      sum += Math.floor(i / (4 * canvas.width));
+      ++n;
+    }
+  }
+  if (lit < 30000 || lit > 60000 || n < 500) {
+    throw new Error('Incorrect compute-driven instance coverage ' + lit + '/' + n);
+  }
+  return sum / n;
+}
+await drawWave();
+const y0 = firstColumnY();
+phase.value = Math.PI / 2;
+await drawWave();
+const dy = y0 - firstColumnY();
+if (Math.abs(dy - 12) > 1) throw new Error('Expected a 12 pixel displacement, got ' + dy);
+const err = await device.popErrorScope();
+if (err) throw new Error(err.message);
+scoutGPUReady('Three.js r' + THREE.REVISION + ' on ' + device.adapterInfo.description);
+</script>

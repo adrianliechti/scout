@@ -77,6 +77,12 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer, typ string, done f
 		done(js.ModuleSource{}, js.Errorf("Cannot import module from an inactive browsing context."))
 		return
 	}
+	// HTML allows text, JSON and CSS imports alongside JavaScript.
+	// The standalone engine's bytes proposal has no HTML fetch destination.
+	if typ == "bytes" {
+		done(js.ModuleSource{}, js.TypeError("Unsupported module type 'bytes'"))
+		return
+	}
 	// "Module type allowed" depends on the importing global. Workers
 	// don't expose CSSStyleSheet, so reject before issuing a request.
 	if typ == "css" && c.worker != nil {
@@ -275,9 +281,17 @@ func (c *Context) startModuleGraph(r *scriptRun) {
 			ready(nil, err)
 		}
 	}
+	// The preload scanner may already have the entry script, just
+	// as it may have an import (fetchModule). Prepare the graph now
+	// so a ready deferred module can run at the end of parsing. Its
+	// execution still follows the script element's normal ordering.
 	if r.external {
-		c.afterScript(r.fetch, load)
-	} else {
-		load()
+		select {
+		case <-r.fetch.done:
+		default:
+			c.afterScript(r.fetch, load)
+			return
+		}
 	}
+	load()
 }

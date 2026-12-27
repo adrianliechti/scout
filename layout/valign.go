@@ -6,6 +6,7 @@ import "math"
 type lineExtent struct {
 	h, baseline float64 // the height, and the baseline from its top
 	content     bool
+	emptyBreak  bool            // in quirks mode a final br can have zero height
 	shift       map[int]float64 // the atomic inlines' from the baseline
 }
 
@@ -61,7 +62,27 @@ func (lc *lctx) lineExtent(d *ifcData, b *Box, atoms []atom, stack []int, first 
 		}
 	}
 	content := lineHasContent(d, atoms)
-	if content {
+	// In quirks and limited-quirks documents there is no minimum
+	// height from the block's font. Count the font of a box only on
+	// lines where it has text of its own or inline padding or borders.
+	// https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk
+	empty := subtree{top: math.Inf(1), bot: math.Inf(-1)}
+	firstText, lastText := len(d.items), -1
+	breakParent, emptyBreak := -1, false
+	if content && lc.quirkyLines {
+		subs[0] = empty
+		for _, a := range atoms {
+			if a.kind == iAtomic || a.kind == iText && a.hasText(d) {
+				firstText = min(firstText, a.it)
+				lastText = a.it
+			}
+			if a.kind == iBreak {
+				breakParent = d.items[a.it].parent
+				emptyBreak = lastText >= 0 && lastText > breakParent &&
+					(breakParent < 0 || d.items[breakParent].box.bpH() == 0)
+			}
+		}
+	} else if content {
 		subs[0].top, subs[0].bot = -rootA, rootD
 	}
 	if first && b.Marker != nil && !st.WritingMode.Vertical() {
@@ -70,13 +91,14 @@ func (lc *lctx) lineExtent(d *ifcData, b *Box, atoms []atom, stack []int, first 
 	if content {
 		open := func(oi int) {
 			it := &d.items[oi]
-			if it.root != oi {
-				subs[in(oi)].include(it.a, it.d, it.rel)
-				return
+			if it.root == oi {
+				it.sub = len(subs)
+				edge(edgeBox{in: in(it.parent), bottom: it.box.Style.VerticalAlign == VABottom, sub: it.sub})
+				subs = append(subs, empty)
 			}
-			it.sub = len(subs)
-			edge(edgeBox{in: in(it.parent), bottom: it.box.Style.VerticalAlign == VABottom, sub: it.sub})
-			subs = append(subs, subtree{top: -it.a, bot: it.d})
+			if !lc.quirkyLines || it.box.bpH() > 0 {
+				subs[in(oi)].include(it.a, it.d, it.rel)
+			}
 		}
 		for _, oi := range stack {
 			open(oi)
@@ -85,6 +107,24 @@ func (lc *lctx) lineExtent(d *ifcData, b *Box, atoms []atom, stack []int, first 
 		for _, a := range atoms {
 			if a.kind == iOpen {
 				open(a.it)
+			}
+			if lc.quirkyLines && (a.kind == iText || a.kind == iBreak) {
+				it := &d.items[a.it]
+				p := it.parent
+				// Ignore collapsed spaces at the edges. A br establishes
+				// its parent's metrics when alone in the box on this line.
+				text := a.kind == iText && (a.hasText(d) || a.sw > 0 && firstText < a.it && a.it < lastText)
+				if text && p == breakParent {
+					emptyBreak = false
+				}
+				if text || a.kind == iBreak && !emptyBreak {
+					if p < 0 {
+						subs[0].include(rootA, rootD, 0)
+					} else {
+						parent := &d.items[p]
+						subs[in(p)].include(parent.a, parent.d, parent.rel)
+					}
+				}
 			}
 			if a.kind == iText && a.fa+a.fd > 0 && a.twe > a.ts {
 				p, shift := d.items[a.it].parent, 0.0
@@ -126,6 +166,9 @@ func (lc *lctx) lineExtent(d *ifcData, b *Box, atoms []atom, stack []int, first 
 		subs[in(it.parent)].include(asc, mh-asc, s)
 	}
 	for i := range subs {
+		if subs[i].bot < subs[i].top {
+			subs[i].top, subs[i].bot = 0, 0
+		}
 		subs[i].extTop, subs[i].extBot = subs[i].top, subs[i].bot
 	}
 	if len(edges) > 0 {
@@ -135,7 +178,7 @@ func (lc *lctx) lineExtent(d *ifcData, b *Box, atoms []atom, stack []int, first 
 	if !content && len(edges) == 0 {
 		h = 0
 	}
-	return lineExtent{h, -subs[0].extTop, content, atomicShift}
+	return lineExtent{h, -subs[0].extTop, content, emptyBreak, atomicShift}
 }
 
 // alignEdges places the boxes of a line that are aligned to the top or

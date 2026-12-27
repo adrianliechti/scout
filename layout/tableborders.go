@@ -397,7 +397,14 @@ func (b *Box) TableBorders(r int, f func(TableBorder)) {
 // the kind ItemTableBorders are in, in layout coordinates.
 func (b *Box) RowBorders(r int) Rect {
 	var out Rect
-	b.TableBorders(r, func(t TableBorder) { out = out.Union(t.Rect) })
+	some := false
+	b.TableBorders(r, func(t TableBorder) {
+		if some {
+			out = out.Union(t.Rect)
+		} else {
+			out, some = t.Rect, true
+		}
+	})
 	return out
 }
 

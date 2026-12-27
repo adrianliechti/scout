@@ -9,6 +9,7 @@ import (
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/browser/ax"
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/jsport"
 )
 
 // StateOptions tune State.
@@ -318,7 +319,7 @@ func (w *stateWriter) element(n *ax.Node) {
 	if st.Required {
 		sb.WriteString(" required")
 	}
-	if st.ReadOnly && st.Editable == false && (n.Role == "textbox" || n.Role == "searchbox") {
+	if st.ReadOnly && !st.Editable && (n.Role == "textbox" || n.Role == "searchbox") {
 		sb.WriteString(" readonly")
 	}
 	if isTagName(n.DOM, "select") {
@@ -341,7 +342,7 @@ func (w *stateWriter) optionCount(sel *html.Node) int {
 	if err != nil {
 		return 0
 	}
-	return int(toInt(v))
+	return int(jsport.ToInt(v))
 }
 
 func attr(n *html.Node, k string) string {

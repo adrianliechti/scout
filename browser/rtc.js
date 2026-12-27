@@ -1,12 +1,7 @@
 (function (N) {
   'use strict';
-  // Media streams, recording and WebRTC as Chrome has them on a machine
-  // with no camera, no microphone and no network path for ICE: streams and
-  // tracks (canvas capture's included) are real objects that carry no
-  // frames, MediaRecorder runs its state machine and records nothing, and
-  // a peer connection negotiates (offers and answers shaped like Chrome's
-  // SDP, with a real DTLS certificate from rtc.go) but gathers no ICE
-  // candidate, so it never connects and its data channels never open.
+  // Media streams and WebRTC. The embedder can supply native capture
+  // and enable ICE. Without them, devices and network paths are absent.
   const G = globalThis;
   if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
@@ -19,7 +14,7 @@
   const invalid = () => { throw new TypeError('Illegal invocation'); };
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
   const apply = Reflect.apply;
-  const setTimeout_ = setTimeout;
+  const setTimeout_ = setTimeout, clearTimeout_ = clearTimeout;
   const later = (fn, ms = 0) => apply(setTimeout_, G, [fn, ms]);
   const fire = (target, ev) => (N.dispatchTrusted ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
   const handlers = (proto, names) => { if (N.defineEventHandler) for (const n of names) N.defineEventHandler(proto, n); };
@@ -90,7 +85,11 @@
     get id() { return ts(this).id; },
     get label() { return ts(this).label; },
     get enabled() { return ts(this).enabled; },
-    set enabled(v) { ts(this).enabled = !!v; },
+    set enabled(v) {
+      const s = ts(this);
+      s.enabled = !!v;
+      if (s.source && N.rtcEnable) N.rtcEnable(s.source, s.enabled);
+    },
     get muted() { return ts(this).muted; },
     get readyState() { return ts(this).readyState; },
     get stats() { ts(this); return null; },
@@ -101,13 +100,18 @@
         const s = ts(this);
         const c = dictionary(constraints, 'MediaTrackConstraints', execMsg('applyConstraints', 'MediaStreamTrack', ''));
         if (s.readyState === 'ended') throw new OverconstrainedError('', 'The track is not connected to any source');
+        if (s.source && s.settings) {
+          const [required] = inputSelection(c);
+          if (required.length && !required.includes(s.settings().deviceId)) throw new OverconstrainedError('deviceId', 'The track uses a different device.');
+        }
         s.constraints = Object.assign({}, c);
       });
     },
     clone() {
       const s = ts(this);
+      const source = s.source && N.rtcClone ? N.rtcClone(s.source) : s.source;
       return newTrack(Object.getPrototypeOf(this).constructor === CanvasCaptureMediaStreamTrack ? CanvasCaptureMediaStreamTrack : MediaStreamTrack,
-        Object.assign({}, s, { id: uuid(), streams: new Set(), constraints: Object.assign({}, s.constraints) }));
+        Object.assign({}, s, { source, id: uuid(), streams: new Set(), constraints: Object.assign({}, s.constraints) }));
     },
     getCapabilities() { const s = ts(this); return s.capabilities ? s.capabilities() : {}; },
     getConstraints() { return Object.assign({}, ts(this).constraints); },
@@ -117,12 +121,24 @@
   });
   handlers(MediaStreamTrack.prototype, ['mute', 'unmute', 'ended', 'capturehandlechange']);
   iface(MediaStreamTrack, 'MediaStreamTrack');
-  const newTrack = (cls, s) => new cls(KEY, Object.assign({ enabled: true, muted: false, readyState: 'live', contentHint: '', constraints: {}, streams: new Set() }, s));
+  const newTrack = (cls, s) => {
+    const track = new cls(KEY, Object.assign({ enabled: true, muted: false, readyState: 'live', contentHint: '', constraints: {}, streams: new Set() }, s));
+    if (s.source && N.rtcOnEnded) N.rtcOnEnded(s.source, () => {
+      if (ts(track).readyState === 'ended') return;
+      endTrack(track);
+      fire(track, new Event('ended'));
+    });
+    return track;
+  };
   const endTrack = (t) => {
     const s = ts(t);
     if (s.readyState === 'ended') return;
     s.readyState = 'ended';
-    for (const ms of s.streams) updateActive(ms);
+    if (s.source && N.rtcStop) N.rtcStop(s.source);
+    for (const ms of s.streams) {
+      updateActive(ms);
+      for (const update of STREAMS.get(ms).attachments) update();
+    }
   };
 
   class CanvasCaptureMediaStreamTrack extends MediaStreamTrack {
@@ -210,6 +226,7 @@
     if (s.tracks.includes(t)) return false;
     s.tracks.push(t);
     TRACKS.get(t).streams.add(ms);
+    for (const update of s.attachments) update();
     return true;
   };
   class MediaStream extends EventTarget {
@@ -225,7 +242,7 @@
         } else throw new TypeError(ctorMsg('MediaStream', 'Overload resolution failed.'));
       }
       super();
-      STREAMS.set(this, { id: uuid(), tracks: [], active: false });
+      STREAMS.set(this, { id: uuid(), tracks: [], active: false, attachments: new Set() });
       for (const t of tracks) addTo(this, t);
       STREAMS.get(this).active = tracks.some((t) => TRACKS.get(t).readyState === 'live');
     }
@@ -264,6 +281,7 @@
       s.tracks.splice(i, 1);
       TRACKS.get(track).streams.delete(this);
       updateActive(this);
+      for (const update of s.attachments) update();
     },
   });
   handlers(MediaStream.prototype, ['addtrack', 'removetrack', 'active', 'inactive']);
@@ -343,31 +361,54 @@
     define(CP, 'captureStream', captureStream);
   }
 
-  // HTMLMediaElement.srcObject takes a MediaStream (it plays nothing).
+  // HTMLMediaElement.srcObject plays native tracks from an attached stream.
   const MP = typeof HTMLMediaElement === 'function' ? HTMLMediaElement.prototype : null;
   const srcDesc = MP && Object.getOwnPropertyDescriptor(MP, 'srcObject');
   if (srcDesc && srcDesc.get && srcDesc.set) {
     const SRC = new WeakMap();
     const get = srcDesc.get, set = srcDesc.set;
+    const attached = new WeakMap();
+    const attach = (element, stream) => {
+      if (!N.rtcAttach) return;
+      const previous = attached.get(element);
+      if (previous) {
+        STREAMS.get(previous.stream).attachments.delete(previous.change);
+        attached.delete(element);
+      }
+      if (!stream) {
+        if (previous) N.rtcAttach(element, null, true);
+        return;
+      }
+      const state = STREAMS.get(stream);
+      const change = (replace = false) => N.rtcAttach(element, state.tracks.map((t) => TRACKS.get(t))
+        .filter((t) => t.readyState === 'live' && t.source).map((t) => t.source), replace);
+      state.attachments.add(change);
+      attached.set(element, { stream, change });
+      change(true);
+    };
     Object.defineProperty(MP, 'srcObject', Object.assign({}, srcDesc, {
       get: { get srcObject() { const v = apply(get, this, []); return SRC.has(this) ? SRC.get(this) : v; } }.__lookupGetter__('srcObject'),
       set: { set srcObject(v) {
-        if (isStream(v)) { apply(get, this, []); SRC.set(this, v); return; }
+        if (isStream(v)) { apply(get, this, []); if (SRC.get(this) !== v) attach(this, v); SRC.set(this, v); return; }
         apply(set, this, [v]);
+        attach(this, null);
         SRC.delete(this);
       } }.__lookupSetter__('srcObject'),
     }));
   }
 
   // ---------------------------------------------------------------- MediaRecorder
-  // isTypeSupported answers as Chrome's: the containers it writes and the
-  // codecs it encodes into each.
-  const RECORDER_CODECS = {
+  // The native recorder packages one encoded audio track. Keep the
+  // simulated Chrome format list only in realms without a recorder.
+  const RECORDER_CODECS = N.rtcRecord ? {
+    'audio/webm': ['opus'],
+    'audio/mp4': ['opus', 'mp4a.40.2'],
+  } : {
     'video/webm': ['vp8', 'vp9', 'h264', 'avc1', 'av1', 'opus', 'pcm', 'vp8.0', 'vp9.0', 'av01'],
     'video/x-matroska': ['vp8', 'vp9', 'h264', 'avc1', 'av1', 'opus', 'pcm', 'vp8.0', 'vp9.0', 'av01'],
     'audio/webm': ['opus', 'pcm'],
     'video/mp4': ['avc1', 'avc3', 'vp9', 'vp09', 'av01', 'av1', 'opus'],
-    'audio/mp4': ['opus'],
+    'audio/mp4': ['opus', 'mp4a.40.2'],
   };
   const parseRecorderType = (type) => {
     const s = String(type);
@@ -377,6 +418,7 @@
     const container = m[1].toLowerCase();
     if (!RECORDER_CODECS[container]) return null;
     const codecs = m[2] === undefined ? [] : m[2].split(',').map((c) => c.trim().toLowerCase()).filter((c) => c);
+    if (N.rtcRecord && codecs.length > 1) return null;
     for (const c of codecs) {
       const base = c.split('.')[0];
       const ok = RECORDER_CODECS[container].includes(c) || ((base === 'avc1' || base === 'avc3') && RECORDER_CODECS[container].includes(base));
@@ -406,7 +448,8 @@
       if (!isStream(stream)) throw new TypeError(ctorMsg('MediaRecorder', "parameter 1 is not of type 'MediaStream'."));
       const o = dictionary(options, 'MediaRecorderOptions', ctorMsg('MediaRecorder', ''));
       const mimeType = o.mimeType === undefined ? '' : String(o.mimeType);
-      if (!parseRecorderType(mimeType)) throw domError(ctorMsg('MediaRecorder', `Failed to initialize native MediaRecorder the type provided (${mimeType}) is not supported.`), 'NotSupportedError');
+      const requested = parseRecorderType(mimeType);
+      if (!requested) throw domError(ctorMsg('MediaRecorder', `Failed to initialize native MediaRecorder the type provided (${mimeType}) is not supported.`), 'NotSupportedError');
       let video = 2500000, audio = 128000;
       if (o.bitsPerSecond !== undefined) {
         const bps = Number(o.bitsPerSecond) >>> 0;
@@ -417,7 +460,7 @@
       if (o.audioBitsPerSecond !== undefined) audio = Number(o.audioBitsPerSecond) >>> 0;
       const mode = o.audioBitrateMode === undefined ? 'variable' : enumValue(o.audioBitrateMode, ['constant', 'variable'], 'BitrateMode', ctorMsg('MediaRecorder', "Failed to read the 'audioBitrateMode' property from 'MediaRecorderOptions': "));
       super();
-      RECORDERS.set(this, { stream, mimeType, state: 'inactive', video, audio, mode, started: 0 });
+      RECORDERS.set(this, { stream, mimeType, requested, state: 'inactive', video, audio, mode, started: 0 });
     }
     static isTypeSupported(type) {
       needExec(arguments, 1, 'isTypeSupported', 'MediaRecorder');
@@ -429,7 +472,25 @@
     if (want ? s.state !== want : s.state === 'inactive') throw domError(execMsg(method, 'MediaRecorder', `The MediaRecorder's state is '${s.state}'.`), 'InvalidStateError');
     return s;
   };
-  const blobEvent = (r, s) => new BlobEvent('dataavailable', { data: new Blob([], { type: s.mimeType }), timecode: now() });
+  const recorderData = (s, final) => {
+    const data = s.control ? [s.control(final ? 'stop' : 'data')] : [];
+    const time = now();
+    if (s.first === undefined) s.first = time;
+    return new BlobEvent('dataavailable', { data: new Blob(data, { type: s.mimeType }), timecode: time - s.first });
+  };
+  const finishRecorder = (r, s, error) => {
+    if (s.state === 'inactive') return;
+    s.state = 'inactive';
+    if (s.timer !== undefined) apply(clearTimeout_, G, [s.timer]);
+    if (s.update) ss(s.stream).attachments.delete(s.update);
+    const event = recorderData(s, true);
+    s.timer = s.control = s.update = undefined;
+    later(() => {
+      if (error) fire(r, new ErrorEvent('error', { error }));
+      fire(r, event);
+      fire(r, new Event('stop'));
+    });
+  };
   members(MediaRecorder.prototype, {
     get stream() { return rs(this).stream; },
     get mimeType() { return rs(this).mimeType; },
@@ -441,24 +502,47 @@
       const s = recorderState(this, 'pause');
       if (s.state === 'paused') return;
       s.state = 'paused';
+      if (s.control) s.control('pause');
       later(() => fire(this, new Event('pause')));
     },
     requestData() {
       const s = recorderState(this, 'requestData');
-      later(() => { if (s.state !== 'inactive') fire(this, blobEvent(this, s)); });
+      const event = recorderData(s, false);
+      later(() => fire(this, event));
     },
     resume() {
       const s = recorderState(this, 'resume');
       if (s.state === 'recording') return;
       s.state = 'recording';
+      if (s.control) s.control('resume');
       later(() => fire(this, new Event('resume')));
     },
     start(timeslice = undefined) {
       const s = recorderState(this, 'start', 'inactive');
       const tracks = STREAMS.get(s.stream).tracks;
       if (!tracks.length) throw domError(execMsg('start', 'MediaRecorder', 'The MediaRecorder cannot start becausethere are no audio or video tracks available.'), 'NotSupportedError');
+      const slice = timeslice === undefined ? 0xffffffff : Number(timeslice) >>> 0;
+      const live = tracks.filter(t => ts(t).readyState === 'live');
+      if (!live.length) throw domError(execMsg('start', 'MediaRecorder', 'The stream is inactive.'), 'NotSupportedError');
+      const hasVideo = live.some(t => ts(t).kind === 'video'), hasAudio = live.some(t => ts(t).kind === 'audio');
+      if (N.rtcRecord) {
+        const { container, codecs } = s.requested;
+        const recording = live.length === 1 && N.rtcRecord(ts(live[0]).source, container, codecs.join(','),
+          () => finishRecorder(this, s, domError('Recording buffer full.', 'UnknownError')));
+        if (!recording) throw domError(execMsg('start', 'MediaRecorder', 'Cannot record these tracks in the requested format.'), 'NotSupportedError');
+        [s.mimeType, s.control] = recording;
+        const initial = tracks.slice();
+        s.update = () => {
+          if (tracks.length !== initial.length || initial.some(t => !tracks.includes(t))) {
+            finishRecorder(this, s, domError('The track set changed.', 'InvalidModificationError'));
+          } else if (ts(live[0]).readyState === 'ended') {
+            finishRecorder(this, s);
+          }
+        };
+        ss(s.stream).attachments.add(s.update);
+      }
       s.state = 'recording';
-      const hasVideo = tracks.some((t) => TRACKS.get(t).kind === 'video'), hasAudio = tracks.some((t) => TRACKS.get(t).kind === 'audio');
+      s.first = undefined;
       const gen = ++s.started;
       // the encoder is set up asynchronously: start comes after pause and
       // resume events of the same task, and the type then shows
@@ -472,14 +556,17 @@
           s.mimeType = `${container};codecs=${codecs.join(',')}`;
         }
         fire(this, new Event('start'));
-      }, 10);
+      }, s.control ? 0 : 10);
+      if (s.control && slice < 0x7fffffff) {
+        const tick = () => {
+          if (s.started !== gen || s.state === 'inactive') return;
+          s.timer = later(tick, Math.max(slice, 20));
+          if (s.state === 'recording') fire(this, recorderData(s, false));
+        };
+        s.timer = later(tick, Math.max(slice, 20));
+      }
     },
-    stop() {
-      const s = rs(this);
-      if (s.state === 'inactive') return;
-      s.state = 'inactive';
-      later(() => { fire(this, blobEvent(this, s)); fire(this, new Event('stop')); });
-    },
+    stop() { finishRecorder(this, rs(this)); },
   });
   handlers(MediaRecorder.prototype, ['start', 'stop', 'dataavailable', 'pause', 'resume', 'error']);
   iface(MediaRecorder, 'MediaRecorder');
@@ -541,6 +628,30 @@
     iface(cls, name);
   }
 
-  // for webrtc.js
-  N.rtcMedia = { newTrack, newStream, MediaStreamTrack, isTrack, isStream, TRACKS, STREAMS, addTo, endTrack, uuid };
+  const constraintIDs = v => v == null ? [] : (Array.isArray(v) ? v.map(String) : [String(v)]);
+  const inputSelection = request => {
+    if (!request) return null;
+    const id = request.deviceId;
+    return isObject(id) && !Array.isArray(id)
+      ? [constraintIDs(id.exact), constraintIDs(id.ideal)]
+      : [[], constraintIDs(id)];
+  };
+  const captureDevices = (constraints) => promise(async () => {
+    const tracks = await N.rtcCapture(inputSelection(constraints.audio), inputSelection(constraints.video)).catch(error => {
+      if (error.name === 'OverconstrainedError') throw new OverconstrainedError('deviceId', 'The requested capture device is unavailable.');
+      throw error;
+    });
+    return newStream(tracks.map(([kind, source, width, height, channelCount, deviceId, label]) => {
+      const video = kind === 'video';
+      return newTrack(MediaStreamTrack, {
+        kind, source, id: uuid(), label,
+        constraints: typeof constraints[kind] === 'object' ? Object.assign({}, constraints[kind]) : {},
+        capabilities: () => ({ deviceId }),
+        settings: () => video ? { deviceId, width, height, frameRate: 30 } : { deviceId, channelCount, sampleRate: 48000 },
+      });
+    }));
+  });
+
+  // for webrtc.js and navapis.js
+  N.rtcMedia = { newTrack, newStream, MediaStreamTrack, isTrack, isStream, TRACKS, STREAMS, addTo, endTrack, uuid, capture: captureDevices };
 })

@@ -22,18 +22,16 @@ type otApply struct {
 	gpos       bool
 	lookupMask uint32
 	// the lookup's flags, its mark filtering set in the high 16 bits
-	lookupProps  uint32
-	autoZWJ      bool
-	autoZWNJ     bool
-	perSyllable  bool
-	nestingLeft  int
-	matchPos     [maxContext]int
-	hasClasses   bool
-	lookupIndex  int
-	iterInput    skippy
-	iterContext  skippy
-	scale        float64 // font units of anchors (always 1: font units)
-	featureValue func(mask uint32) int
+	lookupProps uint32
+	autoZWJ     bool
+	autoZWNJ    bool
+	perSyllable bool
+	nestingLeft int
+	matchPos    [maxContext]int
+	hasClasses  bool
+	lookupIndex int
+	iterInput   skippy
+	iterContext skippy
 }
 
 func (c *otApply) initIters() {
@@ -90,7 +88,6 @@ type skippy struct {
 	perSyllable                         bool
 	syllable                            uint8
 	fn                                  matchFn
-	vals                                values
 }
 
 func (s *skippy) init(c *otApply, contextMatch bool) {

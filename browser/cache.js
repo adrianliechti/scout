@@ -18,60 +18,27 @@
     try { return Promise.resolve(fn.apply(this, args)); } catch (e) { return Promise.reject(e); }
   };
   const stripFragment = (u) => u.replace(/#.*$/, '');
-  const stripSearch = (u) => u.replace(/\?.*$/, '');
   const toRequest = (r, what) => {
     if (r instanceof Request) return r;
     try { return new Request(r); } catch (e) { throw new TypeError(`Failed to execute '${what}' on 'Cache': ${e.message}`); }
   };
   const isHTTP = (u) => /^https?:/i.test(u);
-  const varyNames = (headers) => {
-    const v = headers.find((h) => h[0] === 'vary');
-    return v ? v[1].split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : [];
-  };
-  const headerOf = (list, name) => {
-    const vs = list.filter((h) => h[0] === name).map((h) => h[1]);
-    return vs.length ? vs.join(', ') : null;
-  };
-
-  // https://w3c.github.io/ServiceWorker/#request-matches-cached-item-algorithm
-  function matches(query, entry, o) {
-    let q = stripFragment(query.url), c = entry.url;
-    if (o.ignoreSearch) { q = stripSearch(q); c = stripSearch(c); }
-    if (q !== c) return false;
-    if (o.ignoreVary) return true;
-    for (const name of varyNames(entry.parts.headers)) {
-      if (name === '*') return false;
-      if (headerOf(query.headers, name) !== headerOf(entry.headers, name)) return false;
-    }
-    return true;
-  }
-  const queryOf = (r) => ({ url: r.url, method: r.method, headers: [...r.headers] });
   const options = (o) => (o === undefined || o === null ? {} : {
     ignoreSearch: !!o.ignoreSearch, ignoreMethod: !!o.ignoreMethod, ignoreVary: !!o.ignoreVary,
     cacheName: o.cacheName === undefined ? undefined : String(o.cacheName),
   });
-  const respond = (e) => N.responseFromParts(e.parts, e.bytes);
-
-  // Entries are { url, method, headers, parts, bytes }.
-  const backed = typeof N.cacheNames === 'function' && N.cacheNames() !== undefined;
-  const local = new Map(); // name -> entries, without the browser's storage
-  const toStored = (e) => ({ url: e.url, method: e.method, headers: e.headers, parts: e.parts, bytes: e.bytes === null ? null : e.bytes.slice().buffer });
-  const fromStored = (s) => ({ url: s.url, method: s.method, headers: s.headers, parts: s.parts, bytes: s.bytes === null ? null : new Uint8Array(s.bytes) });
-  const loadCache = (name) => (backed ? (N.cacheGet(name) || []).map(fromStored) : local.get(name) || []);
-  const saveCache = (name, list) => { if (backed) N.cacheSet(name, list.map(toStored)); else if (local.has(name)) local.set(name, list); };
-  const cacheNames = () => (backed ? N.cacheNames() : [...local.keys()]);
-  const cacheHas = (name) => (backed ? N.cacheHas(name) : local.has(name));
-  const cacheOpen = (name) => { if (backed) N.cacheOpen(name); else if (!local.has(name)) local.set(name, []); };
-  const cacheDelete = (name) => (backed ? N.cacheDelete(name) : local.delete(name));
+  const respond = (e) => N.responseFromParts(e.parts, e.bytes === null ? null : new Uint8Array(e.bytes));
   const CS = new WeakMap(); // Cache -> its name
   const nameOf = (c) => { const n = CS.get(c); if (n === undefined) throw new TypeError('Illegal invocation'); return n; };
-  const entries = (c) => loadCache(nameOf(c));
-  function query(list, request, o) {
-    if (request === undefined) return list.slice();
-    const r = toRequest(request, 'match');
-    if (!o.ignoreMethod && r.method !== 'GET') return [];
-    const q = queryOf(r);
-    return list.filter((e) => matches(q, e, o));
+
+  // Match in the origin's store. Only selected responses need a copy of
+  // their body in this realm, and keys and deletions need none.
+  function query(name, request, o, mode) {
+    if (request === undefined && mode !== 'delete') return N.cacheQuery(name, null, mode);
+    const r = toRequest(request, mode === 'delete' ? 'delete' : 'match');
+    if (!o.ignoreMethod && r.method !== 'GET') return mode === 'delete' ? false : [];
+    return N.cacheQuery(name, { url: stripFragment(r.url), headers: [...r.headers],
+      ignoreSearch: o.ignoreSearch, ignoreVary: o.ignoreVary }, mode);
   }
   async function storedOf(request, response, what) {
     if (!(response instanceof Response)) throw new TypeError(`Failed to execute '${what}' on 'Cache': parameter 2 is not of type 'Response'.`);
@@ -80,29 +47,23 @@
     if (r.method !== 'GET') throw new TypeError(`Failed to execute '${what}' on 'Cache': Request method '${r.method}' is unsupported`);
     if (response.status === 206) throw new TypeError(`Failed to execute '${what}' on 'Cache': Partial response (status code 206) is unsupported`);
     const parts = N.responseParts(response);
-    if (varyNames(parts.headers).includes('*')) throw new TypeError(`Failed to execute '${what}' on 'Cache': Vary header contains *`);
+    if (parts.headers.some(([name, value]) => name === 'vary' && value.split(',').some(v => v.trim() === '*'))) {
+      throw new TypeError(`Failed to execute '${what}' on 'Cache': Vary header contains *`);
+    }
     if (response.bodyUsed || (response.body && response.body.locked)) throw new TypeError(`Failed to execute '${what}' on 'Cache': Response body is already used`);
-    const bytes = response.body === null ? null : new Uint8Array(await response.arrayBuffer());
+    const bytes = response.body === null ? null : await response.arrayBuffer();
     return { url: stripFragment(r.url), method: 'GET', headers: [...r.headers], parts, bytes };
   }
-  function store(list, items) {
-    for (const e of items) {
-      const q = { url: e.url, method: 'GET', headers: e.headers };
-      for (let i = list.length - 1; i >= 0; i--) if (matches(q, list[i], {})) list.splice(i, 1);
-      list.push(e);
-    }
-  }
-
   class Cache {
     constructor(k) { if (k !== KEY) illegal(); }
   }
   const cacheMethods = {
     match: promising(function (request, o) {
-      const found = query(entries(this), request, options(o));
+      const found = query(nameOf(this), request, options(o), 'first');
       return found.length ? respond(found[0]) : undefined;
     }),
     matchAll: promising(function (request, o) {
-      return query(entries(this), request, options(o)).map(respond);
+      return query(nameOf(this), request, options(o), 'all').map(respond);
     }),
     add: promising(function (request) {
       if (arguments.length < 1) throw new TypeError("Failed to execute 'add' on 'Cache': 1 argument required, but only 0 present.");
@@ -122,34 +83,21 @@
         if (res.type === 'error' || !res.ok || res.status === 206) throw new TypeError("Failed to execute 'addAll' on 'Cache': Request failed");
         items.push(await storedOf(reqs[i], res, 'addAll'));
       }
-      const list = loadCache(name);
-      store(list, items);
-      saveCache(name, list);
+      N.cachePut(name, items);
       return undefined;
     }),
     put: promising(async function (request, response) {
       if (arguments.length < 2) throw new TypeError(`Failed to execute 'put' on 'Cache': 2 arguments required, but only ${arguments.length} present.`);
       const name = nameOf(this);
       const item = await storedOf(request, response, 'put');
-      const list = loadCache(name);
-      store(list, [item]);
-      saveCache(name, list);
+      N.cachePut(name, [item]);
       return undefined;
     }),
     delete: promising(function (request, o) {
-      const name = nameOf(this);
-      const list = loadCache(name);
-      const opts = options(o);
-      const r = toRequest(request, 'delete');
-      if (!opts.ignoreMethod && r.method !== 'GET') return false;
-      const q = queryOf(r);
-      let removed = false;
-      for (let i = list.length - 1; i >= 0; i--) if (matches(q, list[i], opts)) { list.splice(i, 1); removed = true; }
-      if (removed) saveCache(name, list);
-      return removed;
+      return query(nameOf(this), request, options(o), 'delete');
     }),
     keys: promising(function (request, o) {
-      return query(entries(this), request, options(o)).map((e) => new Request(e.url, { headers: e.headers }));
+      return query(nameOf(this), request, options(o), 'keys').map((e) => new Request(e.url, { headers: e.headers }));
     }),
   };
   for (const [k, fn] of Object.entries(cacheMethods)) define(Cache.prototype, k, fn);
@@ -168,26 +116,26 @@
     match: promising(function (request, o) {
       const opts = options(o);
       if (opts.cacheName !== undefined) {
-        return cacheHas(opts.cacheName) ? cacheObject(opts.cacheName).match(request, o) : undefined;
+        return N.cacheHas(opts.cacheName) ? cacheObject(opts.cacheName).match(request, o) : undefined;
       }
-      for (const name of cacheNames()) {
-        const found = query(loadCache(name), request, opts);
+      for (const name of N.cacheNames()) {
+        const found = query(name, request, opts, 'first');
         if (found.length) return respond(found[0]);
       }
       return undefined;
     }),
-    has: promising(function (name) { return cacheHas(String(name)); }),
+    has: promising(function (name) { return N.cacheHas(String(name)); }),
     open: promising(function (name) {
       name = String(name);
-      cacheOpen(name);
+      N.cacheOpen(name);
       return cacheObject(name);
     }),
     delete: promising(function (name) {
       name = String(name);
       cacheObjects.delete(name);
-      return cacheDelete(name);
+      return N.cacheDelete(name);
     }),
-    keys: promising(function () { return cacheNames(); }),
+    keys: promising(function () { return N.cacheNames(); }),
   };
   for (const [k, fn] of Object.entries(storageMethods)) define(CacheStorage.prototype, k, fn);
   tag(CacheStorage, 'CacheStorage');

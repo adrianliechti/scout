@@ -134,3 +134,53 @@ s + made;`)
 		}
 	}
 }
+
+// Host callbacks don't go through the JIT's call stub. Each runtime still
+// needs to collect feedback from the start and to use its own compilation.
+func TestOptimizedHostCalls(t *testing.T) {
+	if optOff || jitOff {
+		t.Skip("optimization disabled")
+	}
+	aside := jitAside
+	defer func() { jitAside = aside }()
+	jitAside = false
+	script, err := Compile("host.js", `
+		function callback(x) {
+			let sum = x + bias;
+			for (let i=0; i<1000; i++) sum += i;
+			return sum;
+		}
+		callback`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var funcs []*Object
+	for bias := 1; bias <= 2; bias++ {
+		r := New()
+		if _, err := r.RunScript("setup.js", fmt.Sprintf("const bias = %d;", bias)); err != nil {
+			t.Fatal(err)
+		}
+		v, err := r.RunCompiled(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		funcs = append(funcs, v.Object())
+	}
+	for n := 0; n < 180; n++ {
+		for j, fn := range funcs {
+			v, err := fn.Call(Undefined, Int(int64(n)))
+			if err != nil || v.Float() != float64(499500+n+j+1) {
+				t.Fatalf("call %d, instance %d: %v, %v", n, j, v, err)
+			}
+		}
+	}
+	for _, f := range funcs {
+		x := f.closure().inst.opt
+		if x == nil || x.codes[0] == nil {
+			t.Fatalf("host calls did not reach full-function compilation: %+v", x)
+		}
+	}
+	if funcs[0].closure().inst.opt.codes[0] == funcs[1].closure().inst.opt.codes[0] {
+		t.Fatal("shared optimized instance")
+	}
+}

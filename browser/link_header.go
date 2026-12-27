@@ -125,6 +125,7 @@ func readDocumentHeaders(res *resourceResponse) *documentHeaders {
 	d := &documentHeaders{permissions: parsePermissionsPolicy(res.headers, urlOrigin(res.url))}
 	d.policy = parseResponsePolicy(res.url, res.headers)
 	d.policy.fullscreen = d.permissions["fullscreen"]
+	d.policy.capture = d.permissions
 	for _, field := range res.headers.Values("Referrer-Policy") {
 		for value := range strings.SplitSeq(field, ",") {
 			if policy := strings.ToLower(strings.TrimSpace(value)); referrerPolicySet[policy] {

@@ -150,7 +150,8 @@ func (c *Context) runFrame() {
 		r.running = r.running[:0]
 	}
 	c.observeLayout()
-	c.endGLFrame() // webgl.go
+	c.endGLFrame()  // webgl.go
+	c.endGPUFrame() // webgpu_canvas.go
 	if f := c.page.onFrame.Load(); f != nil && c.worker == nil {
 		(*f)()
 	}

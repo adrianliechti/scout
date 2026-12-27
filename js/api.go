@@ -686,7 +686,7 @@ func (o *Object) Snapshot() *Object {
 		c = new(Object)
 	}
 	*c = *o
-	c.ext = &x
+	c.ext, c.sharedExt = &x, false
 	c.flags &^= objClosure | objNative // (c is without the data that follows o)
 	if c.class == classPromise {
 		c.class = classObject

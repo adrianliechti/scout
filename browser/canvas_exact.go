@@ -118,7 +118,7 @@ func convexInside(b, a []vec, turn int) bool {
 // rasterizeExact returns the coverage in r of a convex polygon or of a ring,
 // one convex polygon in another that turns the other way. ok is false for
 // other shapes and for those that are not in r.
-func rasterizeExact(polys [][]vec, r image.Rectangle) (cov cvCover, ok bool) {
+func rasterizeExact(polys [][]vec, r image.Rectangle) (cov *cvCover, ok bool) {
 	if len(polys) == 0 || len(polys) > 2 {
 		return cov, false
 	}
@@ -147,13 +147,11 @@ func rasterizeExact(polys [][]vec, r image.Rectangle) (cov cvCover, ok bool) {
 		}
 	}
 
-	// sum has, for every pixel, how much more of it is covered than of the
-	// one on its left.
+	// Accumulate the difference in coverage from each pixel's left
+	// neighbour, then turn the differences into coverage in place.
 	w, h := r.Dx(), r.Dy()
-	stride := w + 2
-	sum := getF32(stride * h)
-	defer putF32(sum)
-	span := make([]int32, 2*h)
+	cov = newCover(r)
+	span := cov.span
 	for y := range h {
 		span[2*y] = int32(w)
 	}
@@ -181,12 +179,18 @@ func rasterizeExact(polys [][]vec, r image.Rectangle) (cov cvCover, ok bool) {
 				xl, xr := min(x, xn), max(x, xn)
 				x, y = xn, yn
 				il := int(xl)
-				line := sum[row*stride : (row+1)*stride]
+				line := cov.a[row*w : (row+1)*w]
+				if il == w {
+					span[2*row+1] = int32(w)
+					continue
+				}
 				span[2*row] = min(span[2*row], int32(il))
 				if fl := float64(il); xr <= fl+1 { // in one pixel
 					m := d * ((xl+xr)/2 - fl)
 					line[il] += float32(d - m)
-					line[il+1] += float32(m)
+					if il+1 < w {
+						line[il+1] += float32(m)
+					}
 					span[2*row+1] = max(span[2*row+1], int32(il+1))
 					continue
 				}
@@ -203,44 +207,49 @@ func rasterizeExact(polys [][]vec, r image.Rectangle) (cov cvCover, ok bool) {
 					line[i] += float32(d * (c - covered))
 					covered = c
 				}
-				line[ir] += float32(d * (1 - covered))
+				if ir < w {
+					line[ir] += float32(d * (1 - covered))
+				}
 				span[2*row+1] = max(span[2*row+1], int32(ir))
 			}
 		}
 	}
 
-	cov = cvCover{r: r, a: getF32(w * h), span: span}
 	for y := range h {
-		lo, hi := int(span[2*y]), min(int(span[2*y+1]), w)
+		lo, hi := int(span[2*y]), int(span[2*y+1])
 		if lo >= hi {
 			span[2*y], span[2*y+1] = 0, 0
 			continue
 		}
-		span[2*y+1] = int32(hi)
+		if hi < w {
+			cov.a[y*w+hi] = 0 // the final difference, outside the span
+		}
 		line, run := cov.a[y*w+lo:y*w+hi], float32(0)
-		for i, v := range sum[y*stride+lo : y*stride+hi] {
+		for i, v := range line {
 			run += v
 			switch { // (rounding must not make a difference to drawCover)
 			case run > 1-1e-5:
 				line[i] = 1
 			case run > 1e-5:
 				line[i] = run
+			default:
+				line[i] = 0
 			}
 		}
 	}
 	return cov, true
 }
 
-// strokeRing returns the outline of a closed convex polygon with mitered
+// strokeRing adds the outline of a closed convex polygon with mitered
 // joins: the polygon hw further out, and the one hw further in, the other way
-// round. It is nil when that isn't what the outline is.
-func strokeRing(pts []vec, hw, miterLimit float64) [][]vec {
+// round. It returns false when that isn't what the outline is.
+func (g *cvGeometry) strokeRing(pts []vec, hw, miterLimit float64) bool {
 	turn := convexTurn(pts)
 	if turn == 0 {
-		return nil
+		return false
 	}
 	n := len(pts)
-	ring := make([]vec, 2*n)
+	ring := g.reserveOutline(2 * n)
 	outer, inner := ring[:n:n], ring[n:]
 	dir := func(i int) vec {
 		d := pts[(i+1)%n].sub(pts[i])
@@ -251,7 +260,7 @@ func strokeRing(pts []vec, hw, miterLimit float64) [][]vec {
 		d1 := dir(i)
 		half := (1 + d0.dot(d1)) / 2 // the square of the cosine of half the turn
 		if !(half > 0) || !(1/math.Sqrt(half) <= miterLimit) {
-			return nil
+			return false
 		}
 		// from p to where the lines hw off both sides cross
 		off := vec{d0.y + d1.y, -d0.x - d1.x}.mul(hw / (2 * half) * float64(turn))
@@ -270,8 +279,9 @@ func strokeRing(pts []vec, hw, miterLimit float64) [][]vec {
 			a, b = i, j
 		}
 		if !(inner[j].sub(inner[i]).dot(pts[b].sub(pts[a])) > 0) {
-			return nil
+			return false
 		}
 	}
-	return [][]vec{outer, inner}
+	g.polys = append(g.polys, outer, inner)
+	return true
 }

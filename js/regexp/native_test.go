@@ -55,15 +55,6 @@ func nativePattern(rnd *rand.Rand, depth int, n *int) string {
 	return some(atoms)
 }
 
-// interpreted returns re without what is known of how matches start, so that
-// nothing but the program decides.
-func interpreted(re *Regexp) *Regexp {
-	plain := *re
-	plain.prefix, plain.required = lit{}, lit{}
-	plain.useFirst, plain.anchored, plain.ahead, plain.code = false, false, nil, nil
-	return &plain
-}
-
 // Compiled code finds what the interpreter does.
 func TestNative(t *testing.T) {
 	seed, patterns := int64(1), 40000
@@ -78,7 +69,7 @@ func TestNative(t *testing.T) {
 		groups := 0
 		pattern := nativePattern(rnd, 1+rnd.Intn(5), &groups)
 		flags := []string{"", "", "i", "u", "m", "iu", "s", "im"}[rnd.Intn(8)]
-		re, err := Compile(utf16.Encode([]rune(pattern)), flags)
+		re, err := generated(pattern, flags)
 		if err != nil {
 			continue
 		}
@@ -147,7 +138,7 @@ func TestNativeStack(t *testing.T) {
 	for _, n := range []int{10, 1000, 100000} {
 		s := strings.Repeat("ab", n) + "c" + strings.Repeat("ab", min(n, 1000))
 		for _, pattern := range []string{`(?:a|b)*c`, `(a|b)*c`, `^(?:(a)|(b))*(?:d|c)`, `(?:a(?=(b))b)*?c(a)`, `[ab]*bc`, `^(.)*(..)$`, `(?:[ab]{2,3}?)*c`, `^(?=(?:a|b)*(c)).*(?<=(?:a|b)*)$`} {
-			re, err := Compile(utf16.Encode([]rune(pattern)), "")
+			re, err := generated(pattern, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -166,7 +157,7 @@ func TestNativeStack(t *testing.T) {
 			}
 		}
 	}
-	re, _ := Compile(utf16.Encode([]rune(`^(?:a*)*[bc]`)), "")
+	re, _ := generated(`^(?:a*)*[bc]`, "")
 	re.code[0].native.Store(compileNative(re, false))
 	var m Machine
 	checks := 0
@@ -237,6 +228,30 @@ func TestNativeMissing(t *testing.T) {
 					if re.code[0].native.Load() == nil && re.code[1].native.Load() == nil {
 						t.Errorf("%s is not compiled", src)
 					}
+				}
+			}
+		}
+	}
+}
+
+func TestNativeBufferBoundaries(t *testing.T) {
+	for _, pattern := range []string{`\Ax\z`, `\Z`, `x*\Z`, `\Z\n`, `(?<=x\Z)`} {
+		re, err := generated(pattern, "mu")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := compileNative(re, false)
+		if c == nil {
+			t.Fatalf("could not compile /%s/mu", pattern)
+		}
+		re.code[0].native.Store(c)
+		plain := interpreted(re)
+		var m, p Machine
+		for _, s := range []string{"", "x", "x\n", "x\r", "x\r\n", "\nx", "x\nx", "\nx\n", "x\n\n", "x\r\r", "x\ry"} {
+			for start := 0; start <= len(s); start++ {
+				want := p.Exec(plain, s, nil, start, false, nil)
+				if got := m.Exec(re, s, nil, start, false, nil); !slices.Equal(got, want) {
+					t.Fatalf("/%s/mu on %q at %d: %v, want %v", pattern, s, start, got, want)
 				}
 			}
 		}

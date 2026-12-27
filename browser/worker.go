@@ -154,6 +154,11 @@ func exportNeutral(v js.Value) any {
 	if !ok {
 		return v
 	}
+	// Only a transferred canvas carries a surface. Worker realms share
+	// the page's event loop and the sender has already been detached.
+	if s, ok := cvHost(v).(*cvSurface); ok {
+		return s
+	}
 	if o.ClassName() == "Array" {
 		n := int(toInt(jsGet(o, "length")))
 		out := make([]any, n)
@@ -188,6 +193,8 @@ func importNeutral(vm *js.Realm, x any) js.Value {
 		return toValue(vm, items).Object().Value()
 	case []byte:
 		return vm.NewArrayBuffer(append([]byte{}, v...)).Value()
+	case *cvSurface:
+		return vm.NewInstance(cvHandleClass, v).Value()
 	case *neutralObj:
 		o := vm.NewObject()
 		for i, k := range v.keys {
@@ -311,7 +318,6 @@ func (c *Context) installWorkerNatives(n *js.Object) {
 		_ = o.Set("type", js.Str(map[bool]string{true: "module", false: "classic"}[ws.module]))
 		_ = o.Set("shared", js.Bool(ws.shared))
 		_ = o.Set("service", js.Bool(ws.service != nil))
-		_ = o.Set("origin", js.Str(c.origin()))
 		return o.Value(), nil
 	}))
 	_ = n.Set("setWorkerLocation", newFn(vm, "setWorkerLocation", func(call *js.Call) (js.Value, error) {

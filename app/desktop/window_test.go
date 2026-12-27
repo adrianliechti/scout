@@ -19,6 +19,27 @@ func (l *windowLog) open(opts shell.WindowOptions) (appWindow, error) {
 	return new(shell.Window), nil
 }
 
+// A window is visible before the first frame. Keep both native theme
+// colors in sync with the background the embedded UI paints next.
+func TestWindowBackground(t *testing.T) {
+	for _, tc := range []struct {
+		css, property string
+		background    func(bool) string
+	}{
+		{"web/scout.css", "background", browserBackground},
+		{"web/settings.css", "--bg", settingsBackground},
+	} {
+		data, err := web.ReadFile(tc.css)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := tc.property + ": light-dark(" + tc.background(false) + ", " + tc.background(true) + ")"
+		if !strings.Contains(string(data), want) {
+			t.Errorf("window colors do not match %s, expected %q", tc.css, want)
+		}
+	}
+}
+
 // Each window gets its own renderer, which the app forgets once the window
 // closes or fails to open.
 func TestNewWindow(t *testing.T) {
@@ -68,6 +89,9 @@ func TestPrivateWindow(t *testing.T) {
 	for _, private := range []bool{true, false, true} {
 		if err := a.newWindow("", private); err != nil {
 			t.Fatal(err)
+		}
+		if got := opened[len(opened)-1].BackgroundColor; got != browserBackground(shell.DarkMode()) {
+			t.Errorf("browser window background = %q, private = %t", got, private)
 		}
 	}
 	p1, private1 := a.browserFor("1")

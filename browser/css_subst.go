@@ -160,6 +160,25 @@ func cssOnlyEarly(vals []cssValue) bool {
 	return true
 }
 
+// A direct math function in steps() still has calculated-value range
+// rules after substitution. Preserve that distinction from a literal.
+func cssSubstChildren(v *cssValue) []cssValue {
+	parts := v.children
+	if v.fn && strings.EqualFold(v.tok.value, "steps") {
+		for i := range parts {
+			if parts[i].isWS() {
+				continue
+			}
+			if p := &parts[i]; p.fn && cssIsLateFn(p.tok.value) {
+				parts = slices.Clone(parts)
+				parts[i] = cssValue{fn: true, tok: cssTk{typ: tkFunction, value: "calc"}, children: []cssValue{*p}}
+			}
+			break
+		}
+	}
+	return parts
+}
+
 // cssLateSample puts sample values in the place of the late functions in
 // vals, to check the types.
 func cssLateSample(vals []cssValue) []cssValue {
@@ -167,7 +186,7 @@ func cssLateSample(vals []cssValue) []cssValue {
 	for i := range out {
 		v := &out[i]
 		if len(v.children) > 0 {
-			v.children = cssLateSample(v.children)
+			v.children = cssLateSample(cssSubstChildren(v))
 		}
 		switch {
 		case !v.fn || !cssIsLateFn(v.tok.value):
@@ -413,7 +432,11 @@ func (c *Context) cssSubstSequence(es *cssElemStyle, vals []cssValue, depth int,
 		}
 		if v.fn || v.block != 0 {
 			before := st.attrUses
-			ch, ok := c.cssSubstSequence(es, v.children, depth, cssIsImageSet(&v))
+			children := v.children
+			if !st.substCustom {
+				children = cssSubstChildren(&v)
+			}
+			ch, ok := c.cssSubstSequence(es, children, depth, cssIsImageSet(&v))
 			if !ok {
 				return nil, false
 			}

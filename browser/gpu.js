@@ -1,8 +1,7 @@
 (function (N) {
   'use strict';
-  // The interfaces of WebGL's contexts and objects, whose functions are
-  // native (webgl.go), and of WebGPU, whose objects scout never makes:
-  // there is no adapter (navapis.js). SHAPES has their members as Chromium
+  // The interfaces of WebGL and WebGPU. The native methods are supplied
+  // by webgl.go and webgpu.go. SHAPES has their members as Chromium
   // 158 has them, read from its interface objects
   // (each one's own keys in order; a promise operation is one that
   // returns a promise when called on another object), one interface a
@@ -10,9 +9,7 @@
   // attribute), "f()" (an operation), "f()p" (a promise operation),
   // "K:v" (a constant) or "@@iterator=f"; statics "+" repeat the
   // constants, and parent "*" makes a namespace object of constants.
-  // WebGPU's members fail as Chrome's do on anything else: "Illegal
-  // invocation". The WebGPU errors and events, which pages can construct,
-  // and GPUCanvasContext, which getContext('webgpu') makes, follow.
+  // WebGPU errors and events, which pages can construct, follow.
   const G = globalThis;
   if (typeof EventTarget !== 'function') return;
   const define = (obj, name, value) =>
@@ -31,6 +28,7 @@ GPUBindGroup|||label=
 GPUBindGroupLayout|||label=
 GPUBuffer|||size usage mapState label= destroy() getMappedRange() mapAsync()p unmap()
 GPUBufferUsage|*||MAP_READ:1 MAP_WRITE:2 COPY_SRC:4 COPY_DST:8 INDEX:16 VERTEX:32 UNIFORM:64 STORAGE:128 INDIRECT:256 QUERY_RESOLVE:512
+GPUCanvasContext|||canvas configure() getConfiguration() getCurrentTexture() unconfigure()
 GPUColorWrite|*||RED:1 GREEN:2 BLUE:4 ALPHA:8 ALL:15
 GPUCommandBuffer|||label=
 GPUCommandEncoder|||label= beginComputePass() beginRenderPass() copyBufferToTexture() copyTextureToBuffer() copyTextureToTexture() finish() insertDebugMarker() pushDebugGroup() clearBuffer() copyBufferToBuffer() popDebugGroup() resolveQuerySet()
@@ -75,6 +73,16 @@ WebGLTransformFeedback|WebGLObject||
 WebGLUniformLocation|||
 WebGLVertexArrayObject|WebGLObject||`;
   const made = {};
+  const featureSets = new WeakMap();
+  const featuresOf = (o) => featureSets.get(o) || invalid();
+  const featureMethods = {
+    'get size'() { return featuresOf(this).size; },
+    entries() { return featuresOf(this).entries(); },
+    forEach(callback, thisArg = undefined) { featuresOf(this).forEach(v => callback.call(thisArg, v, v, this)); },
+    has(name) { return featuresOf(this).has(String(name)); },
+    keys() { return featuresOf(this).keys(); },
+    values() { return featuresOf(this).values(); },
+  };
   // parents before their children
   const lines = SHAPES.split('\n').map((l) => l.split('|'));
   const parents = new Set(lines.map((l) => l[1]));
@@ -93,7 +101,8 @@ WebGLVertexArrayObject|WebGLObject||`;
       ? { [name]: class extends Parent { constructor() { illegal(); super(); } } }[name]
       : { [name]: class { constructor() { illegal(); } } }[name];
     const proto = cls.prototype;
-    const native = name.startsWith('WebGL') && list.length ? N.glMembers(name) : {};
+    const native = name === 'GPUSupportedFeatures' ? featureMethods :
+      name.startsWith('GPU') ? N.gpuMembers(name, body) : list.length ? N.glMembers(name) : {};
     for (const m of list) {
       if (m.startsWith('@@iterator=')) {
         define(proto, Symbol.iterator, proto[m.slice(11)]);
@@ -103,7 +112,9 @@ WebGLVertexArrayObject|WebGLObject||`;
         if (statics === '+') constant(cls, m.slice(0, i), Number(m.slice(i + 1)));
       } else if (m.endsWith('()') || m.endsWith('()p')) {
         const k = m.slice(0, m.indexOf('('));
-        const fn = native[k] ? native[k] : m.endsWith('p') ? { [k]() { return Promise.reject(new TypeError('Illegal invocation')); } }[k] : { [k]() { invalid(); } }[k];
+        const method = native[k] || { [k]() { invalid(); } }[k];
+        const fn = m.endsWith('p') ? { async [k](...args) { return Reflect.apply(method, this, args); } }[k] : method;
+        if (fn !== method) Object.defineProperty(fn, 'length', { value: method.length, configurable: true });
         Object.defineProperty(proto, k, { value: fn, writable: true, enumerable: true, configurable: true });
       } else {
         const k = m.endsWith('=') ? m.slice(0, -1) : m;
@@ -185,27 +196,21 @@ WebGLVertexArrayObject|WebGLObject||`;
   tag(GPUUncapturedErrorEvent, 'GPUUncapturedErrorEvent');
   define(G, 'GPUUncapturedErrorEvent', GPUUncapturedErrorEvent);
 
-  // ---------------------------------------------------------------- GPUCanvasContext
-  // A canvas's WebGPU context: it can only be configured with a device,
-  // which there is none of.
-  const CANVASES = new WeakMap();
-  const cc = (o) => { if (!CANVASES.has(o)) invalid(); return CANVASES.get(o); };
-  class GPUCanvasContext {
-    constructor(k, canvas) { if (k !== KEY) illegal(); CANVASES.set(this, canvas); }
-    get canvas() { return cc(this); }
-    configure(configuration) {
-      cc(this);
-      const what = "Failed to execute 'configure' on 'GPUCanvasContext': ";
-      if (!arguments.length) throw new TypeError(what + '1 argument required, but only 0 present.');
-      if (!isObject(configuration)) throw new TypeError(what + "The provided value is not of type 'GPUCanvasConfiguration'.");
-      if (configuration.device === undefined) throw new TypeError(what + "Failed to read the 'device' property from 'GPUCanvasConfiguration': Required member is undefined.");
-      throw new TypeError(what + "Failed to read the 'device' property from 'GPUCanvasConfiguration': Failed to convert value to 'GPUDevice'.");
-    }
-    getConfiguration() { cc(this); return null; }
-    getCurrentTexture() { cc(this); throw new DOMException("Failed to execute 'getCurrentTexture' on 'GPUCanvasContext': context is not configured", 'InvalidStateError'); }
-    unconfigure() { cc(this); }
-  }
-  tag(GPUCanvasContext, 'GPUCanvasContext');
-  define(G, 'GPUCanvasContext', GPUCanvasContext);
-  N.gpuCanvasContext = (canvas) => new GPUCanvasContext(KEY, canvas);
+  N.defineEventHandler(made.GPUDevice.prototype, 'uncapturederror');
+  const errors = { validation: G.GPUValidationError, 'out-of-memory': G.GPUOutOfMemoryError, internal: G.GPUInternalError };
+  N.gpuSetup(made, (kind, message) => {
+    if (kind === 'pipeline') return new GPUPipelineError(message, { reason: 'validation' });
+    if (kind === 'abort') return new DOMException(message, 'AbortError');
+    return new errors[kind](message);
+  }, (device, error) => {
+    const event = new GPUUncapturedErrorEvent('uncapturederror', { error });
+    if (N.dispatchTrusted) N.dispatchTrusted(device, event);
+    else device.dispatchEvent(event);
+  }, (names) => {
+    const obj = Object.create(made.GPUSupportedFeatures.prototype);
+    featureSets.set(obj, new Set(names));
+    return obj;
+  }, (source) => N.gpuImageSource(source));
+  N.gpuAdapter = N.gpuRequest;
+  N.gpuCanvasContext = N.gpuNewCanvas;
 })

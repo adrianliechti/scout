@@ -1,0 +1,102 @@
+#!/bin/sh
+# Compare two builds with the same responses and saved DOMs. See README.md.
+set -eu
+umask 077
+case "${1:-}:$#" in
+    record:2|run:3|run:4) ;;
+    *) echo "Usage: $0 record CORPUS | run CORPUS OUT [BASELINE]" >&2; exit 2 ;;
+esac
+here=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
+root=$(CDPATH= cd "$here/../.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/pagecompare" "$tmp/pageperf"; rmdir "$tmp"' EXIT
+if [ -z "${PAGECOMPARE:-}" ]; then
+    PAGECOMPARE=$tmp/pagecompare
+    (cd "$root" && go build -o "$PAGECOMPARE" ./test/pagecompare)
+fi
+if [ -z "${PAGEPERF:-}" ]; then
+    PAGEPERF=$tmp/pageperf
+    (cd "$root" && go build -o "$PAGEPERF" ./test/pageperf)
+fi
+
+corpus=$2
+list=${PAGES:-$here/layout.txt}
+if [ "$1" = record ]; then
+    mkdir -p "$corpus"
+    if [ -f "$corpus/pages.txt" ]; then
+        cmp "$list" "$corpus/pages.txt"
+    else
+        cp "$list" "$corpus/pages.txt"
+    fi
+else
+    out=$3
+    base=${4:-}
+    test -r "$corpus/pages.txt" || { echo "Missing $corpus/pages.txt" >&2; exit 1; }
+    mkdir -p "$(dirname "$out")"
+    mkdir "$out" # each run gets its own images and JSON Lines files
+    if [ -n "$base" ]; then
+        cmp "$corpus/pages.txt" "$base/pages.txt"
+    fi
+    cp "$corpus/pages.txt" "$out/pages.txt"
+fi
+list=$corpus/pages.txt
+home=https://www.blick.ch/
+article=$(awk -v home="$home" 'index($1, home) == 1 && $1 != home {print $1; exit}' "$list")
+failed=0
+# Keep the other pages and reports if one navigation fails.
+check() {
+    "$@" || failed=1
+}
+delayed() {
+    command=$1
+    shift
+    check "$command" -delay 25ms -font-delay 40ms -style-delay 30ms -image-delay 125ms "$@"
+}
+for size in 1280x850 390x844; do
+    data=$corpus/$size
+    w=${size%x*}
+    h=${size#*x}
+    if [ "$1" = record ]; then
+        mkdir -p "$data/rec" "$data/snapshots"
+        echo "Recording $size"
+        if [ -n "$article" ]; then
+            check "$PAGEPERF" -systemfonts -record -reload -via "$article" -w "$w" -h "$h" -n 1 -scroll 3 \
+                -settle 1250ms -dir "$data/rec" "$home"
+        fi
+        check "$PAGEPERF" -systemfonts -record -reload -w "$w" -h "$h" -n 1 -scroll 3 \
+            -settle 1250ms -dir "$data/rec" -list "$list"
+        check "$PAGECOMPARE" -systemfonts -record -replay "$data/rec" -viewport "$size" \
+            -q -snapshot -freeze -css-audit -wait 1250ms -list "$list" -o "$data/snapshots" \
+            -json "$data/audit.jsonl"
+        continue
+    fi
+
+    echo "Static comparison at $size"
+    dest=$out/$size
+    check "$PAGECOMPARE" -systemfonts -q -freeze -wait 600ms -timeout 12s -viewport "$size" \
+        -list "$list" -j "${JOBS:-2}" -from "$data/snapshots" -replay "$data/rec" \
+        -o "$dest/static" -json "$out/static.jsonl"
+    echo "Scripted comparison at $size"
+    delayed "$PAGECOMPARE" -systemfonts -q -freeze -wait 600ms -timeout 12s -viewport "$size" \
+        -list "$list" -shifts -replay "$data/rec" -o "$dest/load" -json "$out/load.jsonl"
+    echo "Scroll and reload at $size"
+    delayed "$PAGEPERF" -systemfonts -w "$w" -h "$h" -n 1 -dir "$data/rec" -timeout 12s \
+        -settle 600ms -scroll 3 -reload -list "$list" -json "$dest/scroll.jsonl"
+    if [ -n "$article" ]; then
+        echo "Blick navigation at $size"
+        delayed "$PAGEPERF" -systemfonts -w "$w" -h "$h" -n 1 -dir "$data/rec" -timeout 12s \
+            -settle 600ms -scroll 3 -reload -via "$article" -watch 'h1,h2,article p' \
+            -frames "$dest/frames" -json "$dest/navigation.jsonl" "$home"
+    fi
+done
+if [ "$1" = record ]; then
+    cat "$corpus"/*x*/audit.jsonl >"$corpus/audit.jsonl"
+    "$PAGECOMPARE" -report "$corpus/audit.jsonl" >"$corpus/audit.md"
+else
+    for mode in static load; do
+        set -- -report "$out/$mode.jsonl" -top 60
+        if [ -n "$base" ]; then set -- "$@" -base "$base/$mode.jsonl"; fi
+        "$PAGECOMPARE" "$@" >"$out/$mode.md"
+    done
+fi
+exit "$failed"

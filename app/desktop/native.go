@@ -9,6 +9,7 @@ import (
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/engine"
+	"github.com/adrianliechti/scout/paint"
 )
 
 // The socket writer owns the presentation state. Images are borrowed from
@@ -66,7 +67,8 @@ func (n *nativePage) viewport(in input) {
 	case "cover":
 		n.cover = min(8192, max(0, in.Height))
 	case "scroll":
-		n.x, n.y, n.seq = in.Mouse.X, in.Mouse.Y+n.shift-in.Shift, in.Seq
+		// A header can shrink while the window scrolls back to the top.
+		n.x, n.y, n.seq = in.Mouse.X, max(0, in.Mouse.Y+n.shift-in.Shift), in.Seq
 		n.pinch, n.vx, n.vy = max(1, in.Pinch), in.Visual.X, in.Visual.Y
 		if n.pinch == 1 {
 			n.vx, n.vy = 0, 0
@@ -84,13 +86,13 @@ func (n *nativePage) pixel(css float64) int {
 // device converts CSS px of the page's viewport, from where a pinch shows
 // it, to device px of the surface.
 func (n *nativePage) device(css float64) int {
-	return int(math.Round(css * n.ratio * n.zoom * max(1, n.pinch)))
+	return paint.SnapPixel(css * n.ratio * n.zoom * max(1, n.pinch))
 }
 
 func (n *nativePage) apply(f browser.CompositorFrame, s engine.ScrollState) {
 	n.scale = f.Scale
 	if s.UserSeq != n.seq {
-		n.y += s.Shift - n.shift // (the page moved under a newer scroll)
+		n.y = max(0, n.y+s.Shift-n.shift) // (the page moved under a newer scroll)
 	} else if s.PageScrolled && !s.Smooth {
 		n.x, n.y = s.X, s.Y
 	}
@@ -101,22 +103,24 @@ func (n *nativePage) apply(f browser.CompositorFrame, s engine.ScrollState) {
 		n.ordered = nil
 		n.highlight = nil
 	}
-	if f.LayersChanged || len(f.Drops) > 0 {
-		n.ordered = nil
-	}
 	if f.LayersChanged {
-		n.layers = slices.Clone(f.Layers)
-		keep := make(map[int]bool, len(n.layers))
-		for _, l := range n.layers {
-			keep[l.ID] = true
-		}
-		for ref := range n.tiles {
-			if !keep[ref.Layer] {
-				delete(n.tiles, ref)
+		// Moving a grid or a sticky layer keeps the same tile groups.
+		if !slices.EqualFunc(n.layers, f.Layers, func(a, b browser.CompositorLayer) bool { return a.ID == b.ID }) {
+			keep := make(map[int]bool, len(f.Layers))
+			for _, l := range f.Layers {
+				keep[l.ID] = true
+			}
+			for ref := range n.tiles {
+				if !keep[ref.Layer] {
+					delete(n.tiles, ref)
+					delete(n.ordered, ref.Layer)
+				}
 			}
 		}
+		n.layers = append(n.layers[:0], f.Layers...)
 	}
 	for _, r := range f.Drops {
+		n.ordered = nil
 		delete(n.tiles, r)
 	}
 	for _, t := range f.Tiles {
@@ -146,7 +150,12 @@ func (n *nativePage) apply(f browser.CompositorFrame, s engine.ScrollState) {
 		}
 		tile.x, tile.y, tile.w, tile.h = c.X, c.Y, c.W, c.H
 		tile.size = c.Image.Rect.Size()
-		tile.updates = []*image.RGBA{c.Image}
+		if c.Damage == nil {
+			tile.updates = tile.updates[:0]
+		}
+		if patch := c.Patch(); patch != nil {
+			tile.updates = append(tile.updates, patch)
+		}
 	}
 }
 
@@ -178,6 +187,8 @@ func (n *nativePage) present() error {
 		}
 		dx, dy := -n.x-n.vx, -n.y-n.vy
 		switch l.Kind {
+		case browser.DocumentLayer:
+			dy += float64(l.TileY) / n.scale
 		case browser.FixedLayer:
 			dx, dy = -n.vx, -n.vy
 		case browser.StickyLayer:

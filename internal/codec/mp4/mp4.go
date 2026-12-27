@@ -413,7 +413,7 @@ func parseEdits(c cursor) edit {
 // tables are a track's sample tables.
 type tables struct {
 	stts, ctts, stsc, stsz, stco, stss cursor
-	cttsV, stszKind                    int
+	stszKind                           int
 	co64                               bool
 }
 

@@ -138,7 +138,7 @@ func (f *Font) contextual() bool {
 		o := f.ot()
 		has = ctxNever
 		if len(o.gsub.lookups) > 0 && (o.gsub.findFeatureAnywhere(tag("locl")) >= 0 || f.context(ctxKey{lang: otLanguage("")}) != nil) ||
-			f.feats != "" && f.context(ctxKey{lang: otLanguage("")}) != nil {
+			(f.feats != "" || o.gpos.findFeatureAnywhere(tag("kern")) >= 0) && f.context(ctxKey{lang: otLanguage("")}) != nil {
 			has = ctxMay
 		}
 		f.ctxMu.Lock()
@@ -207,9 +207,13 @@ func (f *Font) newContext(k ctxKey) *context {
 					continue
 				}
 				lk := &tbl.lookups[lm.index]
-				if t == 1 && p.userGPOS(lm) || t == 0 && !f.runsDo(p, lm, lk) {
-					for i := range lk.subs {
-						lk.subs[i].starts(t == 0, mark, add)
+				// The pair cache covers only PairPos. Some fonts use the
+				// kern feature for single or contextual positions as well.
+				all := t == 1 && p.userGPOS(lm) || t == 0 && !f.runsDo(p, lm, lk)
+				for i := range lk.subs {
+					st := &lk.subs[i]
+					if all || t == 1 && lm.tag == tag("kern") && st.typ != 2 {
+						st.starts(t == 0, mark, add)
 					}
 				}
 			}
@@ -447,7 +451,8 @@ func (r *Run) contextText(s string) (cl *complexCluster, sp *complexSpan, kern f
 	}
 	r.word = text[:end]
 	sc, ok := simpleScript(c)
-	if !ok {
+	space := c == ' ' || c == 0xa0
+	if !ok && !space {
 		return nil, nil, 0, false
 	}
 	f, seg := r.f, (*segment)(nil)
@@ -462,7 +467,7 @@ func (r *Run) contextText(s string) (cl *complexCluster, sp *complexSpan, kern f
 		return nil, nil, 0, false
 	}
 	hit := x.has(f, c)
-	for end < len(text) {
+	for !space && end < len(text) {
 		d, n := rune(text[end]), 1
 		if d >= utf8.RuneSelf {
 			d, n = utf8.DecodeRuneInString(text[end:])
@@ -498,8 +503,11 @@ func (r *Run) contextText(s string) (cl *complexCluster, sp *complexSpan, kern f
 	if len(sp.clusters) == 0 {
 		return nil, nil, 0, false
 	}
+	if space {
+		sp.clusters[0].adv += r.WordSpacing
+	}
 	if kerns {
-		kern = float64(f.kern.kern(prev, sp.glyphs[0].ID)) * r.size / f.advUpem
+		kern = float64(f.kern.kern(prev, sp.glyphs[0].ID)) * f.advanceScale(r.size)
 	}
 	r.sp, r.spAt = sp, 0
 	cl, sp = r.nextInWord()

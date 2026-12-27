@@ -746,7 +746,14 @@
     return v;
   };
   const docBase = () => N.documentURL();
-  const sameOrigin = (a, b) => { try { return new URL(a).origin === new URL(b).origin; } catch (e) { return false; } };
+  // URL accessors are replaceable by script. Keep the request's internal
+  // address and its origin independent of the exposed URL prototype.
+  const recordOrigin = (u) => u.protocol === 'file:' ? 'file://' : u.origin;
+  const originOf = (url) => {
+    const u = N.parseURL(url);
+    return u ? recordOrigin(u) : 'null';
+  };
+  N.requestOrigin = originOf;
   // Reads a RequestInit like a WebIDL dictionary: members in sorted order,
   // each read once. `duplex` is deliberately not read.
   const requestInitKeys = ['body', 'cache', 'credentials', 'headers', 'integrity', 'keepalive', 'method', 'mode', 'priority', 'redirect', 'referrer', 'referrerPolicy', 'signal', 'window'];
@@ -779,8 +786,8 @@
       let fallbackMode = null;
       let signal = null;
       if (!src) {
-        let parsed;
-        try { parsed = new URL(urlString, docBase()); } catch (e) { throw new TypeError(`Failed to construct 'Request': Failed to parse URL from ${urlString}`); }
+        const parsed = N.parseURL(urlString, docBase());
+        if (!parsed) throw new TypeError(`Failed to construct 'Request': Failed to parse URL from ${urlString}`);
         if (parsed.username || parsed.password) throw new TypeError(`Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: ${urlString}`);
         r = { url: parsed.href, method: 'GET', mode: 'cors', credentials: 'same-origin', cache: 'default', redirect: 'follow', referrer: 'about:client', referrerPolicy: '', integrity: '', keepalive: false, priority: 'auto', destination: '' };
         if (parsed.protocol === 'blob:') r.blob = N.requestBlob(r.url);
@@ -800,9 +807,9 @@
         const ref = usv(o.referrer);
         if (ref === '') r.referrer = '';
         else {
-          let pr;
-          try { pr = new URL(ref, docBase()); } catch (e) { throw new TypeError(`Failed to construct 'Request': Failed to parse URL from ${ref}`); }
-          r.referrer = pr.href === 'about:client' || !sameOrigin(pr.href, docBase()) ? 'about:client' : pr.href;
+          const pr = N.parseURL(ref, docBase());
+          if (!pr) throw new TypeError(`Failed to construct 'Request': Failed to parse URL from ${ref}`);
+          r.referrer = pr.href === 'about:client' || recordOrigin(pr) !== N.documentOrigin() ? 'about:client' : pr.href;
         }
       }
       if (o.referrerPolicy !== undefined) r.referrerPolicy = checkEnum('referrerPolicy', o.referrerPolicy);
@@ -954,8 +961,8 @@
     }
     static error() { return makeResponse({ type: 'error', url: '', status: 0, statusText: '', redirected: false }, null, newHeaders('immutable')); }
     static redirect(url, status = 302) {
-      let parsed;
-      try { parsed = new URL(usv(url), docBase()); } catch (e) { throw new TypeError(`Failed to execute 'redirect' on 'Response': Failed to parse URL from ${url}`); }
+      const parsed = N.parseURL(usv(url), docBase());
+      if (!parsed) throw new TypeError(`Failed to execute 'redirect' on 'Response': Failed to parse URL from ${url}`);
       status = Number(status) & 0xffff;
       if (![301, 302, 303, 307, 308].includes(status)) throw new RangeError(`Failed to execute 'redirect' on 'Response': Invalid status code`);
       return makeResponse({ type: 'default', url: '', status, statusText: '', redirected: false }, null, newHeaders('immutable', [['location', parsed.href]]));
@@ -1024,7 +1031,6 @@
     const acac = res.headers.find((h) => h[0] === 'access-control-allow-credentials');
     return !!acac && acac[1].trim() === 'true';
   }
-  const originOf = (u) => { try { return u.startsWith('file:') ? 'file://' : new URL(u).origin; } catch (e) { return 'null'; } };
   // The origin a request has after its redirects: an opaque one, once
   // another origin sent it on to yet another.
   const redirectOrigin = (origins, origin) => (origins.some((o, i) => i > 0 && origins[i - 1] !== o && origins[i - 1] !== origin) ? 'null' : origin);

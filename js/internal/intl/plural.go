@@ -19,11 +19,7 @@ type Operands struct {
 // OperandsOf returns the operands of a decimal shown with at least
 // minFrac fraction digits.
 func OperandsOf(d Decimal, minFrac int) Operands {
-	f := d.FracDigits()
-	for len(f) < minFrac {
-		f += "0"
-	}
-	return Operands{Int: d.IntDigits(), Frac: f}
+	return Operands{Int: d.IntDigits(), Frac: padFrac(d.FracDigits(), minFrac)}
 }
 
 // rule is a parsed condition: an or of ands of relations.

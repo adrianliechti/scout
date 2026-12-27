@@ -62,7 +62,7 @@ type cssTkz struct {
 // cssPreprocess applies the input preprocessing of CSS Syntax §3.3. Most
 // input can be tokenized in place, with names and numbers slicing it.
 func cssPreprocess(s string) string {
-	if strings.IndexAny(s, "\r\f\x00") < 0 && utf8.ValidString(s) {
+	if !strings.ContainsAny(s, "\r\f\x00") && utf8.ValidString(s) {
 		return s
 	}
 	var out strings.Builder
@@ -612,11 +612,21 @@ func cssParseOwned(s string) []cssValue {
 	buf := cssValueBuffers.Get().(*[]cssValue)
 	t := cssTkz{s: cssPreprocess(s), buf: *buf}
 	t.readUntil(tkEOF)
-	if cap(t.buf) > 128 {
-		return t.buf // keep a large buffer out of the pool
+	// A single function may have hundreds of children. Its children
+	// already own their storage; don't let a short result pin the
+	// scratch space that held them. Transfer a large, well-filled
+	// top-level buffer intact and bound what we return to the pool.
+	var values []cssValue
+	if len(t.buf) > 128 && len(t.buf) >= cap(t.buf)/2 {
+		values = t.buf
+		*buf = nil
+	} else {
+		values = t.take(0)
+		if cap(t.buf) > 1024 {
+			t.buf = nil
+		}
+		*buf = t.buf
 	}
-	values := t.take(0) // clears the references in the scratch buffer
-	*buf = t.buf
 	cssValueBuffers.Put(buf)
 	return values
 }
@@ -1183,35 +1193,44 @@ func cssEscapeName(s string) string {
 	return sb.String()
 }
 
-// cssSplitTopLevel splits component values at top-level commas.
-func cssSplitCommas(vals []cssValue) [][]cssValue {
-	var out [][]cssValue
-	start := 0
-	for i := range vals {
-		if vals[i].isToken(tkComma) {
-			out = append(out, vals[start:i:i])
-			start = i + 1
-		}
-	}
-	return append(out, vals[start:len(vals):len(vals)])
-}
-
-// cssSplitSpaces splits component values at top-level whitespace.
-func cssSplitSpaces(vals []cssValue) [][]cssValue {
-	var out [][]cssValue
-	start := 0
-	for i := range vals {
-		if vals[i].isWS() {
-			if i > start {
-				out = append(out, vals[start:i:i])
+// cssSplitSeq yields top-level parts without allocating a list of
+// slices. Whitespace separates words; commas preserve empty entries
+// (including a final empty entry) so invalid lists are still rejected.
+func cssSplitSeq(vals []cssValue, separator cssTT) iter.Seq2[int, []cssValue] {
+	return func(yield func(int, []cssValue) bool) {
+		start, n := 0, 0
+		for i := range vals {
+			if !vals[i].isToken(separator) {
+				continue
+			}
+			if separator == tkComma || i > start {
+				if !yield(n, vals[start:i:i]) {
+					return
+				}
+				n++
 			}
 			start = i + 1
 		}
+		if separator == tkComma || start < len(vals) {
+			yield(n, vals[start:len(vals):len(vals)])
+		}
 	}
-	if start < len(vals) {
-		out = append(out, vals[start:len(vals):len(vals)])
+}
+
+func cssSplitCommas(vals []cssValue) [][]cssValue {
+	var parts [][]cssValue
+	for _, p := range cssSplitSeq(vals, tkComma) {
+		parts = append(parts, p)
 	}
-	return out
+	return parts
+}
+
+func cssSplitSpaces(vals []cssValue) [][]cssValue {
+	var parts [][]cssValue
+	for _, p := range cssSplitSeq(vals, tkWhitespace) {
+		parts = append(parts, p)
+	}
+	return parts
 }
 
 // cssWordLike reports whether a component value is a word of a property

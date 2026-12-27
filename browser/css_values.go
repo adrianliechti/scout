@@ -142,8 +142,11 @@ func cssSerializeCalcFn(v *cssValue) string {
 }
 
 // eval evaluates the calculation; unit resolves the relative units and
-// percentages (in px for lengths).
+// percentages (in px for lengths). A nil resolver accepts only absolute units.
 func (c *cssCalc) eval(unit func(v float64, u string) (float64, bool)) (float64, bool) {
+	if unit == nil {
+		unit = func(float64, string) (float64, bool) { return 0, false }
+	}
 	if c.node != nil {
 		return c.node.eval(unit)
 	}
@@ -577,22 +580,29 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 		return cssNormalizeImageList(vals)
 	case pkTime:
 		var out []string
-		for _, part := range cssSplitCommas(vals) {
+		for _, part := range cssSplitSeq(vals, tkComma) {
 			part = cssTrimWS(part)
-			if len(part) != 1 || !(part[0].isToken(tkDimension) && cssTimeUnits[strings.ToLower(part[0].tok.value)] || part[0].fn) {
+			if len(part) != 1 {
 				return "", false
 			}
-			if part[0].fn && cssMathFunctions[strings.ToLower(part[0].tok.value)] {
-				c, ok := cssParseCalc(&part[0])
+			v := &part[0]
+			switch {
+			case name == "animation-duration" && v.isIdent("auto"):
+				out = append(out, "auto")
+			case v.isToken(tkDimension) && cssTimeUnits[strings.ToLower(v.tok.value)]:
+				if v.tok.num < 0 && strings.HasSuffix(name, "-duration") {
+					return "", false
+				}
+				out = append(out, cssSerializeValues(part))
+			case v.fn && cssMathFunctions[strings.ToLower(v.tok.value)]:
+				c, ok := cssParseCalc(v)
 				if !ok || c.kind() != "time" && c.kind() != "any" {
 					return "", false
 				}
-				if c.kind() == "time" {
-					out = append(out, c.String())
-					continue
-				}
+				out = append(out, c.String())
+			default:
+				return "", false
 			}
-			out = append(out, cssSerializeValues(part))
 		}
 		return strings.Join(out, ", "), true
 	}
@@ -674,7 +684,7 @@ func cssFontSizeKeyword(k string) bool {
 
 func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 	var fams []string
-	for _, part := range cssSplitCommas(vals) {
+	for _, part := range cssSplitSeq(vals, tkComma) {
 		part = cssTrimWS(part)
 		if len(part) == 0 {
 			return "", false
@@ -684,7 +694,7 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 			continue
 		}
 		var names []string
-		for _, w := range cssSplitSpaces(part) {
+		for _, w := range cssSplitSeq(part, tkWhitespace) {
 			if len(w) != 1 || !w[0].isToken(tkIdent) {
 				return "", false
 			}
@@ -708,6 +718,12 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 // cssNormalizeAny serializes a loosely validated value.
 func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	switch name {
+	case "animation-range-start", "animation-range-end":
+		return cssAnimationRange(vals, name == "animation-range-end")
+	case "animation-name", "animation-composition", "animation-iteration-count", "animation-play-state",
+		"animation-fill-mode", "animation-direction", "animation-timing-function", "transition-property",
+		"transition-timing-function", "transition-behavior":
+		return cssAnimationList(name, vals)
 	case "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat":
 		return cssBorderImageValue(strings.TrimPrefix(name, "border-image-"), vals)
 	case "-webkit-mask-box-image-slice", "-webkit-mask-box-image-width", "-webkit-mask-box-image-outset", "-webkit-mask-box-image-repeat":
@@ -764,7 +780,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		return cs, true
 	case "text-indent":
 		var out, hanging, eachLine string
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			switch {
 			case len(p) != 1:
 				return "", false
@@ -991,7 +1007,7 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 		}
 		if name == "gap" {
 			var out []string
-			for _, p := range cssSplitSpaces(vals) {
+			for _, p := range cssSplitSeq(vals, tkWhitespace) {
 				if len(p) != 1 {
 					return "", false
 				}
@@ -1011,16 +1027,28 @@ func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 			return strings.Join(out, " "), true
 		}
 		return cssLowerIdents(vals), true
-	case "font", "background", "border", "border-top", "border-right", "border-bottom", "border-left", "outline",
-		"flex", "flex-flow", "list-style", "column-rule", "-webkit-text-stroke", "columns", "text-decoration", "border-radius",
-		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
-		"all":
+	}
+	if cssShorthandFromTokens(name) {
 		if _, ok := cssExpandWhole(name, vals, nil); !ok {
 			return "", false
 		}
 		return cssWholeShorthandText(name, vals), true
 	}
 	return cssSerializeValues(cssNormalizeMath(vals)), true
+}
+
+// cssShorthandFromTokens reports which shorthands are fully validated by
+// expansion during normalization. They don't need to be parsed and expanded
+// again before installing the declaration.
+func cssShorthandFromTokens(name string) bool {
+	switch name {
+	case "font", "background", "border", "border-top", "border-right", "border-bottom", "border-left", "outline",
+		"flex", "flex-flow", "list-style", "column-rule", "-webkit-text-stroke", "columns", "text-decoration", "border-radius",
+		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
+		"all":
+		return true
+	}
+	return false
 }
 
 // cssNormalizeMath serializes the top-level math functions of a value in
@@ -1050,16 +1078,15 @@ func cssNormalizeMath(vals []cssValue) []cssValue {
 // cssWholeShorthandText serializes a shorthand kept whole: url()s keep their
 // written form and unitless zero widths become 0px.
 func cssWholeShorthandText(name string, vals []cssValue) string {
-	cp := make([]cssValue, len(vals))
-	copy(cp, vals)
+	var cp []cssValue
 	zeroPx := false
 	switch name {
 	case "border", "border-top", "border-right", "border-bottom", "border-left", "outline", "column-rule", "-webkit-text-stroke",
 		"border-block", "border-inline", "border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
 		zeroPx = true
 	}
-	for i := range cp {
-		v := &cp[i]
+	for i := range vals {
+		v := vals[i]
 		switch {
 		case v.isToken(tkURL):
 			v.tok = cssTk{typ: tkDelim, value: "url(" + v.tok.value + ")"}
@@ -1070,6 +1097,15 @@ func cssWholeShorthandText(name string, vals []cssValue) string {
 			// their case
 			v.tok.value = strings.ToLower(v.tok.value)
 		}
+		if v.tok.typ != vals[i].tok.typ || v.tok.value != vals[i].tok.value {
+			if cp == nil {
+				cp = append([]cssValue(nil), vals...)
+			}
+			cp[i] = v
+		}
+	}
+	if cp == nil {
+		cp = vals
 	}
 	if zeroPx {
 		if s, ok := cssLineText(name, cp); ok {
@@ -1084,7 +1120,7 @@ func cssWholeShorthandText(name string, vals []cssValue) string {
 // initial value (which an outline keeps).
 func cssLineText(name string, vals []cssValue) (string, bool) {
 	var part [3]string
-	for _, f := range cssSplitSpaces(vals) {
+	for _, f := range cssSplitSeq(vals, tkWhitespace) {
 		if len(f) != 1 {
 			return "", false
 		}
@@ -1223,7 +1259,7 @@ func cssNormalizeSpecial(name string, vals []cssValue) (string, bool, bool) {
 		return s, ok, true
 	case "text-box-edge":
 		var kw []string
-		for _, p := range cssSplitSpaces(vals) {
+		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			if len(p) != 1 || !p[0].isToken(tkIdent) {
 				return "", false, true
 			}
@@ -1339,7 +1375,7 @@ func cssNormalizeDashArray(vals []cssValue) (string, bool) {
 		return "none", true
 	}
 	var out []string
-	for _, part := range cssSplitCommas(vals) {
+	for _, part := range cssSplitSeq(vals, tkComma) {
 		items := cssSplitSpaces(cssTrimWS(part))
 		if len(items) == 0 {
 			return "", false
@@ -1365,18 +1401,10 @@ func cssNormalizeDashArray(vals []cssValue) (string, bool) {
 // ---------------------------------------------------------------------------
 // Display
 
-type cssDisplay struct {
-	outer, inner string
-	listItem     bool
-	box          string // none, contents, or "" for a box
-	internal     string // table-row, ruby-text...
-	legacy       string // -webkit-box...
-}
-
 // cssParseDisplay validates a display value and returns its short form.
 func cssParseDisplay(vals []cssValue) (string, bool) {
 	var kws []string
-	for _, p := range cssSplitSpaces(vals) {
+	for _, p := range cssSplitSeq(vals, tkWhitespace) {
 		if len(p) != 1 || !p[0].isToken(tkIdent) {
 			return "", false
 		}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/go-shell"
+	"github.com/adrianliechti/scout/app/desktop/rtc"
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/settings"
 )
@@ -169,6 +170,74 @@ func TestSettingsFileError(t *testing.T) {
 	}
 }
 
+func TestDesktopMediaSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SCOUT_PROFILE", dir)
+	t.Setenv("SCOUT_CACHE", "off")
+	h, shutdown := application("", nil)
+	defer shutdown()
+	server := httptest.NewServer(h)
+	defer server.Close()
+	panel := h.browser.NewPage()
+	private := h.newPrivate()
+	defer private.Close()
+	available := rtc.CaptureBackend() != nil
+	check := func(want settings.Privacy) {
+		t.Helper()
+		var s settingsState
+		if err := json.Unmarshal([]byte(settingsRequest(t, h, "/settings", "", 200)), &s); err != nil || s.Privacy != want {
+			t.Fatalf("privacy = %+v, want %+v, err = %v", s.Privacy, want, err)
+		}
+		fresh := h.newPrivate()
+		defer fresh.Close()
+		for _, b := range []*browser.Browser{h.browser, private, fresh} {
+			o := b.Options()
+			if o.WebRTC != want.WebRTC || (o.MediaCapture != nil) != (want.MediaCapture && available) {
+				t.Fatalf("WebRTC = %v, capture = %v, want %+v (backend available = %v)", o.WebRTC, o.MediaCapture != nil, want, available)
+			}
+		}
+	}
+	check(settings.Privacy{})
+	// Reopen the real panel after every save. Switching just one option
+	// must preserve the other one and leave Update Now disabled.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for _, step := range []struct {
+		click string
+		want  settings.Privacy
+	}{
+		{"webrtc", settings.Privacy{WebRTC: true}},
+		{"media_capture", settings.Privacy{WebRTC: true, MediaCapture: true}},
+		{"webrtc", settings.Privacy{MediaCapture: true}},
+		{"media_capture", settings.Privacy{}},
+	} {
+		if err := panel.Navigate(ctx, server.URL+"/settings.html"); err != nil {
+			t.Fatal(err)
+		}
+		if err := panel.WaitIdle(ctx, 20*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		if err := panel.Do(func(c *browser.Context) {
+			_, err := c.Evaluate(`document.getElementById('privacy').click();
+				document.getElementById('` + step.click + `').click();
+				if (!document.getElementById('update').disabled) throw Error('media setting enabled filter update');
+				document.getElementById('save').click()`)
+			if err != nil {
+				t.Error(err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := panel.WaitIdle(ctx, 20*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		check(step.want)
+		if s, err := settings.Read(filepath.Join(dir, "settings.json")); err != nil || s.Privacy != step.want {
+			t.Fatalf("saved privacy = %+v, want %+v, err = %v", s.Privacy, step.want, err)
+		}
+	}
+}
+
 func TestDeveloperSettings(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
@@ -248,12 +317,13 @@ func TestPendingFilterStartup(t *testing.T) {
 	if !p.developer.DisableCORS.Load() {
 		t.Fatal("startup did not apply Developer settings immediately")
 	}
-	settingsRequest(t, mux, "/settings", `{"privacy":{"ads":true},"developer":{"disable_cors":false}}`, 204)
+	settingsRequest(t, mux, "/settings", `{"privacy":{"ads":true,"webrtc":true,"media_capture":true},"developer":{"disable_cors":false}}`, 204)
 	if p.developer.DisableCORS.Load() {
 		t.Fatal("failed to restore CORS during a download")
 	}
 	close(release)
-	if !p.waitForFilters(ctx) || !strings.Contains(p.current.Load().Warning, "offline") || p.current.Load().Developer.DisableCORS {
+	if !p.waitForFilters(ctx) || !strings.Contains(p.current.Load().Warning, "offline") || p.current.Load().Developer.DisableCORS ||
+		!p.current.Load().Privacy.WebRTC || !p.current.Load().Privacy.MediaCapture {
 		t.Fatalf("startup result overwrote preferences: %+v", p.current.Load())
 	}
 	settingsRequest(t, mux, "/settings", `{"revision":1,"privacy":{"ads":true},"general":{"history_days":7}}`, 204)
@@ -314,7 +384,7 @@ func TestSettingsWindow(t *testing.T) {
 	if len(opened) != 1 || !opened[0].Auxiliary || opened[0].Path != "/settings.html" || panel.shows != 4 {
 		t.Fatalf("expected a single auxiliary window, got %+v", opened)
 	}
-	if o := opened[0]; !o.Hidden || o.Width != 660 || o.Height != 486 || o.MinHeight > 236 || o.Renderer != nil {
+	if o := opened[0]; !o.Hidden || o.Width != 660 || o.Height != 486 || o.MinHeight > 236 || o.Renderer != nil || o.BackgroundColor != settingsBackground(shell.DarkMode()) {
 		t.Fatalf("settings window options: %+v", o)
 	}
 	// A user can resize Settings before switching to the shorter Developer tab.

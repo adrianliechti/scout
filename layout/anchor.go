@@ -930,16 +930,16 @@ func (lc *lctx) placeAnchored(b *Box, cr Rect, cbFixed bool, cbBox *Box, sx, sy 
 	if !fits {
 		// none fits: the last option that did, or the box's own style
 		chosen = 0
-		if b.lastTry > 0 && b.lastTry < len(cs) {
-			chosen = b.lastTry
+		if b.lastTry > 0 && int(b.lastTry) < len(cs) {
+			chosen = int(b.lastTry)
 		}
 	} else {
-		b.lastTry = chosen
+		b.lastTry = int32(chosen)
 	}
 	if lastIdx != chosen {
 		last = try(cs[chosen])
 	}
-	b.tryIdx = chosen
+	b.tryIdx = int32(chosen)
 	b.insets = last.ins
 	b.hasInsets = true
 	// position-visibility (§5.3): hidden when its default anchor is out
@@ -1018,4 +1018,4 @@ func (b *Box) AnchorHidden() bool { return b.anchorHidden }
 // PositionTry returns which of an anchor-positioned box's position
 // options its layout used: 0 for its own style, i for the i-th of
 // position-try-fallbacks.
-func (b *Box) PositionTry() int { return b.tryIdx }
+func (b *Box) PositionTry() int { return int(b.tryIdx) }

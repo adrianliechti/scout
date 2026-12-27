@@ -154,7 +154,7 @@ func TestOrderedMap(t *testing.T) {
 		m := newOrderedMap()
 		want := map[int]int{}
 		order := []int{}
-		check := func(when string) {
+		checkTable := func(m *orderedMap, when string) {
 			t.Helper()
 			if int(m.size) != len(want) {
 				t.Fatalf("%d keys, %s: size %d, want %d", n, when, m.size, len(want))
@@ -180,6 +180,14 @@ func TestOrderedMap(t *testing.T) {
 				}
 				at++
 			}
+		}
+		check := func(when string) {
+			t.Helper()
+			checkTable(m, when)
+			copy := m.clone()
+			checkTable(copy, when+" (copy)")
+			copy.clear()
+			checkTable(m, when+" (after clearing copy)")
 		}
 		set := func(i, v int) {
 			if _, in := want[i]; !in {
@@ -235,5 +243,50 @@ func TestOrderedMap(t *testing.T) {
 		if e := c.next(); e == nil || e.value.Float() != 1 {
 			t.Error("an iterator goes on after clear")
 		}
+	}
+}
+
+func TestSetDifferenceSnapshot(t *testing.T) {
+	got := runJS(t, `
+ const s=new Set(Array.from({length:128},(_,i)=>i)), seen=[];
+ const diff=s.difference({
+   size:128,
+   keys(){throw Error("wrong branch")},
+   has(k){
+     if(!seen.length){s.clear();s.add(999)}
+     seen.push(k);
+     return k<125;
+   }
+ });
+ [seen.length,seen.every((v,i)=>i===v),...diff,...s].join()
+ `)
+	if got != "128,true,125,126,127,999" {
+		t.Fatal(got)
+	}
+}
+
+func TestSetMembershipMethods(t *testing.T) {
+	got := runJS(t, `
+ const key={}, s=new Set([0,NaN,"x",4n,key]), a=new Set(s);
+ const map=new Map([...s].map(x=>[x,false]));
+ let log=[];
+ const ok=s.isSubsetOf(map) && !s.isDisjointFrom(map) && s.difference(a).size===0 && s.intersection(map).size===5;
+ Object.defineProperties(a,{
+   has:{configurable:true,get(){log.push("has");return Set.prototype.has}},
+   keys:{get(){log.push("keys");Object.defineProperty(this,"has",{value(){return false}});return Set.prototype.keys}}
+ });
+ const captured=s.isSubsetOf(a);
+ const changed=s.intersection(a).size;
+ map.has=new Proxy(Map.prototype.has,{apply(fn,recv,args){
+   log.push(recv===map && args.length===1);return args[0]===key
+ }});
+ const custom=s.difference(map);
+ let wrong=false;
+ map.has=Set.prototype.has;
+ try{s.isSubsetOf(map)}catch(e){wrong=e instanceof TypeError}
+ [ok,captured,changed,custom.size,!custom.has(key),wrong,log.join(":")].join()
+ `)
+	if got != "true,true,0,4,true,true,has:keys:keys:true:true:true:true:true" {
+		t.Fatal(got)
 	}
 }

@@ -18,8 +18,8 @@ import (
 
 	"github.com/adrianliechti/scout"
 
+	"github.com/adrianliechti/scout/gpu"
 	"github.com/adrianliechti/scout/layout/font"
-	"github.com/adrianliechti/scout/webgl"
 )
 
 // DefaultUserAgent is used when Options.UserAgent is empty.
@@ -90,11 +90,14 @@ type Options struct {
 	// images are not fetched: they fire load with no natural size
 	// (html_image.go).
 	LoadImages bool
-	// WebGL makes the driver for each WebGL context. The default draws in
-	// software, or tries Metal first on Apple silicon with the metal build
-	// tag. An explicit factory returning a nil driver selects software.
-	// With an error there is no context, as in a browser without a GPU.
-	WebGL func() (webgl.Driver, error)
+	// WebGPU opens a driver per adapter. The default is software, or
+	// Metal with software fallback on Apple silicon with the metal tag.
+	// Return a gpu.ComputeDriver, nil for software, or an error to decline
+	// an adapter. The same factory supplies WebGL unless overridden.
+	WebGPU func() (gpu.Driver, error)
+	// WebGL overrides the driver factory for WebGL contexts only.
+	// An error prevents context creation.
+	WebGL func() (gpu.Driver, error)
 	// LoadFonts fetches the web fonts of @font-face rules when layout first
 	// sets text in them, as Chrome does, and the document's load event
 	// waits for them. By default fonts are fetched when the page is
@@ -117,6 +120,14 @@ type Options struct {
 	// decodes nothing. ChromeVideo and ChromeAudio answer as Chrome does.
 	Video *VideoPlayer
 	Audio *AudioPlayer
+	// WebRTC enables Scout's native ICE and secure media transport.
+	WebRTC bool
+	// MediaCapture supplies camera and microphone input. A nil provider
+	// makes navigator.mediaDevices report no attached capture devices.
+	MediaCapture MediaCapture
+	// MediaSettings optionally restricts WebRTC and MediaCapture at run
+	// time. Browsers sharing these settings see the same user choices.
+	MediaSettings *MediaSettings
 	// WebMCP exposes document.modelContext and its interfaces, with which a
 	// page offers tools to an agent. Chrome keeps WebMCP behind a flag, so
 	// by default pages do not see it.
@@ -138,7 +149,9 @@ type Options struct {
 	// API caches and origin private file system. What a page changes is
 	// written within a second, and when the browser closes. A DirCache
 	// keeps them in a directory (use another than the Cache's); with nil
-	// they last as long as the browser. See profile.go.
+	// they last as long as the browser. A directory-backed Storage
+	// keeps OPFS files on disk. With only a directory-backed Cache,
+	// OPFS uses temporary files there until Close. See profile.go.
 	Storage CacheFS
 	// PrefersDark makes the preferred color scheme of new pages dark
 	// (prefers-color-scheme: dark), as an operating system in dark mode
@@ -168,6 +181,7 @@ type Browser struct {
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
+	mediaKey []byte             // per-browser key for origin-scoped capture device identifiers
 	shared   browserShared      // clipboard and permissions
 	blobs    blobStore          // blob_urls.go
 	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
@@ -178,8 +192,11 @@ type Browser struct {
 // New creates a Browser.
 func New(opts Options) *Browser {
 	go preparePolyfill() // while the first page's document is on its way
+	if opts.WebGPU == nil {
+		opts.WebGPU = defaultGPU
+	}
 	if opts.WebGL == nil {
-		opts.WebGL = defaultWebGL
+		opts.WebGL = opts.WebGPU
 	}
 	if opts.SystemFonts {
 		go font.Installed("") // (finds them)
@@ -256,14 +273,27 @@ func New(opts Options) *Browser {
 		contexts:      map[string]bool{},
 		hsts:          hsts,
 	}
+	if opts.MediaCapture != nil {
+		b.mediaKey = randomBytes(32)
+	}
 	if opts.Storage != nil {
 		b.profile = openProfile(b, opts.Storage)
 	}
 	return b
 }
 
-// Options returns the browser's effective options.
-func (b *Browser) Options() Options { return b.opts }
+// Options returns the browser's effective options for a new document.
+func (b *Browser) Options() Options {
+	o := b.opts
+	if o.MediaSettings != nil {
+		network, capture := o.mediaAccess()
+		o.WebRTC = network != nil
+		if capture == nil {
+			o.MediaCapture = nil
+		}
+	}
+	return o
+}
 
 // Client returns the HTTP client used for all requests.
 func (b *Browser) Client() *http.Client { return b.client }
@@ -309,6 +339,11 @@ func (b *Browser) Close() {
 	if b.profile != nil {
 		b.profile.close() // (what the pages stored last)
 	}
+	b.mu.Lock()
+	for _, s := range b.origins {
+		s.closeOPFS()
+	}
+	b.mu.Unlock()
 }
 
 // storageFor is the localStorage area of a storage key.

@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1312,18 +1311,6 @@ func setStyleProp(props []styleProp, name, val, prio string) []styleProp {
 	return append(props, styleProp{name, val, prio})
 }
 
-func serializeStyle(props []styleProp) string {
-	parts := make([]string, 0, len(props))
-	for _, p := range props {
-		s := p.name + ": " + p.value
-		if p.priority != "" {
-			s += " !important"
-		}
-		parts = append(parts, s+";")
-	}
-	return strings.Join(parts, " ")
-}
-
 func cssPropName(js string) string {
 	if strings.HasPrefix(js, "--") {
 		return js
@@ -1366,23 +1353,6 @@ func (c *Context) innerText(n *html.Node) string {
 	return c.cssInnerText(n)
 }
 
-func collapseSpace(s string) string {
-	var sb strings.Builder
-	space := false
-	for _, r := range s {
-		if r == ' ' || r == '\n' || r == '\t' || r == '\r' || r == '\f' {
-			if !space {
-				sb.WriteByte(' ')
-			}
-			space = true
-			continue
-		}
-		space = false
-		sb.WriteRune(r)
-	}
-	return sb.String()
-}
-
 func (c *Context) setInnerText(n *html.Node, s string) {
 	var nodes []*html.Node
 	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
@@ -1395,9 +1365,4 @@ func (c *Context) setInnerText(n *html.Node, s string) {
 		}
 	}
 	c.replaceChildren(n, nodes)
-}
-
-// sortNodes orders nodes in tree order.
-func sortNodes(nodes []*html.Node) {
-	sort.SliceStable(nodes, func(i, j int) bool { return documentPosition(nodes[i], nodes[j]) == -1 })
 }

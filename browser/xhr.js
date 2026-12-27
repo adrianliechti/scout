@@ -91,7 +91,7 @@
 
   // ---------------------------------------------------------------- response helpers
   const safelisted = new Set(['cache-control', 'content-language', 'content-length', 'content-type', 'expires', 'last-modified', 'pragma']);
-  const originOf = (u) => { try { return u.startsWith('file:') ? 'file://' : new URL(u).origin; } catch (e) { return 'null'; } };
+  const originOf = N.requestOrigin;
   const local = (u) => u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('about:');
   // Builds the response the XHR keeps from a native result, applying the
   // CORS check and header filtering. Returns null for a network error.
@@ -400,16 +400,20 @@
       const upper = method.toUpperCase();
       if (upper === 'CONNECT' || upper === 'TRACE' || upper === 'TRACK') throw new DOMException(`Failed to execute 'open' on 'XMLHttpRequest': '${method}' HTTP method is unsupported.`, 'SecurityError');
       if (['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT'].includes(upper)) method = upper;
-      let parsed;
-      try { parsed = new URL(String(url), N.documentURL()); } catch (e) {
+      let parsed = N.parseURL(String(url), N.documentURL());
+      if (!parsed) {
         throw new DOMException(`Failed to execute 'open' on 'XMLHttpRequest': Invalid URL`, 'SyntaxError');
       }
       let async = true;
       if (arguments.length > 2) {
         async = !!arguments[2];
         if (parsed.host) {
-          if (arguments.length > 3 && arguments[3] !== undefined && arguments[3] !== null) parsed.username = String(arguments[3]);
-          if (arguments.length > 4 && arguments[4] !== undefined && arguments[4] !== null) parsed.password = String(arguments[4]);
+          if (arguments.length > 3 && arguments[3] !== undefined && arguments[3] !== null) {
+            parsed = N.urlSet(parsed.href, 'username', String(arguments[3])) || parsed;
+          }
+          if (arguments.length > 4 && arguments[4] !== undefined && arguments[4] !== null) {
+            parsed = N.urlSet(parsed.href, 'password', String(arguments[4])) || parsed;
+          }
         }
       }
       if (!async && G.document && (s.timeout !== 0 || s.responseType !== '')) {

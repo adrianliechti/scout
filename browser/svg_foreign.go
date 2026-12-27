@@ -77,7 +77,7 @@ func (s *lyStyler) Place(svg *html.Node, w, h float64) []layout.Drawn {
 	for i, f := range fs {
 		f.To.E *= z
 		f.To.F *= z
-		out[i] = layout.Drawn{Node: f.Node, W: f.W * z, H: f.H * z, To: f.To, Opacity: f.Opacity, Over: f.Over}
+		out[i] = layout.Drawn{Node: f.Node, W: f.W * z, H: f.H * z, To: f.To, Opacity: f.Opacity, Clips: f.Clips, Over: f.Over}
 		if f.Inset != nil {
 			for j := range f.Inset {
 				f.Inset[j] *= z
@@ -86,6 +86,11 @@ func (s *lyStyler) Place(svg *html.Node, w, h float64) []layout.Drawn {
 		}
 	}
 	return out
+}
+
+// InDrawnClip tests the same SVG clips that apply when the box paints.
+func (s *lyStyler) InDrawnClip(b *layout.Box, x, y float64) bool {
+	return s.c.svgRefs(b.Node).InClip(b, x, y)
 }
 
 // lyDrawnIn returns the inline <svg> whose layout the style of an element

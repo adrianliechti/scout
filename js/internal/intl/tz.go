@@ -34,6 +34,33 @@ func ZoneIdentifier(name string) (string, bool) {
 	return zoneIDs[i], true
 }
 
+// DateTimeZone keeps the IANA identifier supplied to DateTimeFormat.
+// Offset zones are normalized to ±HH:MM. Named zones are matched using
+// ASCII case folding only, just as for Temporal.
+func DateTimeZone(name string) (string, bool) {
+	if name == "UTC" {
+		return "UTC", true
+	}
+	if off, ok := ParseOffsetZone(name); ok {
+		return formatOffsetZone(off), true
+	}
+	return ZoneIdentifier(name)
+}
+
+// The ICU city list excludes UTC and the primary, fixed-offset Etc
+// zones. Etc/GMT itself and the signed zero forms are links to UTC.
+var supportedZones = sync.OnceValue(func() []string {
+	ids := strings.Fields(supp("chrome")["values/timeZone"])
+	ids = append(ids, "UTC")
+	for _, id := range zoneIDs {
+		if (strings.HasPrefix(id, "Etc/GMT+") || strings.HasPrefix(id, "Etc/GMT-")) && id[len("Etc/GMT+"):] != "0" {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+})
+
 // Time zones: identifiers as ICU (and V8) report them, and their
 // localized names (UTS #35, Time Zone Names).
 

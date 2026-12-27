@@ -21,14 +21,12 @@ type builder struct {
 	s       Styler
 	ft      FlatTree
 	ps      PseudoStyler
-	buf     []*html.Node
 	counter map[*html.Node]int
 
 	// Relayout: the previous layout, whose boxes of unchanged elements
 	// are reused (reuse), and what changed since
 	prev    *Tree
 	dirty   func(*html.Node) bool
-	reused  map[*Box]bool
 	pending map[*html.Node]markerSrc // marker sources a reuse check computed
 	// the previous boxes of the nodes whose entries the build replaced
 	// (the map of boxes is the previous layout's)
@@ -373,7 +371,7 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 	}
 	old := bd.oldBox(c)
 	if old == nil || old.Node != c || old.Pseudo != "" || old.kind == kInline || old.cont != nil ||
-		old.made != madeIn(parent) || bd.reused[old] {
+		old.made != madeIn(parent) || bd.reused(old) {
 		return nil
 	}
 	if parent.kind == kInline && old.isBlockLevelInFlow() {
@@ -415,9 +413,12 @@ func (bd *builder) reuse(c *html.Node, cs *Style, parent *Box, kidsOK bool) *Box
 			return nil
 		}
 	}
-	bd.reused[old] = true
+	old.pass = bd.t.pass
 	return old
 }
+
+// reused reports whether this layout has b from the previous one.
+func (bd *builder) reused(b *Box) bool { return bd.prev != nil && b.pass == bd.t.pass }
 
 // kidsReusable reports whether the boxes of b's children may be the
 // previous layout's: b's style is the one its previous box had (laying
@@ -450,7 +451,7 @@ func (bd *builder) cleanup(old *Box) {
 		}
 	}
 	for _, ch := range old.Children {
-		if bd.reused[ch] {
+		if bd.reused(ch) {
 			continue
 		}
 		if ch.Node != nil && bd.t.boxes[ch.Node] == ch {
@@ -545,16 +546,45 @@ func summaryFirst(kids []*html.Node) []*html.Node {
 }
 
 func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
-	kidsOK := bd.kidsReusable(b)
-	closed := n.Namespace == "" && n.Data == "details" && !hasAttr(n, "open") // (its elements have no display)
 	kids := bd.children(n)
-	if n.Namespace == "" && n.Data == "details" {
+	if isTag(n, "details") {
 		kids = summaryFirst(kids)
+		if len(kids) > 0 && isTag(kids[0], "summary") {
+			bd.addNodes(b, n, st, kids[:1])
+			kids = kids[1:]
+		}
+		// The rest of the children are in a single ::details-content
+		// box. While closed it has size containment, so their geometry
+		// remains available without contributing height or painting.
+		var cs *Style
+		if bd.ps != nil {
+			cs = bd.ps.PseudoStyle(n, "details-content")
+		}
+		switch {
+		case cs == nil:
+			if !hasAttr(n, "open") {
+				return
+			}
+		case cs.Display == DisplayNone:
+			return
+		case cs.Display != DisplayContents:
+			pb := pseudoBox(b, n, "details-content", cs)
+			pb.skip = cs.ContentVisibility == CVHidden
+			bd.addNodes(pb, n, cs, kids)
+			bd.fixup(pb)
+			b.add(pb)
+			return
+		}
 	}
+	bd.addNodes(b, n, st, kids)
+}
+
+func (bd *builder) addNodes(b *Box, n *html.Node, st *Style, kids []*html.Node) {
+	kidsOK := bd.kidsReusable(b)
 	for _, c := range kids {
 		switch c.Type {
 		case html.TextNode:
-			if c.Data == "" || closed {
+			if c.Data == "" {
 				continue
 			}
 			t := &Box{Node: c, Style: st, kind: kText, inlineLevel: true, styleOf: n}
@@ -589,16 +619,7 @@ func (bd *builder) addChildren(b *Box, n *html.Node, st *Style) {
 	}
 }
 
-// pseudo adds the box of n's ::before or ::after to b, and returns the
-// pseudo-element's style (nil: it has none).
-func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
-	if bd.ps == nil {
-		return nil
-	}
-	st := bd.ps.PseudoStyle(n, which)
-	if st == nil || st.Display == DisplayNone || st.Display == DisplayContents && st.Content == "" && st.ContentImage == "" {
-		return st
-	}
+func pseudoBox(b *Box, n *html.Node, which string, st *Style) *Box {
 	pb := &Box{Node: n, Style: st, Pseudo: which}
 	disp := st.Display
 	if st.isOutOfFlow() || st.Float != FloatNone || b.blockifiesItems() || b.kind == kReplaced {
@@ -624,6 +645,20 @@ func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
 		pb.kind = kBlock
 		pb.bfcRoot = st.isOutOfFlow() || st.Float != FloatNone || st.clips() || st.Contain&formattingContain != 0 || st.AlignContent != AlignNormal || b.kind == kFlex || b.kind == kGrid || b.kind == kReplaced || which == fileButton
 	}
+	return pb
+}
+
+// pseudo adds the box of n's ::before or ::after to b, and returns the
+// pseudo-element's style (nil: it has none).
+func (bd *builder) pseudo(b *Box, n *html.Node, which string) *Style {
+	if bd.ps == nil {
+		return nil
+	}
+	st := bd.ps.PseudoStyle(n, which)
+	if st == nil || st.Display == DisplayNone || st.Display == DisplayContents && st.Content == "" && st.ContentImage == "" {
+		return st
+	}
+	pb := pseudoBox(b, n, which, st)
 	if st.ContentImage != "" {
 		// A generated image is an inline child of the pseudo-element.
 		// The pseudo-element's own width and height don't resize it.
@@ -761,14 +796,6 @@ func containsBlock(b *Box) bool {
 		}
 	}
 	return false
-}
-
-func (b *Box) isTablePart() bool {
-	switch b.kind {
-	case kRowGroup, kRow, kCell, kColumn:
-		return true
-	}
-	return b.Style.Display == DisplayTableCaption && b.Parent != nil && b.Parent.kind == kTable
 }
 
 func (bd *builder) fixupBlock(b *Box) {

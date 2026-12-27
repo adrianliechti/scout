@@ -40,6 +40,8 @@ type View interface {
 	ShowHover(cursor, link string)
 	// OpenTab opens the window that the page asks for in a new tab
 	// (NewTabFrom), or in this one if there are no others (Tab.OpenHere).
+	// A tab that it opened for the same w.Window before shows w there
+	// instead (Tab.OpenHere).
 	OpenTab(w browser.WindowOpenEvent)
 	// ShowContextMenu shows the context menu for what the user
 	// right-clicked, where the page let the contextmenu event through. The
@@ -70,6 +72,12 @@ type Recorder interface {
 	// Favicon gives a visit its page's favicon, once the page has loaded
 	// it, and again if the page changes it.
 	Favicon(visit int64, icon *image.RGBA)
+}
+
+// Finder shows how a search of the page goes (Tab.Find): a View that is one
+// hears of it, from the Tab's goroutines.
+type Finder interface {
+	ShowFind(f browser.FindEvent)
 }
 
 // HistoryURL is the address of the History page. The tab shows a blank
@@ -155,6 +163,7 @@ type Tab struct {
 	shift  float64 // the last frame's ScrollState.Shift
 	wheel  *wheel  // fired without scrolling
 	pwheel *wheel  // fired, and the page scrolls
+	find   *find   // a search
 	size   viewport
 	// how the window magnifies the page (a pinch): the scale to render it
 	// at (0: the page's), and the part of the viewport it shows (empty: all)
@@ -210,6 +219,11 @@ type mouseMove struct {
 }
 
 type wheel struct{ x, y, dx, dy float64 }
+
+type find struct {
+	text       string
+	wordStarts bool
+}
 
 type viewport struct{ width, height, scale float64 }
 
@@ -434,8 +448,8 @@ func (t *Tab) Navigate(input string) {
 	t.post(func() { t.page.StartNavigation(u, "", func(string, error) {}) })
 }
 
-// OpenHere opens the window that the page asked for in this tab, for a view
-// without others (View.OpenTab).
+// OpenHere opens the window that a page asked for in this tab: for a view
+// without others, or when this is the window's tab already (View.OpenTab).
 func (t *Tab) OpenHere(w browser.WindowOpenEvent) {
 	t.post(func() { t.page.OpenHere(w, func(string, error) {}) })
 }
@@ -685,7 +699,8 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 			return
 		}
 		var item browser.ClipboardItem
-		var preventPaste bool
+		var preventPaste, stop bool
+		var history int
 		if !t.do(func(c *browser.Context) {
 			if !down {
 				c.KeyUp(k)
@@ -704,6 +719,13 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 				preventPaste = k.Modifiers&(2|4) != 0 && (k.Key == "v" || k.Key == "V")
 				return
 			}
+			if c.Disposed() {
+				return
+			}
+			if history = c.HistoryKey(k); k.Key == "Escape" && k.Modifiers == 0 {
+				navigating, loaded, _ := c.LoadState()
+				stop = navigating || !loaded
+			}
 			if k.Modifiers == 2 || k.Modifiers == 4 {
 				switch k.Key {
 				case "c", "C":
@@ -716,6 +738,12 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 			return
 		}
 		t.preventPaste = preventPaste
+		if stop {
+			t.page.StopLoading()
+		}
+		if history != 0 {
+			t.page.GoHistory(history)
+		}
 		if item != nil {
 			t.view.SetClipboard(item)
 		}
@@ -759,6 +787,34 @@ func (t *Tab) clipboardCommand(command func(*browser.Context) browser.ClipboardI
 // does it again.
 func (t *Tab) Undo() { t.post(func() { t.do((*browser.Context).Undo) }) }
 func (t *Tab) Redo() { t.post(func() { t.do((*browser.Context).Redo) }) }
+
+// Find searches the page for text as the user types it, and shows the
+// matches ("": none): those where a word begins, with wordStarts. A Finder
+// hears how many there are.
+func (t *Tab) Find(text string, wordStarts bool) {
+	t.mu.Lock()
+	queued := t.find != nil
+	t.find = &find{text, wordStarts}
+	t.mu.Unlock()
+	if queued {
+		return // (a busy page needs only the last)
+	}
+	t.post(func() {
+		t.mu.Lock()
+		f := t.find
+		t.find = nil
+		t.mu.Unlock()
+		t.do(func(c *browser.Context) { c.Find(f.text, browser.FindOptions{WordStarts: f.wordStarts}) })
+	})
+}
+
+// FindNext goes to the next match of the search, or back to the one before.
+func (t *Tab) FindNext(back bool) {
+	t.post(func() { t.do(func(c *browser.Context) { c.FindNext(back) }) })
+}
+
+// FindDone ends the search, and selects the match it was at.
+func (t *Tab) FindDone() { t.post(func() { t.do((*browser.Context).FindDone) }) }
 
 // SelectAll selects the text of the focused field, or of the page.
 func (t *Tab) SelectAll() {
@@ -920,6 +976,12 @@ func (t *Tab) onEvent(ev browser.Event) {
 		if ev.URL != "" && ev.URL != "about:blank" {
 			t.view.OpenTab(ev)
 		}
+	case browser.WindowNavigatedEvent:
+		t.view.OpenTab(ev.WindowOpenEvent)
+	case browser.FindEvent:
+		if f, ok := t.view.(Finder); ok {
+			f.ShowFind(ev)
+		}
 	case browser.NavigationStartedEvent:
 		t.locMu.Lock()
 		loc := t.loc
@@ -966,6 +1028,25 @@ const (
 	locationInterval = 250 * time.Millisecond
 )
 
+// A blinking caret can change more often than idleAfter. Check briefly
+// for motion after each such update. Keep the full rate for a second
+// after a requested repaint, a change after idle or consecutive changes.
+type frameActivity struct {
+	last, burst time.Time
+}
+
+func (a *frameActivity) changed(now time.Time, requested bool) {
+	gap := now.Sub(a.last)
+	if requested || gap > idleAfter || gap <= 2*idleInterval {
+		a.burst = now
+	}
+	a.last = now
+}
+
+func (a frameActivity) idle(now time.Time) bool {
+	return now.Sub(a.burst) > idleAfter && now.Sub(a.last) > idleInterval/2
+}
+
 // locate shows the page's location: when the page navigated, and a few
 // times a second for its title and loading state. It reads them on the
 // page's event loop, which a busy page holds, on a goroutine of its own:
@@ -999,17 +1080,20 @@ func (t *Tab) paint() {
 	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
-	changed := time.Now()
+	var activity frameActivity
+	activity.changed(time.Now(), true)
 	var last browser.CompositorFrame // what the window was told last
 	sent := false
 	// framed is nil while nothing changes: many pages make frames all the
 	// time that look the same.
 	framed := t.framed
 	for {
+		requested := false
 		select {
 		case <-t.done:
 			return
 		case <-t.repaint:
+			requested = true
 		case <-framed:
 		case <-timer.C:
 		}
@@ -1021,7 +1105,7 @@ func (t *Tab) paint() {
 		scale, visual := max(t.size.scale, t.render), t.visual
 		t.mu.Unlock()
 		full := t.full.Swap(false)
-		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Canvases: true, Full: full, Before: before, Window: t.window, Visual: visual})
+		f, err := comp.Frame(browser.CompositeOptions{Scale: scale, Live: true, Canvases: true, MoveTiles: true, Full: full, Before: before, Window: t.window, Visual: visual})
 		if errors.Is(err, browser.ErrCompositorFailed) {
 			log.Printf("scout: tab %s: %v", t.page.ID, err)
 			t.Close()
@@ -1037,18 +1121,18 @@ func (t *Tab) paint() {
 				comp.ReleaseFrame(f)
 				f.Tiles, f.Contents = nil, nil
 				last, sent = f, true
-				changed = time.Now()
+				activity.changed(time.Now(), f.Reset || requested)
 			}
 			if f.More {
 				t.signal(t.repaint)
 			}
 		}
 		if f.Deferred {
-			changed = time.Now() // (a new page is about to show)
+			activity.changed(time.Now(), true) // (a new page is about to show)
 		}
 		next := t.frameInterval
 		framed = t.framed
-		if time.Since(changed) > idleAfter {
+		if activity.idle(time.Now()) {
 			next, framed = idleInterval, nil
 		}
 		timer.Reset(next)

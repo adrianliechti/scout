@@ -222,3 +222,31 @@ func BenchmarkMeasureLigatures(b *testing.B) {
 		f.Measure(s, 16)
 	}
 }
+
+// At the same nominal half-pixel, a metric can fall just below or
+// above the tie after conversion to 16.16 em on macOS.
+func TestMacLineMetrics(t *testing.T) {
+	for _, tc := range []struct{ units, em, size, want float64 }{
+		{950, 1000, 10, 9},
+		{850, 1000, 10, 9},
+		{1025, 1000, 20, 20},
+		{275, 1000, 20, 5},
+		{1984, 2048, 16, 16},
+	} {
+		if got := round(macLineMetric(tc.units, tc.em) * tc.size / tc.em); got != tc.want {
+			t.Errorf("%g/%g at %gpx: %g, want %g", tc.units, tc.em, tc.size, got, tc.want)
+		}
+	}
+}
+
+func TestAdjustedGlyphSize(t *testing.T) {
+	base, _ := Face(Sans, 400, false)
+	f := base.Adjusted(Overrides{Size: .5, Ascent: .7, Descent: .2, LineGap: .1})
+	g := Glyph{Font: f, ID: uint16(f.Glyph('A'))}
+	if size := g.At(40); size != 20 || f.VerticalAdvance(g.ID, size) != 18 || f.VerticalOrigin(g.ID, size) != 14 {
+		t.Errorf("vertical metrics at %vpx scaled twice", size)
+	}
+	if f.Scaled(2).Metrics(40).LineHeight != 40 || f.Metrics(40).LineHeight != 20 {
+		t.Error("font aspect changed the original face or lost its overrides")
+	}
+}
