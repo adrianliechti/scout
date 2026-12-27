@@ -79,7 +79,21 @@ class Tab {
     this.connect(text, useNewTabPage);
   }
 
+  // open shows a URL that the tab's page opens: in the tab that it opened
+  // for the same window before, or in a new one. Only the tab in front
+  // brings another there.
+  open({ URL: url, Background: background, Origin: origin, Sandbox: sandbox, Window: number }) {
+    const shown = number && tabs.find(t => t.opener === this && t.number === number);
+    if (!shown) {
+      newTab(url, { background, opener: this, origin, sandbox }).number = number;
+      return;
+    }
+    shown.send('open-here', { Text: url, Origin: origin, Sandbox: sandbox });
+    if (this === active) activate(shown);
+  }
+
   connect(text, useNewTabPage = false) {
+    for (const t of tabs) if (t.opener === this) t.number = 0; // (a new page counts its windows anew)
     this.retryURL = null;
     this.panel.querySelector('[role=alert]').hidden = true;
     this.page.reset();
@@ -97,7 +111,7 @@ class Tab {
       switch (Type) {
         case 'location': this.location(Data); break;
         case 'suggestions': if (this === active) bar.show(Data); break;
-        case 'open': newTab(Data.URL, { background: Data.Background, opener: this, origin: Data.Origin, sandbox: Data.Sandbox }); break;
+        case 'open': this.open(Data); break;
         case 'command': command(Data); break;
         case 'history-page-menu': this.history?.contentWindow.menuCommand?.(Data); break;
         case 'inspect': if (!this.inspector) this.toggleInspector(); break;
@@ -251,9 +265,13 @@ function newTab(text, { background = false, opener = null, origin = '', sandbox 
   strip.insertBefore(tab.item, tabs[i]?.item ?? null);
   tabs.splice(i, 0, tab);
   document.querySelector('main').append(tab.panel);
-  if (background) return updateCloseButtons();
+  if (background) {
+    updateCloseButtons();
+    return tab;
+  }
   activate(tab);
   if (!text) bar.focus(false);
+  return tab;
 }
 
 function activate(tab) {

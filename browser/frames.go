@@ -36,6 +36,7 @@ type frame struct {
 	name       string
 	opener     *frame
 	popup      bool
+	window     int  // a popup's WindowOpenEvent.Window
 	discarding bool // unload handlers still see the window, but cannot navigate it
 	discarded  bool
 	navSeq     int
@@ -59,6 +60,7 @@ type pageFrames struct {
 	popups []*frame
 	realms []*Context // incumbent realm stack (see pushRealm)
 	groups int        // last browsing context group id
+	opened int        // last popup's window
 	// homes maps a node another realm's tree took in to the realm that
 	// holds its wrapper and state (membrane.go nodeHome).
 	homes nodeMap[*Context]
@@ -539,7 +541,45 @@ func (f *frame) requestNavigation(req *navRequest, initiator *Context) {
 		f.page.requestNavigation(req)
 		return
 	}
+	if f.popup {
+		f.announceNavigation(req, initiator)
+	}
 	f.navigate(req, initiator)
+}
+
+// announceNavigation tells the embedder, which shows popup f in a page of
+// its own, that another window's document navigates it.
+func (f *frame) announceNavigation(req *navRequest, initiator *Context) {
+	src := req.initiator
+	if src == nil {
+		src = initiator
+	}
+	if src == nil || req.url == nil || isAboutBlank(req.url) || req.url.Scheme == "javascript" {
+		return
+	}
+	if by := src.bctx(); by == nil || by.top() == f {
+		return // (the embedder's page does that itself)
+	}
+	if u, ok := src.admitPopup(req); ok {
+		f.page.emit(WindowNavigatedEvent{WindowOpenEvent{URL: u.String(), Origin: src.origin(), Sandbox: Sandbox{f.sandbox}, Window: f.window}})
+	}
+}
+
+// admitPopup checks the request for a window's document while the document
+// that makes it is known: the embedder loads its URL in a page of its own.
+func (c *Context) admitPopup(req *navRequest) (*url.URL, bool) {
+	p := c.page
+	r := resourceRequest{url: req.url, typ: "Popup", method: req.method, initiator: c.siteURL(),
+		nav: &navLimits{submitter: req.submitter, initiator: c}}
+	if req.url.Scheme == "file" && !p.b.localFileAllowed(&r) {
+		return nil, false
+	}
+	u, err := p.admit(&r, req.url, false) // security_policy.go
+	if err != nil {
+		p.log.Debug("popup blocked", "url", req.url.String(), "err", err)
+		return nil, false
+	}
+	return u, true
 }
 
 // requestNavigation navigates the browsing context showing c.
@@ -656,22 +696,15 @@ func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *fr
 		sandbox |= req.nav.initiator.popupSandbox()
 	}
 	if req != nil && req.url != nil && req.url.Scheme != "javascript" {
-		// The desktop opens WindowOpenEvent URLs as new tabs. Check
-		// permissions here while the initiating document is still known.
-		r := resourceRequest{url: req.url, typ: "Popup", method: req.method, initiator: c.siteURL(),
-			nav: &navLimits{submitter: req.submitter, initiator: c}}
-		if req.url.Scheme == "file" && !p.b.localFileAllowed(&r) {
-			return nil
-		}
-		u, err := p.admit(&r, req.url, false) // security_policy.go
-		if err != nil {
-			p.log.Debug("popup blocked", "url", about, "err", err)
+		u, ok := c.admitPopup(req)
+		if !ok {
 			return nil
 		}
 		req.url = u
 	}
 	pf := p.pf()
-	f := &frame{page: p, popup: true, name: name, sandbox: sandbox}
+	pf.opened++
+	f := &frame{page: p, popup: true, window: pf.opened, name: name, sandbox: sandbox}
 	if noopener {
 		pf.groups++
 		f.group = pf.groups
@@ -688,7 +721,7 @@ func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *fr
 		if !isAboutBlank(req.url) {
 			f.navigate(req, c)
 		}
-		p.emit(WindowOpenEvent{URL: req.url.String(), Origin: c.origin(), Sandbox: Sandbox{f.sandbox}})
+		p.emit(WindowOpenEvent{URL: req.url.String(), Origin: c.origin(), Sandbox: Sandbox{f.sandbox}, Window: f.window})
 	}
 	return f
 }

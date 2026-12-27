@@ -136,7 +136,17 @@ type PageClosedEvent struct{}
 type WindowOpenEvent struct {
 	URL, Origin string
 	Sandbox     Sandbox
+	// Window tells the page's windows apart, for WindowNavigatedEvent.
+	Window int
 }
+
+// WindowNavigatedEvent: a document showed another URL in a window that the
+// page opened before (WindowOpenEvent.Window): it named the window again, in
+// a link's target or window.open, or set its location. The embedder shows
+// URL in the page that it has for the window, or in a new one: it had
+// nothing to show for a window that opened without a URL, and the user may
+// have closed the page.
+type WindowNavigatedEvent struct{ WindowOpenEvent }
 
 // ContextMenuEvent: the right mouse button opened a context menu over
 // Target, an element of Context's document, and no listener canceled the

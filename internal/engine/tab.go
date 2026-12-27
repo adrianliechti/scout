@@ -40,6 +40,8 @@ type View interface {
 	ShowHover(cursor, link string)
 	// OpenTab opens the window that the page asks for in a new tab
 	// (NewTabFrom), or in this one if there are no others (Tab.OpenHere).
+	// A tab that it opened for the same w.Window before shows w there
+	// instead (Tab.OpenHere).
 	OpenTab(w browser.WindowOpenEvent)
 	// ShowContextMenu shows the context menu for what the user
 	// right-clicked, where the page let the contextmenu event through. The
@@ -434,8 +436,8 @@ func (t *Tab) Navigate(input string) {
 	t.post(func() { t.page.StartNavigation(u, "", func(string, error) {}) })
 }
 
-// OpenHere opens the window that the page asked for in this tab, for a view
-// without others (View.OpenTab).
+// OpenHere opens the window that a page asked for in this tab: for a view
+// without others, or when this is the window's tab already (View.OpenTab).
 func (t *Tab) OpenHere(w browser.WindowOpenEvent) {
 	t.post(func() { t.page.OpenHere(w, func(string, error) {}) })
 }
@@ -920,6 +922,8 @@ func (t *Tab) onEvent(ev browser.Event) {
 		if ev.URL != "" && ev.URL != "about:blank" {
 			t.view.OpenTab(ev)
 		}
+	case browser.WindowNavigatedEvent:
+		t.view.OpenTab(ev.WindowOpenEvent)
 	case browser.NavigationStartedEvent:
 		t.locMu.Lock()
 		loc := t.loc
