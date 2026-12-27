@@ -46,6 +46,36 @@ func TestJourney(t *testing.T) {
 	}
 }
 
+func TestCaptureInterval(t *testing.T) {
+	c := capture{interval: 100 * time.Millisecond}
+	frame := browser.CompositorFrame{
+		Scale: 1, TileSize: 4, ViewportWidth: 4, ViewportHeight: 4, LayersChanged: true,
+		Layers: []browser.CompositorLayer{{ID: 1, Kind: browser.DocumentLayer}},
+	}
+	red := color.RGBA{R: 255, A: 255}
+	for x, ms := range []int{10, 30, 110, 115} {
+		img := image.NewRGBA(image.Rect(x, 0, x+1, 1))
+		img.SetRGBA(x, 0, red)
+		frame.Tiles = []browser.TileUpdate{{TileRef: browser.TileRef{Layer: 1}, Size: image.Pt(4, 4), Image: img}}
+		c.applyAt(frame, time.Duration(ms)*time.Millisecond)
+		frame.LayersChanged = false
+	}
+	if len(c.frames) != 2 || c.frames[1].img.RGBAAt(1, 0) != red || c.frames[1].img.RGBAAt(3, 0) == red {
+		t.Fatal("an intermediate patch was lost or an earlier frame was overwritten")
+	}
+	if _, err := c.save(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.frames) != 3 || c.frames[2].at != 115*time.Millisecond || c.frames[2].img.RGBAAt(3, 0) != red {
+		t.Fatal("missing last update inside the sampling interval")
+	}
+	c.bytes = captureBudget - 1
+	c.applyAt(frame, time.Second)
+	if len(c.frames) != 3 {
+		t.Fatal("saved a frame larger than the remaining budget")
+	}
+}
+
 func TestCapture(t *testing.T) {
 	fill := func(bounds image.Rectangle, color color.RGBA) *image.RGBA {
 		img := image.NewRGBA(bounds)

@@ -34,6 +34,7 @@ type options struct {
 	shifts, reload bool
 	watch, via     string
 	frames         string
+	frameInterval  time.Duration
 
 	dir            string
 	record         bool
@@ -111,6 +112,7 @@ func main() {
 	flag.BoolVar(&o.reload, "reload", false, "also sample a reload with a warm HTTP cache")
 	flag.StringVar(&o.via, "via", "", "also navigate to this URL, back and forward and sample each load")
 	flag.StringVar(&o.frames, "frames", "", "save the first composited frames of the initial navigation to this directory")
+	flag.DurationVar(&o.frameInterval, "frame-interval", 0, "minimum time between saved frames, except for the final update")
 	list := flag.String("list", "", "file with a page per line (# comments)")
 	n := flag.Int("n", 3, "runs of each page; the medians count")
 	out := flag.String("json", "", "write the medians to this file, as JSON lines")
@@ -118,7 +120,7 @@ func main() {
 	child := flag.Bool("child", false, "measure one page in this process (internal)")
 	flag.Parse()
 	o.shifts = o.shifts || o.watch != "" || o.reload || o.via != ""
-	if o.w <= 0 || o.h <= 0 || o.scale <= 0 || o.timeout <= 0 || o.settle < 0 || !o.delay.Valid() {
+	if o.w <= 0 || o.h <= 0 || o.scale <= 0 || o.timeout <= 0 || o.settle < 0 || o.frameInterval < 0 || !o.delay.Valid() {
 		log.Fatal("invalid timing or viewport size")
 	}
 	if o.record && o.delay != (replay.Delay{}) {
@@ -455,7 +457,7 @@ func measure(o options, url string) (result, error) {
 	v.mu.Lock()
 	v.first = time.Time{}
 	if o.frames != "" {
-		v.capture = &capture{start: time.Now()}
+		v.capture = &capture{start: time.Now(), interval: o.frameInterval}
 	}
 	v.mu.Unlock()
 	start, cpu0 := time.Now(), cpuTime()

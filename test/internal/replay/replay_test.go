@@ -50,6 +50,9 @@ func TestReplayExecutableURLs(t *testing.T) {
 			}
 		}
 	}
+	if got, err := get("iframe", "part=1#theme=dark"); err != nil || got != "part=1" {
+		t.Errorf("themed iframe: got %q, %v", got, err)
+	}
 	for _, dest := range []string{"script", "worker", "document", "iframe", "prefetch"} {
 		if _, err := get(dest, "part=3"); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("unknown %s: got %v, want replay miss", dest, err)

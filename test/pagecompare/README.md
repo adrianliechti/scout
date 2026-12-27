@@ -45,10 +45,12 @@ tools set `PAGECOMPARE` and `PAGEPERF` to their paths.
 
 The local HTML report works from disk. Keep its directory structure and
 the relative path to the baseline for the earlier screenshots. Click a site
-to see the pictures, elements and exceptions. The navigation section shows
-Scout's first composited frames on the article and checks scrolling, a warm
-reload, a visit to the Blick homepage, Back and Forward. For the underlying
-measurements, see the following files.
+to see the pictures, elements and exceptions. Sort by **Most improved** or
+**Most regressions** to rank changes in visible box counts. Choose **Before
+and after** to see both Scout screenshots side by side for a matched input.
+The navigation section shows Scout's first composited frames on the
+article and checks scrolling, a warm reload, a visit to the Blick homepage,
+Back and Forward. The following files contain the measurements.
 
 | Output | What it measures |
 |---|---|
@@ -58,6 +60,7 @@ measurements, see the following files.
 | `slow.md` and `slow.jsonl` | The first Blick article under slower font, CSS and image loading in both engines |
 | `SIZE/scroll.jsonl` | Scout loading, scrolling and reloading in the same tab |
 | `SIZE/navigation.jsonl` and `SIZE/frames/` | The Blick navigation and initial article frames if the list includes an article |
+| `SIZE/late-font.jsonl` and `SIZE/late-font/` | First frames in Scout with an extra 900 ms font delay on the Blick article |
 | `SIZE/static/`, `SIZE/load/` and `SIZE/slow/` | Screenshots, pixel comparisons and element reports |
 
 The usual scripted runs delay each replayed response by 25 ms, plus 30 ms for
@@ -71,6 +74,12 @@ The slower Blick case adds 180 ms for fonts, 125 ms for style sheets and
 Both this case and the navigation test track the headline and its siblings,
 including the lead and publication date. This catches changes in line count
 that move the date while leaving the top of the headline in place.
+The separate first-frame test delays fonts by 900 ms instead of 180 ms
+and samples for 1200 ms after load. It spaces saved frames 100 ms apart
+so that a busy page still has room in the strip for the font swap.
+The navigation test keeps consecutive frames for early changes. Open
+either sequence below the table. A web font can change the painted text
+before there are two position samples to compare.
 
 Start with the static comparison. Each engine performs a layout and waits
 for the document's fonts to settle, bounded by `-timeout`. A failed font

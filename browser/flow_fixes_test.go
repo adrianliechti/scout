@@ -54,6 +54,25 @@ func TestOverflowPropagationContainment(t *testing.T) {
 // scrollbars).
 func TestFlowFixes(t *testing.T) {
 	cases := []struct{ name, html, src, want string }{
+		// A float outside a nested block's content area doesn't push
+		// its grid down, even when the grid has negative margins.
+		// Inside the content area it narrows a stretched box, while
+		// a percentage width still uses the whole containing block.
+		{"float beside nested blocks", `<style>
+			body{margin:0}section{display:flow-root;width:240px;height:60px}
+			i{float:left;width:40px;height:45px}
+			div{display:grid;width:stretch;height:10px;margin:0 -4px}
+			</style>
+			<section><i></i><main style="margin-left:48px"><div></div></main></section>
+			<section><i></i><div></div></section>
+			<section><i></i><div style="width:100%"></div></section>
+			<section dir=rtl><i style="float:right"></i><main style="margin-right:40px"><div></div></main></section>
+			<section><i></i><main style="margin-left:80px"><div style="width:204px;margin:0"></div></main></section>`,
+			`Array.from(document.querySelectorAll('section'), s => {
+				const r = s.querySelector('div').getBoundingClientRect();
+				return [r.x, r.y - s.getBoundingClientRect().y, r.width].join(',');
+			}).join(' ')`,
+			"44,0,200 40,0,200 -4,45,240 -4,0,208 80,0,204"},
 		// A positioned box with z-index auto paints as if it made a
 		// stacking context, but its positioned descendants belong to the
 		// enclosing one: the dialog (z-index 2) inside #app is above the

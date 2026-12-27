@@ -38,8 +38,10 @@ seed (`-seed`), but the time does not, and scripts request what no recording
 has. Compare runs with a similar `miss` count, more than one of each, and on a
 machine that does nothing else.
 
-Requests for documents, scripts, workers and prefetches use the complete URL, including
-the query string. Record again if an older recording lacks those responses.
+Documents, scripts, workers and prefetches use the full request URL,
+including the query string. A fragment such as `#theme=dark` stays on the
+document and shares the same recorded response as `#theme=light`.
+Record again if an older recording lacks those responses.
 Other resources can still use a fallback for changing timestamps.
 
 `-cpuprofile`, `-memprofile` and `-heapprofile` write profiles of one page
@@ -77,8 +79,12 @@ go run ./test/pageperf -systemfonts -w 1280 -h 850 -dir "$dir" -n 1 \
   period. A timeout, failed navigation or HTTP error fails that run.
 - `-delay` and the three resource-specific delays add together on replay.
   They apply per response. A cache hit incurs no artificial network delay.
-- `-frames DIR` keeps the first 24 composited frames with content from the
-  initial load, with a 128 MiB capture budget. Each run gets a directory.
+- `-frames DIR` saves up to 24 composited frames from the initial load,
+  starting with the first content. The saved images have a 128 MiB budget.
+  By default the frames are consecutive. Add `-frame-interval 100ms` to
+  spread them out when testing delayed resources. All compositor patches
+  still apply between samples. If there is space, the final update is
+  saved even if it arrives sooner. Each run gets a directory.
   The filenames show elapsed milliseconds. PNG encoding happens outside
   the timed load. The frame strip can reveal an early paint that the
   animation-frame sampler missed.

@@ -452,6 +452,7 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 		endSpace = annotStart(b, f)
 	}
 	splitStart := -1
+	settled := false
 	for i, ch := range b.Children {
 		if ch.isOutOfFlow() {
 			ch.static = staticPos{x: ox, y: oy + y + pending.sum(), set: true}
@@ -552,20 +553,27 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 		}
 		if !e.settled {
 			// splitInline lifted the blocks out of their inline. An
-			// empty first piece (including any static positions in it)
-			// shares the top established by the first nonempty block.
+			// empty run after a block shares the collapsed margin
+			// before the next block. At the start of the container
+			// the initial inline fragment stays at the content edge.
 			if ch.anonymous && ch.inlineFC && len(ch.Children) > 0 {
 				if !ch.Children[len(ch.Children)-1].noEnd {
 					splitStart = -1
 				} else if splitStart < 0 {
 					splitStart = i
+					if !settled {
+						splitStart++ // keep the initial inline at the top
+					}
 				}
 			}
 			continue
 		}
+		settled = true
 		if splitStart >= 0 {
 			for _, piece := range b.Children[splitStart:i] {
-				piece.y = ch.y
+				if piece.inFlow() {
+					piece.y = ch.y
+				}
 			}
 			splitStart = -1
 		}
@@ -600,7 +608,11 @@ func (lc *lctx) layoutBeside(ch *Box, c cons, f *floats, cx, cy, off float64) (y
 	ch.edges(c.cbW)
 	ml, mr := ch.Margin[Left], ch.Margin[Right]
 	rtl := ch.Parent != nil && ch.Parent.Style.RTL
+	stretch := ch.Style.Width.Kind == LengthStretch
 	specW, spec := ch.specW(c.cbW)
+	// Stretch fills the gap beside the floats. Percentages still
+	// resolve against the containing block.
+	spec = spec && !stretch
 	if spec {
 		specW = lc.clampContentW(ch, specW, c.cbW, c.cbW-ml-mr)
 	}
@@ -608,25 +620,32 @@ func (lc *lctx) layoutBeside(ch *Box, c cons, f *floats, cx, cy, off float64) (y
 		next, more := f.nextBottom(cy + off)
 		l, r := f.avail(cy+off, cy+off, cx, cx+c.cbW)
 		for {
-			from, to := math.Max(cx+ml, l), math.Min(cx+c.cbW-mr, r)
+			// An ancestor may already have left space for the floats.
+			// Only constrain margins and overflow if a float actually
+			// narrows the containing block here.
+			from, to := cx+ml, cx+c.cbW-mr
+			narrow := l > cx || r < cx+c.cbW
+			if narrow {
+				from, to = math.Max(from, l), math.Min(to, r)
+			}
 			avail, room := to-from, r-from // (what is over at the end may be margin)
 			if rtl {
 				room = to - l
 			}
-			if more && spec && specW > room+eps {
+			if narrow && spec && specW > room+eps {
 				break
 			}
 			c := c
 			c.availW = math.Max(avail, tiny) + ml + mr
 			switch {
-			case !ch.Style.Width.IsAuto() || ch.kind == kReplaced:
-			case ch.kind == kTable || fitsContent(ch):
+			case !stretch && (!ch.Style.Width.IsAuto() || ch.kind == kReplaced):
+			case !stretch && (ch.kind == kTable || fitsContent(ch)):
 				c.shrink = true
 			default:
 				c.w = lc.clampContentW(ch, math.Max(avail, 0), c.cbW, math.Max(avail, 0))
 			}
 			lc.layout(ch, c, f, from-ml, cy+off)
-			if more && ch.W > room+eps {
+			if narrow && ch.W > room+eps {
 				break
 			}
 			l1, r1 := f.avail(cy+off, cy+off+ch.H, cx, cx+c.cbW)

@@ -41,7 +41,15 @@ func (r *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
-	exact := r.file(req.Method, req.URL.String(), body)
+	// The fragment belongs to the document, not the HTTP request.
+	// One recorded iframe may be shown with several theme fragments.
+	raw := req.URL.String()
+	target, _, hasFragment := strings.Cut(raw, "#")
+	exact := r.file(req.Method, target, body)
+	var oldExact string
+	if hasFragment && !r.Record {
+		oldExact = r.file(req.Method, raw, body) // older recordings
+	}
 	// Some resources carry cache busters. Documents and executable
 	// resources need their full URL even when recording. For example a
 	// script may request its next stage at the same path with a new query.
@@ -52,7 +60,7 @@ func (r *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		// A prefetch with destination "empty" can become the response
 		// of a later script or navigation through the HTTP cache.
 		if req.Header.Get("Sec-Purpose") != "prefetch" && (req.URL.RawQuery != "" || len(body) != 0) {
-			base, _, _ := strings.Cut(req.URL.String(), "?")
+			base, _, _ := strings.Cut(target, "?")
 			// A fallback must never replace a real queryless response.
 			legacy = r.file(req.Method, base, nil)
 			loose = legacy + ".fallback"
@@ -61,7 +69,7 @@ func (r *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 		}
 	}
-	for _, name := range [...]string{exact, loose, legacy} {
+	for _, name := range [...]string{exact, oldExact, loose, legacy} {
 		if name == "" {
 			continue
 		}

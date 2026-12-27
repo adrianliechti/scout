@@ -19,12 +19,15 @@ import (
 // capture assembles the patches the desktop actually received. Asking for
 // a screenshot on each frame would force an extra layout and paint.
 type capture struct {
-	start    time.Time
-	layers   []browser.CompositorLayer
-	tiles    map[browser.TileRef]*image.RGBA
-	contents map[int]browser.LayerContent
-	frames   []sample
-	bytes    int
+	start     time.Time
+	interval  time.Duration
+	pending   browser.CompositorFrame
+	pendingAt time.Duration
+	layers    []browser.CompositorLayer
+	tiles     map[browser.TileRef]*image.RGBA
+	contents  map[int]browser.LayerContent
+	frames    []sample
+	bytes     int
 }
 
 type sample struct {
@@ -32,11 +35,16 @@ type sample struct {
 	img *image.RGBA
 }
 
+const captureBudget = 128 << 20
+
 func (c *capture) apply(f browser.CompositorFrame) {
-	if len(c.frames) >= 24 || c.bytes >= 128<<20 || f.Deferred {
+	c.applyAt(f, time.Since(c.start))
+}
+
+func (c *capture) applyAt(f browser.CompositorFrame, at time.Duration) {
+	if len(c.frames) >= 24 || c.bytes >= captureBudget || f.Deferred {
 		return
 	}
-	at := time.Since(c.start)
 	if f.Reset || c.tiles == nil {
 		c.layers = nil
 		c.tiles = map[browser.TileRef]*image.RGBA{}
@@ -84,9 +92,21 @@ func (c *capture) apply(f browser.CompositorFrame) {
 	if len(c.frames) == 0 && !shows(f) {
 		return
 	}
+	// Even between samples we must apply every patch. Keep just the
+	// viewport state to draw the last update if the page stops painting.
+	if n := len(c.frames); n > 0 && at-c.frames[n-1].at < c.interval {
+		f.Layers, f.Drops, f.Tiles, f.Contents, f.Scrollers = nil, nil, nil, nil, nil
+		c.pending, c.pendingAt = f, at
+		return
+	}
+	c.snapshot(f, at)
+}
+
+func (c *capture) snapshot(f browser.CompositorFrame, at time.Duration) {
+	c.pending = browser.CompositorFrame{}
 	s, sx, sy := f.Scale, f.ScrollX, f.ScrollY
 	bounds := image.Rect(0, 0, int(math.Ceil(s*f.ViewportWidth-.001)), int(math.Ceil(s*f.ViewportHeight-.001)))
-	if bounds.Empty() {
+	if bounds.Empty() || bounds.Dx() > (captureBudget-c.bytes)/4/bounds.Dy() {
 		return
 	}
 	img := image.NewRGBA(bounds)
@@ -129,6 +149,9 @@ func (c *capture) apply(f browser.CompositorFrame) {
 
 // Encode outside the timed interval, in a private directory per run.
 func (c *capture) save(parent string) (string, error) {
+	if c.pending.Scale > 0 {
+		c.snapshot(c.pending, c.pendingAt)
+	}
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return "", err
 	}

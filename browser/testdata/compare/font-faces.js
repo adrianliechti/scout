@@ -1,9 +1,9 @@
 (async () => {
   const a = [...F], out = [], W = (n) => new Promise((r) => setTimeout(r, n));
-  const part = async (name, f) => { ev.length = 0; await f(); await W(60); out.push(name + ': ' + ev.join('; ')); };
+  const part = async (name, f) => { ev.length = 0; await f(); await F.ready; out.push(name + ': ' + ev.join('; ')); };
   document.body.offsetHeight;
   while (a[0].status !== 'loaded' || a[1].status !== 'error') await W(5);
-  await W(60);
+  await F.ready;
   out.push(ev.join('; '));
   out.push(a.map((f) => [f.family, f.weight, f.style, f.stretch, f.unicodeRange, f.display, f.ascentOverride, f.status].join('/')).join('; '));
   out.push([[...F][0] === a[0], F.has(a[0]), F.add(a[0]) === F, F.delete(a[0]), F.size, a[0].load() === a[0].loaded, F.entries()].join());

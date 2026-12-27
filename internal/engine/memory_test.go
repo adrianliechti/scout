@@ -34,18 +34,23 @@ func TestMemoryLimit(t *testing.T) {
 	m := &memoryManager{percent: 100, limit: 64 * mb, limited: 64 * mb}
 	m.quiet = time.AfterFunc(time.Hour, func() {})
 	defer m.quiet.Stop()
-	page := make([]byte, 100*mb)
+	const size = 100 * mb
+	page := make([]byte, size)
 	runtime.GC()
 	m.collected()
-	if l := debug.SetMemoryLimit(-1); l < 228*mb {
-		t.Errorf("limit of %d MB with 100 in use", l/mb)
+	withPage := debug.SetMemoryLimit(-1)
+	if withPage < size+room {
+		t.Errorf("limit of %d MB with 100 in use", withPage/mb)
 	}
 	runtime.KeepAlive(page)
 	page = nil
 	runtime.GC()
 	m.collected()
-	if l := debug.SetMemoryLimit(-1); l > 180*mb {
-		t.Errorf("limit of %d MB after they were freed", l/mb)
+	// Other tests leave live objects and runtime metadata in this process.
+	// Check the decrease attributable to this page, allowing for the
+	// manager's 16 MiB threshold for changes to the limit.
+	if after := debug.SetMemoryLimit(-1); withPage-after < size-16*mb {
+		t.Errorf("limit changed from %d to %d MiB after freeing 100 MiB", withPage/mb, after/mb)
 	}
 }
 

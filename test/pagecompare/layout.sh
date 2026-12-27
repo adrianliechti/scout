@@ -74,24 +74,29 @@ for size in 1280x850 390x844; do
 
     echo "Static comparison at $size"
     dest=$out/$size
-    check "$PAGECOMPARE" -systemfonts -q -freeze -wait 600ms -timeout 12s -viewport "$size" \
+    check "$PAGECOMPARE" -systemfonts -q -freeze -wait 600ms -viewport "$size" \
         -list "$list" -j "${JOBS:-2}" -from "$data/snapshots" -replay "$data/rec" \
         -o "$dest/static" -json "$out/static.jsonl"
     echo "Scripted comparison at $size"
-    delayed "$PAGECOMPARE" -systemfonts -q -freeze -wait 600ms -timeout 12s -viewport "$size" \
+    delayed "$PAGECOMPARE" -systemfonts -q -freeze -wait 600ms -viewport "$size" \
         -list "$list" -shifts -replay "$data/rec" -o "$dest/load" -json "$out/load.jsonl"
     echo "Scroll and reload at $size"
-    delayed "$PAGEPERF" -systemfonts -w "$w" -h "$h" -n 1 -dir "$data/rec" -timeout 12s \
+    delayed "$PAGEPERF" -systemfonts -w "$w" -h "$h" -n 1 -dir "$data/rec" \
         -settle 600ms -scroll 3 -reload -list "$list" -json "$dest/scroll.jsonl"
     if [ -n "$article" ]; then
         echo "Blick navigation at $size"
-        delayed "$PAGEPERF" -systemfonts -w "$w" -h "$h" -n 1 -dir "$data/rec" -timeout 12s \
+        delayed "$PAGEPERF" -systemfonts -w "$w" -h "$h" -n 1 -dir "$data/rec" \
             -settle 600ms -scroll 3 -reload -via "$home" -watch "$watch" \
             -frames "$dest/frames" -json "$dest/navigation.jsonl" "$article"
         echo "Blick with slow fonts at $size"
-        check "$PAGECOMPARE" -systemfonts -q -freeze -wait 900ms -timeout 12s -viewport "$size" \
+        check "$PAGECOMPARE" -systemfonts -q -freeze -wait 900ms -viewport "$size" \
             -delay 25ms -font-delay 180ms -style-delay 125ms -image-delay 350ms \
             -shifts -watch "$watch" -replay "$data/rec" -o "$dest/slow" -json "$out/slow.jsonl" "$article"
+        echo "Blick first frames with late fonts at $size"
+        check "$PAGEPERF" -systemfonts -w "$w" -h "$h" -n 1 -dir "$data/rec" \
+            -delay 25ms -font-delay 900ms -style-delay 125ms -image-delay 350ms \
+            -settle 1200ms -scroll 0 -watch "$watch" -frames "$dest/late-font" -frame-interval 100ms \
+            -json "$dest/late-font.jsonl" "$article"
     fi
 done
 if [ "$1" = record ]; then

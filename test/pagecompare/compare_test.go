@@ -233,3 +233,33 @@ func TestDashboard(t *testing.T) {
 		t.Fatal("dashboard missing the baseline or embedding unescaped page content")
 	}
 }
+
+func TestFirstFrames(t *testing.T) {
+	dir := t.TempDir()
+	const size = "390x844"
+	folder := filepath.Join(dir, size, "late-font", "load-123")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"01-00200ms.png", "readme.txt", "00-00100ms.png"} {
+		if err := os.WriteFile(filepath.Join(folder, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(dir, size, "late-font.jsonl")
+	if err := os.WriteFile(file, []byte(`{"url":"https://example.org","frames":"/old/location/load-123","misses":2,"shifts":[{"name":"load","pairs":8}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := firstFrames(dir, size, true)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("late font sequence: %v, %v", got, err)
+	}
+	n := got[0]
+	if !n.LateFont || n.Misses != 2 || len(n.Phases) != 1 || n.Phases[0].Pairs != 8 ||
+		len(n.Shots) != 2 || n.Shots[0] != "390x844/late-font/load-123/00-00100ms.png" {
+		t.Fatalf("unexpected sequence: %+v", n)
+	}
+	if normal, err := firstFrames(dir, size, false); err != nil || len(normal) != 0 {
+		t.Fatalf("unexpected normal navigation: %v, %v", normal, err)
+	}
+}

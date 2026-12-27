@@ -58,6 +58,8 @@ type entry struct {
 
 type navigation struct {
 	Viewport string
+	LateFont bool
+	Misses   int
 	Phases   []recordedPhase
 	Shots    []string
 }
@@ -88,6 +90,41 @@ func journeys(path string) (map[string]*journey, error) {
 		out[r.URL] = &r
 	}
 	return out, sc.Err()
+}
+
+// Keep the frame paths relative to the report, even when the capture
+// tool wrote an absolute path on a different machine.
+func firstFrames(dir, viewport string, lateFont bool) ([]navigation, error) {
+	file, shots := "navigation.jsonl", "frames"
+	if lateFont {
+		file, shots = "late-font.jsonl", "late-font"
+	}
+	visits, err := journeys(filepath.Join(dir, viewport, file))
+	if err != nil {
+		return nil, err
+	}
+	var out []navigation
+	for _, v := range visits {
+		n := navigation{Viewport: viewport, LateFont: lateFont, Misses: v.Misses, Phases: v.Shifts}
+		if v.Frames != "" {
+			name := filepath.Base(v.Frames)
+			if !filepath.IsLocal(name) || name == "." {
+				return nil, fmt.Errorf("invalid frame directory %q", v.Frames)
+			}
+			folder := filepath.Join(viewport, shots, name)
+			frames, err := os.ReadDir(filepath.Join(dir, folder))
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range frames {
+				if !f.IsDir() && strings.HasSuffix(f.Name(), ".png") {
+					n.Shots = append(n.Shots, filepath.ToSlash(filepath.Join(folder, f.Name())))
+				}
+			}
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 func dashboard(w io.Writer, dir, base string) error {
@@ -153,26 +190,12 @@ func dashboard(w io.Writer, dir, base string) error {
 					if err != nil {
 						return err
 					}
-					visits, err := journeys(filepath.Join(wd, "navigation.jsonl"))
-					if err != nil {
-						return err
-					}
-					for _, v := range visits {
-						n := navigation{Viewport: p.Viewport, Phases: v.Shifts}
-						// Paths relative to the run directory survive moving it.
-						if v.Frames != "" {
-							folder := filepath.Join(p.Viewport, "frames", filepath.Base(v.Frames))
-							frames, err := os.ReadDir(filepath.Join(dir, folder))
-							if err != nil {
-								return err
-							}
-							for _, f := range frames {
-								if strings.HasSuffix(f.Name(), ".png") {
-									n.Shots = append(n.Shots, filepath.ToSlash(filepath.Join(folder, f.Name())))
-								}
-							}
+					for _, late := range []bool{false, true} {
+						nav, err := firstFrames(dir, p.Viewport, late)
+						if err != nil {
+							return err
 						}
-						data.Navigation = append(data.Navigation, n)
+						data.Navigation = append(data.Navigation, nav...)
 					}
 				}
 				r.Scroll = scroll[p.Viewport][p.Page]

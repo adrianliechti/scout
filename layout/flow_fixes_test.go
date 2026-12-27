@@ -45,12 +45,15 @@ func TestBlockInInlineStaticPosition(t *testing.T) {
 	<section><header></header><h3 id=a></h3><div class=part><div><p></p></div></div></section>
 	<section id=b><header></header><h3 id=plain></h3><div><p></p></div></section>
 	<section id=c><header></header><h3 id=negative></h3><div class=part><div id=empty></div><p style="margin-top:-16px"></p></div></section>
-	<section id=d><header></header><h3 id=end></h3><div class=part><div></div></div><p></p></section>`)
+	<section id=d><header></header><h3 id=end></h3><div class=part><div></div></div><p></p></section>
+    <section id=e><h3 id=first></h3><div class=part><div id=lead></div><p></p></div></section>`)
 	d.eq("static position in split inline", d.find("a").Y, 48)
 	d.eq("ordinary block", d.find("plain").Y-d.find("b").Y, 40)
 	d.eq("negative margin", d.find("negative").Y-d.find("c").Y, 24)
 	d.eq("collapsed empty block", d.find("empty").Y-d.find("c").Y, 24)
 	d.eq("outside the inline", d.find("end").Y-d.find("d").Y, 40)
+	d.eq("no previous block", d.find("first").Y-d.find("e").Y, 0)
+	d.eq("initial empty block", d.find("lead").Y-d.find("e").Y, 16)
 }
 
 // Inline content is painted once, in the inline phase of its (pseudo)
