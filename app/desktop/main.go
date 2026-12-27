@@ -61,6 +61,7 @@ func desktop(args []string) shell.Options {
 			{Title: "New Window", Command: "window", Key: "n"},
 			{Title: "New Private Window", Command: "private-window", Key: "n", Shift: true},
 			{Title: "Close Tab", Command: "close", Key: "w", Disabled: true},
+			{Title: "Reopen Closed Tab", Command: "reopen", Key: "t", Shift: true, Disabled: true},
 			{Separator: true},
 			{Title: "Open Location…", Command: "address", Key: "l"},
 			{Title: "Open PDF…", Command: "open-pdf", Key: "o"},
@@ -69,6 +70,10 @@ func desktop(args []string) shell.Options {
 			{Title: "Show All History", Command: "history", Key: "y"},
 			{Title: "Reload Tab", Command: "reload", Key: "r"},
 			{Title: "Web Inspector", Command: "inspect", Key: "i", Alt: true},
+			{Separator: true},
+			{Title: "Find…", Command: "find", Key: "f"},
+			{Title: "Find Next", Command: "find-next", Key: "g"},
+			{Title: "Find Previous", Command: "find-previous", Key: "g", Shift: true},
 			{Separator: true},
 			{Title: "Export as PDF…", Command: "export-pdf", Key: "p"},
 			{Title: "Export as Image…", Command: "export-image", Key: "s", Shift: true},
@@ -163,6 +168,7 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 		const host = `<script>
 window.devtoolsHost = {post: s => frameElement.post(s)};
 window.receive = batch => DevTools.receive(batch);
+window.focusConsole = () => DevTools.focusConsole();
 </script>`
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, strings.Replace(devtools.FrontendHTML(), "</head>", host+"</head>", 1))

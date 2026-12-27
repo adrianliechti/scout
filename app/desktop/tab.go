@@ -160,7 +160,8 @@ type input struct {
 	Shift                float64
 	Hidden, Scroll, Dark bool
 	NewTab               bool
-	Origin               string          // of the page that opens the tab (engine.NewTabFrom)
+	WordStarts, Back     bool            // of a find, a find-next
+	Origin               string          // of the page that opens the tab (engine.NewTabFrom), or what it shows (open-here)
 	Sandbox              browser.Sandbox // from that page
 }
 
@@ -230,6 +231,8 @@ func (in input) apply(t *engine.Tab) {
 		t.SetPrefersDark(in.Dark)
 	case "navigate":
 		t.Navigate(in.Text)
+	case "open-here":
+		t.OpenHere(browser.WindowOpenEvent{URL: in.Text, Origin: in.Origin, Sandbox: in.Sandbox})
 	case "exit-fullscreen":
 		t.ExitFullscreen()
 	case "home":
@@ -265,6 +268,12 @@ func (in input) apply(t *engine.Tab) {
 		t.Paste(readClipboard)
 	case "selectAll":
 		t.SelectAll()
+	case "find":
+		t.Find(in.Text, in.WordStarts)
+	case "find-next":
+		t.FindNext(in.Back)
+	case "find-done":
+		t.FindDone()
 	case "connect":
 		t.DevToolsConnect()
 	case "devtools":
@@ -297,7 +306,10 @@ type recordingView struct {
 	*history
 }
 
-var _ engine.Recorder = recordingView{}
+var (
+	_ engine.Recorder = recordingView{}
+	_ engine.Finder   = recordingView{}
+)
 
 type event struct {
 	Type string
@@ -497,16 +509,27 @@ func (v *view) ShowHover(cursor, link string) {
 }
 
 // openTab is a tab for the window to open, next to this one. Background
-// tabs open without switching to them.
+// tabs open without switching to them. The tab opened for the same Window
+// before (0: none) shows the URL instead.
 type openTab struct {
 	URL        string
 	Origin     string          // of the page that opens it (engine.NewTabFrom)
 	Sandbox    browser.Sandbox // from that page
+	Window     int             // of that page (browser.WindowOpenEvent)
 	Background bool
 }
 
 func (v *view) OpenTab(w browser.WindowOpenEvent) {
-	v.send("open", openTab{URL: w.URL, Origin: w.Origin, Sandbox: w.Sandbox})
+	// (a window of its own can't take a sandbox: that stays in this one)
+	if w.NewWindow && w.Sandbox == (browser.Sandbox{}) {
+		go func() {
+			if err := v.app.openWindow(w.URL, w.Origin, v.private, nil); err != nil {
+				log.Printf("scout: new window: %v", err)
+			}
+		}()
+		return
+	}
+	v.send("open", openTab{URL: w.URL, Origin: w.Origin, Sandbox: w.Sandbox, Window: w.Window, Background: w.Background})
 }
 
 func (v *view) SetClipboard(item browser.ClipboardItem) {
@@ -523,6 +546,8 @@ func readClipboard() browser.ClipboardItem {
 	}
 	return browser.ClipboardItem(item)
 }
+
+func (v *view) ShowFind(f browser.FindEvent) { v.send("find", f) }
 
 func (v *view) DevToolsMessages(batch []byte)       { v.send("devtools", json.RawMessage(batch)) }
 func (v *view) ShowHighlight(h *devtools.Highlight) { v.send("highlight", h) }

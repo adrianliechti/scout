@@ -371,8 +371,10 @@ func svgSigOf(h *sigHash, c *Context, n *html.Node, of *[]any) bool {
 		return false
 	}
 	if len(c.lyState().drawn) > 0 {
-		for _, f := range c.lyBox(n).Over() {
-			h.ptr(f)
+		if b := c.lyBox(n); b != nil { // (a mask, say, has none)
+			for _, f := range b.Over() {
+				h.ptr(f)
+			}
 		}
 	}
 	for i := 0; i < len(beyond); i++ {

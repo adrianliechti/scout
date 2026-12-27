@@ -136,6 +136,28 @@ type PageClosedEvent struct{}
 type WindowOpenEvent struct {
 	URL, Origin string
 	Sandbox     Sandbox
+	// Window tells the page's windows apart, for WindowNavigatedEvent.
+	Window int
+	// Background and NewWindow: the user opens a link there, with a modifier
+	// key or the middle button: behind the page, or in a window of its own.
+	Background, NewWindow bool
+}
+
+// WindowNavigatedEvent: a document showed another URL in a window that the
+// page opened before (WindowOpenEvent.Window): it named the window again, in
+// a link's target or window.open, or set its location. The embedder shows
+// URL in the page that it has for the window, or in a new one: it had
+// nothing to show for a window that opened without a URL, and the user may
+// have closed the page.
+type WindowNavigatedEvent struct{ WindowOpenEvent }
+
+// FindEvent: the user's search of the page (Context.Find) has Count matches,
+// or more than that (More). The current one is number Index, from 1; it is 0
+// without matches. Done: the page went to another document, which ended the
+// search.
+type FindEvent struct {
+	Count, Index int
+	More, Done   bool
 }
 
 // ContextMenuEvent: the right mouse button opened a context menu over
@@ -219,3 +241,4 @@ func (PageClosedEvent) pageEvent()         {}
 func (WindowOpenEvent) pageEvent()         {}
 func (PrintEvent) pageEvent()              {}
 func (ContextMenuEvent) pageEvent()        {}
+func (FindEvent) pageEvent()               {}

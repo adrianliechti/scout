@@ -34,6 +34,8 @@ type Page struct {
 	wasm           *wasmAgent               // the realms' WebAssembly heap (wasm.go)
 	wasmFuncs      js.ObjectMap[*wasm.Func] // the realms' exported functions
 
+	find *finder // the user's search of the page (find.go; nil: none)
+
 	mediaMu   sync.Mutex
 	mediaHost MediaHost // plays the media (media_host.go)
 
@@ -1192,6 +1194,9 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	c.reloadScroll = reloadScroll
 	if res.pdf != nil {
 		c.showPDF(res.pdf)
+	}
+	if res.image != nil {
+		c.showImage(res.image)
 	}
 	c.charset = res.encoding // encoding.go
 	c.referrer = res.referrer

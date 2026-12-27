@@ -10,7 +10,8 @@ import (
 )
 
 // What a frame shows of the document's selection: the text and images in
-// it on their highlight, or the caret in editable content.
+// it on their highlight, or the caret in editable content. A live frame
+// also shows what the user searches the page for (find.go).
 
 // highlightKey is what the highlight shown last was made from.
 type highlightKey struct {
@@ -19,9 +20,19 @@ type highlightKey struct {
 	caret      bool
 }
 
-// highlight returns the document's selection for a frame, nil when it
-// shows none. The same selection of the same layout is the same value.
+// highlight returns what a frame highlights in the document, nil when
+// there is nothing. The same in the same layout is the same value.
 func (c *Context) highlight(live bool) *paint.Highlight {
+	h := c.selected(live)
+	if f := c.page.find; f != nil && live {
+		return f.highlight(c, h)
+	}
+	return h
+}
+
+// selected returns the document's selection for a frame, nil when it
+// shows none.
+func (c *Context) selected(live bool) *paint.Highlight {
 	if c.ranges == nil {
 		return nil
 	}

@@ -27,6 +27,7 @@ type fetchedDocument struct {
 	status      int
 	body        []byte
 	pdf         *pdfView
+	image       *resourceResponse // of an image document (image_document.go)
 	contentType string
 	timing      *navTiming // fetch timing for the navigation entry (perf.go)
 	// coop and coep report a Cross-Origin-Opener-Policy of same-origin and
@@ -252,6 +253,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	}
 	var dec docDecoding
 	var pdf *pdfView
+	var img *resourceResponse
 	switch {
 	case res.pdfFile != nil || pdfType(mediaType) ||
 		(ct == "" || mediaType == "application/octet-stream") && hasPDFHeader(body):
@@ -270,6 +272,8 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	case strings.HasPrefix(mediaType, "text/") || strings.Contains(mediaType, "json") || strings.Contains(mediaType, "javascript") || strings.HasSuffix(mediaType, "+xml") || mediaType == "application/xml":
 		dec = decodeTextDocument(body, ct)
 		body = dec.body
+	case imageDocumentType(mediaType):
+		img, body = res, nil
 	default:
 		body = []byte("<html><head></head><body></body></html>")
 	}
@@ -281,7 +285,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	if d == nil {
 		d = readDocumentHeaders(res)
 	}
-	return &fetchedDocument{documentHeaders: *d, blob: req.blob, url: res.url, status: res.status, body: body, pdf: pdf, contentType: mediaType, timing: timing,
+	return &fetchedDocument{documentHeaders: *d, blob: req.blob, url: res.url, status: res.status, body: body, pdf: pdf, image: img, contentType: mediaType, timing: timing,
 		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
 		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh")}, nil
 }

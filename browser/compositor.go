@@ -645,7 +645,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions, newerScroll bool) (C
 
 	merged := cp.loader.takeMerged()
 	f := CompositorFrame{Scale: scale, TileSize: ts, Width: w, Height: h, ViewportWidth: vw, ViewportHeight: vh,
-		ScrollX: sx, ScrollY: sy, ScrollShift: c.page.scrollShift, Background: canvasBackground(tree)}
+		ScrollX: sx, ScrollY: sy, ScrollShift: c.page.scrollShift}
 	f.UserScrollX, f.UserScrollY = c.ViewportUserScrolls()
 	f.Fullscreen = c.fullscreenElement() != nil
 	now := time.Now()
@@ -661,6 +661,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions, newerScroll bool) (C
 	f.Generation = cp.gen
 
 	highlight := c.highlight(o.Live)
+	f.Background = highlight.DimColor(canvasBackground(tree))
 	var buffers *frameBuffers
 	if len(c.childFrames()) != 0 {
 		buffers = &frameBuffers{pool: cp.embedded}
@@ -683,11 +684,15 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions, newerScroll bool) (C
 	images := c.sampleImages(time.Now(), 0)
 	opt.Progress = c.lyState().busy.phase
 	frames := c.framesRevision(0)
-	busy := o.Live && o.Canvases && cp.busyCanvases(c, now)
+	// (the tiles dim the canvases around the matches of a search)
+	dims := highlight.Dims()
+	canvases := o.Live && o.Canvases && !dims
+	turned := dims != cp.highlight.Dims()
+	busy := canvases && cp.busyCanvases(c, now)
 	prevGrid := cp.gridY
 	cp.moveGrid(c, tree, o.MoveTiles && !f.Reset, scale, ts)
 	layoutChanged := f.Reset || tree != cp.tree || frames != cp.frames || merged || cp.selection != selection || cp.gridY != prevGrid
-	relayered := layoutChanged || cp.images != images || busy
+	relayered := layoutChanged || cp.images != images || busy || turned
 	if !relayered && cp.highlight != highlight && !cp.rehighlight(tree, opt, ts) {
 		relayered = true
 	}
@@ -698,7 +703,10 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions, newerScroll bool) (C
 	cp.loader.update(c, layoutChanged || sx != cp.sx || sy != cp.sy)
 	if relayered {
 		cp.commits++
-		cp.relayer(c, tree, opt, ts, pw, ph, o.Live && o.Canvases, now, &f)
+		cp.relayer(c, tree, opt, ts, pw, ph, canvases, now, &f)
+		if turned {
+			cp.repaintAll(pw, ph, ts)
+		}
 		if sc := c.scrollers(tree); f.Reset || !slices.Equal(sc, cp.scroll) {
 			f.ScrollersChanged, f.Scrollers, cp.scroll = true, sc, sc
 		}
@@ -1254,6 +1262,17 @@ func (cp *Compositor) near(t *layout.Tree, opt paint.Options, ts int, f *Composi
 	r = r.Inset(-reach)
 	r.Min.X, r.Max.X = math.MinInt32, math.MaxInt32
 	return r
+}
+
+// repaintAll has all that the layers show painted again.
+func (cp *Compositor) repaintAll(pw, ph, ts int) {
+	for _, l := range cp.layers {
+		if l.Kind == DocumentLayer {
+			l.damage(image.Rect(0, 0, pw, ph), ts)
+		} else {
+			l.stale = true
+		}
+	}
 }
 
 // rehighlight has what is selected, or the caret, shown as opt has it,
