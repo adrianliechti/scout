@@ -31,6 +31,7 @@ typedef struct {
     double left, top, width, height, offsetX, offsetY, maxX, maxY;
 } ScoutRegion;
 
+// No pixels drop the tile, or with column -1 all that the layer has.
 typedef struct {
     int layer, column, row;
     double x, y, width, height;

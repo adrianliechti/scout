@@ -85,13 +85,17 @@ func (w *testWindow) apply(f CompositorFrame) (repainted, added int) {
 	for _, c := range f.Contents {
 		if c.Damage != nil {
 			retained := w.contents[c.Layer]
-			if retained.Image == nil || retained.Image.Rect != c.Image.Rect {
+			if retained.Image == nil || retained.Image.Rect.Size() != c.ContentSize() {
 				w.t.Fatalf("patch for missing or resized layer %d", c.Layer)
 			}
 			if patch := c.Patch(); patch != nil {
 				draw.Draw(retained.Image, patch.Rect, patch, patch.Rect.Min, draw.Src)
 			}
-			if !slices.Equal(retained.Image.Pix, c.Image.Pix) {
+			if c.Size != (image.Point{}) {
+				if !c.Damage.In(c.Image.Rect) || !c.Image.Rect.In(retained.Image.Rect) {
+					w.t.Fatalf("patch %v outside of the part %v of layer %d", c.Damage, c.Image.Rect, c.Layer)
+				}
+			} else if !slices.Equal(retained.Image.Pix, c.Image.Pix) {
 				w.t.Fatalf("patch %v left stale pixels on layer %d", c.Damage, c.Layer)
 			}
 			c.Image = retained.Image
@@ -378,6 +382,95 @@ func TestCompositorBackdropDamage(t *testing.T) {
 	eval(t, p, "bar.style.top = '20px'")
 	frame(300, "move")
 	frame(0, "strip")
+}
+
+// A dialog can lock scrolling with a fixed box around the whole page. An
+// animation in there, or behind the blur of the dialog, repaints the area
+// it affects, not the window. Each step must match a frame painted whole.
+func TestCompositorFixedDamage(t *testing.T) {
+	const page = `<!doctype html><style>
+		html, body { margin: 0; height: 100%%; background: white }
+		#page { position: fixed; inset: 0; overflow: hidden; background: linear-gradient(gold, teal) }
+		#spin { position: absolute; left: 40px; top: 300px; width: 40px; height: 20px; background: red }
+		#move { position: absolute; left: 300px; top: 60px; width: 30px; height: 30px; background: blue }
+		#text { position: absolute; left: 200px; top: 420px; font: 16px sans-serif }
+		canvas { position: absolute; left: 340px; top: 320px }
+		#veil { position: fixed; inset: 0; background: #0002; backdrop-filter: blur(4px) }
+		#glass { position: fixed; left: 20px; top: 280px; width: 90px; height: 60px; backdrop-filter: invert(1) }
+	</style><div id=page><div id=spin></div><div id=move></div><p id=text>Text</p><canvas id=c width=40 height=30></canvas></div>%s
+	<script>const g = c.getContext('2d')</script>`
+	for _, tc := range []struct{ name, over string }{
+		{"plain", ""},
+		{"blurred", `<div id=veil></div>`},
+		{"glass", `<div id=glass></div>`},
+		{"stacked", `<div id=glass></div><div style="position:absolute;top:0;height:10px;width:10px;background:lime"></div><div id=veil></div>`},
+	} {
+		for _, scale := range []float64{1, 1.5, 2} {
+			t.Run(fmt.Sprintf("%s at %g", tc.name, scale), func(t *testing.T) {
+				_, p := newTestPage(t)
+				p.SetViewport(480, 520)
+				loadHTML(t, p, fmt.Sprintf(page, tc.over))
+				cp, w := p.NewCompositor(nil), newTestWindow(t)
+				window := int(480 * scale * 520 * scale)
+				frame := func(label string) (painted int) {
+					t.Helper()
+					o := CompositeOptions{Scale: scale, Budget: time.Second, Live: true}
+					f, err := cp.Frame(o)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer cp.ReleaseFrame(f)
+					for _, c := range f.Contents {
+						painted += c.Image.Rect.Dx() * c.Image.Rect.Dy()
+					}
+					w.apply(f)
+					w.check(p, label)
+					// a screenshot's tolerance is larger than these changes
+					whole, err := p.NewCompositor(nil).Frame(o)
+					if err != nil {
+						t.Fatal(err)
+					}
+					fresh := newTestWindow(t)
+					fresh.apply(whole)
+					if n, worst := diffRGBA(fresh.compose(0, 0), w.compose(0, 0), 3); n > 0 {
+						t.Errorf("%s: %d channels differ from a whole frame (worst %d)", label, n, worst)
+					}
+					return painted
+				}
+				if n := frame("first"); n < window {
+					t.Fatalf("first frame painted %d pixels of %d", n, window)
+				}
+				if n := frame("unchanged"); n != 0 {
+					t.Errorf("unchanged page painted %d pixels", n)
+				}
+				for i, change := range []string{
+					"spin.style.background = 'lime'",
+					"spin.style.transform = 'rotate(30deg)'",
+					"move.style.left = '310px'",
+					"move.style.top = '90px'; spin.style.opacity = '.5'",
+					"text.textContent = 'Changed'",
+					"g.fillStyle = 'red'; g.fillRect(5, 5, 20, 10)",
+					"g.fillStyle = 'blue'; g.fillRect(15, 10, 20, 10)",
+					"move.style.display = 'none'",
+					"move.style.display = 'block'; move.style.filter = 'blur(2px)'",
+				} {
+					eval(t, p, change)
+					// (a filter paints more around each change, one above it again)
+					if n := frame(change); n == 0 || n > window/2 {
+						t.Errorf("step %d (%s) painted %d pixels of %d", i, change, n, window)
+					}
+				}
+				eval(t, p, "document.getElementById('page').style.background = 'silver'")
+				if n := frame("background"); n < window {
+					t.Errorf("a new background painted %d pixels of %d", n, window)
+				}
+				eval(t, p, "document.getElementById('page').style.top = '30px'")
+				frame("moved")
+				eval(t, p, "spin.style.background = 'black'")
+				frame("changed after it moved")
+			})
+		}
+	}
 }
 
 // Before a sticky box sticks, its backdrop moves with it. Once it

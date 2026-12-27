@@ -149,7 +149,7 @@ func (n *nativePage) apply(f browser.CompositorFrame, s engine.ScrollState) {
 			n.tiles[ref] = tile
 		}
 		tile.x, tile.y, tile.w, tile.h = c.X, c.Y, c.W, c.H
-		tile.size = c.Image.Rect.Size()
+		tile.size = c.ContentSize()
 		if c.Damage == nil {
 			tile.updates = tile.updates[:0]
 		}

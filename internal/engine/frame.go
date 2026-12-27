@@ -98,7 +98,7 @@ func EncodeFrame(f browser.CompositorFrame, s ScrollState, native bool) ([]byte,
 	for _, c := range f.Contents {
 		u := update{TileRef: browser.TileRef{Layer: c.Layer}, Left: c.X, Top: c.Y, W: c.W, H: c.H}
 		if c.Image != nil {
-			u.Size = c.Image.Bounds().Size()
+			u.Size = c.ContentSize()
 		}
 		add(u, c.Patch())
 	}

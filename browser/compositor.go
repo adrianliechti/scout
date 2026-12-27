@@ -250,6 +250,10 @@ type LayerContent struct {
 	// Image is the content, its Bounds() at (0, 0); nil when the layer
 	// paints nothing. A canvas layer's is valid until the next frame.
 	Image *image.RGBA
+	// Size, when not zero, is the size of a content the window has, of
+	// which Image is only a part that changed, its Bounds() where that
+	// is. A layer can have several of them in a frame.
+	Size image.Point
 	// Damage, when non-nil, is the only part of Image that changed.
 	// An empty rectangle means only the layer's position changed.
 	Damage *image.Rectangle
@@ -265,6 +269,14 @@ func (c LayerContent) Patch() *image.RGBA {
 		return nil
 	}
 	return c.Image.SubImage(*c.Damage).(*image.RGBA)
+}
+
+// ContentSize is the size of the whole content, in the pixels of Image.
+func (c LayerContent) ContentSize() image.Point {
+	if c.Image == nil || c.Size != (image.Point{}) {
+		return c.Size
+	}
+	return c.Image.Rect.Size()
 }
 
 // Scroller is an element that scrolls its content: a scroll container
@@ -392,12 +404,14 @@ type compLayer struct {
 	videoParts map[*html.Node]videoPart
 
 	// a fixed or sticky layer's content: the area its items paint
-	// (device px), the image's top left corner and size (device px), and
-	// whether the window has it as painted
+	// (device px), the image's top left corner and size (device px),
+	// whether to paint all of it again, and else the parts of a fixed
+	// layer's to (image pixels)
 	rect   image.Rectangle
 	origin [2]float64
 	size   image.Point
 	stale  bool
+	dirty  []image.Rectangle
 	bands  imageBands
 	placed [2]float64 // where the window has that image
 	// where that or a canvas layer's was in the document when the layers
@@ -1200,7 +1214,18 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 		if l.size == p.size {
 			l.bands, l.placed = p.bands, p.placed
 		}
-		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || l.canvas != p.canvas || !slices.EqualFunc(before, after, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
+		l.stale = p.stale || l.rect != p.rect || l.origin != p.origin || l.canvas != p.canvas
+		if l.stale {
+			continue
+		}
+		if l.Kind == FixedLayer {
+			// A page can put all of its content in a fixed box, e.g. to
+			// lock its scrolling. An animation repaints its own area only.
+			l.dirty = p.dirty
+			damaged[l] = diffItems(before, after, image.Point{})
+			continue
+		}
+		l.stale = !slices.EqualFunc(before, after, func(a, b itemSig) bool { return a.sig == b.sig && a.drawn == b.drawn })
 	}
 	// The canvas background fills the first layer, including the pixels
 	// outside the box whose background it is. Backdrops see it too.
@@ -1303,14 +1328,16 @@ func (cp *Compositor) rehighlight(tree *layout.Tree, opt paint.Options, ts int) 
 	return same
 }
 
-// repaint has the damaged areas of document layers painted again, and what
-// filters or blends with something below it where that changed: there, in the
-// layers that are painted again, and where those that move with the viewport
-// are now and were before. Only a change in the stack itself (reordered)
-// invalidates every backdrop in the tiles. A moving header can only
-// affect the filters it crosses.
+// repaint has the damaged areas of document and fixed layers (of the
+// document, and of the viewport) painted again, and what filters or blends
+// with something below it where that changed: there, in the layers that are
+// painted again, and where those that move with the viewport are now and
+// were before. Only a change in the stack itself (reordered) invalidates
+// every backdrop in the tiles. A moving header can only affect the filters
+// it crosses.
 func repaint(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, tree *layout.Tree, opt paint.Options, ts int, moved, reordered bool) {
 	var changed []image.Rectangle // in the document, device px
+	view := image.Pt(int(math.Round(opt.ScrollX*opt.Scale)), int(math.Round(opt.ScrollY*opt.Scale)))
 	for i, l := range layers {
 		if l.Kind == DocumentLayer {
 			ds := damaged[l]
@@ -1330,13 +1357,34 @@ func repaint(layers []*compLayer, damaged map[*compLayer][]image.Rectangle, tree
 			continue
 		}
 		at := l.inDocument(opt)
+		ds := damaged[l]
+		for i := range ds {
+			ds[i] = ds[i].Add(view)
+		}
 		if l.backdrop && !l.stale {
-			l.stale = moved || overlapsAny(changed, at)
+			switch below := overlapsAny(changed, at); {
+			case moved || below && l.Kind != FixedLayer:
+				l.stale = true
+			case below || len(ds) > 0:
+				ds = withBackdrops(ds, changed, paint.BackdropAreas(l.items, tree, opt))
+			}
 		}
 		if moved || l.stale || at != l.seen {
 			changed = append(changed, at, l.seen)
 		}
 		l.seen = at
+		if l.stale {
+			l.dirty = nil
+			continue
+		}
+		changed = append(changed, ds...)
+		for _, d := range ds {
+			// (the scroll position is rounded)
+			d = d.Sub(view).Sub(l.rect.Min).Inset(-1).Intersect(image.Rectangle{Max: l.size})
+			if !d.Empty() {
+				l.dirty = append(l.dirty, d)
+			}
+		}
 	}
 }
 
@@ -1586,12 +1634,13 @@ func tileSize(p image.Point, ts, pw, ph int) image.Point {
 	return image.Pt(max(0, min(ts, pw-p.X*ts)), max(0, min(ts, ph-p.Y*ts)))
 }
 
-// compJob is something to paint: (part of) a tile, or a layer's content.
+// compJob is something to paint: (part of) a tile, or of a layer's content.
 type compJob struct {
 	l     *compLayer
 	tile  image.Point
 	t     *compTile // nil: a new tile
 	rect  image.Rectangle
+	part  bool // rect is the part of a layer's content to paint (image pixels)
 	near  bool // out of view: painted as the budget allows
 	dist  int
 	img   *image.RGBA
@@ -1647,6 +1696,11 @@ func (cp *Compositor) jobs(o CompositeOptions, ts int, sx, sy, vw, vh float64, f
 		if l.Kind != DocumentLayer {
 			if l.stale {
 				jobs = append(jobs, compJob{l: l, rect: l.rect})
+				continue
+			}
+			l.dirty = coalesce(l.dirty, image.Rectangle{Max: l.size})
+			for _, d := range l.dirty {
+				jobs = append(jobs, compJob{l: l, rect: d, part: true})
 			}
 			continue
 		}
@@ -1868,8 +1922,12 @@ func (cp *Compositor) run(jobs []compJob, tree *layout.Tree, opt paint.Options, 
 			} else {
 				o.Whole = image.Rect(0, 0, cp.pw, cp.ph).Sub(image.Pt(int(math.Round(x*s)), int(math.Round(y*s))))
 			}
-			j.img = cp.tiles.take(image.Rectangle{Max: size})
-			paint.PaintInto(j.img, j.img.Bounds(), tree, o)
+			r := image.Rectangle{Max: size}
+			if j.part {
+				r = j.rect
+			}
+			j.img = cp.tiles.take(r)
+			paint.PaintInto(j.img, r, tree, o)
 		}
 	}
 	var next atomic.Int32
@@ -1951,14 +2009,23 @@ func (b *tileBuffers) recycle(im *image.RGBA) {
 func (cp *Compositor) commit(j *compJob, f *CompositorFrame) {
 	l := j.l
 	if l.Kind != DocumentLayer {
-		l.stale = false
 		damage := l.bands.damage(j.img, l.size)
+		content := LayerContent{Layer: l.ID, X: l.origin[0] / f.Scale, Y: l.origin[1] / f.Scale, Image: j.img, Damage: damage}
+		if j.part {
+			l.dirty = slices.DeleteFunc(l.dirty, func(r image.Rectangle) bool { return r == j.rect })
+			content.Size = l.size
+			if damage == nil {
+				content.Damage = &j.rect
+			}
+		} else {
+			l.stale, l.dirty = false, nil
+		}
 		if damage != nil && damage.Empty() && l.placed == l.origin {
 			cp.tiles.recycle(j.img)
 			return
 		}
 		l.placed = l.origin
-		f.Contents = append(f.Contents, LayerContent{Layer: l.ID, X: l.origin[0] / f.Scale, Y: l.origin[1] / f.Scale, Image: j.img, Damage: damage})
+		f.Contents = append(f.Contents, content)
 		return
 	}
 	t := j.t
@@ -2004,7 +2071,7 @@ func (cp *Compositor) redraw(c *Context, tree *layout.Tree, opt paint.Options, t
 		}
 		switch {
 		case len(areas) == 0:
-		case l.Kind != DocumentLayer:
+		case l.Kind != DocumentLayer && l.Kind != FixedLayer:
 			l.stale, some = true, true
 		default:
 			damaged[l], some = areas, true

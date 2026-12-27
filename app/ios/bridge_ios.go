@@ -85,8 +85,22 @@ func (w window) draw(f browser.CompositorFrame, scroll engine.ScrollState) {
 		sendImage(frame, info, t.Image)
 	}
 	for _, c := range f.Contents {
-		info := C.ScoutTile{layer: C.int(c.Layer), x: C.double(c.X), y: C.double(c.Y), width: C.double(c.W), height: C.double(c.H)}
-		sendImage(frame, info, c.Image)
+		if c.Image != nil && (c.W != 0 || c.H != 0) { // a canvas, scaled to its box
+			info := C.ScoutTile{layer: C.int(c.Layer), x: C.double(c.X), y: C.double(c.Y), width: C.double(c.W), height: C.double(c.H)}
+			sendImage(frame, info, c.Image)
+			continue
+		}
+		if c.Image == nil || c.Damage == nil {
+			C.updateTile(frame, C.ScoutTile{layer: C.int(c.Layer), column: -1, row: -1}, nil, 0, 0, 0)
+		}
+		if c.Image == nil {
+			continue
+		}
+		cells(c, func(column, row int, r image.Rectangle) {
+			info := C.ScoutTile{layer: C.int(c.Layer), column: C.int(column), row: C.int(row),
+				x: C.double(c.X + float64(r.Min.X)/f.Scale), y: C.double(c.Y + float64(r.Min.Y)/f.Scale)}
+			sendImage(frame, info, c.Image.SubImage(r).(*image.RGBA))
+		})
 	}
 	C.endFrame(frame, C.uintptr_t(w))
 }

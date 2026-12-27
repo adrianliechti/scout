@@ -71,7 +71,10 @@ func (c *capture) apply(f browser.CompositorFrame) {
 		draw.Draw(dst, u.Image.Rect, u.Image, u.Image.Rect.Min, draw.Src)
 	}
 	for _, l := range f.Contents {
-		if l.Image != nil {
+		if old := c.contents[l.Layer]; l.Size != (image.Point{}) && old.Image != nil {
+			draw.Draw(old.Image, l.Image.Rect, l.Image, l.Image.Rect.Min, draw.Src)
+			l.Image = old.Image
+		} else if l.Image != nil {
 			img := *l.Image
 			img.Pix = slices.Clone(img.Pix)
 			l.Image = &img

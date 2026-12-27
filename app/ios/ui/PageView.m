@@ -202,6 +202,11 @@ static bool canScroll(double delta, double pos, double max) {
     for (ScoutImage *image in frame.images) {
         ScoutTile t = image.tile;
         ScoutLayer *group = _layers[@(t.layer)];
+        if (t.column < 0) {
+            for (CALayer *old in group.tiles.allValues) [old removeFromSuperlayer];
+            [group.tiles removeAllObjects];
+            continue;
+        }
         NSNumber *key = @(((uint64_t)(uint32_t)t.row << 32) | (uint32_t)t.column);
         CALayer *tile = group.tiles[key];
         if (!image.pixels) {
