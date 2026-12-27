@@ -6,6 +6,7 @@
   <title>Scout</title>
   <link rel="stylesheet" href="scout.css">
   <link rel="stylesheet" href="omnibar.css">
+  <link rel="stylesheet" href="findbar.css">
   <script type="module" src="scout.js"></script>
 </head>
 <body data-start="{{.Start}}" data-window="{{.Window}}" data-origin="{{.Origin}}" data-private="{{.Private}}"{{if .Private}} class="private"{{end}}>
@@ -48,6 +49,25 @@
       <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="M2 15h20M6 18h3M12 18h1"/></svg>
     </button>
   </nav>
+  <div id="find" role="search" aria-label="Find in page" hidden>
+    <select aria-label="Find text that">
+      <option value="contains">Contains</option>
+      <option value="starts">Begins with</option>
+    </select>
+    <form>
+      <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+      <input aria-label="Find in page" placeholder="Find in page" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <span role="status"></span>
+      <button class="clear" type="button" title="Clear" aria-label="Clear" hidden>
+        <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+      </button>
+    </form>
+    <div class="steps">
+      <button class="previous" title="Find previous" aria-label="Find previous"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button class="next" title="Find next" aria-label="Find next"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+    <button class="done">Done</button>
+  </div>
   <main></main>
   <template id="tab">
     <div class="tab" draggable="true">

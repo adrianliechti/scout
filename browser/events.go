@@ -148,6 +148,15 @@ type WindowOpenEvent struct {
 // have closed the page.
 type WindowNavigatedEvent struct{ WindowOpenEvent }
 
+// FindEvent: the user's search of the page (Context.Find) has Count matches,
+// or more than that (More). The current one is number Index, from 1; it is 0
+// without matches. Done: the page went to another document, which ended the
+// search.
+type FindEvent struct {
+	Count, Index int
+	More, Done   bool
+}
+
 // ContextMenuEvent: the right mouse button opened a context menu over
 // Target, an element of Context's document, and no listener canceled the
 // contextmenu event. The embedder shows its menu. It is emitted on the event
@@ -229,3 +238,4 @@ func (PageClosedEvent) pageEvent()         {}
 func (WindowOpenEvent) pageEvent()         {}
 func (PrintEvent) pageEvent()              {}
 func (ContextMenuEvent) pageEvent()        {}
+func (FindEvent) pageEvent()               {}

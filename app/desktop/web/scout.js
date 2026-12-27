@@ -1,5 +1,6 @@
 import { Page, zoomLevels } from './page.js';
 import { omnibar } from './omnibar.js';
+import { findbar } from './findbar.js';
 
 const byId = id => document.getElementById(id);
 const clone = id => byId(id).content.firstElementChild.cloneNode(true);
@@ -96,6 +97,7 @@ class Tab {
     for (const t of tabs) if (t.opener === this) t.number = 0; // (a new page counts its windows anew)
     this.retryURL = null;
     this.panel.querySelector('[role=alert]').hidden = true;
+    finder.end(this);
     this.page.reset();
     const ws = this.socket = new WebSocket('ws://' + location.host + '/tab?window=' + encodeURIComponent(windowID));
     ws.binaryType = 'arraybuffer';
@@ -121,6 +123,7 @@ class Tab {
           break;
         case 'devtools': this.inspector?.contentWindow.receive?.(Data); break;
         case 'highlight': this.page.highlight(Data); break;
+        case 'find': finder.found(this, Data); break;
         case 'picking': this.page.view.classList.toggle('picking', Data); break;
       }
     };
@@ -129,6 +132,7 @@ class Tab {
       this.page.setFullscreen(false);
       if (this === active) bar.dismiss();
       if (this.inspector) this.toggleInspector();
+      finder.end(this);
       this.retryURL = this.submitted ?? this.loc.URL;
       this.location({ ...this.loc, Back: false, Forward: false, Loading: false });
       this.showHistory(false);
@@ -194,6 +198,7 @@ class Tab {
   showHistory(on) {
     if (on === !!this.history) return;
     if (on) {
+      finder.end(this); // (it has a search of its own)
       const frame = this.history = document.createElement('iframe');
       frame.className = 'history';
       frame.title = 'History';
@@ -293,6 +298,7 @@ function activate(tab) {
     resize.observe(tab.page.view);
   }
   tab.button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  finder.sync();
   tab.focus();
   toolbar();
 }
@@ -401,6 +407,8 @@ const bar = omnibar(address, {
   },
 });
 
+const finder = findbar(byId('find'), { active: () => active });
+
 function command(name) {
   switch (name) {
     case 'new': return newTab();
@@ -413,6 +421,10 @@ function command(name) {
     case 'open-pdf':
       if (!privateWindow) active.send('open-pdf');
       return;
+    case 'find': case 'find-next': case 'find-previous':
+      if (active.history) return active.focus(); // (its search field)
+      if (active.page.fullscreen) exitFullscreen();
+      return name === 'find' ? finder.open() : finder.next(name === 'find-previous');
     case 'inspect': return active.toggleInspector();
     case 'history': return openHistory();
     case 'settings':
@@ -446,11 +458,15 @@ function shortcut(e) {
     return;
   }
   const key = e.key.toLowerCase();
+  // On macOS Control with a letter moves the caret in a text field. The
+  // inspector searches its elements.
+  if ((key === 'f' || key === 'g') && (mac && e.ctrlKey && !e.metaKey || e.view !== window && e.view === active?.inspector?.contentWindow)) return;
   let name;
   if (e.ctrlKey && key === 'tab') {
     const i = tabs.indexOf(active) + (e.shiftKey ? -1 : 1);
     activate(tabs[(i + tabs.length) % tabs.length]);
   } else if (key === 'f6' || (e.altKey && key === 'd')) name = 'address';
+  else if (key === 'f3') name = e.shiftKey ? 'find-previous' : 'find-next';
   else if (key === 'f5') name = 'reload';
   else if (key === 'f12' || ((e.metaKey && e.altKey || e.ctrlKey && e.shiftKey) && key === 'i')) name = 'inspect';
   else if (e.altKey && key === 'arrowleft') name = 'back';
@@ -460,12 +476,12 @@ function shortcut(e) {
   } else if ((mac ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && key === (mac ? 'y' : 'h')) {
     name = 'history';
   } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.shiftKey) {
-    name = { n: 'private-window', s: 'export-image' }[key];
+    name = { n: 'private-window', s: 'export-image', g: 'find-previous' }[key];
     if (!name) return;
   } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
     if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
     else {
-      name = { t: 'new', n: 'window', w: 'close', l: 'address', o: 'open-pdf', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings' }[key];
+      name = { t: 'new', n: 'window', w: 'close', l: 'address', o: 'open-pdf', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings', f: 'find', g: 'find-next' }[key];
       if (!name) return;
     }
   } else return;

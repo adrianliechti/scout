@@ -20,6 +20,8 @@ type Highlight struct {
 	Tint map[*html.Node]color.NRGBA
 	// Caret, if not nil, is the insertion caret.
 	Caret *Caret
+	// Find, if not nil, is what the user searches the page for.
+	Find *Find
 }
 
 // HighlightSpan is a selected part of a text fragment (layout.TextSpan),
@@ -72,7 +74,7 @@ func (h *Highlight) Map(node func(*html.Node) *html.Node) *Highlight {
 	if h == nil {
 		return nil
 	}
-	out := &Highlight{Text: h.Text, Tint: map[*html.Node]color.NRGBA{}, Caret: h.Caret}
+	out := &Highlight{Text: h.Text, Tint: map[*html.Node]color.NRGBA{}, Caret: h.Caret, Find: h.Find}
 	for n, c := range h.Tint {
 		out.Tint[node(n)] = c
 	}
@@ -125,6 +127,7 @@ func (p *painter) textItem(dst *image.RGBA, b *layout.Box, i int) {
 			}
 		}
 	}
+	p.drawMarks(dst, b, i)
 	if c := h.CaretIn(b.Node, i); c != nil {
 		p.caret(dst, b, c, fr.X, fr.Y)
 	}
@@ -177,8 +180,9 @@ func HighlightAreas(t *layout.Tree, opt Options) func(it *layout.DisplayItem) im
 	}
 }
 
-// Changed returns the nodes that show other parts selected, or the caret
-// otherwise, in h than in old.
+// Changed returns the nodes that show other parts selected or marked, or the
+// caret otherwise, in h than in old. (One that dims the page and one that
+// doesn't differ everywhere: Dims.)
 func (h *Highlight) Changed(old *Highlight) map[*html.Node]bool {
 	var a, b Highlight
 	if old != nil {
@@ -208,6 +212,23 @@ func (h *Highlight) Changed(old *Highlight) map[*html.Node]bool {
 			out[n] = true
 		}
 	}
+	var fa, fb Find
+	if a.Find != nil {
+		fa = *a.Find
+	}
+	if b.Find != nil {
+		fb = *b.Find
+	}
+	for n, marks := range fa.Marks {
+		if !slices.Equal(marks, fb.Marks[n]) {
+			out[n] = true
+		}
+	}
+	for n := range fb.Marks {
+		if _, ok := fa.Marks[n]; !ok {
+			out[n] = true
+		}
+	}
 	if a.Caret != b.Caret {
 		for _, c := range []*Caret{a.Caret, b.Caret} {
 			if c != nil {
@@ -232,6 +253,12 @@ func (p *painter) highlightExtent(r layout.Rect, n *html.Node, frag int, x, y fl
 		k := relRect(c.Rect).at(x, y)
 		k.W, k.H = math.Max(k.W, 2), math.Max(k.H, 2)
 		r = r.Union(k)
+	}
+	marks := h.MarksIn(n, frag)
+	for i := range marks {
+		m, _ := marks[i].shape(x, y, false)
+		const o = findPad + findOutline // (whichever way the text goes)
+		r = r.Union(layout.Rect{X: m.X - o, Y: m.Y - o, W: m.W + 2*o, H: m.H + 2*o})
 	}
 	return r
 }

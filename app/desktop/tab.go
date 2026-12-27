@@ -160,6 +160,7 @@ type input struct {
 	Shift                float64
 	Hidden, Scroll, Dark bool
 	NewTab               bool
+	WordStarts, Back     bool            // of a find, a find-next
 	Origin               string          // of the page that opens the tab (engine.NewTabFrom), or what it shows (open-here)
 	Sandbox              browser.Sandbox // from that page
 }
@@ -267,6 +268,12 @@ func (in input) apply(t *engine.Tab) {
 		t.Paste(readClipboard)
 	case "selectAll":
 		t.SelectAll()
+	case "find":
+		t.Find(in.Text, in.WordStarts)
+	case "find-next":
+		t.FindNext(in.Back)
+	case "find-done":
+		t.FindDone()
 	case "connect":
 		t.DevToolsConnect()
 	case "devtools":
@@ -299,7 +306,10 @@ type recordingView struct {
 	*history
 }
 
-var _ engine.Recorder = recordingView{}
+var (
+	_ engine.Recorder = recordingView{}
+	_ engine.Finder   = recordingView{}
+)
 
 type event struct {
 	Type string
@@ -527,6 +537,8 @@ func readClipboard() browser.ClipboardItem {
 	}
 	return browser.ClipboardItem(item)
 }
+
+func (v *view) ShowFind(f browser.FindEvent) { v.send("find", f) }
 
 func (v *view) DevToolsMessages(batch []byte)       { v.send("devtools", json.RawMessage(batch)) }
 func (v *view) ShowHighlight(h *devtools.Highlight) { v.send("highlight", h) }

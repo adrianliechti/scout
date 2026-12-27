@@ -34,6 +34,8 @@ type Page struct {
 	wasm           *wasmAgent               // the realms' WebAssembly heap (wasm.go)
 	wasmFuncs      js.ObjectMap[*wasm.Func] // the realms' exported functions
 
+	find *finder // the user's search of the page (find.go; nil: none)
+
 	mediaMu   sync.Mutex
 	mediaHost MediaHost // plays the media (media_host.go)
 

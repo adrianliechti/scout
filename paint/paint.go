@@ -66,7 +66,8 @@ type Options struct {
 	// effects of an element reference (layout.Style.Refs): an SVG without
 	// a drawing of its own, with the callbacks of an inline <svg>.
 	Refs func(n *html.Node) *SVG
-	// Highlight is the document's selection (nil: none).
+	// Highlight is the document's selection, and what the user searches it
+	// for (nil: none).
 	Highlight *Highlight
 	// MaxPixels bounds the image size (default 16384×16384); a larger
 	// area is cut at the bottom.
@@ -355,6 +356,9 @@ func (p *painter) paint(items []layout.DisplayItem) {
 		}
 	}
 	p.run(items)
+	if p.opt.Highlight.Dims() {
+		p.dim(items)
+	}
 }
 
 // run paints display items, and ends the groups they leave open.

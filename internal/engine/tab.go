@@ -74,6 +74,12 @@ type Recorder interface {
 	Favicon(visit int64, icon *image.RGBA)
 }
 
+// Finder shows how a search of the page goes (Tab.Find): a View that is one
+// hears of it, from the Tab's goroutines.
+type Finder interface {
+	ShowFind(f browser.FindEvent)
+}
+
 // HistoryURL is the address of the History page. The tab shows a blank
 // page of its own in session history for it, which the window covers with
 // the History page.
@@ -157,6 +163,7 @@ type Tab struct {
 	shift  float64 // the last frame's ScrollState.Shift
 	wheel  *wheel  // fired without scrolling
 	pwheel *wheel  // fired, and the page scrolls
+	find   *find   // a search
 	size   viewport
 	// how the window magnifies the page (a pinch): the scale to render it
 	// at (0: the page's), and the part of the viewport it shows (empty: all)
@@ -212,6 +219,11 @@ type mouseMove struct {
 }
 
 type wheel struct{ x, y, dx, dy float64 }
+
+type find struct {
+	text       string
+	wordStarts bool
+}
 
 type viewport struct{ width, height, scale float64 }
 
@@ -762,6 +774,34 @@ func (t *Tab) clipboardCommand(command func(*browser.Context) browser.ClipboardI
 func (t *Tab) Undo() { t.post(func() { t.do((*browser.Context).Undo) }) }
 func (t *Tab) Redo() { t.post(func() { t.do((*browser.Context).Redo) }) }
 
+// Find searches the page for text as the user types it, and shows the
+// matches ("": none): those where a word begins, with wordStarts. A Finder
+// hears how many there are.
+func (t *Tab) Find(text string, wordStarts bool) {
+	t.mu.Lock()
+	queued := t.find != nil
+	t.find = &find{text, wordStarts}
+	t.mu.Unlock()
+	if queued {
+		return // (a busy page needs only the last)
+	}
+	t.post(func() {
+		t.mu.Lock()
+		f := t.find
+		t.find = nil
+		t.mu.Unlock()
+		t.do(func(c *browser.Context) { c.Find(f.text, browser.FindOptions{WordStarts: f.wordStarts}) })
+	})
+}
+
+// FindNext goes to the next match of the search, or back to the one before.
+func (t *Tab) FindNext(back bool) {
+	t.post(func() { t.do(func(c *browser.Context) { c.FindNext(back) }) })
+}
+
+// FindDone ends the search, and selects the match it was at.
+func (t *Tab) FindDone() { t.post(func() { t.do((*browser.Context).FindDone) }) }
+
 // SelectAll selects the text of the focused field, or of the page.
 func (t *Tab) SelectAll() {
 	t.post(func() { t.do(func(c *browser.Context) { c.SelectAll() }) })
@@ -924,6 +964,10 @@ func (t *Tab) onEvent(ev browser.Event) {
 		}
 	case browser.WindowNavigatedEvent:
 		t.view.OpenTab(ev.WindowOpenEvent)
+	case browser.FindEvent:
+		if f, ok := t.view.(Finder); ok {
+			f.ShowFind(ev)
+		}
 	case browser.NavigationStartedEvent:
 		t.locMu.Lock()
 		loc := t.loc

@@ -569,6 +569,21 @@ The engine renders a magnified page at the window's scale with
 shown first. go-shell's `ZoomCommands` gives the View menu's zoom items to
 Scout rather than zooming the window's interface.
 
+### Find in page
+
+File › Find… (⌘F; Ctrl+F on Windows) opens a bar under the toolbar, as in
+Safari. The page dims around the matches: the current one is yellow, the
+others are outlined. Return and ⇧Return, or ⌘G and ⇧⌘G, go to the next
+and the previous match, around the ends of the page. Begins with finds the
+text only at the start of a word. Escape or Done closes the bar and leaves
+the match selected.
+
+The search covers the text that shows, also in frames and shadow trees, but
+not what is typed in form fields. Case makes no difference, and neither do
+accents that the search text lacks: "uber" finds "Über". The matches follow
+the page as it changes. Each tab has its own search, which ends when the tab
+goes to another page. The engine's part is `browser.Context.Find`.
+
 ### Shortcuts
 
 | Action | macOS | Windows |
@@ -576,6 +591,8 @@ Scout rather than zooming the window's interface.
 | New / close tab | ⌘T / ⌘W | Ctrl+T / Ctrl+W |
 | New window | ⌘N | Ctrl+N |
 | Address bar | ⌘L | Ctrl+L or Alt+D |
+| Find in page | ⌘F | Ctrl+F |
+| Find next / previous | ⌘G / ⇧⌘G | Ctrl+G or F3 / Ctrl+Shift+G or Shift+F3 |
 | Select all | ⌘A | Ctrl+A |
 | Cut / copy / paste | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V |
 | Back / forward | ⌘[ / ⌘] | Alt+Left / Alt+Right |

@@ -148,7 +148,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 
 	// (a frame's document changed out of sight: paint everything)
 	stale := r.loader.takeMerged()
-	full := o.Full || stale || r.img == nil || r.img.Bounds() != bounds || c != r.ctx || scale != r.scale
+	full := o.Full || stale || r.img == nil || r.img.Bounds() != bounds || c != r.ctx || scale != r.scale || highlight.Dims() != r.highlight.Dims()
 	images := c.sampleImages(time.Now(), 0)
 	opt.Progress = c.lyState().busy.phase
 	frames := c.framesRevision(0)
@@ -719,8 +719,8 @@ func pixelAligned(r layout.Rect, scale float64) bool {
 	return aligned(r.X) && aligned(r.Y) && aligned(r.W) && aligned(r.H)
 }
 
-// highlightSig adds the selection and the caret an item shows to its
-// signature.
+// highlightSig adds the selection, the caret and the matches of a search that
+// an item shows to its signature.
 func highlightSig(base uint64, hl *paint.Highlight, it *layout.DisplayItem) uint64 {
 	b := it.Box
 	if hl == nil || b == nil || b.Node == nil || b.Pseudo != "" {
@@ -732,6 +732,9 @@ func highlightSig(base uint64, hl *paint.Highlight, it *layout.DisplayItem) uint
 		if col, ok := hl.Tint[b.Node]; ok {
 			h.color(col)
 		}
+		if hl.Dims() && hl.Find.Frames[b.Node] {
+			h.bool(true)
+		}
 	case layout.ItemBox, layout.ItemText:
 		if sp := hl.Span(b.Node, it.Frag); sp != nil {
 			h.rect(sp.Rect)
@@ -742,6 +745,12 @@ func highlightSig(base uint64, hl *paint.Highlight, it *layout.DisplayItem) uint
 		if k := hl.CaretIn(b.Node, it.Frag); k != nil {
 			h.rect(k.Rect)
 			h.color(k.Color)
+		}
+		for _, m := range hl.MarksIn(b.Node, it.Frag) {
+			h.rect(m.Rect)
+			h.bool(m.Current)
+			h.bool(m.Before)
+			h.bool(m.After)
 		}
 	}
 	return h.h
@@ -779,7 +788,7 @@ func rehighlight(items []itemSig, t *layout.Tree, opt paint.Options, old *paint.
 
 // replacedSig adds what a replaced element shows to its signature: the
 // image of a URL, its animation frame and whether it is loaded,
-// the checkedness of a control, the layout of a frame's document, an
+// the checkedness of a control, the layout and highlight of a frame's document, an
 // inline SVG document's elements and their styles (a video: its poster, or
 // nothing while a video layer shows its frames); very large SVG documents,
 // painted from what the layout does not show, differ in every frame. (A
@@ -804,6 +813,8 @@ func replacedSig(h *sigHash, c *Context, b *layout.Box, nonce *uint64) {
 			x, y := cc.windowScroll()
 			h.f64(x)
 			h.f64(y)
+			h.ptr(cc.highlight(c.page.liveFrame))
+			h.u64(cc.framesRevision(1)) // (and in its frames)
 		}
 	default:
 		if isMediaElement(n) {
