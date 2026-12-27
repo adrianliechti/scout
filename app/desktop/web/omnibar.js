@@ -1,3 +1,5 @@
+const mac = navigator.platform.startsWith('Mac');
+
 // The address field keeps focus while the arrow keys preview a result.
 // Enter on the original text always goes through the tab's normal URL or
 // search handling. Only the local history receives edits.
@@ -120,25 +122,30 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
       if (pending) step = direction;
       else if (list.hidden) request(editing ? address.value : '', direction);
       else move(direction);
+    } else if (e.key === 'Enter' && (mac ? e.metaKey : e.altKey)) {
+      // in a tab: behind this one on macOS, in front on Windows, as in Chrome
+      e.preventDefault();
+      submit(address.value.trim(), { tab: true, background: mac });
     }
   };
 
-  function submit(text, background) {
+  function submit(text, { tab = false, background = false } = {}) {
     if (!text) return;
     dismiss();
-    open(text, background);
+    open(text, { tab, background });
     focusPage();
   }
 
   address.form.onsubmit = e => {
     e.preventDefault();
-    submit(address.value.trim(), false);
+    submit(address.value.trim());
   };
   list.onmousedown = e => e.preventDefault(); // keep focus until click
   list.onclick = list.onauxclick = e => {
     const row = e.target.closest('[role=option]');
     if (!row || pending || e.button > 1) return;
-    submit(row.dataset.url ?? query, e.button === 1 || e.metaKey || e.ctrlKey);
+    const background = e.button === 1 || e.metaKey || e.ctrlKey;
+    submit(row.dataset.url ?? query, { tab: background, background });
   };
 
   // Align the rows to the field. The native page sits above the web view

@@ -520,7 +520,16 @@ type openTab struct {
 }
 
 func (v *view) OpenTab(w browser.WindowOpenEvent) {
-	v.send("open", openTab{URL: w.URL, Origin: w.Origin, Sandbox: w.Sandbox, Window: w.Window})
+	// (a window of its own can't take a sandbox: that stays in this one)
+	if w.NewWindow && w.Sandbox == (browser.Sandbox{}) {
+		go func() {
+			if err := v.app.openWindow(w.URL, w.Origin, v.private, nil); err != nil {
+				log.Printf("scout: new window: %v", err)
+			}
+		}()
+		return
+	}
+	v.send("open", openTab{URL: w.URL, Origin: w.Origin, Sandbox: w.Sandbox, Window: w.Window, Background: w.Background})
 }
 
 func (v *view) SetClipboard(item browser.ClipboardItem) {

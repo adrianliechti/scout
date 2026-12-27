@@ -141,9 +141,61 @@ func (p *painter) currentMark(dst *image.RGBA, b *layout.Box, fr *layout.Frag, m
 	part(after, nil)
 }
 
-// dim darkens what the painter painted, but for the matches in items.
-func (p *painter) dim(items []layout.DisplayItem) {
-	area := p.dst.Rect
+// dimming is what a painter that dims its picture knows of it.
+type dimming struct {
+	items []layout.DisplayItem // all that it paints
+	// done has the areas of the frames painted: what they show is dimmed
+	// already, and so was what is under them (dimUnder)
+	done []image.Rectangle
+}
+
+// dimUnder dims what is painted where a frame that dims its own document is
+// about to: that may show through.
+func (p *painter) dimUnder(it *layout.DisplayItem) {
+	b := it.Box
+	if p.dimming == nil || it.Kind != layout.ItemReplaced || b.Pseudo != "" || !p.opt.Highlight.Find.Frames[b.Node] {
+		return
+	}
+	area := p.placed(it, b.ContentBox(), 0)
+	before := p.dimming.items
+	for i := range before {
+		if &before[i] == it {
+			before = before[:i]
+			break
+		}
+	}
+	// (a group paints into a layer of its own, over the picture)
+	dsts := []*image.RGBA{p.dst}
+	for _, f := range p.stack {
+		if f.fx != nil {
+			dsts = append(dsts, f.fx.dst)
+		}
+	}
+	for _, dst := range dsts {
+		if r := area.Intersect(dst.Rect).Intersect(p.dst.Rect); !r.Empty() {
+			p.dim(dst.SubImage(r).(*image.RGBA), before)
+		}
+	}
+	p.dimming.done = append(p.dimming.done, area.Intersect(p.dst.Rect))
+}
+
+// placed returns where a rectangle of an item's box shows, grown by so many
+// pixels.
+func (p *painter) placed(it *layout.DisplayItem, r layout.Rect, grow int) image.Rectangle {
+	if !it.Xform.IsIdentity() {
+		r = it.Xform.Rect(r)
+	}
+	d := p.boxRect(it.Box, r).Inset(-grow)
+	if it.Clipped {
+		d = d.Intersect(p.boxRect(it.Box, it.Clip))
+	}
+	return d
+}
+
+// dim darkens a picture of items, but for the matches in them and what is
+// dimmed already.
+func (p *painter) dim(dst *image.RGBA, items []layout.DisplayItem) {
+	area := dst.Rect
 	var shown, ringed *image.Alpha // the matches, and with their outlines
 	defer func() { giveMask(shown); giveMask(ringed) }()
 	cover := func(m **image.Alpha, r image.Rectangle, rad radii) {
@@ -162,47 +214,29 @@ func (p *painter) dim(items []layout.DisplayItem) {
 			}
 		}
 	}
-	f := p.opt.Highlight.Find
-	place := func(it *layout.DisplayItem, r layout.Rect, grow int) image.Rectangle {
-		if !it.Xform.IsIdentity() {
-			r = it.Xform.Rect(r)
-		}
-		d := p.boxRect(it.Box, r).Inset(-grow)
-		if it.Clipped {
-			d = d.Intersect(p.boxRect(it.Box, it.Clip))
-		}
-		return d
-	}
 	line := max(1, SnapPixel(findOutline*p.s))
 	for i := range items {
 		it := &items[i]
 		b := it.Box
-		if b == nil || b.Node == nil || b.Pseudo != "" || b.Style.Visibility != layout.Visible {
+		if it.Kind != layout.ItemText || b.Node == nil || b.Style.Visibility != layout.Visible || it.Frag >= len(b.Frags) {
 			continue
 		}
-		switch it.Kind {
-		case layout.ItemText:
-			if it.Frag >= len(b.Frags) {
-				continue
-			}
-			marks := p.opt.Highlight.MarksIn(b.Node, it.Frag)
-			for k := range marks {
-				fr := &b.Frags[it.Frag]
-				r, rad := marks[k].shape(fr.X, fr.Y, fr.Vertical)
-				rad = rad.scaled(p.s)
-				cover(&shown, place(it, r, 0), rad)
-				if !marks[k].Current {
-					cover(&ringed, place(it, r, line), rad)
-				}
-			}
-		case layout.ItemReplaced:
-			if f.Frames[b.Node] {
-				cover(&shown, place(it, b.ContentBox(), 0), radii{})
+		marks := p.opt.Highlight.MarksIn(b.Node, it.Frag)
+		for k := range marks {
+			fr := &b.Frags[it.Frag]
+			r, rad := marks[k].shape(fr.X, fr.Y, fr.Vertical)
+			rad = rad.scaled(p.s)
+			cover(&shown, p.placed(it, r, 0), rad)
+			if !marks[k].Current {
+				cover(&ringed, p.placed(it, r, line), rad)
 			}
 		}
 	}
+	for _, r := range p.dimming.done {
+		cover(&shown, r, radii{})
+	}
 	for y := area.Min.Y; y < area.Max.Y; y++ {
-		row := p.dst.Pix[p.dst.PixOffset(area.Min.X, y):][:4*area.Dx()]
+		row := dst.Pix[dst.PixOffset(area.Min.X, y):][:4*area.Dx()]
 		if shown == nil && ringed == nil {
 			for i := 0; i < len(row); i += 4 {
 				row[i], row[i+1], row[i+2] = dimmed[row[i]], dimmed[row[i+1]], dimmed[row[i+2]]

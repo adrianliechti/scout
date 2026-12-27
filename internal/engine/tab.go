@@ -699,7 +699,8 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 			return
 		}
 		var item browser.ClipboardItem
-		var preventPaste bool
+		var preventPaste, stop bool
+		var history int
 		if !t.do(func(c *browser.Context) {
 			if !down {
 				c.KeyUp(k)
@@ -718,6 +719,13 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 				preventPaste = k.Modifiers&(2|4) != 0 && (k.Key == "v" || k.Key == "V")
 				return
 			}
+			if c.Disposed() {
+				return
+			}
+			if history = c.HistoryKey(k); k.Key == "Escape" && k.Modifiers == 0 {
+				navigating, loaded, _ := c.LoadState()
+				stop = navigating || !loaded
+			}
 			if k.Modifiers == 2 || k.Modifiers == 4 {
 				switch k.Key {
 				case "c", "C":
@@ -730,6 +738,12 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 			return
 		}
 		t.preventPaste = preventPaste
+		if stop {
+			t.page.StopLoading()
+		}
+		if history != 0 {
+			t.page.GoHistory(history)
+		}
 		if item != nil {
 			t.view.SetClipboard(item)
 		}

@@ -235,6 +235,7 @@ func TestFindFrames(t *testing.T) {
 		"scaled": `<div style="transform:scale(1.5);transform-origin:0 0">a word</div><br><div style="transform:rotate(20deg);width:100px">a word</div>`,
 		"faded":  `<div style="opacity:.5">a word</div><div style="filter:blur(1px)">a word</div><div style="writing-mode:vertical-rl">a word</div><div dir=rtl>a word</div>`,
 		"frame":  `<p>word<iframe style="width:200px;height:120px" srcdoc="<body style='background:pink'>a word<p>word"></iframe><p>word`,
+		"dialog": `<h2>The word</h2><footer style="position:fixed;bottom:0;background:gold">a word</footer><iframe style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="<body style='background:#0006'><p style='margin:90px;background:#fff'>a word</p>"></iframe>`,
 		"canvas": `<p>word<canvas id=k width=100 height=50></canvas><script>const g = k.getContext('2d'); g.fillStyle = 'red'; g.fillRect(0, 0, 100, 50)</script>`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -264,6 +265,47 @@ func TestFindFrames(t *testing.T) {
 			after := p.frame("after")
 			if n, worst := diffRGBA(before, after, 8); n > 0 {
 				t.Errorf("%d channels differ from before the search (worst %d)", n, worst)
+			}
+		})
+	}
+}
+
+// The page dims once, also where it shows through something: a frame with a
+// translucent background (as consent dialogs have) or a backdrop filter.
+func TestFindDimsThrough(t *testing.T) {
+	t.Parallel()
+	const frame = `<iframe style="position:%s;left:0;top:0;width:400px;height:300px;border:0;%s" srcdoc="<body style='background:rgba(0,0,0,.4)'>"></iframe>`
+	for name, over := range map[string]string{
+		"nothing":  ``,
+		"frame":    fmt.Sprintf(frame, "absolute", ""),
+		"fixed":    fmt.Sprintf(frame, "fixed", ""),
+		"scaled":   fmt.Sprintf(frame, "absolute", "transform:scale(1.5)"),
+		"rotated":  fmt.Sprintf(frame, "absolute", "transform:rotate(180.5deg) scale(2)"),
+		"group":    fmt.Sprintf(frame, "absolute", "opacity:.5"),
+		"filtered": `<div style="opacity:.99">` + fmt.Sprintf(frame, "absolute", "filter:contrast(1)") + `</div>`,
+		"two":      fmt.Sprintf(frame, "absolute", "") + fmt.Sprintf(frame, "absolute", "left:100px"),
+		"backdrop": `<div style="position:absolute;left:0;top:0;width:400px;height:300px;backdrop-filter:blur(2px)"></div>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newFindPage(t, `<!DOCTYPE html><body style="margin:0;background:#fff;font:40px sans-serif">
+				<div style="position:absolute;left:20px;top:20px">word</div><div style="position:absolute;left:180px;top:20px">word</div>`+over)
+			before := p.frame("before")
+			if got := p.search("word", false); got != "1 of 2" {
+				t.Fatal(got)
+			}
+			after := p.frame("after")
+			near := func(what string, got, want int) {
+				if got < want-4 || got > want+4 {
+					t.Errorf("%s: %d, want about %d", what, got, want)
+				}
+			}
+			level := func(m *image.RGBA, x, y int) int { return int(m.RGBAAt(x, y).G) }
+			near("the page", level(after, 360, 200), level(before, 360, 200)*6/10)
+			// (between the letters of the other match and its edge)
+			near("a match", level(after, 200, 26), level(before, 200, 26))
+			if c := after.RGBAAt(40, 26); int(c.R)-int(c.B) < 60 {
+				t.Errorf("the current match is %v, not yellow", c)
 			}
 		})
 	}

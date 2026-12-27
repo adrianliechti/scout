@@ -61,6 +61,7 @@ func desktop(args []string) shell.Options {
 			{Title: "New Window", Command: "window", Key: "n"},
 			{Title: "New Private Window", Command: "private-window", Key: "n", Shift: true},
 			{Title: "Close Tab", Command: "close", Key: "w", Disabled: true},
+			{Title: "Reopen Closed Tab", Command: "reopen", Key: "t", Shift: true, Disabled: true},
 			{Separator: true},
 			{Title: "Open Location…", Command: "address", Key: "l"},
 			{Title: "Open PDF…", Command: "open-pdf", Key: "o"},
@@ -167,6 +168,7 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 		const host = `<script>
 window.devtoolsHost = {post: s => frameElement.post(s)};
 window.receive = batch => DevTools.receive(batch);
+window.focusConsole = () => DevTools.focusConsole();
 </script>`
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, strings.Replace(devtools.FrontendHTML(), "</head>", host+"</head>", 1))

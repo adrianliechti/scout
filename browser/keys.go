@@ -656,6 +656,22 @@ func (c *Context) releaseListBox() {
 	}
 }
 
+// HistoryKey returns which way a key goes in the session history: -1 or 1,
+// or 0 for another key. On a Mac, Command and an arrow do, as in Chrome,
+// where they don't move a caret.
+func (c *Context) HistoryKey(k KeyInit) int {
+	if !c.onMac() || k.Modifiers != modMeta || c.TextInputType() != "" {
+		return 0
+	}
+	switch k.Key {
+	case "ArrowLeft":
+		return -1
+	case "ArrowRight":
+		return 1
+	}
+	return 0
+}
+
 // ---------------------------------------------------------------------------
 // Scrolling
 

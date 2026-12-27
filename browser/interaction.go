@@ -2,6 +2,7 @@ package browser
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
@@ -100,6 +101,9 @@ func (c *Context) followLink(a *html.Node) {
 	if err != nil {
 		return
 	}
+	if c.openAside(u, false, c.clickModifiers()) {
+		return
+	}
 	// target=_blank and unknown names open a popup (frames.go), which
 	// emits WindowOpenEvent.
 	target := c.hyperlinkTarget(a, "target")
@@ -124,6 +128,62 @@ func (c *Context) followLink(a *html.Node) {
 	}
 	relNoOpener(a, target, req) // (frames.go)
 	c.navigateTarget(target, req)
+}
+
+// openAside opens a link where the user's click asks to, as in Chrome: in a
+// tab behind this one with Command (Ctrl but on a Mac) or the middle button,
+// or in front of it with Shift too, and in a window with Shift alone. It
+// reports whether the click asks for one, which only a window can give.
+func (c *Context) openAside(u *url.URL, middle bool, modifiers int) bool {
+	key := modCtrl
+	if c.onMac() {
+		key = modMeta
+	}
+	tab, shift := middle || modifiers&key != 0, modifiers&modShift != 0
+	if !c.page.popups || !tab && !shift || u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file" {
+		return false
+	}
+	if !c.mayOpenPopup(u.String()) {
+		return true
+	}
+	if u, ok := c.admitPopup(&navRequest{url: u, method: http.MethodGet}); ok {
+		c.page.emit(WindowOpenEvent{URL: u.String(), Origin: c.origin(), Sandbox: Sandbox{c.popupSandbox()},
+			Background: tab && !shift, NewWindow: !tab})
+	}
+	return true
+}
+
+// clickModifiers returns the modifier keys of the user's click that runs, 0
+// for a script's.
+func (c *Context) clickModifiers() (modifiers int) {
+	e := c.clickEvent
+	if e == nil || !e.trusted {
+		return 0
+	}
+	for key, m := range map[string]int{"altKey": modAlt, "ctrlKey": modCtrl, "metaKey": modMeta, "shiftKey": modShift} {
+		if e.fields[key] == js.Bool(true) {
+			modifiers |= m
+		}
+	}
+	return modifiers
+}
+
+// middleClick opens the link that n is in, if any, in a tab.
+func (c *Context) middleClick(n *html.Node, m MouseInit) {
+	for ; n != nil; n = c.flatParentElement(n) {
+		href, ok := "", false
+		if isTag(n, "a", "area") {
+			href, ok = getAttr(n, "href")
+		} else if isSVGAnchor(n) {
+			href, ok = svgHref(n)
+		}
+		if ok {
+			if u, err := c.resolve(href); err == nil {
+				c.openAside(u, true, m.Modifiers)
+			}
+			return
+		}
+	}
 }
 
 func (c *Context) fireInputEvent(n *html.Node, typ, inputType, data string) bool {

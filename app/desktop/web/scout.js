@@ -12,6 +12,7 @@ const mac = navigator.platform.startsWith('Mac');
 // The History page shows in place of the page of a tab at this address.
 const historyURL = 'scout://history';
 const tabs = [];
+const closed = []; // the tabs closed, to reopen: { url, sandbox, at }
 const darkMode = matchMedia('(prefers-color-scheme: dark)');
 darkMode.addEventListener('change', e => {
   for (const tab of tabs) tab.send('appearance', { Dark: e.matches });
@@ -179,7 +180,8 @@ class Tab {
     if (loc.URL === historyURL) {
       if (!this.history) this.showHistory(true);
       else if (loaded) this.history.contentWindow.refresh?.();
-    } else if (this.history) {
+    } else if (this.history && (loc.URL || !loc.Loading)) {
+      // (a new tab's page is blank until the History page's address shows)
       this.showHistory(false);
     }
     // Another document ends the pinch; another site has its own zoom.
@@ -213,12 +215,14 @@ class Tab {
       frame.menu = urls => this.send('history-page-menu', { Text: urls.join('\n') });
       frame.onload = () => {
         frame.contentWindow.addEventListener('keydown', shortcut, true);
+        if (this.clearing) this.clearHistory();
         if (this === active && document.activeElement !== address) this.focus();
       };
       this.panel.querySelector('.viewport').after(frame);
     } else {
       this.history.remove();
       this.history = null;
+      this.clearing = false;
     }
     this.panel.classList.toggle('showing-history', on);
     this.send('hidden', { Hidden: this.hidden() });
@@ -234,7 +238,20 @@ class Tab {
     else (this.history ?? this.page.view).focus({ preventScroll: true });
   }
 
-  toggleInspector() {
+  // clearHistory has the History page ask whether to, once it has loaded.
+  clearHistory() {
+    const clear = this.history?.contentWindow.clearHistory;
+    this.clearing = !clear;
+    clear?.();
+  }
+
+  // The console is a panel of the inspector.
+  openConsole() {
+    if (this.inspector) this.inspector.contentWindow.focusConsole?.();
+    else this.toggleInspector('console');
+  }
+
+  toggleInspector(panel) {
     if (this.inspector) {
       this.send('disconnect');
       this.inspector.remove();
@@ -246,8 +263,11 @@ class Tab {
       frame.className = 'inspector';
       frame.title = 'Scout Web Inspector';
       frame.post = text => this.send('devtools', { Text: text });
-      frame.src = '/inspector';
-      frame.onload = () => frame.contentWindow.addEventListener('keydown', shortcut, true);
+      frame.src = '/inspector' + (panel ? '#' + panel : '');
+      frame.onload = () => {
+        frame.contentWindow.addEventListener('keydown', shortcut, true);
+        if (panel === 'console') this.openConsole();
+      };
       this.send('connect');
       this.panel.append(frame);
     }
@@ -257,11 +277,11 @@ class Tab {
 
 // A tab a page opens goes after its opener and the tabs opened from it
 // before, as in Chrome. A background tab opens without switching to it.
-function newTab(text, { background = false, opener = null, origin = '', sandbox = '' } = {}) {
+function newTab(text, { background = false, opener = null, origin = '', sandbox = '', at = tabs.length } = {}) {
   // A window's first tab and restored tabs already know what to show,
   // including an explicit empty string for the Start Page.
   const tab = new Tab(text ?? '', text == null, origin, sandbox);
-  let i = tabs.length;
+  let i = Math.min(at, tabs.length);
   if (opener && tabs.includes(opener)) {
     tab.opener = opener;
     i = tabs.indexOf(opener) + 1;
@@ -345,6 +365,11 @@ function updateCloseButtons() {
 function closeTab(tab) {
   const i = tabs.indexOf(tab);
   if (i < 0 || !canClose(tab)) return;
+  if (tab.loc.URL && !privateWindow) {
+    closed.push({ url: tab.loc.URL, sandbox: tab.sandbox, at: i });
+    if (closed.length > 25) closed.shift();
+    updateReopen();
+  }
   tabs.splice(i, 1);
   tab.socket.onopen = tab.socket.onmessage = tab.socket.onclose = null;
   tab.socket.close();
@@ -353,6 +378,19 @@ function closeTab(tab) {
   if (active !== tab) return updateCloseButtons();
   if (tabs.length) activate(tabs[i] ?? tabs[i - 1]);
   else newTab('');
+}
+
+// reopenTab brings back the tab closed last, where it was. (A private window
+// keeps none, as in Chrome.)
+function reopenTab() {
+  const tab = closed.pop();
+  if (!tab) return;
+  updateReopen();
+  newTab(tab.url, tab);
+}
+
+function updateReopen() {
+  dispatchEvent(new CustomEvent('shell:command-state', { detail: { command: 'reopen', enabled: closed.length > 0 } }));
 }
 
 strip.ondragover = e => {
@@ -396,9 +434,9 @@ const bar = omnibar(address, {
   current: () => active.submitted ?? active.loc.URL,
   focusPage: () => active.focus(),
   cover: Height => active.send('cover', { Height }),
-  open(Text, background) {
+  open(Text, { tab, background }) {
     if (/^scout:\/\/(settings|preferences)\/?$/i.test(Text)) return command('settings');
-    if (background) return newTab(Text, { background: true, opener: active });
+    if (tab) return newTab(Text, { background, opener: active });
     active.submitted = Text;
     // A busy page can still be finishing its last task. Acknowledge
     // Enter in this window's turn, before the page receives the request.
@@ -415,6 +453,11 @@ function command(name) {
     case 'window': return fetch('/window', { method: 'POST' });
     case 'private-window': return fetch('/window?private', { method: 'POST' });
     case 'close': return closeTab(active);
+    case 'reopen': return reopenTab();
+    case 'next-tab': case 'previous-tab': {
+      const i = tabs.indexOf(active) + (name === 'next-tab' ? 1 : -1);
+      return activate(tabs[(i + tabs.length) % tabs.length]);
+    }
     case 'address':
       if (active.page.fullscreen) exitFullscreen();
       return bar.focus();
@@ -426,7 +469,11 @@ function command(name) {
       if (active.page.fullscreen) exitFullscreen();
       return name === 'find' ? finder.open() : finder.next(name === 'find-previous');
     case 'inspect': return active.toggleInspector();
+    case 'console': return active.openConsole();
     case 'history': return openHistory();
+    case 'clear-history':
+      openHistory();
+      return active.clearHistory();
     case 'settings':
       return fetch('/settings/window?window=' + encodeURIComponent(windowID), {
         method: 'POST', body: !privateWindow && /^https?:\/\//i.test(active.loc.URL) ? active.loc.URL : '',
@@ -441,7 +488,10 @@ function command(name) {
     case 'back': case 'forward': case 'reload': case 'stop': case 'home':
       active.send(name);
       active.focus();
+      return;
   }
+  const tab = /^tab-([1-9])$/.exec(name)?.[1];
+  if (tab) activate((tab === '9' ? tabs.at(-1) : tabs[tab - 1]) ?? active);
 }
 
 function exitFullscreen() {
@@ -451,42 +501,47 @@ function exitFullscreen() {
 }
 addEventListener('scout:exit-fullscreen', exitFullscreen);
 
+// The keys are Chrome's, on macOS and on Windows.
+function shortcutOf(e) {
+  const { altKey: alt, shiftKey: shift, ctrlKey: ctrl, metaKey: meta } = e;
+  // (Option with a letter types another character)
+  const key = mac && alt && /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : e.key.toLowerCase();
+  if (ctrl && !meta && !alt) {
+    if (key === 'tab') return shift ? 'previous-tab' : 'next-tab';
+    if (!shift && key === 'pagedown') return 'next-tab';
+    if (!shift && key === 'pageup') return 'previous-tab';
+  }
+  // On macOS Control with a letter is for the caret in a text field.
+  const command = mac ? meta && !ctrl : ctrl && !meta;
+  if (!command) {
+    if (ctrl || meta) return;
+    if (!mac && alt && !shift) return { arrowleft: 'back', arrowright: 'forward', home: 'home', d: 'address' }[key];
+    if (alt) return;
+    return { f3: shift ? 'find-previous' : 'find-next', f5: 'reload', f6: 'address', f12: 'inspect' }[key];
+  }
+  if (alt) return mac && !shift ? { arrowleft: 'previous-tab', arrowright: 'next-tab', i: 'inspect', j: 'console', f: 'address' }[key] : undefined;
+  if (['=', '+', '-', '0'].includes(key)) return key === '0' ? 'actual-size' : key === '-' ? 'zoom-out' : 'zoom-in';
+  if (shift) {
+    return { n: 'private-window', t: 'reopen', s: 'export-image', g: 'find-previous', delete: 'clear-history',
+      ...(mac ? { h: 'home', backspace: 'clear-history', '[': 'previous-tab', '{': 'previous-tab', ']': 'next-tab', '}': 'next-tab' }
+        : { i: 'inspect', j: 'console' }) }[key];
+  }
+  if (/^[1-9]$/.test(key)) return 'tab-' + key;
+  return { t: 'new', n: 'window', w: 'close', l: 'address', o: 'open-pdf', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf',
+    ',': 'settings', f: 'find', g: 'find-next', ...(mac ? { y: 'history' } : { h: 'history', k: 'address', e: 'address', f4: 'close' }) }[key];
+}
+
 function shortcut(e) {
   if (e.key === 'Escape' && active?.page.fullscreen) {
     e.preventDefault();
     exitFullscreen();
     return;
   }
-  const key = e.key.toLowerCase();
-  // On macOS Control with a letter moves the caret in a text field. The
-  // inspector searches its elements.
-  if ((key === 'f' || key === 'g') && (mac && e.ctrlKey && !e.metaKey || e.view !== window && e.view === active?.inspector?.contentWindow)) return;
-  let name;
-  if (e.ctrlKey && key === 'tab') {
-    const i = tabs.indexOf(active) + (e.shiftKey ? -1 : 1);
-    activate(tabs[(i + tabs.length) % tabs.length]);
-  } else if (key === 'f6' || (e.altKey && key === 'd')) name = 'address';
-  else if (key === 'f3') name = e.shiftKey ? 'find-previous' : 'find-next';
-  else if (key === 'f5') name = 'reload';
-  else if (key === 'f12' || ((e.metaKey && e.altKey || e.ctrlKey && e.shiftKey) && key === 'i')) name = 'inspect';
-  else if (e.altKey && key === 'arrowleft') name = 'back';
-  else if (e.altKey && key === 'arrowright') name = 'forward';
-  else if ((e.metaKey || e.ctrlKey) && !e.altKey && ['=', '+', '-', '0'].includes(key)) {
-    name = key === '0' ? 'actual-size' : key === '-' ? 'zoom-out' : 'zoom-in';
-  } else if ((mac ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && key === (mac ? 'y' : 'h')) {
-    name = 'history';
-  } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.shiftKey) {
-    name = { n: 'private-window', s: 'export-image', g: 'find-previous' }[key];
-    if (!name) return;
-  } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
-    if (/^[1-9]$/.test(key)) activate(tabs[key === '9' ? tabs.length - 1 : +key - 1] ?? active);
-    else {
-      name = { t: 'new', n: 'window', w: 'close', l: 'address', o: 'open-pdf', r: 'reload', '[': 'back', ']': 'forward', p: 'export-pdf', ',': 'settings', f: 'find', g: 'find-next' }[key];
-      if (!name) return;
-    }
-  } else return;
+  const name = shortcutOf(e);
+  // (the inspector searches its elements)
+  if (!name || name.startsWith('find') && e.view !== window && e.view === active?.inspector?.contentWindow) return;
   e.preventDefault();
-  if (name) command(name);
+  command(name);
 }
 
 for (const button of document.querySelectorAll('header > button, nav > button')) {
@@ -531,12 +586,14 @@ addEventListener('resize', () => active.page.resized());
 // addresses and zoom levels for that reload, scoped to this window's
 // session.
 addEventListener('pagehide', () => {
-  sessionStorage.setItem('tabs', JSON.stringify({ urls: tabs.map(t => t.loc.URL), sandboxes: tabs.map(t => t.sandbox), selected: tabs.indexOf(active), zooms: [...zooms] }));
+  sessionStorage.setItem('tabs', JSON.stringify({ urls: tabs.map(t => t.loc.URL), sandboxes: tabs.map(t => t.sandbox), selected: tabs.indexOf(active), zooms: [...zooms], closed }));
 });
 const saved = JSON.parse(sessionStorage.getItem('tabs'));
 if (saved) {
   sessionStorage.removeItem('tabs');
   for (const [s, z] of saved.zooms ?? []) zooms.set(s, z);
+  closed.push(...saved.closed ?? []);
+  updateReopen();
   saved.urls.forEach((url, i) => newTab(url, { sandbox: saved.sandboxes?.[i] }));
   activate(tabs[saved.selected]);
 } else {

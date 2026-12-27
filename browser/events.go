@@ -138,6 +138,9 @@ type WindowOpenEvent struct {
 	Sandbox     Sandbox
 	// Window tells the page's windows apart, for WindowNavigatedEvent.
 	Window int
+	// Background and NewWindow: the user opens a link there, with a modifier
+	// key or the middle button: behind the page, or in a window of its own.
+	Background, NewWindow bool
 }
 
 // WindowNavigatedEvent: a document showed another URL in a window that the

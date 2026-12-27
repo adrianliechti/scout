@@ -151,6 +151,8 @@ type painter struct {
 	dead       int
 	depth      int
 	rootCanvas bool // the root's effect group paints the canvas
+
+	dimming *dimming // nil when the picture isn't dimmed (find.go)
 }
 
 // Paint renders a laid-out document.
@@ -210,7 +212,13 @@ func PaintInto(dst *image.RGBA, r image.Rectangle, t *layout.Tree, opt Options) 
 		p := &painter{dst: dst.SubImage(band).(*image.RGBA), full: full, opt: opt, s: opt.Scale,
 			ox: clip.X, oy: clip.Y, tree: t, alpha: 1, sh: sh, rz: &scratch.rz, roundOps: scratch.round[:0], curves: &scratch.curves}
 		p.canvasBox = CanvasSource(p.tree)
+		if opt.Highlight.Dims() {
+			p.dimming = &dimming{items: items}
+		}
 		p.paint(items)
+		if p.dimming != nil {
+			p.dim(p.dst, items)
+		}
 	}
 	if len(bands) == 1 {
 		run(bands[0])
@@ -356,9 +364,6 @@ func (p *painter) paint(items []layout.DisplayItem) {
 		}
 	}
 	p.run(items)
-	if p.opt.Highlight.Dims() {
-		p.dim(items)
-	}
 }
 
 // run paints display items, and ends the groups they leave open.
@@ -647,6 +652,7 @@ func (p *painter) item(it *layout.DisplayItem) {
 	if clip.Empty() || p.misses(it, clip) {
 		return
 	}
+	p.dimUnder(it)
 	dst := p.dst.SubImage(clip).(*image.RGBA)
 	if o := p.outerClips(it); o != nil {
 		ext := p.extent(it)
@@ -1092,6 +1098,11 @@ func (p *painter) layer(run []layout.DisplayItem) {
 	if lw <= 0 || lh <= 0 {
 		keepAlpha()
 		return
+	}
+	for i := range run {
+		if !isOpacity(&run[i]) && !p.hidden(&run[i]) {
+			p.dimUnder(&run[i])
+		}
 	}
 	img := takeLayer(image.Rect(0, 0, lw, lh))
 	defer giveLayer(img)

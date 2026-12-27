@@ -423,6 +423,7 @@ confirm.onclose = async () => {
 // The tab calls these: to show what changed since (it reloaded), and to
 // focus the page.
 window.refresh = () => load();
+window.clearHistory = () => { if (!confirm.open) confirm.showModal(); };
 window.focusSearch = () => search.focus({ preventScroll: true });
 
 load();

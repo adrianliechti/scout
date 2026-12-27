@@ -586,24 +586,40 @@ goes to another page. The engine's part is `browser.Context.Find`.
 
 ### Shortcuts
 
+The keys are Chrome's on each platform.
+
 | Action | macOS | Windows |
 |---|---|---|
-| New / close tab | ⌘T / ⌘W | Ctrl+T / Ctrl+W |
+| New / close tab | ⌘T / ⌘W | Ctrl+T / Ctrl+W or Ctrl+F4 |
+| Reopen closed tab | ⇧⌘T | Ctrl+Shift+T |
+| Next / previous tab | ⌃Tab, ⌥⌘→ or ⇧⌘] / ⌃⇧Tab, ⌥⌘← or ⇧⌘[ | Ctrl+Tab or Ctrl+PgDn / Ctrl+Shift+Tab or Ctrl+PgUp |
+| First to eighth / last tab | ⌘1 to ⌘8 / ⌘9 | Ctrl+1 to Ctrl+8 / Ctrl+9 |
 | New window | ⌘N | Ctrl+N |
-| Address bar | ⌘L | Ctrl+L or Alt+D |
-| Find in page | ⌘F | Ctrl+F |
+| New private window | ⇧⌘N | Ctrl+Shift+N |
+| Address bar | ⌘L or ⌥⌘F | Ctrl+L, Ctrl+K, Ctrl+E, Alt+D or F6 |
+| Open what the address bar has in a new tab | ⌘Return (behind) | Alt+Enter (in front) |
+| Link in a new tab / in front | ⌘-click or middle-click / ⇧⌘-click | Ctrl+click or middle-click / Ctrl+Shift+click |
+| Link in a new window | ⇧-click | Shift+click |
+| Back / forward | ⌘[ or ⌘← / ⌘] or ⌘→ | Alt+Left / Alt+Right |
+| Home page | ⇧⌘H | Alt+Home |
+| Reload tab | ⌘R | Ctrl+R or F5 |
+| Stop loading | Esc | Esc |
+| Find in page | ⌘F | Ctrl+F or F3 |
 | Find next / previous | ⌘G / ⇧⌘G | Ctrl+G or F3 / Ctrl+Shift+G or Shift+F3 |
 | Select all | ⌘A | Ctrl+A |
 | Cut / copy / paste | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V |
-| Back / forward | ⌘[ / ⌘] | Alt+Left / Alt+Right |
-| Show all history | ⌘Y | Ctrl+H |
-| Settings | ⌘, | Ctrl+, |
-| New private window | ⇧⌘N | Ctrl+Shift+N |
-| Export as PDF / image | ⌘P / ⇧⌘S | Ctrl+P / Ctrl+Shift+S |
-| Reload tab | ⌘R | Ctrl+R or F5 |
 | Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
 | Actual size | ⌘0 | Ctrl+0 |
+| Show all history | ⌘Y | Ctrl+H |
+| Clear history | ⇧⌘⌫ | Ctrl+Shift+Delete |
+| Open PDF | ⌘O | Ctrl+O |
+| Export as PDF / image | ⌘P / ⇧⌘S | Ctrl+P / Ctrl+Shift+S |
+| Settings | ⌘, | Ctrl+, |
 | Toggle Scout's inspector | ⌥⌘I | Ctrl+Shift+I or F12 |
+| Console | ⌥⌘J | Ctrl+Shift+J |
+
+A window reopens up to 25 closed tabs, each at the address it showed. A
+private window keeps none.
 
 The start page shows [Scout](../../internal/engine/standing.svg) above a search field
 and follows the window's light or dark appearance. Its tab and the app
