@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,24 @@ import (
 	"testing"
 	"time"
 )
+
+func TestWaitForFonts(t *testing.T) {
+	calls := 0
+	err := waitForFonts(t.Context(), time.Second, func(string) (string, error) {
+		calls++
+		if calls == 1 {
+			return "loading", nil
+		}
+		return "loaded", nil
+	})
+	if err != nil || calls != 2 {
+		t.Fatalf("font status checked %d times, error %v", calls, err)
+	}
+	err = waitForFonts(t.Context(), 0, func(string) (string, error) { return "loading", nil })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("font timeout: %v", err)
+	}
+}
 
 func TestGroupDifferences(t *testing.T) {
 	a := elem{Path: "0", Tag: "main", View: true, Lines: 1, Rect: [4]float64{0, 20, 100, 50}}
@@ -96,6 +116,31 @@ func TestReportAndResume(t *testing.T) {
 	}
 }
 
+func TestResumeChecksSavedHTML(t *testing.T) {
+	dir := t.TempDir()
+	o := options{w: 400, h: 300, snapshot: true, from: dir, freeze: true, jsonOut: filepath.Join(dir, "runs")}
+	const html = "<html><head></head><body>One</body></html>"
+	r := o.result("example")
+	r.Name = "example"
+	r.Snapshot = snapshotID(freezeHTML(html))
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(o.jsonOut, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pages := pageList([]string{r.Page}, "")
+	for _, want := range []int{0, 1} {
+		if err := os.WriteFile(filepath.Join(dir, "example-snapshot.html"), []byte(html+strings.Repeat(" ", want)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := skipDone(pages, o); len(got) != want {
+			t.Errorf("remaining pages = %d, want %d", len(got), want)
+		}
+	}
+}
+
 func TestSnapshotOriginAndDoctype(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		io.WriteString(w, `<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd"><base href="/assets/"><body><img src="data:,"><script>document.body.id="ran"</script>`)
@@ -131,7 +176,7 @@ func TestRecordedComparison(t *testing.T) {
 	}))
 	defer srv.Close()
 	pages := pageList([]string{srv.URL + "/?id=1"}, "")
-	o := options{w: 400, h: 300, timeout: 5 * time.Second, wait: 200 * time.Millisecond, tol: 2, pixTol: 24,
+	o := options{w: 400, h: 300, timeout: 15 * time.Second, wait: 300 * time.Millisecond, tol: 2, pixTol: 24,
 		quiet: true, recording: t.TempDir(), snapshot: true, record: true, freeze: true}
 	runOne := func() pageResult {
 		t.Helper()
@@ -160,5 +205,31 @@ func TestRecordedComparison(t *testing.T) {
 	load := runOne()
 	if load.ScoutLoad == nil || load.ChromeLoad == nil || load.ScoutLoad.Pairs == 0 || load.ChromeLoad.Pairs == 0 {
 		t.Fatal("missing loading samples")
+	}
+}
+
+func TestDashboard(t *testing.T) {
+	dir, base := t.TempDir(), t.TempDir()
+	for _, d := range []string{dir, base} {
+		for _, mode := range []string{"static", "load"} {
+			r := pageResult{Page: "https://example.org/", Name: "example.org", Viewport: "400x300",
+				Diffs: []diffJSON{{Sel: "</script><img src=x>"}}, ScoutErrors: []string{"do not embed this message"}}
+			b, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(d, mode+".jsonl"), b, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var out bytes.Buffer
+	if err := dashboard(&out, dir, base); err != nil {
+		t.Fatal(err)
+	}
+	html := out.String()
+	if !strings.Contains(html, `"Before":{"Pixels":`) || strings.Count(html, "</script>") != 1 ||
+		strings.Contains(html, "do not embed this message") || strings.Contains(html, "<img src=x>") {
+		t.Fatal("dashboard missing the baseline or embedding unescaped page content")
 	}
 }

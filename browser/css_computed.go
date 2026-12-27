@@ -1012,7 +1012,8 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	case "lh":
 		return f.Metrics(size).LineHeight
 	}
-	return f.Advance('0', size)
+	// The ch unit uses the glyph metric, before the platform's tracking.
+	return f.UntrackedAdvance('0', size)
 }
 
 // cssLengthPx converts an absolute or font/viewport-relative length to px.
@@ -2180,7 +2181,24 @@ func (c *Context) cssResolvedSize(es *cssElemStyle, prop, computed string) strin
 		return computed
 	}
 	if es.n.Namespace == "svg" && b == nil {
-		return computed // an SVG shape's width and height are its own
+		// A rect's percentages resolve in its own SVG viewport, before
+		// viewBox scaling or transforms. A zero width still has a used
+		// height, even though the rectangle has no bounding box.
+		if es.n.Data == "rect" && strings.ContainsAny(computed, "%(") {
+			if p, _ := c.svgPart(es.n); p != nil && p.Laid && p.Shown {
+				base, h := p.Viewport()
+				if prop == "height" {
+					base = h
+				}
+				vals := cssTrimWS(cssParseComponents(computed))
+				if len(vals) == 1 {
+					if px, ok := c.cssLengthPx(es, &vals[0], c.cssFontSize(es), base); ok {
+						return cssPx(math.Max(0, px))
+					}
+				}
+			}
+		}
+		return computed
 	}
 	if es.n.Namespace == "svg" && es.n.Data == "foreignObject" {
 		if prop == "width" {
@@ -2533,8 +2551,9 @@ func (c *Context) cssMenuList(es *cssElemStyle) bool {
 
 // viewportOverflowElement returns the element whose overflow applies to
 // the viewport (css-overflow-3 §3.5): the root element, or, when the root
-// is an <html> whose overflow is visible, its <body>. That element's
-// own used overflow is visible.
+// is an <html> whose overflow is visible, its <body>. Containment on
+// either stops propagation from the body. The element propagating its
+// overflow has a used overflow of visible.
 func (c *Context) viewportOverflowElement(doc *html.Node) *html.Node {
 	root := documentElement(doc)
 	if root == nil {
@@ -2542,13 +2561,25 @@ func (c *Context) viewportOverflowElement(doc *html.Node) *html.Node {
 	}
 	if isTag(root, "html") {
 		es := c.cssStyleOf(root, "")
-		if c.cssGet(es, "overflow-x") == "visible" && c.cssGet(es, "overflow-y") == "visible" {
+		if c.cssGet(es, "overflow-x") == "visible" && c.cssGet(es, "overflow-y") == "visible" && !c.cssStopsBodyPropagation(es) {
 			if b := docBody(doc); isTag(b, "body") {
-				return b
+				bs := c.cssStyleOf(b, "")
+				if c.cssGet(bs, "display") != "none" && !c.cssStopsBodyPropagation(bs) {
+					return b
+				}
 			}
 		}
 	}
 	return root
+}
+
+func (c *Context) cssStopsBodyPropagation(es *cssElemStyle) bool {
+	if c.cssGet(es, "contain") != "none" || c.cssGet(es, "content-visibility") != "visible" {
+		return true
+	}
+	// Size queries imply containment. Scroll-state queries do not.
+	t := c.cssGet(es, "container-type")
+	return hasToken(t, "size") || hasToken(t, "inline-size")
 }
 
 // cssLineClamp returns the -webkit-line-clamp of a legacy -webkit-box

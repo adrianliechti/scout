@@ -394,18 +394,23 @@ func reportShifts(w io.Writer, pages []pageResult) {
 		return a.ScoutLoad.Move.Pixels-a.ChromeLoad.Move.Pixels > b.ScoutLoad.Move.Pixels-b.ChromeLoad.Move.Pixels
 	})
 	fmt.Fprint(w, "## Loading stability\n\nLargest single movement or resize of tracked boxes in consecutive animation frames, in CSS pixels. This includes animations. Changes of 2 CSS pixels or less count as zero. Scripted loads can vary between runs.\n\n")
-	fmt.Fprint(w, "| Page and viewport | Move, Scout / Chrome | Resize, Scout / Chrome | Frames, Scout / Chrome | Largest move in Scout |\n|---|---:|---:|---:|---|\n")
+	fmt.Fprint(w, "Displacement measures the largest distance from a box's first position while it remains visible. Scrolling resets the starting position.\n\n")
+	fmt.Fprint(w, "| Page and viewport | Move, Scout / Chrome | Displacement, Scout / Chrome | Resize, Scout / Chrome | Frames, Scout / Chrome | Largest move in Scout |\n|---|---:|---:|---:|---:|---|\n")
 	for _, p := range sampled {
 		a, b := p.ScoutLoad, p.ChromeLoad
 		if a.Pairs == 0 || b.Pairs == 0 {
-			fmt.Fprintf(w, "| %s | Insufficient samples | | %d / %d | |\n", p.label(), a.Frames, b.Frames)
+			fmt.Fprintf(w, "| %s | Insufficient samples | | | %d / %d | |\n", p.label(), a.Frames, b.Frames)
 			continue
 		}
 		ex := ""
 		if a.Moves > 0 {
 			ex = fmt.Sprintf("%s at %.0f ms", mdCell(a.Move.Node), a.Move.At)
 		}
-		fmt.Fprintf(w, "| %s | %.1f / %.1f | %.1f / %.1f | %d / %d | %s |\n", p.label(), a.Move.Pixels, b.Move.Pixels, a.Resize.Pixels, b.Resize.Pixels, a.Frames, b.Frames, ex)
+		displacement := "—"
+		if a.Displacement != nil && b.Displacement != nil {
+			displacement = fmt.Sprintf("%.1f / %.1f", a.Displacement.Pixels, b.Displacement.Pixels)
+		}
+		fmt.Fprintf(w, "| %s | %.1f / %.1f | %s | %.1f / %.1f | %d / %d | %s |\n", p.label(), a.Move.Pixels, b.Move.Pixels, displacement, a.Resize.Pixels, b.Resize.Pixels, a.Frames, b.Frames, ex)
 	}
 	fmt.Fprintln(w)
 }

@@ -671,7 +671,9 @@ func (lc *lctx) replacedDefiniteH(b *Box) (float64, bool) {
 	st := b.Style
 	cbH := -1.0
 	if p := b.Parent; p != nil && p.Style != nil && st.Height.HasPct() {
-		if ph, ok := p.Style.Height.Resolve(-1); ok {
+		if p == lc.crossItem {
+			cbH = lc.crossHeight
+		} else if ph, ok := p.Style.Height.Resolve(-1); ok {
 			if p.Style.BoxSizing == BorderBox {
 				ph -= fixedBPV(p.Style)
 			}

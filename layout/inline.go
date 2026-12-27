@@ -688,6 +688,7 @@ func (br *breaker) limits(start int) ([]atom, int, float64) {
 func (br *breaker) next(start int, x float64) int {
 	lc, d := br.lc, br.d
 	atoms, end, w := br.limits(start)
+	origin := x
 	lastBrk, brkX := -1, 0.0 // where the line may break, that atom's place
 	lastAny := -1            // the same, for a word that overflows
 	content := false
@@ -748,7 +749,19 @@ func (br *breaker) next(start int, x float64) int {
 			content = true
 			break
 		}
-		if x+need > w+lineFit && content &&
+		overflow := x+need > w+lineFit
+		// Segment advances are differences of rounded positions in
+		// the full text run. When a line starts partway through the
+		// run this can lose a layout unit. Only a close fit needs
+		// measuring from the actual start of the line.
+		if a.kind == iText && lastBrk >= start && need == a.w && a.w > 0 &&
+			x+need > w && x+need <= w+lineFit+1.0/64 {
+			if first := &atoms[start]; first.it == a.it && first.ts > 0 && first.ts < a.twe {
+				it := &d.items[a.it]
+				overflow = origin+lc.measureText(it.text[first.ts:a.twe], it.box.Style) > w+lineFit
+			}
+		}
+		if overflow && content &&
 			(need > 0 || a.kind == iAtomic || a.kind == iText && a.twe > a.ts) { // (nothing visible also leaves a full line)
 			if lastBrk >= start {
 				if p := &atoms[lastBrk]; p.hyphen > 0 && brkX+p.w+p.hyphen > w+lineFit && lc.canSplit(d, p) {

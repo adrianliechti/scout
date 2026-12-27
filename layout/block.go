@@ -34,7 +34,7 @@ func (lc *lctx) layoutFlow(b *Box, c cons, f *floats, fx, fy float64) {
 	defH, hasDefH := lc.definiteH(b, c)
 	ox, oy := b.Border[Left]+b.Padding[Left], b.Border[Top]+b.Padding[Top]
 	cbH := -1.0
-	if hasDefH {
+	if hasDefH && !c.indefiniteH {
 		cbH = math.Max(0, defH-b.bpV())
 	} else if b.forwardsHeight(lc.quirks) {
 		cbH = c.cbH
@@ -451,7 +451,8 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 	if lc.t.annot {
 		endSpace = annotStart(b, f)
 	}
-	for _, ch := range b.Children {
+	splitStart := -1
+	for i, ch := range b.Children {
 		if ch.isOutOfFlow() {
 			ch.static = staticPos{x: ox, y: oy + y + pending.sum(), set: true}
 			if ch.Style.Display.IsInlineLevel() {
@@ -550,7 +551,23 @@ func (lc *lctx) layoutBlockChildren(b *Box, cw, cbH float64, f *floats, cx, cy f
 			endSpace = sibSpace
 		}
 		if !e.settled {
+			// splitInline lifted the blocks out of their inline. An
+			// empty first piece (including any static positions in it)
+			// shares the top established by the first nonempty block.
+			if ch.anonymous && ch.inlineFC && len(ch.Children) > 0 {
+				if !ch.Children[len(ch.Children)-1].noEnd {
+					splitStart = -1
+				} else if splitStart < 0 {
+					splitStart = i
+				}
+			}
 			continue
+		}
+		if splitStart >= 0 {
+			for _, piece := range b.Children[splitStart:i] {
+				piece.y = ch.y
+			}
+			splitStart = -1
 		}
 		y, pending, cleared = off+ch.H, lc.bottomStrut(ch), false
 		if bl, ok := firstBaseline(ch); ok && !b.hasFirstBL {

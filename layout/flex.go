@@ -17,6 +17,7 @@ type flexItem struct {
 	minM, maxM       float64
 	grow, shrink     float64
 	frozen           bool
+	indefiniteH      bool
 	m0, m1           float64 // main-axis margins
 	a0, a1           bool    // auto main margins
 	c0, c1           float64 // cross-axis margins
@@ -95,7 +96,13 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 		ch = math.Max(0, defH-b.bpV())
 	}
 	ox, oy := b.Border[Left]+b.Padding[Left], b.Border[Top]+b.Padding[Top]
-	mainGap, crossGap := lc.flexGaps(b, cw, ch, row)
+	// A column item can have space to distribute while still lacking
+	// a percentage basis for gaps and children.
+	percentH := ch
+	if c.indefiniteH {
+		percentH = -1
+	}
+	mainGap, crossGap := lc.flexGaps(b, cw, percentH, row)
 	boxes := flexOrder(b)
 	availMain := cw
 	if !row {
@@ -121,7 +128,7 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 	}
 	items, lc.flexItems = items[:len(boxes)], items[len(boxes):]
 	for i, ib := range boxes {
-		lc.flexBase(&items[i], ib, row, cw, ch, availMain, crossAvail, st)
+		lc.flexBase(&items[i], ib, row, cw, percentH, availMain, crossAvail, st)
 	}
 	lines := make([]flexLine, 0, 1)
 	first := 0
@@ -179,7 +186,7 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 		ln := &lines[li]
 		for i := range ln.items {
 			it := &ln.items[i]
-			lc.flexCross(it, row, cw, ch, st)
+			lc.flexCross(it, row, cw, percentH, st)
 		}
 	}
 	// line cross sizes (baseline alignment included)
@@ -195,7 +202,7 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 			it := &ln.items[i]
 			oc := it.cross + it.c0 + it.c1
 			if it.stretchesRow(st, crossRow) && it.b.Style.Height.IsAuto() {
-				oc = it.b.clampH(math.Max(0, ch-it.c0-it.c1), ch) + it.c0 + it.c1
+				oc = it.b.clampH(math.Max(0, ch-it.c0-it.c1), percentH) + it.c0 + it.c1
 			}
 			if row && (it.align == AlignBaseline || it.align == AlignLastBaseline) && !it.ac0 && !it.ac1 {
 				last := it.align == AlignLastBaseline
@@ -290,11 +297,11 @@ func (lc *lctx) layoutFlex(b *Box, c cons) {
 			if it.align == AlignStretch && !it.ac0 && !it.ac1 && lc.crossAuto(it.b, row) {
 				target := math.Max(0, ln.cross-it.c0-it.c1)
 				if row {
-					target = it.b.clampH(target, ch)
-					final = cons{cbW: cw, cbH: ch, w: it.main, h: target}
+					target = it.b.clampH(target, percentH)
+					final = cons{cbW: cw, cbH: percentH, w: it.main, h: target}
 				} else {
 					target = lc.clampContentW(it.b, target, cw, target)
-					final = cons{cbW: cw, cbH: ch, w: target, h: it.main}
+					final = cons{cbW: cw, cbH: percentH, w: target, h: it.main, indefiniteH: it.indefiniteH}
 				}
 				it.cross = target
 			}
@@ -619,10 +626,7 @@ func (lc *lctx) flexBase(it *flexItem, ib *Box, row bool, cw, ch, availMain, cro
 			ratioMain = ib.clampW(math.Max(0, h-ib.bpV())*ratio+ib.bpH(), cw)
 		}
 	}
-	if !ok && row && basis.Kind == LengthAuto {
-		// a preferred aspect ratio and a definite cross size: the base
-		// size is the cross size through the ratio (§9.2.3 B; a column's
-		// content height already follows its width's ratio)
+	if row && (!ok && basis.Kind == LengthAuto || ib.kind == kBlock) {
 		h := -1.0
 		if v, ok2 := ib.specH(ch); ok2 {
 			h = ib.clampH(v, ch)
@@ -631,13 +635,29 @@ func (lc *lctx) flexBase(it *flexItem, ib *Box, row bool, cw, ch, availMain, cro
 			// (§9.8: definite)
 			h = ib.clampH(math.Max(0, ch-it.c0-it.c1), ch)
 		}
-		if h >= 0 {
+		if h >= 0 && !ok && basis.Kind == LengthAuto {
+			// Transfer the definite cross size through a preferred
+			// aspect ratio (§9.2.3 B).
 			if w := lc.ratioW(ib, h, cw, ch); w >= 0 {
 				base, ok, ratioMain = w, true, w
 			}
 		}
+		// A percentage-height image can determine both the flex basis
+		// and the automatic minimum width of its containing block. Its
+		// percentage resolves against the item's definite content height.
+		if h >= 0 && ib.kind == kBlock && !ib.wmRoot() && (st.Height.HasPct() || st.Height.IsAuto()) &&
+			slices.ContainsFunc(ib.Children, func(b *Box) bool {
+				return b.kind == kReplaced && b.Style.Height.HasPct() && !b.isOutOfFlow()
+			}) {
+			parent, height := lc.crossItem, lc.crossHeight
+			lc.crossItem, lc.crossHeight = ib, math.Max(0, h-ib.bpV())
+			defer func() { lc.crossItem, lc.crossHeight = parent, height }()
+		}
 	}
 	if !ok {
+		// A content-based item in an indefinite column has no definite
+		// block size, unless an aspect ratio supplies it from the width.
+		it.indefiniteH = !row && ch < 0 && !ib.orthogonal() && st.AspectRatio <= 0
 		base = contentMain()
 	}
 	it.base = base
@@ -868,7 +888,7 @@ func (lc *lctx) flexCross(it *flexItem, row bool, cw, ch float64, cst *Style) {
 		w = math.Max(0, cw-it.c0-it.c1)
 		w = lc.clampContentW(ib, w, cw, w)
 	}
-	it.measured = lc.measure(ib, cons{cbW: cw, cbH: ch, w: w, h: it.main, shrink: w < 0, availW: math.Max(0, cw)})
+	it.measured = lc.measure(ib, cons{cbW: cw, cbH: ch, w: w, h: it.main, indefiniteH: it.indefiniteH, shrink: w < 0, availW: math.Max(0, cw)})
 	it.cross = it.measured.w
 }
 

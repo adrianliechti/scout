@@ -131,3 +131,24 @@ func TestInputLineHeight(t *testing.T) {
 		t.Errorf("text input height: %s", got)
 	}
 }
+
+// An input can have a percentage height in an auto-height container.
+// Its intrinsic height then uses the editor's normal line height even
+// when the host has a larger or smaller explicit line height.
+func TestInputPercentageHeight(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+		input { font:36px Arial; padding:0; border:0 }
+	</style><div><input>
+	<input style="height:100%; line-height:1.5">
+	<input style="height:calc(10% + 10px); line-height:1.1">
+	<input style="height:60px; line-height:1.5"></div>`)
+	got := eval(t, p, `(() => {
+		const fields = [...document.querySelectorAll('input')];
+		const h = fields.map(el => el.getBoundingClientRect().height);
+		return [h[0] === h[1], h[0] === h[2], h[3], getComputedStyle(fields[1]).lineHeight].join();
+	})()`)
+	if got != "true,true,60,54px" {
+		t.Errorf("text input height: %s", got)
+	}
+}

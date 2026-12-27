@@ -166,6 +166,45 @@ func TestFlex(t *testing.T) {
 	d.eq("stretch", d.find("st2").H, 36)
 }
 
+// A content-based item in an auto-height column has a used height
+// for flexing, but its children still resolve percentages as for auto.
+func TestFlexColumnPercentages(t *testing.T) {
+	d := lay(t, sans+`<style>
+		.col{display:flex; flex-direction:column; width:100px}
+		.half{height:50%} .row{display:flex; flex-wrap:wrap; gap:10%}
+		.tile{width:100%; height:40px}
+	</style>
+	<div class=col>
+		<div id=max style="max-height:50px;overflow:hidden">
+			<div class=half id=over><div style="height:90px"></div></div>
+			<div id=empty class=half></div>
+		</div>
+		<div id=row class=row><div class=tile></div><div id=second class=tile></div></div>
+		<div style="flex-basis:80px"><div id=basis class=half></div></div>
+		<div style="height:90px"><div id=fixed class=half></div></div>
+		<div style="aspect-ratio:2"><div id=aspect class=half></div></div>
+		<div style="flex-basis:50%;height:55px">
+			<div id=percent class=half><div style="height:10px"></div></div>
+		</div>
+	</div>
+	<div class=col style="height:120px"><div style="flex-grow:1"><div class=half id=grown></div></div></div>
+	<div class=col style="min-height:120px"><div style="flex-grow:1"><div class=half id=minimum></div></div></div>
+	<div class=col><div class=col style="min-height:100px">
+		<div id=nested class=half><div style="height:15px"></div></div>
+	</div></div>`)
+	d.eq("clamped item", d.find("max").H, 50)
+	d.eq("overflowing content", d.find("over").H, 90)
+	d.eq("empty child", d.find("empty").H, 0)
+	d.eq("cyclic row gap", d.find("second").Y-d.find("row").Y, 40)
+	d.eq("definite basis", d.find("basis").H, 40)
+	d.eq("definite height", d.find("fixed").H, 45)
+	d.eq("aspect ratio", d.find("aspect").H, 25)
+	d.eq("indefinite basis", d.find("percent").H, 10)
+	d.eq("definite column", d.find("grown").H, 60)
+	d.eq("minimum height only", d.find("minimum").H, 0)
+	d.eq("nested column", d.find("nested").H, 15)
+}
+
 // Reuse space from a larger row for a wrapping container, a nested
 // column and another sibling. A child must not overwrite its parent's
 // unfinished measurements.

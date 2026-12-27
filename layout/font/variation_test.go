@@ -243,6 +243,35 @@ func checkMetrics(t *testing.T, name string, coords map[string]float64, out []by
 	}
 }
 
+func instantiate(data []byte, coords map[string]float64) ([]byte, error) {
+	b, _, err := instantiateWithMetrics(data, coords)
+	return b, err
+}
+
+func TestFractionalVariableAdvance(t *testing.T) {
+	f, err := Parse(readVarFont(t, "Roboto-subset.ttf"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f = f.Instance(map[string]float64{"wght": 650})
+	// fontTools VarStoreInstancer interpolates the HVAR advance of “a”
+	// to 1098.39984 units. The static hmtx stores only 1098.
+	const size = 18
+	const want = 1098.39984 * size / 2048
+	r := f.NewRun(size)
+	g, _, width := r.Glyph('a')
+	for name, got := range map[string]float64{
+		"paint":   width,
+		"glyph":   f.GlyphAdvance(g.ID, size),
+		"measure": f.Measure("aaaa", size) / 4,
+		"next":    r.Next('a'),
+	} {
+		if math.Abs(got-want) > 0.00002 {
+			t.Errorf("%s got %.7f, want %.7f", name, got, want)
+		}
+	}
+}
+
 func TestInstantiateCoords(t *testing.T) {
 	data := readVarFont(t, "Roboto-subset.ttf")
 	same := [][2]map[string]float64{

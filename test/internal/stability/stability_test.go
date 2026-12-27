@@ -41,10 +41,18 @@ func TestSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Frames != 5 || got.Pairs != 3 || got.Seen != 1 || got.Moves != 1 || got.Resizes != 1 ||
-		got.Move.Node != "p#a" || got.Move.Pixels != 20 || got.Move.At != 30 || got.Resize.Pixels != 50 {
+		got.Move.Node != "p#a" || got.Move.Pixels != 20 || got.Move.At != 30 || got.Resize.Pixels != 50 ||
+		got.Displacement == nil || got.Displacement.Pixels != 22 || got.Displacement.From[1] != 10 {
 		t.Fatalf("samples: %+v", got)
 	}
-	run("tick(60)")
+	run(`tick(60); a.style.top='34px'; tick(70); a.style.top='35px'; tick(80);
+		scrollTo(0,30); tick(90); a.style.display='none'; tick(100);
+		a.style.display='block'; a.style.top='70px'; tick(110)`)
+	got, err = Collect(p, true)
+	if err != nil || got.Moves != 0 || got.Displacement == nil || got.Displacement.Pixels != 3 {
+		t.Fatalf("gradual movement, scroll and reappearance: %+v, %v", got, err)
+	}
+	run("tick(120)")
 	got, err = Collect(p, false)
 	if err != nil || got.Frames != 1 || got.Pairs != 0 || got.String() != "insufficient samples" {
 		t.Fatalf("new interval: %+v, %v", got, err)

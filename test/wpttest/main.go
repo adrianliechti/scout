@@ -342,7 +342,7 @@ func main() {
 	}
 }
 
-// loadManifest returns the testharness tests of a version 9 MANIFEST.json,
+// loadManifest returns browser or reference tests from a version 9 MANIFEST.json,
 // minus the jsshell and ShadowRealm scopes, which browsers do not run, and
 // the WebSocket-over-HTTP/3 variants, which need wpt serve's optional QUIC
 // server.

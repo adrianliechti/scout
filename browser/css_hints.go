@@ -146,8 +146,31 @@ func svgOutermost(n *html.Node) bool {
 var svgLengthUnits = []string{"px", "em", "ex", "rem", "ch", "vw", "vh", "vmin", "vmax", "cm", "mm", "q", "in", "pt", "pc", "%"}
 
 // cssSVGLength is the CSS value of an SVG length attribute of property prop:
-// a number in px, a number with a unit, else 0.
+// a number in px, a number with a unit or a calculation, else 0.
 func cssSVGLength(prop, v string) string {
+	if strings.Contains(v, "(") {
+		vals := cssTrimWS(cssParseComponents(v))
+		if len(vals) != 1 || !vals[0].fn {
+			return "0px"
+		}
+		calc, ok := cssParseCalc(&vals[0])
+		if !ok {
+			return "0px"
+		}
+		switch calc.kind() {
+		case "length", "percentage", "length-percentage":
+			// The SVG viewport resolves the percentages at paint time.
+			return calc.String()
+		case "number":
+			n, ok := calc.eval(nil)
+			if !ok {
+				return "0px"
+			}
+			v = cssNumberString(n)
+		default:
+			return "0px"
+		}
+	}
 	num, unit := v, ""
 	lower := strings.ToLower(v)
 	for _, u := range svgLengthUnits {

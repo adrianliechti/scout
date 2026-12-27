@@ -497,6 +497,10 @@ type lctx struct {
 	// the cell being measured whose content has percentages of the height
 	// it is to have (table.go)
 	measuring *Box
+	// A row item's definite cross size while measuring the intrinsic
+	// widths of percentage-height replaced children (flexBase).
+	crossItem   *Box
+	crossHeight float64
 	// anchor positioning (anchor.go): the anchors of the current
 	// position pass, the out-of-flow boxes it placed so far, and the
 	// document's extent (docW < 0: not known yet)
@@ -527,6 +531,9 @@ type cons struct {
 	shrink bool // auto width shrinks to fit
 	// ignoreH: lay out as if height were auto (content-based sizes)
 	ignoreH bool
+	// A flex item can have a forced size without providing a definite
+	// height for percentages in its contents (css-flexbox-1 §9.8).
+	indefiniteH bool
 }
 
 // tiny is the available width where there is none (0: unknown).
@@ -1135,7 +1142,7 @@ func webkitShift(b *Box, free float64) bool {
 // definiteH returns b's border-box height if known before laying out its
 // content (fixed, a percentage of a definite height, or forced).
 func (lc *lctx) definiteH(b *Box, c cons) (h float64, ok bool) {
-	defer func() { b.hDef = ok }()
+	defer func() { b.hDef = ok && !c.indefiniteH }()
 	if c.h >= 0 {
 		return c.h, true
 	}

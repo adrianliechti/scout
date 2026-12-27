@@ -118,7 +118,7 @@ type diffJSON struct {
 
 func main() {
 	var o options
-	var viewport string
+	var viewport, dashboardDir string
 	flag.StringVar(&viewport, "viewport", "1440x900", "viewport size WxH")
 	flag.BoolVar(&o.full, "full", false, "compare the whole page, not just the viewport")
 	flag.Float64Var(&o.maxHeight, "max-height", 6000, "with -full: compare at most this many CSS px")
@@ -144,7 +144,8 @@ func main() {
 	flag.IntVar(&o.jobs, "j", 1, "pages compared at once, each with its own Chrome")
 	flag.StringVar(&o.jsonOut, "json", "", "append each page's results to this JSON Lines file")
 	flag.BoolVar(&o.cssAudit, "css-audit", false, "with -snapshot: parse every style sheet in both browsers and list the rules\nand declarations Chrome keeps and scout drops")
-	flag.StringVar(&o.base, "base", "", "with -report, compare matching results in this earlier JSON Lines file")
+	flag.StringVar(&dashboardDir, "dashboard", "", "write the interactive HTML report for a layout.sh run directory to stdout")
+	flag.StringVar(&o.base, "base", "", "compare matching results in this earlier JSON Lines file (-report) or directory (-dashboard)")
 	flag.StringVar(&o.report, "report", "", "summarize a -json results file: pages ranked by difference, the computed\nstyles that differ most, what the CSS audit found, scout's page errors")
 	flag.BoolVar(&o.quiet, "q", false, "print one summary line per page")
 	flag.BoolVar(&o.resume, "resume", false, "skip the pages the -json file already has results for (not failures)")
@@ -155,6 +156,12 @@ func main() {
 	}
 	flag.Parse()
 	font.FreeTypeSizes = runtime.GOOS == "linux" // (as the Chrome compared with)
+	if dashboardDir != "" {
+		if err := dashboard(os.Stdout, dashboardDir, o.base); err != nil {
+			fatal(err)
+		}
+		return
+	}
 	if o.report != "" {
 		if err := report(os.Stdout, o.report, o.base, o.top); err != nil {
 			fatal(err)
@@ -162,7 +169,7 @@ func main() {
 		return
 	}
 	if o.base != "" {
-		fatal(fmt.Errorf("-base requires -report"))
+		fatal(fmt.Errorf("-base requires -report or -dashboard"))
 	}
 	if o.from != "" {
 		o.snapshot = true
@@ -264,9 +271,20 @@ func skipDone(pages []listedPage, o options) []listedPage {
 	}
 	done := map[string]bool{}
 	for _, r := range results {
-		if r.Error == "" {
-			done[r.key()] = true
+		if r.Error != "" || r.key() != o.result(r.Page).key() {
+			continue
 		}
+		if o.from != "" {
+			b, err := os.ReadFile(filepath.Join(o.from, filepath.Base(r.Name)+"-snapshot.html"))
+			html := string(b)
+			if o.freeze {
+				html = freezeHTML(html)
+			}
+			if err != nil || snapshotID(html) != r.Snapshot {
+				continue
+			}
+		}
+		done[r.key()] = true
 	}
 	var out []listedPage
 	for _, p := range pages {
@@ -423,6 +441,29 @@ func compareOne(ctx context.Context, o options, ch *chrome, srv *server, page st
 	return compare(ctx, o, ch, srv, page)
 }
 
+// A saved page has no more scripts to run, but the first layout (or a
+// font override) can still start a font download. Don't compare a
+// fallback face against a loaded face just because a timer expired.
+func waitForFonts(ctx context.Context, timeout time.Duration, eval func(string) (string, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		status, err := eval(`(document.documentElement.offsetWidth, document.fonts.status)`)
+		if err != nil {
+			return err
+		}
+		if status == "loaded" {
+			return nil
+		}
+		if status != "loading" {
+			return fmt.Errorf("unexpected document.fonts.status %q", status)
+		}
+		if err := sleep(ctx, 16*time.Millisecond); err != nil {
+			return fmt.Errorf("waiting for fonts: %w", err)
+		}
+	}
+}
+
 // compare renders one page in both browsers and writes the results.
 func compare(ctx context.Context, o options, ch *chrome, srv *server, page string) (res pageResult, err error) {
 	res = o.result(page)
@@ -454,7 +495,7 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 		if o.freeze {
 			sn.html = freezeHTML(sn.html)
 		}
-		res.Snapshot = fmt.Sprintf("%x", sha256.Sum256([]byte(sn.html)))
+		res.Snapshot = snapshotID(sn.html)
 		if o.from == "" {
 			if err := os.WriteFile(filepath.Join(o.out, name+"-snapshot.html"), []byte(sn.html), 0o600); err != nil {
 				return res, err
@@ -513,6 +554,11 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 				return
 			}
 		}
+		if o.snapshot {
+			if pd.err = waitForFonts(ctx, o.timeout, pp.eval); pd.err != nil {
+				return
+			}
+		}
 		if o.freeze && !o.snapshot {
 			if _, pd.err = pp.eval(freezeJS); pd.err != nil {
 				return
@@ -540,6 +586,11 @@ func compare(ctx context.Context, o options, ch *chrome, srv *server, page strin
 		}
 		if o.font != "" {
 			if _, cd.err = ch.eval(ctx, fontJS(o.font)); cd.err != nil {
+				return
+			}
+		}
+		if o.snapshot {
+			if cd.err = waitForFonts(ctx, o.timeout, func(js string) (string, error) { return ch.eval(ctx, js) }); cd.err != nil {
 				return
 			}
 		}
@@ -695,6 +746,10 @@ const freezeCSS = "*, *::before, *::after { animation-duration: 0s !important; a
 
 var freezeJS = `(() => { const s = document.createElement('style'); s.textContent = ` + strconv.Quote(freezeCSS) +
 	`; (document.head || document.documentElement).append(s); return '' })()`
+
+func snapshotID(html string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(html)))
+}
 
 // freezeHTML puts freezeCSS at the start of a snapshot's <head>.
 func freezeHTML(html string) string {

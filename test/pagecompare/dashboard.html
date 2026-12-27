@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scout · Layout comparison</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f4;color:#1a2b2c;font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{margin:auto;max-width:1660px;padding:26px 3.5vw 60px}
+header,.bar,nav,.pair,.stats,.work,.tabs{display:flex;gap:12px;align-items:center}
+header,.bar{justify-content:space-between;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}
+h1{font-size:26px;letter-spacing:-.8px}
+h2{font-size:18px;letter-spacing:-.35px}
+h3{font-size:14px}
+small,.sub,.hint,.notes{font-size:12px;color:#536969}
+a{color:#006860;text-underline-offset:3px}
+nav,.tabs{gap:3px;padding:3px;background:#e3e9e6;border-radius:9px;flex-wrap:wrap}
+button,select,input{color:inherit;background:white;border:1px solid #d2dcda;border-radius:6px;font:inherit;padding:7px 11px}
+button,select,summary{cursor:pointer}
+nav button,.tabs button{background:transparent;border:0;font-size:13px;font-weight:600}
+[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #152e2d22;color:#005b50}
+button:hover{background:#f7fffc}
+.stats{align-items:stretch;margin:22px 0 12px;flex-wrap:wrap}
+.stats div,.panel{background:white;border-radius:12px;border:1px solid #dae1de;overflow:hidden}
+.stats div{flex:1;min-width:140px;padding:13px 17px}
+.stats strong,.stats small{display:block}
+.stats strong{font-size:25px;letter-spacing:-.6px;font-weight:620}
+.stats small:first-child{font-weight:550}
+.good{color:#007363}
+.bad{color:#a34013}
+.work{align-items:flex-start;gap:18px;margin-top:17px}
+.panel{flex:1;min-width:0}
+#left{flex:0 0 47%}
+.bar{padding:14px 16px}
+.bar input[type=search]{width:35%;min-width:112px}
+.bar label{display:flex;align-items:center;gap:5px}
+.scroll{max-height:65vh;overflow:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px;text-align:right}
+td,th{padding:9px 12px;border-top:1px solid #ecf0ee}
+td:first-child,th:first-child{text-align:left}
+th{position:sticky;top:0;background:#f2f5f3;color:#495d5c;font-size:12px;font-weight:600}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:#f4f8f7}
+tr[aria-selected=true]{background:#dcf3e9;box-shadow:inset 3px 0 #05796b}
+.notes{padding:12px 16px;border-top:1px solid #dae1de}
+#detail{padding:17px;overflow-wrap:anywhere}
+#detail .bar{padding:12px 0}
+#detail .sub{margin:4px 0 10px}
+.pair{align-items:flex-start;margin:10px 0}
+figure{margin:0;flex:1;min-width:0;text-align:center;border:1px solid #dde4e1;border-radius:7px;background:#f3f6f5;overflow:hidden}
+figcaption{font-weight:600;padding:7px;font-size:12px}
+img{display:block;max-width:100%;max-height:44vh;margin:auto}
+dl{display:grid;grid-template-columns:auto 1fr;margin:4px 0;gap:3px 15px;font-size:13px}
+dt{color:#536969}
+dd{margin:0;text-align:right}
+.examples{margin-top:12px;font-size:12px}
+article{padding:8px 0;border-top:1px solid #e4e8e6}
+code{font-size:12px}
+details{margin-top:20px;padding:15px 18px}
+summary{font-weight:600}
+details h3{margin-top:14px}
+.strip{display:flex;gap:8px;overflow:auto;margin-top:10px;padding-bottom:8px}
+.strip figure{flex:none}
+.strip img{height:175px}
+label{font-size:12px;color:#4b6161}
+:focus-visible{outline:3px solid #1c9085;outline-offset:-2px}
+@media(max-width:1050px){.work{display:block}.scroll{max-height:350px}#detail{margin-top:12px}}
+@media(max-width:580px){main{padding:18px 10px}.stats{gap:6px}.stats div{min-width:43%;padding:10px}.stats strong{font-size:21px}td,th{padding:8px}nav button{padding:6px}h1{font-size:22px}}
+</style>
+<main>
+<header><div><h1>Scout <span class="good">/</span> Layout comparison</h1><p id="caption" class="sub"></p></div>
+<nav aria-label="Mode"><button id="static">Saved pages</button><button id="load">Scripted loads</button><button id="slow" hidden>Slow fonts</button></nav></header>
+<div id="stats" class="stats"></div>
+<div class="bar" style="padding:0">
+ <div class="tabs" id="sizes" aria-label="Viewport"></div>
+ <label><input id="clean" type="checkbox"> Hide rows with missing requests or DOM mismatches</label>
+</div>
+<div class="work">
+<section id="left" class="panel">
+ <div class="bar"><input id="search" type="search" placeholder="Filter sites" aria-label="Filter sites">
+ <select id="order" aria-label="Sort by"></select></div>
+ <div class="scroll"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div>
+ <p class="notes" id="method"></p>
+</section>
+<section id="detail" class="panel" aria-live="polite"></section>
+</div>
+<div id="nav"></div>
+<details class="panel"><summary>How to read these results</summary>
+<p>Both sizes use a desktop profile at device scale 1. The narrow viewport tests responsive layout. It does not emulate a phone. An element counts once when its size or position relative to its parent differs by more than 2 CSS pixels. A box counts as in view when it intersects either viewport and its style allows it to be seen. Other elements can still cover or clip it.</p>
+<p>The two browsers render the same saved HTML in the first view. Pixel percentages include rendering differences such as glyph edges. Scripted runs can produce different DOMs, consent dialogs and animations. The movement sample uses the largest change on either axis between consecutive animation frames for the same element. It excludes changes up to 2 CSS pixels, resets on scroll, and is separate from CLS. A dash means no measurement.</p>
+<p>Before and after values require matching URLs, viewports, profiles, response archives, and saved HTML when present. The filters apply to the totals above. Select a row for screenshots and examples. Click any screenshot for full size.</p>
+<p>Displacement measures the farthest a box moves from its first position while it stays visible. This shows gradual changes and helps compare browsers when one applies updates across several frames. Scrolling restarts this measurement.</p>
+<p><a href="static.md">Layout report</a> · <a href="load.md">Loading report</a><span id="slowLink" hidden> · <a href="slow.md">Slow fonts report</a></span></p>
+</details>
+</main>
+<script>
+const data = {{.}};
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => {
+  const n=document.createElement(tag);
+  if(text!=null) n.textContent=text;
+  if(cls) n.className=cls;
+  return n;
+};
+const name = r => {try {return new URL(r.Page).hostname.replace(/^www\./,"")} catch {return r.Page}};
+const link = (text,url) => {const a=el('a',text);a.href=url;a.target='_blank';a.rel='noopener';return a};
+const figure = (label,path) => {
+  const f=el('figure'),img=el('img'),a=link(null,path);
+  img.src=path;img.alt=label;img.loading='lazy';a.append(img);
+  f.append(el('figcaption',label),a);return f;
+};
+const sortLabels = {Visible:'Boxes in view',Pixels:'Pixel difference',Boxes:'All boxes',Growth:'Most regressions',Move:'Peak movement',Site:'Site name'};
+const load = s => s?.pairs ? s.move.px : null;
+const px = n => n==null?'—':n.toFixed(1)+' px';
+const pct = n => n==null?'—':n.toFixed(2)+'%';
+const flag = r => !r.Current || r.Current.Elements[0]!==r.Current.Elements[1] || [...r.Current.Requests,...r.Current.DOM].some(Boolean);
+const metric = (r,key) => key==='Move'?load(r.Current?.Scout)??-1:key==='Growth'?
+  (r.Before&&r.Current?r.Current.Visible-r.Before.Visible:-Infinity):r.Current?.[key]??-1;
+const sizeList = [...new Set((data.Rows??[]).map(r=>r.Viewport))];
+let mode='static',size='',picked='',picture='Scout';
+function switchMode(m) {
+  mode=m;
+  for (const id of ['static','load','slow']) $(id).setAttribute('aria-pressed',id===m);
+  $('order').replaceChildren();
+  for(const k of (m==='static'?['Visible','Boxes','Pixels','Growth','Site']:['Move','Pixels','Visible','Site'])) {
+    if(k==='Growth'&&!data.Base)continue;
+    $('order').add(new Option(sortLabels[k],k));
+  }
+  update();
+}
+if(data.Rows?.some(r=>r.Mode==='slow'))$('slow').hidden=$('slowLink').hidden=false;
+for(const m of ['static','load','slow'])$(m).onclick=()=>switchMode(m);
+for(const v of ['',...sizeList]){
+  const b=el('button',v?v.replace('x',' × '):'All sizes');
+  b.value=v;b.onclick=()=>{size=v;update()};$('sizes').append(b);
+}
+function update(){
+  for(const b of $('sizes').children)b.setAttribute('aria-pressed',b.value===size);
+  const term=$('search').value.toLowerCase(),sort=$('order').value;
+  const rows=(data.Rows??[]).filter(r=>r.Mode===mode&&(!size||r.Viewport===size)&&
+    (!flag(r)||!$('clean').checked)&&r.Page.toLowerCase().includes(term));
+  rows.sort((a,b)=>(sort==='Site'?0:metric(b,sort)-metric(a,sort))||a.Page.localeCompare(b.Page));
+  const ok=rows.filter(r=>r.Current), matched=ok.filter(r=>r.Before);
+  const current=ok.map(r=>r.Current), before=matched.map(r=>r.Before);
+  const stats=$('stats');stats.replaceChildren();
+  const short=mode==='static';
+  $('caption').textContent=new Set(rows.map(r=>r.Page)).size+' pages · '+ok.length+' completed · '+(rows.length-ok.length)+' failed'+
+    (data.Base?' · '+matched.length+' matched to baseline':'');
+  const card=(label,fn,hint='')=>{
+    const box=el('div'),v=fn(current),was=before.length===ok.length&&before.length?fn(before):null;
+    box.append(el('small',label),el('strong',v),el('small',was==null?hint:'Previously '+was));stats.append(box);
+  };
+  const sum=(a,k)=>a.reduce((n,x)=>n+x[k],0);
+  if(short) {
+    card('Boxes differing in view',a=>sum(a,'Visible'),'Over 2 CSS pixels');
+    card('No differences in view',a=>a.filter(p=>!p.Visible).length+' / '+a.length);
+    card('All differing boxes',a=>sum(a,'Boxes'),'Including hidden content');
+    card('Mean pixel difference',a=>a.length?pct(sum(a,'Pixels')/a.length):'—');
+  }else {
+    const sampled=a=>a.filter(p=>p.Scout?.pairs&&p.Chrome?.pairs);
+    card('Paired loading samples',a=>sampled(a).length+' / '+a.length);
+    card('No step over 2 px in Scout',a=>sampled(a).filter(p=>!p.Scout.moves).length);
+    card('No step over 2 px in Chrome',a=>sampled(a).filter(p=>!p.Chrome.moves).length);
+    card('Larger moves in Scout',a=>sampled(a).filter(p=>load(p.Scout)>load(p.Chrome)+2).length,'Over Chrome by >2 px');
+  }
+  const head=el('tr');
+  for(const l of short?['Site','Width','Before','In view','All','Pixels']:['Site','Width','Before','Scout','Chrome',mode==='slow'?'From start':'Reload'])head.append(el('th',l));
+  $('head').replaceChildren(head);
+  $('rows').replaceChildren();
+  const key=r=>r.Page+' '+r.Viewport;
+  const selected=rows.find(r=>key(r)===picked)??rows[0];
+  for(const r of rows){
+    const tr=el('tr'),cur=r.Current,old=r.Before;
+    const warm=r.Scroll?.shifts?.find(s=>s.name==='reload');
+    const cells=short?[old?.Visible,cur?.Visible,cur?.Boxes,pct(cur?.Pixels)]:
+      [px(load(old?.Scout)),px(load(cur?.Scout)),px(load(cur?.Chrome)),px(mode==='slow'?(cur?.Scout?.pairs?cur.Scout.displacement?.px:null):load(warm))];
+    tr.append(el('td',name(r)+(flag(r)?' *':'')),el('td',r.Viewport.split('x')[0]));
+    for(const v of cells)tr.append(el('td',v??'—'));
+    if(old&&cur&&short&&cur.Visible!==old.Visible)tr.children[3].className=cur.Visible<old.Visible?'good':'bad';
+    tr.tabIndex=0;tr.title=r.Page;tr.setAttribute('aria-selected',selected===r);
+    tr.onclick=()=>{picked=key(r);for(const other of $('rows').children)other.setAttribute('aria-selected',tr===other);details(r)};
+    tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tr.click()}};
+    $('rows').append(tr);
+  }
+  $('method').textContent=(short?'Boxes are relative to each parent. Pixels show the difference from Chrome. ':
+    mode==='slow'?'Blick with a 180 ms extra font delay. Compare the largest single step with Scout’s displacement from the start. ':
+    'The columns show peak movement on load in CSS pixels. Reload uses Scout’s warm cache. ')+
+    '* Check missing requests, DOM differences or failed loads. Select a row for details.';
+  details(selected);
+}
+function phaseLabel(s){
+  if(s?.skipped)return s.skipped;
+  if(!s?.pairs)return 'Insufficient samples';
+  return (s.moves?px(s.move.px)+' move':'No step over 2 px')+(s.resizes?' · '+px(s.resize.px)+' resize':'')+' · '+s.frames+' frames';
+}
+function details(r){
+  const box=$('detail');box.replaceChildren();
+  if(!r){box.append(el('p','No pages match these filters.'));return}
+  const c=r.Current;
+  box.append(el('h2',name(r)+' · '+r.Viewport.replace('x',' × ')),el('p',r.Page,'sub'));
+  if(!c){box.append(el('p','The page failed to load. See the Markdown report for details.','bad'));return}
+  const path=encodeURIComponent(r.Viewport)+'/'+r.Mode+'/'+encodeURIComponent(r.Name);
+  const bar=el('div',null,'bar'),tabs=el('div',null,'tabs');
+  bar.append(tabs,link('Element report',path+'-boxes.txt'));box.append(bar);
+  const choices=r.Before?['Scout','Earlier Scout','Difference']:['Scout','Difference'];
+  if(!choices.includes(picture))picture='Scout';
+  for(const choice of choices){
+    const b=el('button',choice);b.setAttribute('aria-pressed',picture===choice);
+    b.onclick=()=>{picture=choice;details(r)};tabs.append(b);
+  }
+  const pair=el('div',null,'pair');
+  if(picture==='Difference'){
+    pair.append(figure('Scout · Chrome · Differences in red',path+'.png'));
+  }else{
+    const src=picture==='Scout'?path:data.Base+'/'+path;
+    pair.append(figure(picture,src+'-scout.png'),figure(picture==='Scout'?'Chrome':'Earlier Chrome',src+'-chrome.png'));
+  }
+  box.append(pair);
+  const dl=el('dl');
+  const field=(name,text,warn=false)=>dl.append(el('dt',name),el('dd',text,warn?'bad':''));
+  if(mode==='static'){
+    for(const [label,key] of [['Boxes in view','Visible'],['All boxes','Boxes'],['Text wrapping','Wraps'],['Pixel difference','Pixels']]){
+      const format=n=>key==='Pixels'?pct(n):n;
+      field(label,(r.Before?format(r.Before[key])+' → ':'')+format(c[key]));
+    }
+  }else {
+    for(const [engine,s] of [['Scout',c.Scout],['Chrome',c.Chrome]]){
+      field(engine+' load',phaseLabel(s));
+      if(s?.moves)field('Largest move',s.move.node+' at '+Math.round(s.move.at)+' ms');
+      if(s?.pairs&&s.displacement)field('From start',px(s.displacement.px)+(s.displacement.node?' · '+s.displacement.node:''));
+    }
+    if(mode==='load')for(const phase of ['scroll','reload']){
+      const sample=r.Scroll?.shifts?.find(s=>s.name===phase);
+      field('Scout '+phase,sample?phaseLabel(sample):'No result');
+    }
+    field('Script errors · Scout / Chrome',c.Exceptions.join(' / '));
+  }
+  field('Missing requests · Scout / Chrome',c.Requests.join(' / '),c.Requests.some(Boolean));
+  field('Elements · Scout / Chrome',c.Elements.join(' / '),c.Elements[0]!==c.Elements[1]);
+  field('Tag mismatches / Scout-only boxes',c.DOM.join(' / '),c.DOM.some(Boolean));
+  box.append(dl);
+  const ex=el('div',null,'examples');
+  if(r.Examples?.length){
+    ex.append(el('h3','First differing boxes'));
+    for(const d of r.Examples){
+      const a=el('article');
+      a.append(el('code',d.sel),el('span',d.visible?' · in view':' · outside view','sub'),
+        el('p','Scout '+d.scout.join(', ')+'   /   Chrome '+d.chrome.join(', ')));
+      if(d.styles?.length)a.append(el('p',d.styles.slice(0,2).join(' · '),'hint'));
+      ex.append(a);
+    }
+    ex.append(el('span','Each box shows x, y, width and height in CSS pixels.','hint'));
+  }else ex.append(el('strong','No matching boxes differ by more than 2 CSS pixels.','good'));
+  box.append(ex);
+}
+for(const n of data.Navigation??[]){
+  const part=el('details',null,'panel');
+  part.append(el('summary','Blick · '+n.Viewport.replace('x',' × ')+' · Navigation and first frames'));
+  const dl=el('dl');
+  for(const phase of n.Phases??[]) dl.append(el('dt',phase.name),el('dd',phaseLabel(phase)));
+  part.append(dl,el('p','Article → scroll → reload → homepage → back → forward. The strip shows composited frames from the initial article load.','sub'));
+  const strip=el('div',null,'strip');
+  for(const shot of n.Shots??[]){
+    const at=Number(shot.split('/').pop().split('-')[1].split('ms')[0]);
+    strip.append(figure(at+' ms',shot));
+  }
+  part.append(strip);$('nav').append(part);
+}
+$('search').oninput=update;$('clean').onchange=update;$('order').onchange=update;
+switchMode('static');
+</script>
+</html>

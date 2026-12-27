@@ -151,7 +151,7 @@ func (f *Font) GlyphAdvance(g uint16, size float64) float64 {
 	if err != nil {
 		return 0
 	}
-	return float64(adv) / 64 * size / f.upem
+	return (float64(adv)/64 + f.advanceDelta(g)) * size / f.upem
 }
 
 // VerticalAlternate returns the glyph the face's 'vert' feature

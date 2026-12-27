@@ -156,11 +156,15 @@ func (lc *lctx) metrics(st *Style) *fmetrics {
 	}
 	unit := func(v float64) float64 { return math.Floor(float64(float32(v))*64) / 64 } // (a float, then a LayoutUnit)
 	m.lh, m.normal = unit(m.lh), unit(fm.LineHeight)
-	// A text input resets a too-small line to normal. Test the
-	// integer line height against the font size, not the often much
-	// taller normal line of the particular face.
-	if st.LineHeightMin && math.Floor(m.lh) <= math.Round(size) {
-		m.lh = m.normal
+	if st.LineHeightMin {
+		// The input's editor uses normal to avoid clipping text in a
+		// short line. Blink also resets it for a percentage block size
+		// (even when indefinite) or a fixed one taller than the line.
+		line := math.Floor(m.lh)
+		height := st.Height
+		if line <= math.Round(size) || height.HasPct() || height.Fixed() && height.Px > line {
+			m.lh = m.normal
+		}
 	}
 	m.space = f.Advance(' ', size) + st.WordSpacing + st.LetterSpacing
 	if st.CentralBaseline() {

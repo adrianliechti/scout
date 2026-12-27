@@ -177,7 +177,7 @@ func (r *Run) arabic(c rune, n int, s string) (g Glyph, size int, kern, adv floa
 		kern = float64(f.kern.kern(r.prev, gi.g)) * scale
 	}
 	r.prev, r.prevFace = gi.g, f
-	adv = float64(gi.adv) * scale
+	adv = (float64(gi.adv) + f.advanceDelta(gi.g)) * scale
 	r.joinPrev = size == n && joinsNext(c) // (a lam-alef ends with an alef)
 	return g, size, kern, adv, true
 }
@@ -286,7 +286,7 @@ func (r *Run) Next(c rune) float64 {
 		}
 		return w + r.LetterSpacing
 	}
-	adv := float64(gi.adv)
+	adv := float64(gi.adv) + r.f.advanceDelta(gi.g)
 	if r.prev != 0 && !r.NoKern && r.f.kern.any {
 		adv += float64(r.f.kern.kern(r.prev, gi.g))
 	}
@@ -351,7 +351,7 @@ func (r *Run) Cluster(s string) (n int, w float64) {
 		}
 		return n, w + r.LetterSpacing
 	}
-	adv := float64(gi.adv)
+	adv := float64(gi.adv) + r.f.advanceDelta(gi.g)
 	if r.prev != 0 && !r.NoKern && r.f.kern.any {
 		adv += float64(r.f.kern.kern(r.prev, gi.g))
 	}
@@ -479,7 +479,7 @@ func (r *Run) emoji(s string, c rune, cn int, out []Glyph) (gs []Glyph, n int, a
 		if u.ign {
 			continue // a joiner or variation selector no ligature took
 		}
-		a := float64(u.adv) * scale
+		a := (float64(u.adv) + f.advanceDelta(u.g)) * scale
 		if u.g == 0 {
 			a = Fallback(c) * r.size
 		}
@@ -561,7 +561,7 @@ func (r *Run) ligatureAdvance(f *Font, scale float64, u ligUnit) (kern, adv floa
 		kern = float64(f.kern.kern(r.prev, u.g)) * scale
 	}
 	r.prev, r.prevFace = u.g, f
-	return kern, float64(u.adv)*scale + r.LetterSpacing + f.tracking(r.size)
+	return kern, (float64(u.adv)+f.advanceDelta(u.g))*scale + r.LetterSpacing + f.tracking(r.size)
 }
 
 // Kern returns the kerning between two runes at size px.
@@ -580,6 +580,17 @@ func (f *Font) Kern(a, b rune, size float64) float64 {
 		return 0
 	}
 	return float64(fa.kern.kern(ga, gb)) * fa.adjustedSize(size) / fa.upem
+}
+
+// SplitKerning reports whether the face setting c uses legacy 'kern'
+// pairs. HarfBuzz distributes these over both glyph advances, unlike
+// a GPOS adjustment to the first glyph.
+func (f *Font) SplitKerning(c rune) bool {
+	f.load()
+	if f.comp != nil {
+		f, _ = f.comp.pick(c)
+	}
+	return f.kern.legacy
 }
 
 // Advance returns the advance of a single rune at size px (no kerning).
@@ -602,7 +613,7 @@ func (f *Font) advance(c rune, size float64, track bool) float64 {
 	if gi.g == 0 {
 		return Fallback(c) * size
 	}
-	adv := float64(gi.adv) * f.advanceScale(size)
+	adv := (float64(gi.adv) + f.advanceDelta(gi.g)) * f.advanceScale(size)
 	if track {
 		adv += f.tracking(size)
 	}
@@ -737,7 +748,7 @@ func (r *Run) Glyph(c rune) (g Glyph, kern, adv float64) {
 	}
 	r.prev, r.prevFace = gi.g, f
 	g.ID = gi.g
-	adv = float64(gi.adv) * scale
+	adv = (float64(gi.adv) + f.advanceDelta(gi.g)) * scale
 	if hinted {
 		adv = math.Round(adv)
 	}

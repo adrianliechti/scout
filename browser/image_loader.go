@@ -124,6 +124,9 @@ func (l *imageLoader) update(c *Context, changed bool) {
 	var order []string // (document order, among equals)
 	var walk func(c *Context, off float64, depth int)
 	walk = func(c *Context, off float64, depth int) {
+		if c.page.liveFrame && off == 0 {
+			c.keepOptionalFallbacks()
+		}
 		c.missingImages(func(u string, use imageUse) {
 			use.dist += off
 			if use.lazy && use.dist > lazyImageMargin {

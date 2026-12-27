@@ -195,6 +195,36 @@ window.onload = () => { window.atLoad = widths(); };
 	}
 }
 
+// Both faces use the same glyphs. Hide GPOS in the second face so the
+// shaper uses the legacy kern table. A space and an A share the pair
+// adjustment in that face, changing min-content and the final wrapping.
+func TestMinContentLegacyKerning(t *testing.T) {
+	site := newFontSite(t, `<!doctype html><style>
+		@font-face {font-family: Modern; src:url(modern.ttf)}
+		@font-face {font-family: Legacy; src:url(legacy.ttf)}
+		div {font:32px/40px Modern; width:min-content; overflow-wrap:break-word}
+		.old {font-family:Legacy}
+	</style>
+	<div>x Apple</div><div class=old>x Apple</div><div class=old>TextA x</div>
+	<script>
+		window.R = {};
+		document.body.offsetWidth;
+		document.fonts.ready.then(() => R.done = true);
+	</script>`)
+	data := testFont(t, "LiberationSans-Regular")
+	legacy := bytes.Replace(data, []byte("GPOS"), []byte("GPOT"), 1)
+	site.files["a.test/modern.ttf"] = siteFile{typ: "font/ttf", body: data}
+	site.files["a.test/legacy.ttf"] = siteFile{typ: "font/ttf", body: legacy}
+	p := openDone(t, Options{LoadFonts: true, Transport: site}, "https://a.test/index.html")
+	got := eval(t, p, `Array.from(document.querySelectorAll('div'), el => {
+		const r = el.getBoundingClientRect();
+		return [Math.round(r.width * 10), r.height];
+	}).join()`)
+	if got != "818,80,810,120,792,80" {
+		t.Errorf("min-content widths in tenths of a pixel and heights = %s", got)
+	}
+}
+
 func TestFontFaceDescriptors(t *testing.T) {
 	_, p := newTestPage(t)
 	// unicode-range keeps its ranges (css-syntax-3 §7.1) and serializes
@@ -610,5 +640,63 @@ func TestSizeAdjustWithMetricOverrides(t *testing.T) {
 	}
 	if got := eval(t, p, `larger.style.fontSizeAdjust="none";`+sizes); got != "24,40,40px/20,33,40px/24,40,40px/24,40,40px" {
 		t.Errorf("removed adjustment: %s", got)
+	}
+}
+
+// An optional face that missed the first paint of its text may still
+// load successfully. It must not change the widths already on screen.
+func TestOptionalFontFirstPaint(t *testing.T) {
+	const html = `<!doctype html><style>
+ @font-face {font-family: Maybe; src:url(mono.ttf); font-display:optional}
+ @font-face {font-family: Always; src:url(mono.ttf); font-display:swap}
+ @font-face {font-family: Later; src:url(mono.ttf); font-display:optional}
+ body{margin:0; font:20px Arial}
+ </style>
+ <script>document.fonts.add(new FontFace('Scripted','url(mono.ttf)',{display:'optional'}))</script>
+ <span id=a style="font-family:Maybe,Arial">iiiiiiiiii</span>
+ <span id=b style="font-family:Always,Arial">iiiiiiiiii</span>
+ <span id=c>iiiiiiiiii</span>
+ <span id=d style="font-family:Scripted,Arial">iiiiiiiiii</span>
+ <span id=e style="font-family:Later,Arial;position:absolute;top:3000px">iiiiiiiiii</span>`
+	for _, early := range []bool{false, true} {
+		t.Run(map[bool]string{false: "late", true: "early"}[early], func(t *testing.T) {
+			p := fontNavigate(t, Options{LoadFonts: early}, newFontSite(t, html))
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if early {
+				// Complete the downloads after layout but before painting.
+				var pending []<-chan struct{}
+				if err := p.Do(func(c *Context) {
+					c.layoutTree()
+					pending = c.fontsPending()
+				}); err != nil {
+					t.Fatal(err)
+				}
+				waitFonts(ctx, pending)
+			}
+			cp := p.NewCompositor(nil)
+			frame, err := cp.Frame(CompositeOptions{Live: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cp.ReleaseFrame(frame)
+			if _, err := p.ScreenshotImage(ctx, ScreenshotOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Fields(fontWidths(t, p))
+			if len(got) != 5 || got[1] == got[2] || got[4] != got[1] {
+				t.Fatalf("swap, plain and previously offscreen widths: %v", got)
+			}
+			want := got[2]
+			if early {
+				want = got[1]
+			}
+			if got[0] != want || got[3] != want {
+				t.Errorf("CSS and FontFace widths %s and %s, want %s (all widths %v)", got[0], got[3], want, got)
+			}
+			if s := eval(t, p, `Array.from(document.fonts, f => f.status).sort().join(' ')`); s != "loaded loaded loaded loaded" {
+				t.Errorf("font status %s", s)
+			}
+		})
 	}
 }

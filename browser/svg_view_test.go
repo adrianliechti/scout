@@ -8,6 +8,59 @@ import (
 	"testing"
 )
 
+func TestSVGCalculatedLengths(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(400, 80)
+	loadHTML(t, p, `<!doctype html><style>body{margin:0}svg{display:block}</style>
+      <svg width="calc(50% - 5px)" height="40">
+        <rect x="2" y="1" width="calc(100% - 4px)" height="calc(100% - 2px)" fill="blue"/>
+      </svg>
+      <svg width="100" height="40">
+        <rect x="calc(10% - 3px)" y="2" width="min(85%, 40px)" height="max(20px, 80%)"/>
+        <rect y="35" width="calc(8 * 6)" height="2"/>
+      </svg>`)
+	check := func(want string) {
+		t.Helper()
+		got := eval(t, p, `Array.from(document.querySelectorAll("rect"),e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].join(" ")}).join(",")`)
+		if got != want {
+			t.Fatalf("rectangles %s, want %s", got, want)
+		}
+	}
+	check("2 1 191 38,7 42 40 32,0 75 48 2")
+	im, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, g, b, _ := im.At(192, 20).RGBA(); g != 0 || b != 65535 {
+		t.Errorf("expected blue at right edge, got %v", im.At(192, 20))
+	}
+	p.SetViewport(200, 80)
+	check("2 1 91 38,7 42 40 32,0 75 48 2")
+	for _, bad := range []string{"calc(100% - 4)", "calc(10px); fill:red", "calc(45deg)"} {
+		if got := cssSVGLength("width", bad); got != "0px" {
+			t.Errorf("invalid %q gave %q", bad, got)
+		}
+	}
+}
+
+func TestSVGRectUsedSize(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>body{margin:0}svg{display:block}</style>
+        <svg width="210" height="180" viewBox="0 0 140 120">
+          <rect x="2" y="3" width="50%" height="calc(100% - 24px)"/>
+          <rect x="2" y="3" width="0" height="10%"/>
+          <rect x="2" y="3" width="30%" height="50%" style="display:none"/>
+        </svg>`)
+	got := eval(t, p, `Array.from(document.querySelectorAll('rect'),e=>{
+        const s=getComputedStyle(e),b=e.getBBox(),r=e.getBoundingClientRect();
+        return [s.width,s.height,b.x,b.y,b.width,b.height,r.x,r.y,r.width,r.height].join(" ")
+    }).join(",")`)
+	const want = "70px 96px 2 3 70 96 3 4.5 105 144,0px 12px 0 0 0 0 0 0 0 0,30% 50% 0 0 0 0 0 0 0 0"
+	if got != want {
+		t.Errorf("SVG sizes %q, want %q", got, want)
+	}
+}
+
 // A viewBox alone gives a background image an aspect ratio. The icon
 // fits its positioning area even if its user coordinates are much larger.
 func TestSVGBackgroundAutoSize(t *testing.T) {

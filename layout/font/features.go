@@ -156,7 +156,7 @@ func (f *Font) derive() *Font {
 	g := &Font{file: f.file, class: f.class, bold: f.bold, ital: f.ital, embedded: f.embedded,
 		sf: f.sf, data: f.data, upem: f.upem, ascent: f.ascent, descent: f.descent, lineGap: f.lineGap,
 		xHeight: f.xHeight, capHeight: f.capHeight, avgCharWidth: f.avgCharWidth, maxCharWidth: f.maxCharWidth,
-		typoAscent: f.typoAscent, typoDescent: f.typoDescent, tall: f.tall, trak: f.trak, advUpem: f.advUpem,
+		typoAscent: f.typoAscent, typoDescent: f.typoDescent, tall: f.tall, trak: f.trak, advUpem: f.advUpem, advanceDeltas: f.advanceDeltas,
 		kern: f.kern, lig: f.lig, ccmp: f.ccmp, color: f.color, uvs: f.uvs, lazy: f.lazy, complex: f.complex,
 		overrides: f.overrides, dense: f.dense, other: map[rune]glyphInfo{}}
 	g.once.Do(func() {})

@@ -116,7 +116,8 @@ type Font struct {
 
 	// advUpem is the units per em of glyph advances: upem, or the ppem of
 	// the bitmap strike a font without outlines takes them from (color.go)
-	advUpem float64
+	advUpem       float64
+	advanceDeltas []float32 // HVAR fractions lost in the static instance's hmtx
 
 	// dense rune table for runes < denseRunes: glyph index and advance
 	dense []glyphInfo
@@ -418,6 +419,13 @@ func (f *Font) parseData(data []byte) error {
 		f.kern = kernTable{} // (its units would be the strike's)
 	}
 	return nil
+}
+
+func (f *Font) advanceDelta(g uint16) float64 {
+	if int(g) < len(f.advanceDeltas) {
+		return float64(f.advanceDeltas[g])
+	}
+	return 0
 }
 
 // glyphAdvance returns the advance of glyph g in the units of advUpem: a

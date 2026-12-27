@@ -63,22 +63,24 @@ const (
 
 // webFace is one face of a family: an @font-face rule or a FontFace.
 type webFace struct {
-	overrides  *font.Overrides
-	adjusted   map[*font.Font]*font.Font // by instance of a face with metric overrides
-	family     string                    // case-folded
-	wmin, wmax int                       // the font-weight range it covers
-	weightAuto bool                      // no font-weight: a variable font's own range
-	stretch    [2]float64
-	style      int
-	ranges     [][2]rune // unicode-range; nil: every character
-	srcs       []fontSrc
-	referrer   string // the style sheet's URL, or the document's
-	status     faceStatus
-	font       *font.Font
-	waiters    []func()
-	wanted     bool     // queued in webFonts.wanted (under wantMu)
-	rule       *cssRule // an @font-face rule's
-	version    int      // of the rule's declarations, as read
+	overrides    *font.Overrides
+	adjusted     map[*font.Font]*font.Font // by instance of a face with metric overrides
+	family       string                    // case-folded
+	wmin, wmax   int                       // the font-weight range it covers
+	weightAuto   bool                      // no font-weight: a variable font's own range
+	optional     bool                      // font-display:optional
+	keepFallback bool                      // text already painted while this optional face was loading
+	stretch      [2]float64
+	style        int
+	ranges       [][2]rune // unicode-range; nil: every character
+	srcs         []fontSrc
+	referrer     string // the style sheet's URL, or the document's
+	status       faceStatus
+	font         *font.Font
+	waiters      []func()
+	wanted       bool     // queued in webFonts.wanted (under wantMu)
+	rule         *cssRule // an @font-face rule's
+	version      int      // of the rule's declarations, as read
 	// obj is the FontFace of a face added to document.fonts, and of a
 	// rule's once document.fonts listed it (faceObject). It follows the
 	// face's loading (webFonts.watch).
@@ -242,6 +244,7 @@ func (c *Context) parseFontFaceRule(r *cssRule) *webFace {
 		}
 	}
 	f.style = parseFaceStyle(r.decls.get("font-style"))
+	f.optional = strings.EqualFold(strings.TrimSpace(r.decls.get("font-display")), "optional")
 	f.overrides = fontOverrides(r.decls.get("size-adjust"), r.decls.get("ascent-override"),
 		r.decls.get("descent-override"), r.decls.get("line-gap-override"))
 	if v := r.decls.get("unicode-range"); v != "" {
@@ -952,7 +955,7 @@ func (c *Context) installFontNatives(n *js.Object) {
 		c.loadFaceSrc(f, 0)
 		return js.Undefined
 	})
-	// fontAdd(face, family, weight, style, unicodeRange, handle, src, size, ascent, descent, gap): adds
+	// fontAdd(face, family, weight, style, unicodeRange, handle, src, size, ascent, descent, gap, display): adds
 	// (or updates) a FontFace of document.fonts. Without a handle the face
 	// loads from src when text needs it.
 	def("fontAdd", func(call *js.Call) js.Value {
@@ -973,6 +976,7 @@ func (c *Context) installFontNatives(n *js.Object) {
 		f.ranges, _ = parseUnicodeRange(call.String(4))
 		f.overrides = fontOverrides(call.String(7), call.String(8), call.String(9), call.String(10))
 		f.adjusted = nil
+		f.optional = strings.EqualFold(strings.TrimSpace(call.String(11)), "optional")
 		if fo := fontOfHandle(call.Arg(5)); fo != nil {
 			f.font, f.status = fo, faceLoaded
 			wf.opticalSizes(f)
@@ -1254,6 +1258,10 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 			if f.status == faceFailed {
 				continue
 			}
+			if f.keepFallback && f.optional {
+				loading = true
+				continue
+			}
 			p := font.Part{Ranges: fontRanges(f.ranges)}
 			if f.status == faceLoaded {
 				p.Font = c.fontInstance(f, float64(weight), k.stretch, k.axes)
@@ -1278,7 +1286,7 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 			return old.font
 		}
 		comp = font.NewComposite(parts, fb, std.oblique)
-	} else if len(parts) > 0 || features.adjust.metric != "" {
+	} else if len(parts) > 0 || loading || features.adjust.metric != "" {
 		// Until a web font loads, Chrome sets its text in the families
 		// after it ("Roboto, 'Courier New'": Courier New; no other family:
 		// the default serif), and scout does too. Without LoadFonts the fonts
@@ -1539,6 +1547,57 @@ func (c *Context) fontsAfterLayout() {
 	wf.wantMu.Unlock()
 	if n > 0 {
 		c.fontsStart()
+	}
+}
+
+// keepOptionalFallbacks remembers optional faces whose text was painted
+// with a fallback. A later download still fulfills FontFace.loaded, but
+// cannot move that text. Measuring a box or preloading a face alone does
+// not count as painting.
+func (c *Context) keepOptionalFallbacks() {
+	wf := c.webfonts
+	if wf == nil || wf.pending == 0 || c.layoutCache == nil {
+		return
+	}
+	pending := func(f *webFace) bool {
+		return f != nil && f.optional && !f.keepFallback && f.status == faceLoading
+	}
+	if !slices.ContainsFunc(wf.css, pending) && !slices.ContainsFunc(wf.added, pending) {
+		return
+	}
+	vw, vh := c.viewport()
+	for _, it := range c.layoutCache.tree.DisplayList() {
+		if it.Kind != layout.ItemText || it.Box.Style == nil {
+			continue
+		}
+		k, ok := wf.keyOf[it.Box.Style.Face]
+		if !ok {
+			continue
+		}
+		e := wf.comps[k]
+		if e == nil {
+			continue
+		}
+		r := it.Xform.Rect(it.Rect())
+		if it.Clipped {
+			r = r.Intersect(it.Clip)
+		}
+		v := c.toViewport(it.Box, r)
+		if r.Empty() || v.x >= vw || v.y >= vh || v.x+v.w <= 0 || v.y+v.h <= 0 {
+			continue
+		}
+		for _, part := range e.sig {
+			f := part.face
+			if !pending(f) {
+				continue
+			}
+			for _, ch := range it.Box.Frags[it.Frag].Text {
+				if f.covers(ch) {
+					f.keepFallback = true
+					break
+				}
+			}
+		}
 	}
 }
 

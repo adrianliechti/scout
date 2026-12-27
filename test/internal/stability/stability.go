@@ -27,20 +27,21 @@ type Change struct {
 }
 
 type Trace struct {
-	Pairs   int    `json:"pairs"`
-	Frames  int    `json:"frames"`
-	Seen    int    `json:"seen"`
-	Moves   int    `json:"moves"`
-	Resizes int    `json:"resizes"`
-	Move    Change `json:"move"`
-	Resize  Change `json:"resize"`
+	Pairs        int     `json:"pairs"`
+	Frames       int     `json:"frames"`
+	Seen         int     `json:"seen"`
+	Moves        int     `json:"moves"`
+	Resizes      int     `json:"resizes"`
+	Move         Change  `json:"move"`
+	Resize       Change  `json:"resize"`
+	Displacement *Change `json:"displacement,omitempty"`
 }
 
 func (t Trace) String() string {
 	if t.Pairs == 0 {
 		return "insufficient samples"
 	}
-	if t.Moves == 0 && t.Resizes == 0 {
+	if t.Moves == 0 && t.Resizes == 0 && (t.Displacement == nil || t.Displacement.Pixels == 0) {
 		return fmt.Sprintf("stable (%d frames)", t.Frames)
 	}
 	change := func(c Change) string {
@@ -49,7 +50,11 @@ func (t Trace) String() string {
 		}
 		return fmt.Sprintf("%.1fpx %s", c.Pixels, c.Node)
 	}
-	return fmt.Sprintf("moved %s, resized %s (%d frames)", change(t.Move), change(t.Resize), t.Frames)
+	move := change(t.Move)
+	if t.Displacement != nil && t.Displacement.Pixels > t.Move.Pixels {
+		move += ", displaced " + change(*t.Displacement) + " from start"
+	}
+	return fmt.Sprintf("moved %s, resized %s (%d frames)", move, change(t.Resize), t.Frames)
 }
 
 // Read collects a summary of the samples and optionally starts a new interval.

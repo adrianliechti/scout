@@ -279,7 +279,7 @@ func (r *Run) complexSpace() (Glyph, float64, bool) {
 	if seg != nil {
 		gl.Bold, gl.Oblique = seg.Bold, seg.Oblique
 	}
-	adv := float64(a)*f.advanceScale(r.size) + r.LetterSpacing + r.WordSpacing + f.tracking(r.size)
+	adv := (float64(a)+f.advanceDelta(g))*f.advanceScale(r.size) + r.LetterSpacing + r.WordSpacing + f.tracking(r.size)
 	r.prev, r.prevFace, r.last, r.joinLast = 0, nil, ' ', joinU
 	return gl, adv, true
 }
@@ -394,7 +394,9 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript, jc joi
 			}
 			sp.glyphs[k] = Glyph{Font: f, ID: g.gid, Bold: bold, Oblique: oblique,
 				X: x + float64(g.xOff)*scale + track/2, Y: -float64(g.yOff) * scale}
-			x += float64(g.xAdv) * scale
+			if g.xAdv != 0 { // preserve zero advances for marks
+				x += (float64(g.xAdv) + f.advanceDelta(g.gid)) * scale
+			}
 		}
 		off := int(gs[i].cluster)
 		if len(sp.clusters) > 0 {

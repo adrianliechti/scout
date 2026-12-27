@@ -11,7 +11,8 @@
   ];
   let dirty = true, nodes = [], last = new Map(), x, y, raf;
   const watch = groups.map(([query]) => query).join(",");
-  let stats = {frames: 0, pairs: 0, seen: 0, moves: 0, resizes: 0};
+  const empty = () => ({frames: 0, pairs: 0, seen: 0, moves: 0, resizes: 0, displacement: {px: 0}});
+  let stats = empty();
   const observer = new MutationObserver(() => { dirty = true; });
   observer.observe(document, {childList: true, subtree: true});
   const name = el => (el.localName + (el.id ? '#' + el.id : '') +
@@ -49,10 +50,21 @@
       if (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.bottom <= 0 ||
           r.left >= w || r.top >= h || !el.checkVisibility(visible)) continue;
       const to = [r.x, r.y, r.width, r.height];
-      next.set(el, to);
-      const from = last.get(el);
-      if (!from) continue;
+      const track = last.get(el);
+      if (!track) {
+        next.set(el, {first: to, rect: to});
+        continue;
+      }
+      const {first, rect: from} = track;
+      track.rect = to;
+      next.set(el, track);
       paired = true;
+      // Two font swaps can move an element in one frame in one engine
+      // and in two in another. Also compare against its first position
+      // in this uninterrupted sequence of visible, unscrolled frames.
+      const offset = Math.max(Math.abs(to[0]-first[0]), Math.abs(to[1]-first[1]));
+      if (offset > 2 && offset > stats.displacement.px)
+        stats.displacement = {px:offset, at:now, node:name(el), from:first, to};
       const move = Math.max(Math.abs(to[0]-from[0]), Math.abs(to[1]-from[1]));
       // Ignore growth past the viewport, e.g. an article gaining
       // paragraphs several screens down.
@@ -82,7 +94,7 @@
   Object.defineProperty(window, '__scoutLayoutSamples', {value: keep => {
     const result = JSON.stringify(stats);
     if (keep) {
-      stats = {frames:0, pairs:0, seen:0, moves:0, resizes:0};
+      stats = empty();
       last.clear();
     } else {
       cancelAnimationFrame(raf);
