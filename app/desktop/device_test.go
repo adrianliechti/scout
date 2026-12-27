@@ -13,9 +13,9 @@ import (
 )
 
 func TestDesktopUserAgent(t *testing.T) {
-	want := "Mozilla/5.0 (Macintosh) Scout/1.0.0 (like Chrome/159.0.0.0, WebKit/537.36)"
+	want := "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Scout/1.0.0 Safari/605.1.15 (like Chrome/159.0.0.0)"
 	if runtime.GOOS == "windows" {
-		want = "Mozilla/5.0 (Windows NT 10.0) Scout/1.0.0 (like Chrome/159.0.0.0, WebKit/537.36)"
+		want = "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/605.1.15 Scout/1.0.0 Safari/605.1.15 (like Chrome/159.0.0.0)"
 	}
 	for _, value := range []string{"", "  ", "invalid\r\nInjected: header"} {
 		t.Setenv("SCOUT_USER_AGENT", value)

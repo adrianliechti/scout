@@ -314,10 +314,15 @@ visits and runs. Set `SCOUT_CACHE` to use another directory, or
 
 ### What pages see of the computer
 
-Scout identifies itself as `Mozilla/5.0 (Macintosh) Scout/1.0.0` on macOS
-and `Mozilla/5.0 (Windows NT 10.0) Scout/1.0.0` on Windows. It appends
-`(like Chrome/159.0.0.0, WebKit/537.36)` so Teams and Jitsi recognize the
-browser. Scout keeps its own engine and omits Chromium client hints.
+Scout identifies itself as
+`Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Scout/1.0.0 Safari/605.1.15 (like Chrome/159.0.0.0)`
+on macOS, and with `(Windows NT 10.0)` on Windows. Like Chrome and Edge, it
+has the `AppleWebKit` and `Safari` tokens only for compatibility: without
+them Google serves old versions of its home page and sign-in. WebKit has
+said `605.1.15` since 2018, whatever its version. The comment at the end is for
+Teams. Scout keeps its own engine and omits Chromium client hints. It
+doesn't pose as Chrome, which
+[Google sign-in rejects](https://developers.googleblog.com/2020/08/guidance-for-our-effort-to-block-less-secure-browser-and-apps.html).
 On Windows 11, Scout keeps `Windows NT 10.0` for compatibility,
 [as Edge does](https://learn.microsoft.com/en-us/microsoft-edge/web-platform/user-agent-guidance/).
 Sites such as Google Accounts use the browser identity to choose a
