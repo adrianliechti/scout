@@ -209,6 +209,71 @@ func TestInlineSVGMeasuredScene(t *testing.T) {
 	}
 }
 
+// An animated gradient makes an image in each frame. Those must not fill a
+// cache, nor drop what every frame uses.
+func TestCacheOfAnimation(t *testing.T) {
+	const limit = 64 * 4 * 100 * 100 // 64 images
+	c := NewCache(limit)
+	made := map[int]int{}
+	get := func(key int) {
+		c.get(cacheKey{sig: uint64(key), w: 100, h: 100}, nil, func() *image.RGBA {
+			made[key]++
+			return image.NewRGBA(image.Rect(0, 0, 100, 100))
+		})
+	}
+	for frame := range 200 {
+		c.NextFrame()
+		for still := range 10 {
+			get(still)
+		}
+		get(1000 + frame) // in two tiles
+		get(1000 + frame)
+	}
+	for key, n := range made {
+		if n != 1 {
+			t.Errorf("image %d made %d times", key, n)
+		}
+	}
+	if c.Len() > 10+64/4+1 {
+		t.Errorf("%d entries", c.Len())
+	}
+	// what comes back in a later frame is known, but not what is new
+	k := cacheKey{sig: 5000, w: 1, h: 1}
+	if c.known(k) || c.known(k) {
+		t.Error("known in its first frame")
+	}
+	if c.NextFrame(); !c.known(k) {
+		t.Error("not known in the next frame")
+	}
+	for i := range 2000 {
+		c.NextFrame()
+		c.known(cacheKey{sig: uint64(10000 + i), w: 1, h: 1})
+	}
+	if len(c.asked) > 256 {
+		t.Errorf("%d keys asked for are kept", len(c.asked))
+	}
+	// one frame may need more than that share
+	c.Clear()
+	clear(made)
+	c.NextFrame()
+	for range 2 {
+		for key := range 40 {
+			get(key)
+		}
+	}
+	for key, n := range made {
+		if n != 1 {
+			t.Errorf("image %d made %d times in a frame", key, n)
+		}
+	}
+	for key := range 100 {
+		get(key)
+	}
+	if c.size > limit || c.Len() > 64 {
+		t.Errorf("%d entries of %d bytes", c.Len(), c.size)
+	}
+}
+
 // Painting a scrolling strip on several tiles should share its gradient
 // and the scaled still image. Mutable images must still be read afresh.
 func TestRepaintCache(t *testing.T) {

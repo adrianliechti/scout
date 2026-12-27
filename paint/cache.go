@@ -3,6 +3,7 @@ package paint
 import (
 	"container/list"
 	"image"
+	"maps"
 	"math"
 	"reflect"
 	"sync"
@@ -22,6 +23,12 @@ type Cache struct {
 	used    list.List                  // the entry used last first
 	size    int                        // bytes of the entries made
 	limit   int
+	// Entries that only the frame that made them used, the last first: an
+	// animated gradient makes one in each frame. They get a small share.
+	fresh     list.List
+	freshSize int
+	frame     int
+	asked     map[cacheKey]int // when known was first asked
 	// the signatures repeated was asked for last, and where the next goes
 	recent [64]uint64
 	next   int
@@ -57,6 +64,9 @@ type cacheEntry struct {
 	img  *image.RGBA
 	alph *image.Alpha // (of a mask, in place of img)
 	size int          // set once the image is made (Cache.mu)
+	// the frame that made it, and whether another one used it
+	frame int
+	kept  bool
 }
 
 // cacheLimit is the default size of a Cache. Images of a screen at two
@@ -76,12 +86,60 @@ func NewCache(limit int) *Cache {
 	return &Cache{limit: limit}
 }
 
+// NextFrame tells the cache that what is painted from now on belongs to
+// another frame.
+func (c *Cache) NextFrame() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.frame++
+}
+
+// known reports whether k was asked about in an earlier frame: what it is
+// made from stays, and is worth an entry.
+func (c *Cache) known(k cacheKey) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.frame == 0 || c.entries[k] != nil {
+		return true // (0: nobody tells frames apart)
+	}
+	at, ok := c.asked[k]
+	if ok && at != c.frame {
+		delete(c.asked, k)
+		return true
+	}
+	if !ok {
+		if len(c.asked) >= 256 {
+			maps.DeleteFunc(c.asked, func(_ cacheKey, at int) bool { return at < c.frame-1 })
+		}
+		if c.asked == nil {
+			c.asked = map[cacheKey]int{}
+		}
+		c.asked[k] = c.frame
+	}
+	return false
+}
+
+// drop removes an entry (with c.mu held).
+func (c *Cache) drop(el *list.Element) {
+	e := el.Value.(*cacheEntry)
+	if e.kept {
+		c.used.Remove(el)
+	} else {
+		c.fresh.Remove(el)
+		c.freshSize -= e.size
+	}
+	delete(c.entries, e.key)
+	c.size -= e.size
+}
+
 // Clear drops all entries.
 func (c *Cache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries, c.size = nil, 0
+	c.entries, c.size, c.freshSize = nil, 0, 0
+	c.fresh.Init()
 	clear(c.recent[:])
+	clear(c.asked)
 	c.used.Init()
 }
 
@@ -126,10 +184,16 @@ func (c *Cache) entry(k cacheKey, keep any, mk func(*cacheEntry) int) *cacheEntr
 		if c.entries == nil {
 			c.entries = map[cacheKey]*list.Element{}
 		}
-		el = c.used.PushFront(&cacheEntry{key: k, keep: keep})
+		el = c.fresh.PushFront(&cacheEntry{key: k, keep: keep, frame: c.frame})
 		c.entries[k] = el
-	} else {
+	} else if e := el.Value.(*cacheEntry); e.kept {
 		c.used.MoveToFront(el)
+	} else if e.frame != c.frame {
+		c.fresh.Remove(el)
+		c.freshSize -= e.size
+		e.kept = true
+		el = c.used.PushFront(e)
+		c.entries[k] = el
 	}
 	c.mu.Unlock()
 	e := el.Value.(*cacheEntry)
@@ -137,17 +201,30 @@ func (c *Cache) entry(k cacheKey, keep any, mk func(*cacheEntry) int) *cacheEntr
 		size := mk(e)
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if c.entries[k] != el {
+		if el := c.entries[k]; el == nil || el.Value != any(e) {
 			return // (dropped meanwhile)
 		}
 		e.size = size
 		c.size += e.size
-		for c.size > c.limit && c.used.Len() > 1 {
-			last := c.used.Back()
-			old := last.Value.(*cacheEntry)
-			c.used.Remove(last)
-			delete(c.entries, old.key)
-			c.size -= old.size
+		if !e.kept {
+			c.freshSize += e.size
+		}
+		for c.freshSize > c.limit/4 {
+			last := c.fresh.Back()
+			if last.Value.(*cacheEntry).frame == c.frame {
+				break
+			}
+			c.drop(last)
+		}
+		for c.size > c.limit && len(c.entries) > 1 {
+			last := c.fresh.Back()
+			if last == nil || last.Value == any(e) {
+				last = c.used.Back()
+			}
+			if last == nil || last.Value == any(e) {
+				break
+			}
+			c.drop(last)
 		}
 	})
 	return e

@@ -657,7 +657,7 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			scaleBilinear(tile, tile.Rect, tile.Rect, img, 255, true)
 			return tile
 		}
-		var tile, layer *image.RGBA
+		var tile, layer, own *image.RGBA // (own: a layer of the pool)
 		svg, isSVG := img.(*SVG)
 		switch {
 		case isSVG:
@@ -668,10 +668,13 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			} else {
 				tile = mk()
 			}
-		case single && (p.opt.Cache == nil || itw*ith > repaintLimit):
-			// (a gradient over a long page: only what is painted of it)
-			layer = gradientImage(l.Gradient, itw, ith, p.s, ar.Sub(image.Pt(ix0, iy0)))
-			layer.Rect = ar
+		case single && (p.opt.Cache == nil || itw*ith > repaintLimit || !p.opt.Cache.known(gradientKey(l.Gradient, itw, ith, p.s))):
+			// Only what is painted of a gradient over a long page, or of
+			// one that is new: an animation has another in each frame.
+			own = takeLayer(ar.Sub(image.Pt(ix0, iy0)))
+			drawGradient(own, l.Gradient, itw, ith, p.s)
+			own.Rect = ar
+			layer = own
 		default:
 			tile = p.cache(true).get(gradientKey(l.Gradient, itw, ith, p.s), nil, mk)
 		}
@@ -689,8 +692,10 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			}
 		}
 		var mask image.Image
+		var round *image.Alpha
 		if !crad.zero() {
-			mask = p.roundedMask(ar, clip, crad)
+			round = p.roundMask(takeMask(ar), clip, crad)
+			mask = round
 		}
 		if p.alpha < 1 {
 			if mask == nil {
@@ -706,6 +711,10 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			draw.DrawMask(dst, ar, layer, ar.Min, mask, ar.Min, draw.Over)
 		default:
 			draw.Draw(dst, ar, layer, ar.Min, draw.Over)
+		}
+		giveMask(round)
+		if own != nil {
+			giveLayer(own)
 		}
 	}
 }
@@ -937,13 +946,19 @@ func roundParts(r frect, rad radii, clip image.Rectangle) (corners [4]image.Rect
 // roundedMask rasterizes a rounded rectangle into an alpha mask covering
 // bounds.
 func (p *painter) roundedMask(bounds image.Rectangle, r frect, rad radii) *image.Alpha {
+	return p.roundMask(image.NewAlpha(bounds), r, rad)
+}
+
+// roundMask is roundedMask into m, a transparent mask of the bounds. It
+// may return another one.
+func (p *painter) roundMask(m *image.Alpha, r frect, rad radii) *image.Alpha {
+	bounds := m.Rect
 	pa := path{ops: p.roundOps}
 	pa.roundRect(r, rad, false)
 	cs, rest, ok := roundParts(r, rad, bounds)
 	if !ok {
 		return p.maskPath(bounds, &pa)
 	}
-	m := image.NewAlpha(bounds)
 	for _, a := range rest {
 		if a.Empty() {
 			continue
@@ -1295,8 +1310,15 @@ func blinkLight(c color.NRGBA) color.NRGBA {
 // the device scale factor (px lengths are CSS px).
 func gradientImage(g *layout.Gradient, w, h int, scale float64, r image.Rectangle) *image.RGBA {
 	img := image.NewRGBA(r)
+	drawGradient(img, g, w, h, scale)
+	return img
+}
+
+// drawGradient is gradientImage into img, a transparent image of the part.
+func drawGradient(img *image.RGBA, g *layout.Gradient, w, h int, scale float64) {
+	r := img.Rect
 	if len(g.Stops) == 0 || r.Empty() {
-		return img
+		return
 	}
 	fw, fh := float64(w), float64(h)
 	cx, cy := fw/2, fh/2
@@ -1328,7 +1350,7 @@ func gradientImage(g *layout.Gradient, w, h int, scale float64, r image.Rectangl
 	if g.Radial && (rx <= 0 || ry <= 0) {
 		// a degenerate ending shape: the last color everywhere
 		draw.Draw(img, img.Bounds(), image.NewUniform(premul(stops[len(stops)-1].Color)), image.Point{}, draw.Src)
-		return img
+		return
 	}
 	// a lookup table of 1024 colors along the gradient line
 	const n = 1024
@@ -1397,11 +1419,16 @@ func gradientImage(g *layout.Gradient, w, h int, scale float64, r image.Rectangl
 		default:
 			for x := range r.Dx() {
 				a := math.Atan2(float64(r.Min.X+x)+0.5-cx, -py) - from
-				put(row[4*x:4*x+4], &lut[index(math.Mod(a/(2*math.Pi)+2, 1))])
+				t := a/(2*math.Pi) + 2
+				if t >= 0 {
+					t -= math.Floor(t) // (math.Mod is slow)
+				} else {
+					t = math.Mod(t, 1)
+				}
+				put(row[4*x:4*x+4], &lut[index(t)])
 			}
 		}
 	}
-	return img
 }
 
 // radialRadii returns the radii of a radial gradient's ending shape

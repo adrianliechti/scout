@@ -147,8 +147,9 @@ func ancestorClip(b *layout.Box, r layout.Rect) (layout.Rect, bool) {
 
 // framePartImage paints a part of the document of frame element n at its
 // content box's size, as frameImage paints all of it. The parts after the
-// first leave out the document's canvas: they go over its video.
-func (c *Context) framePartImage(n *html.Node, part framePart, scale float64) image.Image {
+// first leave out the document's canvas: they go over its video. The image
+// is one of buffers.
+func (c *Context) framePartImage(n *html.Node, part framePart, scale float64, buffers *frameBuffers) image.Image {
 	cc := part.cc
 	if cc == nil || cc.disposed {
 		return nil
@@ -197,12 +198,12 @@ func (c *Context) framePartImage(n *html.Node, part framePart, scale float64) im
 	items = append(items, list[start:end]...)
 	ly := cc.lyState()
 	sx, sy := cc.windowScroll()
-	images := cc.paintImages(nil, scale, 1, nil)
+	images := cc.paintImages(nil, scale, 1, buffers)
 	bg := frameCanvas(b, tree)
 	if part.from != nil {
 		bg = color.NRGBA{} // (over the video)
 	}
-	return paint.Paint(tree, paint.Options{
+	opt := paint.Options{
 		Clip:       layout.Rect{X: sx, Y: sy, W: cb.W, H: cb.H},
 		ScrollX:    sx,
 		ScrollY:    sy,
@@ -228,5 +229,9 @@ func (c *Context) framePartImage(n *html.Node, part framePart, scale float64) im
 		Progress:  cc.lyState().busy.phase,
 		Selection: cc.fieldSelection(c.page.liveFrame),
 		Highlight: cc.highlight(c.page.liveFrame),
-	})
+	}
+	w, h := paint.Size(tree, opt)
+	im := buffers.take(image.Rect(0, 0, w, h))
+	paint.PaintInto(im, im.Rect, tree, opt)
+	return im
 }

@@ -632,6 +632,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions, newerScroll bool) (C
 	}
 	start := time.Now()
 	defer func() { cp.took = time.Since(start) }()
+	cp.cache.NextFrame()
 	selection := c.fieldSelection(o.Live)
 	tree := c.layoutTree() // (moves sticky boxes to the scroll position)
 	if tree == nil || tree.Root == nil {
@@ -1824,6 +1825,8 @@ func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options
 	// the parts of frames the layers show, painted here, on the event
 	// loop, before the painters share them
 	parts := map[*compLayer]map[*html.Node]image.Image{}
+	buffers := &frameBuffers{pool: cp.embedded}
+	defer buffers.release()
 	for i := range jobs {
 		l := jobs[i].l
 		if l.frameParts == nil || parts[l] != nil || jobs[i].empty {
@@ -1831,7 +1834,7 @@ func (cp *Compositor) paint(jobs []compJob, tree *layout.Tree, opt paint.Options
 		}
 		m := map[*html.Node]image.Image{}
 		for n, p := range l.frameParts {
-			m[n] = cp.ctx.framePartImage(n, p, f.Scale)
+			m[n] = cp.ctx.framePartImage(n, p, f.Scale, buffers)
 		}
 		parts[l] = m
 	}
