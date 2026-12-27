@@ -50,8 +50,9 @@ type cssUnseenKey struct {
 
 // cssEffectReach tells what an effect changes of its element.
 type cssEffectReach struct {
-	lays  bool // more than how it is painted and where: its layout, or what scripts and events see
-	moves bool // where it is painted
+	lays  bool     // more than how it is painted and where: its layout, or what scripts and events see
+	moves bool     // where it is painted
+	vars  []string // custom properties, which change what uses them (cssUnseen.varReach)
 }
 
 func (e *cssEffect) reaches() *cssEffectReach {
@@ -73,6 +74,10 @@ func (r *cssEffectReach) add(prop string) {
 	case "transform", "transform-origin", "translate", "rotate", "scale", "offset-distance", "offset-rotate":
 		r.moves = true
 	default:
+		if strings.HasPrefix(prop, "--") {
+			r.vars = append(r.vars, prop)
+			return
+		}
 		r.lays = r.lays || !strings.HasPrefix(prop, "background-") && !strings.HasPrefix(prop, "mask-") &&
 			!strings.HasSuffix(prop, "-color") && !strings.HasSuffix(prop, "-opacity")
 	}
@@ -143,6 +148,11 @@ func (u *cssUnseen) skips(k cssStyleKey, ae *cssAnimElem) bool {
 			return false
 		}
 		r := e.reaches()
+		if len(r.vars) > 0 && !r.lays {
+			v := u.varReach(k, r.vars)
+			v.moves = v.moves || r.moves
+			r = &v
+		}
 		moves = moves || r.moves
 		return !r.lays
 	}
@@ -167,6 +177,27 @@ func (u *cssUnseen) skips(k cssStyleKey, ae *cssAnimElem) bool {
 	}
 	u.a.endless = u.now
 	return false
+}
+
+// varReach tells what custom properties change of k that its effects
+// animate: often the angle of a gradient around a button. They count as
+// layout unless they are registered not to inherit and only k's own
+// painted properties use them.
+func (u *cssUnseen) varReach(k cssStyleKey, names []string) (r cssEffectReach) {
+	st := u.c.css
+	es := st.styles[k.n]
+	if k.pseudo != "" {
+		es = st.pseudoStyles[k.n][k.pseudo]
+	}
+	if es == nil || es.vals != nil && es.vals.given || !u.c.cssLocalAnimVars(st, es, names) {
+		r.lays = true
+		return r
+	}
+	props, _ := cssVarProps(es.matched, names)
+	for _, p := range props {
+		r.add(p)
+	}
+	return r
 }
 
 // unseen reports whether k is out of view.
@@ -389,15 +420,15 @@ func (c *Context) cssAnimCatchUpAll() {
 	}
 }
 
-// cssAnimMoves reports whether an effect of k moves it.
+// cssAnimMoves reports whether an effect of k moves it, or may.
 func (c *Context) cssAnimMoves(k cssStyleKey) bool {
 	for _, an := range c.css.anim.anims[k] {
-		if an.eff.reaches().moves {
+		if r := an.eff.reaches(); r.moves || len(r.vars) > 0 {
 			return true
 		}
 	}
 	for _, w := range c.cssWebAnimsOf(k.n, k.pseudo) {
-		if w.eff.reaches().moves {
+		if r := w.eff.reaches(); r.moves || len(r.vars) > 0 {
 			return true
 		}
 	}

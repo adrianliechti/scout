@@ -97,6 +97,51 @@ return Math.abs(a - b) < 30 ? 'same' : [a, b].join() })()`); g != "same" {
 	}
 }
 
+// Animated borders turn the angle of a gradient with a custom property. It
+// can rest like the background it paints, but not where it may change the
+// layout or another element.
+func TestAnimationUnseenVariables(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(800, 600)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if err := p.SetContent(ctx, `<!doctype html><style>
+@property --own { syntax: '<angle>'; inherits: false; initial-value: 0deg }
+@property --size { syntax: '<length>'; inherits: false; initial-value: 0px }
+@property --shared { syntax: '<angle>'; inherits: true; initial-value: 0deg }
+body { margin: 0; height: 9000px }
+div { width: 50px; height: 50px }
+@keyframes own { to { --own: 360deg } }
+@keyframes size { to { --size: 100px } }
+@keyframes shared { to { --shared: 360deg } }
+.own { animation: own 7s infinite linear } .size { animation: size 7s infinite linear } .shared { animation: shared 7s infinite linear }
+.paint { background: conic-gradient(from var(--own), red, blue) }
+.far { position: absolute; top: 3000px }
+</style><div id=seen class="own paint"></div><div id=below class="own paint far"></div>
+<div id=wide class="size far" style="width: calc(50px + var(--size))"></div>
+<div id=chain class="own far" style="--other: var(--own); background: conic-gradient(from var(--other), red, blue)"></div>
+<div id=all class="shared far"><div style="rotate: var(--shared)"></div></div>
+<div id=given class="own paint far"><div style="--own: inherit; rotate: var(--own)"></div></div>`); err != nil {
+		t.Fatal(err)
+	}
+	got := animSamples(t, p, "seen", "below", "wide", "chain", "all", "given")
+	for id, moves := range map[string]bool{"seen": true, "below": false, "wide": true, "chain": true, "all": true, "given": true} {
+		if n := got[id]; moves && n < 5 || !moves && n > 2 {
+			t.Errorf("#%s took %d samples", id, n)
+		}
+	}
+	// a script reads the present values
+	if g := eval(t, p, `(() => { const v = e => parseFloat(getComputedStyle(e).getPropertyValue('--own')), a = v(seen), b = v(below);
+return a > 0 && Math.abs(a - b) < 5 ? 'same' : [a, b].join() })()`); g != "same" {
+		t.Errorf("the angles read are %s", g)
+	}
+	// they rest between frames that cost much, as other endless ones do
+	_ = p.Do(func(c *Context) { c.page.frameCost = 1000 })
+	if got = animSamples(t, p, "seen", "wide"); got["seen"] > 6 || got["wide"] < 7 {
+		t.Errorf("with expensive frames: %v samples", got)
+	}
+}
+
 // An animation or transition that only a style attribute in the page's HTML
 // declares runs.
 func TestAnimationInStyleAttribute(t *testing.T) {
