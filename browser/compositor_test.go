@@ -473,6 +473,53 @@ func TestCompositorFixedDamage(t *testing.T) {
 	}
 }
 
+// A blurred box next to an animation is painted again with it, from the
+// filtered pixels of the frames before. What clips or masks the box must
+// not change those.
+func TestCompositorRepeatedFilters(t *testing.T) {
+	for _, look := range []string{
+		"", "opacity: .6", "clip-path: circle(40%)", "mask-image: linear-gradient(black, transparent)",
+		"mix-blend-mode: multiply", "border-radius: 20px; overflow: hidden", "filter: drop-shadow(4px 6px 5px blue) blur(2px)",
+	} {
+		_, p := newTestPage(t)
+		p.SetViewport(320, 240)
+		loadHTML(t, p, `<!doctype html><style>
+			body { margin: 0; background: linear-gradient(white, gold) }
+			#glow { position: absolute; left: 60px; top: 60px; width: 120px; height: 80px; background: linear-gradient(red, lime); filter: blur(6px) }
+			#spin { position: absolute; left: 100px; top: 90px; width: 40px; height: 40px; background: blue }
+		</style><div id=glow style="`+look+`"></div><div id=spin></div>`)
+		cp, w := p.NewCompositor(nil), newTestWindow(t)
+		o := CompositeOptions{Scale: 2, Budget: time.Second}
+		for i, change := range []string{
+			"", "spin.style.background = 'red'", "spin.style.background = 'lime'", "spin.style.background = 'teal'", "spin.style.background = 'navy'",
+			"glow.style.background = 'black'", "spin.style.background = 'red'", "spin.style.background = 'lime'", "spin.style.background = 'teal'",
+			"glow.style.left = '64px'", "spin.style.background = 'navy'", "spin.style.background = 'gold'",
+		} {
+			if change != "" {
+				eval(t, p, change)
+			}
+			f, err := cp.Frame(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(f.Tiles) == 0 {
+				t.Errorf("%q step %d: nothing painted", look, i)
+			}
+			w.apply(f)
+			cp.ReleaseFrame(f)
+			whole, err := p.NewCompositor(nil).Frame(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh := newTestWindow(t)
+			fresh.apply(whole)
+			if n, worst := diffRGBA(fresh.compose(0, 0), w.compose(0, 0), 3); n > 0 {
+				t.Errorf("%q step %d: %d channels differ from a whole frame (worst %d)", look, i, n, worst)
+			}
+		}
+	}
+}
+
 // Before a sticky box sticks, its backdrop moves with it. Once it
 // sticks, the content behind the filter changes on every scroll.
 func TestCompositorStickyBackdrop(t *testing.T) {

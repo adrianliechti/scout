@@ -22,6 +22,25 @@ type Cache struct {
 	used    list.List                  // the entry used last first
 	size    int                        // bytes of the entries made
 	limit   int
+	// the signatures repeated was asked for last, and where the next goes
+	recent [64]uint64
+	next   int
+}
+
+// repeated reports whether sig was asked for lately: something painted
+// over and over, worth keeping. What differs in every frame would only
+// drop other entries.
+func (c *Cache) repeated(sig uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range c.recent {
+		if s == sig {
+			return true
+		}
+	}
+	c.recent[c.next] = sig
+	c.next = (c.next + 1) % len(c.recent)
+	return false
 }
 
 // cacheKey identifies an image derived at a size in device pixels.
@@ -62,6 +81,7 @@ func (c *Cache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.entries, c.size = nil, 0
+	clear(c.recent[:])
 	c.used.Init()
 }
 

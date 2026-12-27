@@ -315,8 +315,20 @@ func (p *painter) popEffect(g *fxGroup) {
 	b := it.Box
 	st := b.Style
 	layer := g.buf.layer
+	shared := false // layer is the cache's: it must not be changed
 	if len(st.Filter) > 0 {
-		layer = p.filters(it, layer, st.Filter, false)
+		if made := p.refiltered(it, layer, st.Filter); made != nil {
+			layer, shared = made, true
+		} else {
+			layer = p.filters(it, layer, st.Filter, false)
+		}
+	}
+	mask := func(m *image.Alpha) {
+		if shared {
+			copy(g.buf.layer.Pix, layer.Pix)
+			layer, shared = g.buf.layer, false
+		}
+		mulAlpha(layer, m)
 	}
 	r := layer.Bounds().Intersect(p.dst.Bounds())
 	if cr, ok := p.groupClip(it); ok {
@@ -339,18 +351,18 @@ func (p *painter) popEffect(g *fxGroup) {
 			if m == nil && mode == layout.BlendNormal && opacity == 1 && !st.HasClipRefs() && len(st.MaskLayers) == 0 && r.In(shape.Rect) {
 				m = shape
 			} else {
-				mulAlpha(layer, shape)
+				mask(shape)
 			}
 		}
 	}
 	if st.HasClipRefs() {
 		if m := p.clipRefs(it, layer.Bounds()); m != nil {
-			mulAlpha(layer, m)
+			mask(m)
 			giveMask(m)
 		}
 	}
 	if len(st.MaskLayers) > 0 {
-		mulAlpha(layer, p.mask(it, layer.Bounds()))
+		mask(p.mask(it, layer.Bounds()))
 	}
 	if mode != layout.BlendNormal && p.depth == 0 && p.opt.NoCanvas && p.opt.Below != nil {
 		// a transparent layer of a compositor: what it blends with is
@@ -358,6 +370,32 @@ func (p *painter) popEffect(g *fxGroup) {
 		p.fillBelow(it, r)
 	}
 	composite(p.dst, r, layer, opacity, m, mode)
+}
+
+// filterKey identifies what filters made of an effect group's layer by
+// its pixels.
+type filterKey backdropKey
+
+// refiltered returns the layer of an effect group with its filters applied,
+// if the same pixels were filtered in a frame before: an animation next to
+// a blurred box repaints both, but changes only one. It returns nil when
+// the layer is new, or its filters are cheap. The image is the cache's.
+func (p *painter) refiltered(it *layout.DisplayItem, layer *image.RGBA, ops []layout.FilterOp) *image.RGBA {
+	if p.opt.Cache == nil || !hasSpatial(ops) || layer.Stride != 4*layer.Rect.Dx() || slices.ContainsFunc(ops, func(op layout.FilterOp) bool { return op.Ref != "" }) {
+		return nil
+	}
+	sig := maphash.Bytes(backdropSeed, layer.Pix)
+	if !p.opt.Cache.repeated(sig) {
+		return nil
+	}
+	sc, lin := p.fxScale(it)
+	k := cacheKey{from: filterKey{sig, fmt.Sprint(ops), sc, lin}, w: layer.Rect.Dx(), h: layer.Rect.Dy()}
+	made := p.opt.Cache.get(k, nil, func() *image.RGBA {
+		img := &image.RGBA{Pix: slices.Clone(layer.Pix), Stride: layer.Stride, Rect: layer.Rect}
+		applyFilters(img, ops, sc, lin, false)
+		return img
+	})
+	return &image.RGBA{Pix: made.Pix, Stride: made.Stride, Rect: layer.Rect}
 }
 
 // backdrop applies a box's backdrop-filter (Filter Effects 2 §3): what is
