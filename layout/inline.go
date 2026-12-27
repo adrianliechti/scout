@@ -688,6 +688,7 @@ func (br *breaker) limits(start int) ([]atom, int, float64) {
 func (br *breaker) next(start int, x float64) int {
 	lc, d := br.lc, br.d
 	atoms, end, w := br.limits(start)
+	origin := x
 	lastBrk, brkX := -1, 0.0 // where the line may break, that atom's place
 	lastAny := -1            // the same, for a word that overflows
 	content := false
@@ -748,7 +749,19 @@ func (br *breaker) next(start int, x float64) int {
 			content = true
 			break
 		}
-		if x+need > w+lineFit && content &&
+		overflow := x+need > w+lineFit
+		// Segment advances are differences of rounded positions in
+		// the full text run. When a line starts partway through the
+		// run this can lose a layout unit. Only a close fit needs
+		// measuring from the actual start of the line.
+		if a.kind == iText && lastBrk >= start && need == a.w && a.w > 0 &&
+			x+need > w && x+need <= w+lineFit+1.0/64 {
+			if first := &atoms[start]; first.it == a.it && first.ts > 0 && first.ts < a.twe {
+				it := &d.items[a.it]
+				overflow = origin+lc.measureText(it.text[first.ts:a.twe], it.box.Style) > w+lineFit
+			}
+		}
+		if overflow && content &&
 			(need > 0 || a.kind == iAtomic || a.kind == iText && a.twe > a.ts) { // (nothing visible also leaves a full line)
 			if lastBrk >= start {
 				if p := &atoms[lastBrk]; p.hyphen > 0 && brkX+p.w+p.hyphen > w+lineFit && lc.canSplit(d, p) {
@@ -848,12 +861,17 @@ func lineOverflows(atoms []atom, x, w float64) bool {
 	return false
 }
 
+// hasText tests a text atom for text other than collapsible spaces.
+func (a atom) hasText(d *ifcData) bool {
+	return a.twe > a.ts || a.w > 0 || a.forced ||
+		a.te > a.ts && !d.items[a.it].box.Style.WhiteSpace.collapsesSpaces()
+}
+
 func lineHasContent(d *ifcData, atoms []atom) bool {
 	for _, a := range atoms {
 		switch a.kind {
 		case iText:
-			if a.twe > a.ts || a.w > 0 || a.forced ||
-				a.te > a.ts && !d.items[a.it].box.Style.WhiteSpace.collapsesSpaces() {
+			if a.hasText(d) {
 				return true // a line ending in a preserved newline has a height
 			}
 		case iAtomic, iBreak:
@@ -1334,6 +1352,9 @@ trailing:
 			fr := Frag{Line: lineIdx}
 			fr.rx, fr.ry, fr.W, fr.H = cx, by+ps-m.asc, 0, m.asc+m.desc
 			fr.rb = by + ps
+			if ext.emptyBreak {
+				fr.ry, fr.H = fr.rb, 0
+			}
 			it.box.Frags = append(it.box.Frags, fr)
 		default:
 			flushText(cx)

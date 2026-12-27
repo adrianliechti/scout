@@ -256,7 +256,7 @@
     const font = faceFonts.get(face), d = faceDescriptors.get(face);
     if (!hasFontNatives || !font || !d) return;
     N.fontAdd(face, face.family, d.weight, d.style, d.unicodeRange === FACE_DEFAULTS.unicodeRange ? '' : d.unicodeRange,
-      font.handle, font.src === null ? '' : font.src);
+      font.handle, font.src === null ? '' : font.src, d.sizeAdjust, d.ascentOverride, d.descentOverride, d.lineGapOverride, d.display);
   };
   let trackFace; // a FontFaceSet's #track
   let ownFonts = null; // the document's FontFaceSet, which has its rules' faces

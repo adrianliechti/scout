@@ -181,7 +181,9 @@ func (p *SVGPart) Box() layout.Rect {
 	var r frect
 	if p.text != nil {
 		r, _ = p.text.box(p.from, p.to)
-	} else if b, ok := p.build().bounds(); ok || p.n.Data != "use" {
+	} else if b, ok := p.build().bounds(); ok || p.n.Data != "use" && p.n.Data != "rect" {
+		// A zero-size rect has no object bounds, even when its path
+		// still has a length along one axis.
 		r = b
 	}
 	return layout.Rect{X: r.x0, Y: r.y0, W: r.w(), H: r.h()}

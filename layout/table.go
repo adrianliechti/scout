@@ -293,11 +293,12 @@ func inlineLimits(st *Style, bp float64) (w, lo, hi, pct float64) {
 	if hi >= 0 && lo > hi {
 		hi = lo
 	}
+	// A percentage min-width does not give the column a percentage
+	// width. Only width can do that, subject to max-width.
 	pct = of(st.Width)
 	if p := of(st.MaxWidth); pct >= 0 && p >= 0 {
 		pct = math.Min(pct, p)
 	}
-	pct = math.Max(pct, of(st.MinWidth))
 	return w, lo, hi, pct
 }
 

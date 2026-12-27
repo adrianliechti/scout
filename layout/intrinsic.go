@@ -1,6 +1,9 @@
 package layout
 
-import "math"
+import (
+	"math"
+	"unicode/utf8"
+)
 
 // Intrinsic sizes (css-sizing-3): the min-content and max-content
 // contributions of boxes, as border-box widths, for shrink-to-fit widths,
@@ -14,6 +17,12 @@ func (lc *lctx) intrinsic(b *Box) (float64, float64) {
 			b.setWM(func(s *wmState) { s.ortho = &[2]float64{mn, mx} })
 		}
 		return b.wm.ortho[0], b.wm.ortho[1]
+	}
+	// The ordinary intrinsic cache is independent of the size of the
+	// containing block. Don't reuse or fill it for this measurement.
+	if lc.crossItem != nil && (b == lc.crossItem ||
+		b.Parent == lc.crossItem && b.kind == kReplaced && b.Style.Height.HasPct()) {
+		return lc.computeIntrinsic(b)
 	}
 	if b.intrValid {
 		return b.minC, b.maxC
@@ -347,8 +356,24 @@ func (lc *lctx) inlineIntrinsic(b *Box) (float64, float64) {
 			})
 		} else {
 			w := a.w
-			if !some && run == 0 {
-				w = a.unkerned()
+			// Measure the advances in the shaped run for min-content.
+			// At a break, legacy 'kern' pairs contribute half to each
+			// side. When laying out the actual line we shape it anew.
+			if !some && run == 0 && a.kern != 0 {
+				it := &d.items[a.it]
+				c, _ := utf8.DecodeRuneInString(it.text[a.ts:])
+				if it.m.f.SplitKerning(c) {
+					w = snapWidth(w - float64(a.kern)/2)
+				} else {
+					w = a.unkerned()
+				}
+			}
+			if a.tail != 0 && a.brk {
+				it := &d.items[a.it]
+				c, _ := utf8.DecodeLastRuneInString(it.text[:a.twe])
+				if it.m.f.SplitKerning(c) {
+					w = snapWidth(w - float64(a.tail)/2)
+				}
 			}
 			some = true
 			if a.twe > a.ts {

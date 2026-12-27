@@ -169,12 +169,13 @@ func avarMap(seg []byte, v float64) float64 {
 
 // instancer builds a static instance of a variable TrueType font.
 type instancer struct {
-	t         map[string][]byte
-	numGlyphs int
-	axes      []Axis
-	norm      []float64 // normalized instance coordinates by axis
-	order     []int     // axis indices by tag, the order fontTools scales deltas in
-	adv, lsb  []int     // default hmtx
+	t             map[string][]byte
+	numGlyphs     int
+	axes          []Axis
+	norm          []float64 // normalized instance coordinates by axis
+	order         []int     // axis indices by tag, the order fontTools scales deltas in
+	adv, lsb      []int     // default hmtx
+	advanceDeltas []float32 // fractional remainders after packing hmtx
 
 	gvar   gvarTable
 	glyf   []byte
@@ -198,27 +199,28 @@ type instancer struct {
 	flat                   []instPoint
 }
 
-// instantiate returns a static sfnt of a variable TrueType font at the
+// instantiateWithMetrics returns a static sfnt and the fractional parts
+// of its advances for a variable TrueType font at the
 // user-space coordinates given by axis tag (axes not given keep their
 // default; values are clamped to the axis range). It fails with
 // errUnsupportedVariations for CFF2 fonts, and on malformed ones; the
 // font's default instance can be used instead.
-func instantiate(data []byte, coords map[string]float64) ([]byte, error) {
+func instantiateWithMetrics(data []byte, coords map[string]float64) ([]byte, []float32, error) {
 	if len(data) < 12 {
-		return nil, errBadVariations
+		return nil, nil, errBadVariations
 	}
 	switch u32(data, 0) {
 	case 0x00010000, 0x74727565, 0x4f54544f: // TrueType, 'true', 'OTTO'
 	default:
-		return nil, errBadVariations
+		return nil, nil, errBadVariations
 	}
 	t := tableDir(data)
 	axes := parseFvar(t["fvar"])
 	if axes == nil {
-		return nil, errBadVariations
+		return nil, nil, errBadVariations
 	}
 	if t["glyf"] == nil || t["loca"] == nil {
-		return nil, errUnsupportedVariations
+		return nil, nil, errUnsupportedVariations
 	}
 	in := &instancer{t: t, axes: axes, norm: normalizeCoords(axes, t["avar"], coords)}
 	in.order = make([]int, len(axes))
@@ -228,7 +230,8 @@ func instantiate(data []byte, coords map[string]float64) ([]byte, error) {
 	slices.SortStableFunc(in.order, func(a, b int) int { return strings.Compare(axes[a].Tag, axes[b].Tag) })
 	n := len(axes)
 	in.peak, in.start, in.end = make([]float64, n), make([]float64, n), make([]float64, n)
-	return in.run(u32(data, 0))
+	b, err := in.run(u32(data, 0))
+	return b, in.advanceDeltas, err
 }
 
 func (in *instancer) run(version uint32) ([]byte, error) {
@@ -280,7 +283,16 @@ func (in *instancer) run(version uint32) ([]byte, error) {
 			if advMap.ok {
 				outer, inner = advMap.get(gid)
 			}
-			adv = clampInt(float64(in.adv[gid])+roundHalfUp(hvar.delta(outer, inner)), 0, 0xffff)
+			// hmtx only stores integers. Keep the interpolated width for
+			// layout and painting, where rounding each glyph can change a line break.
+			width := min(65535, max(0, float64(in.adv[gid])+hvar.delta(outer, inner)))
+			adv = int(roundHalfUp(width))
+			if width != float64(adv) {
+				if in.advanceDeltas == nil {
+					in.advanceDeltas = make([]float32, in.numGlyphs)
+				}
+				in.advanceDeltas[gid] = float32(width - float64(adv))
+			}
 		} else {
 			adv = clampInt(roundHalfUp(g.right-g.left), 0, 0xffff)
 		}

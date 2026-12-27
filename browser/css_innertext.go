@@ -32,9 +32,10 @@ func (c *Context) cssSkipsContents(n *html.Node) bool {
 // skips.
 func (c *Context) cssInSkippedContents(n *html.Node) bool {
 	for p := c.cssInheritParent(n); p != nil; p = c.cssInheritParent(p) {
-		if c.cssSkipsContents(p) {
+		if c.cssSkipsContents(p) || closedDetailsChild(n) {
 			return true
 		}
+		n = p
 	}
 	return false
 }

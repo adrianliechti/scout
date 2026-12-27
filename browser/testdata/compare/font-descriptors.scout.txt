@@ -5,4 +5,3 @@
 70	font-size:3px => @font-face { } | 0   
 72	@page{size:A4;margin:1in;color:red} => CSSPageRule @page { size: A4; margin: 1in; color: red; }
 78	@counter-style y{system:fixed 3;symbols:a b;range:1 5;pad:3 "0";fallback:decimal;negative:"-";speak-as:auto;prefix:"("} => CSSCounterStyleRule @counter-style y { system: fixed 3; symbols: a b; range: 1 5; pad: 3 "0"; fallback: decimal; negative: "-"; speak-as: auto; prefix: "("; }
-83	@font-feature-values Foo{@styleset{nice:12}} => CSSFontFeatureValuesRule @font-feature-values Foo { }

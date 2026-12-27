@@ -279,7 +279,7 @@ func (r *Run) complexSpace() (Glyph, float64, bool) {
 	if seg != nil {
 		gl.Bold, gl.Oblique = seg.Bold, seg.Oblique
 	}
-	adv := float64(a)*r.size/f.advUpem + r.LetterSpacing + r.WordSpacing
+	adv := (float64(a)+f.advanceDelta(g))*f.advanceScale(r.size) + r.LetterSpacing + r.WordSpacing + f.tracking(r.size)
 	r.prev, r.prevFace, r.last, r.joinLast = 0, nil, ' ', joinU
 	return gl, adv, true
 }
@@ -372,12 +372,13 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript, jc joi
 	rtl := sc.rtl && !numericSpan(text)
 	sp := &complexSpan{text: text, face: f, seg: seg, script: sc, lang: lang, disabled: disabled,
 		glyphs: make([]Glyph, len(gs))}
-	scale := r.size / f.advUpem
+	scale := f.advanceScale(r.size)
 	var bold, oblique bool
 	if seg != nil {
 		bold, oblique = seg.Bold, seg.Oblique
 	}
-	spacing := r.LetterSpacing
+	track := f.tracking(r.size)
+	spacing := r.LetterSpacing + track
 	for i := 0; i < len(gs); {
 		// a cluster: the glyphs of one cluster value (they are in order;
 		// one that goes back joins the cluster before)
@@ -392,8 +393,10 @@ func (r *Run) shapeSpan(text string, f *Font, seg *segment, sc *otScript, jc joi
 				g = &gs[i+j-1-k]
 			}
 			sp.glyphs[k] = Glyph{Font: f, ID: g.gid, Bold: bold, Oblique: oblique,
-				X: x + float64(g.xOff)*scale, Y: -float64(g.yOff) * scale}
-			x += float64(g.xAdv) * scale
+				X: x + float64(g.xOff)*scale + track/2, Y: -float64(g.yOff) * scale}
+			if g.xAdv != 0 { // preserve zero advances for marks
+				x += (float64(g.xAdv) + f.advanceDelta(g.gid)) * scale
+			}
 		}
 		off := int(gs[i].cluster)
 		if len(sp.clusters) > 0 {

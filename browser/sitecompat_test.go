@@ -709,6 +709,23 @@ t7 400: 79 315`
 	}
 }
 
+func TestTablePercentageMinWidth(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+	table { border-spacing:0; width:300px } td { padding:0 }
+	b { display:inline-block; width:100px } td:first-child b { width:25px }
+	</style>
+	<table><tr><td style="min-width:40%"><b></b></td><td><b></b></td></tr></table>
+	<table><col style="width:10%; min-width:40%"><col>
+		<tr><td><b></b></td><td><b></b></td></tr></table>
+	<table style="table-layout:fixed"><tr><td style="min-width:40%"></td><td></td></tr></table>
+	<table style="table-layout:fixed"><tr><td style="width:90%; max-width:20%; min-width:40%"></td><td></td></tr></table>`)
+	got := eval(t, p, `Array.from(document.querySelectorAll('td:first-child'), e => e.offsetWidth).join()`)
+	if got != "60,30,150,60" {
+		t.Errorf("first column widths = %s, want 60,30,150,60", got)
+	}
+}
+
 // TestButtonContentMargins: a block button lays out its content in its
 // own formatting context, so its children's margins stay inside it
 // (amazon.com's "Back to top"). Chrome's values.

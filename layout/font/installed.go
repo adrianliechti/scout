@@ -79,7 +79,7 @@ const systemUI = "system-ui"
 // false for names that are not generic families.
 func GenericFamilies(name string) (families []string, ok bool) {
 	name = strings.ToLower(name)
-	if name == "-apple-system" || name == "blinkmacsystemfont" {
+	if name == "blinkmacsystemfont" {
 		if runtime.GOOS != "darwin" {
 			return nil, false
 		}
@@ -96,7 +96,7 @@ func GenericFamilies(name string) (families []string, ok bool) {
 	return families, ok
 }
 
-var macGenerics = map[string][]string{"": {"times"}, "serif": {"times"}, "sans-serif": {"helvetica"}, "monospace": {"menlo"},
+var macGenerics = map[string][]string{"": {"times"}, "serif": {"times"}, "sans-serif": {"helvetica"}, "monospace": {"courier"},
 	"cursive": {"apple chancery"}, "fantasy": {"papyrus"}, "system-ui": {systemUI, "helvetica neue"}, "math": {"stix two math"}}
 
 var windowsGenerics = map[string][]string{"": {"times new roman"}, "serif": {"times new roman"}, "sans-serif": {"arial"},
@@ -128,14 +128,16 @@ func FamilyAlias(name string) string {
 }
 
 // Embedded returns the class of the embedded fonts that stand for a family
-// as if it were installed: the ones they have the metrics of.
+// as if it were installed. The Liberation fonts supply the metrics of
+// these families. Their own names, like any other explicit family in
+// system font mode, only match when actually installed.
 func Embedded(name string) (c Class, ok bool) {
 	switch strings.ToLower(name) {
-	case "arial", "helvetica", "liberation sans":
+	case "arial", "helvetica":
 		return Sans, true
-	case "times", "times new roman", "liberation serif":
+	case "times", "times new roman":
 		return Serif, true
-	case "courier", "courier new", "liberation mono":
+	case "courier", "courier new":
 		return Mono, true
 	}
 	return 0, false
@@ -385,6 +387,9 @@ func loadInstalled(path string, base int64) *Font {
 			return nil
 		}
 	}
+	// The platform font supplies tracking. The same data loaded as a
+	// web font has no platform tracking (Chrome drops its trak table).
+	fo.trak = readTracking(tableDir(fo.data)["trak"])
 	if runtime.GOOS == "darwin" {
 		fo.tallenMac(name)
 	}
@@ -401,6 +406,15 @@ func (f fontFile) sfnt(flavor uint32, tables []tableAt) (data, name []byte, err 
 				name = dst
 			}
 			n, _ := f.ReadAt(dst, t.off)
+			// Some older installed fonts (Helvetica Neue) have only a
+			// Unicode 1.x format 4 cmap. sfnt accepts the same BMP mapping
+			// under Unicode 2.0. Normalize only that single encoding record,
+			// in the private copy, before computing the table checksums.
+			if t.tag == "cmap" && n >= 12 && u16(dst, 0) == 0 && u16(dst, 2) == 1 && u16(dst, 4) == 0 && u16(dst, 6) < 3 {
+				if off := int(u32(dst, 8)); off >= 12 && off <= n-2 && u16(dst, off) == 4 {
+					binary.BigEndian.PutUint16(dst[6:], 3)
+				}
+			}
 			return n == len(dst)
 		})
 	return

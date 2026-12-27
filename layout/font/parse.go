@@ -114,10 +114,11 @@ func (f *Font) Instance(coords map[string]float64) *Font {
 		return g
 	}
 	g := f
-	if b, err := instantiate(f.data, use); err == nil {
+	if b, deltas, err := instantiateWithMetrics(f.data, use); err == nil {
 		if i, err := parseSFNT(b, f.lazy); err == nil {
 			i.axes = nil
-			i.class, i.file, i.tall = f.class, f.file, f.tall
+			i.advanceDeltas = deltas
+			i.class, i.file, i.tall, i.trak = f.class, f.file, f.tall, f.trak
 			if w, ok := use["wght"]; ok {
 				i.bold = w >= 600
 			}

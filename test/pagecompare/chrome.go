@@ -84,6 +84,7 @@ type chrome struct {
 	nextID  int
 	pending map[int]chan cdpMsg
 	events  chan cdpMsg
+	paused  func(jsontext.Value)
 	errors  []pageError // uncaught exceptions of the current page
 }
 
@@ -130,12 +131,13 @@ func startChrome(ctx context.Context, bin string, o options) (*chrome, error) {
 	// one (Blink's HoverType 2 is hover, PointerType 4 is fine).
 	cmd := exec.Command(bin, "--headless=new", "--remote-debugging-port=0",
 		"--user-data-dir="+profile, "--no-first-run", "--no-default-browser-check",
+		"--disable-background-networking", "--use-mock-keychain", "--password-store=basic",
 		"--hide-scrollbars", "--disable-gpu", "--mute-audio", "--disable-extensions",
 		"--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
 		fmt.Sprintf("--window-size=%d,%d", o.w, o.h))
-	if o.snapshot {
-		// (a snapshot is of another origin than the page's fonts)
-		cmd.Args = append(cmd.Args, "--disable-web-security")
+	if o.recording != "" {
+		// Requests outside our target (e.g. out-of-process frames) cannot be replayed.
+		cmd.Args = append(cmd.Args, "--proxy-server=http://127.0.0.1:0")
 	}
 	cmd.Args = append(cmd.Args, "about:blank")
 	if runtime.GOOS == "linux" {
@@ -176,7 +178,8 @@ func startChrome(ctx context.Context, bin string, o options) (*chrome, error) {
 	// The page target of the about:blank tab.
 	host := strings.TrimPrefix(browserWS, "ws://")
 	host = host[:strings.IndexByte(host, '/')]
-	resp, err := http.Get("http://" + host + "/json/list")
+	client := http.Client{Timeout: o.timeout}
+	resp, err := client.Get("http://" + host + "/json/list")
 	if err != nil {
 		c.close()
 		return nil, err
@@ -206,6 +209,15 @@ func startChrome(ctx context.Context, bin string, o options) (*chrome, error) {
 	}
 	c.conn.SetReadLimit(1 << 30) // full-page screenshots
 	go c.read()
+	if runtime.GOOS == "darwin" && o.systemFonts {
+		// chrome-headless-shell defaults to Arial and Times New Roman,
+		// even on macOS. Use desktop Chrome's generic families here.
+		families := map[string]string{"standard": "Times", "serif": "Times", "sansSerif": "Helvetica", "fixed": "Courier", "cursive": "Apple Chancery", "fantasy": "Papyrus"}
+		if err := c.call(ctx, "Page.setFontFamilies", map[string]any{"fontFamilies": families}, nil); err != nil {
+			c.close()
+			return nil, err
+		}
+	}
 	return c, nil
 }
 
@@ -223,6 +235,15 @@ func (c *chrome) read() {
 		}
 		var m cdpMsg
 		if json.Unmarshal(data, &m, wire.Decode) != nil {
+			continue
+		}
+		if m.Method == "Fetch.requestPaused" {
+			c.mu.Lock()
+			paused := c.paused
+			c.mu.Unlock()
+			if paused != nil {
+				go paused(m.Params)
+			}
 			continue
 		}
 		if m.Method == "Runtime.exceptionThrown" {
@@ -358,6 +379,9 @@ func (c *chrome) load(ctx context.Context, o options, url string) error {
 				return sleep(ctx, o.wait)
 			}
 		case <-deadline:
+			if o.recording != "" {
+				return fmt.Errorf("no load event after %s", o.timeout)
+			}
 			fmt.Fprintf(os.Stderr, "pagecompare: chrome: no load event after %s, comparing anyway\n", o.timeout)
 			return sleep(ctx, o.wait)
 		case <-ctx.Done():

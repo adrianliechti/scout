@@ -112,7 +112,7 @@ func (f *Font) VerticalAdvance(g uint16, size float64) float64 {
 	if n := len(v.adv); n > 0 {
 		return float64(v.adv[min(int(g), n-1)]) * size / f.upem
 	}
-	m := f.Metrics(size)
+	m := f.metricsAt(size)
 	return m.Ascent + m.Descent
 }
 
@@ -136,9 +136,9 @@ func (f *Font) VerticalOrigin(g uint16, size float64) float64 {
 			// (outlines are y down: the top is -y0)
 			return (float64(-b.y0) + float64(v.tsb[min(int(g), n-1)])) * s
 		}
-		return float64(v.tsb[min(int(g), n-1)])*s + f.Metrics(size).Ascent
+		return float64(v.tsb[min(int(g), n-1)])*s + f.metricsAt(size).Ascent
 	}
-	return f.Metrics(size).Ascent
+	return f.metricsAt(size).Ascent
 }
 
 // GlyphAdvance returns the horizontal advance of glyph g of the face at
@@ -151,7 +151,7 @@ func (f *Font) GlyphAdvance(g uint16, size float64) float64 {
 	if err != nil {
 		return 0
 	}
-	return float64(adv) / 64 * size / f.upem
+	return (float64(adv)/64 + f.advanceDelta(g)) * size / f.upem
 }
 
 // VerticalAlternate returns the glyph the face's 'vert' feature

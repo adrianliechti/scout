@@ -79,8 +79,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 		return e.ls
 	}
 	es := s.c.cssStyleOf(n, "")
-	if e, ok := s.old[n]; ok && e.es == es && !isTag(n.Parent, "details") && !s.bodyOverflows(n, es) {
-		// (whether a child of <details> is rendered depends on its parent)
+	if e, ok := s.old[n]; ok && e.es == es && !s.bodyOverflows(n, es) {
 		e.ls = s.refont(e.ls, e.es)
 		if e.ls != nil && (lyHasState(n) || lyIsControl(n) || e.ls.ContentImage != "") {
 			if e.ls.AltImage != layout.AltNone {
@@ -103,7 +102,7 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 		return e.ls
 	}
 	var ls *layout.Style
-	if s.c.renderedSelfIn(n, true, s.st) {
+	if s.c.generatesBox(n, true, s.st) {
 		// elements sharing computed values share their layout style (not
 		// out-of-flow ones: their display is their specified one)
 		pos := s.c.cssGet(es, "position")
@@ -218,7 +217,12 @@ func (s *lyStyler) PseudoStyle(n *html.Node, pseudo string) *layout.Style {
 		return e.ls
 	}
 	var ls *layout.Style
-	if pseudo == "marker" {
+	if pseudo == "details-content" {
+		ls = s.compute(es, n, pseudo)
+		if ls == nil {
+			ls = &layout.Style{Display: layout.DisplayNone}
+		}
+	} else if pseudo == "marker" {
 		if slices.ContainsFunc(es.matched, func(m cssMatched) bool { return !m.ua }) {
 			if ls = s.compute(es, n, pseudo); ls != nil {
 				s.markerContent(ls, n, es)

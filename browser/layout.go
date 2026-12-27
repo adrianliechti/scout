@@ -152,10 +152,30 @@ func (c *Context) lyAttrOnly(rec *mutationRecord, style bool) bool {
 	return true
 }
 
+// Transitional and frameset HTML 4.01 and XHTML 1.0 documents also
+// have the line height quirks, even with a doctype and CSS1Compat.
+func limitedQuirks(doc *html.Node) bool {
+	if doc == nil {
+		return false
+	}
+	for n := doc.FirstChild; n != nil; n = n.NextSibling {
+		if n.Type == html.DoctypeNode {
+			pub, _ := getAttr(n, "public")
+			pub = strings.ToLower(pub)
+			return strings.HasPrefix(pub, "-//w3c//dtd xhtml 1.0 transitional//") ||
+				strings.HasPrefix(pub, "-//w3c//dtd xhtml 1.0 frameset//") ||
+				strings.HasPrefix(pub, "-//w3c//dtd html 4.01 transitional//") ||
+				strings.HasPrefix(pub, "-//w3c//dtd html 4.01 frameset//")
+		}
+	}
+	return false
+}
+
 func (c *Context) layoutOptions(vw, vh, sx, sy float64) layout.Options {
 	return layout.Options{
 		ViewportWidth: vw, ViewportHeight: vh, ScrollX: sx, ScrollY: sy,
-		QuirksMode: c.quirksMode() && !c.xmlDocs.get(c.doc),
+		QuirksMode:        c.quirksMode() && !c.xmlDocs.get(c.doc),
+		LimitedQuirksMode: limitedQuirks(c.doc) && !c.xmlDocs.get(c.doc),
 	}
 }
 
@@ -563,6 +583,17 @@ func (c *Context) renderedSelf(n *html.Node, connected bool) bool {
 // renderedSelfIn is renderedSelf with a style cache the caller validated
 // (nil: validate it).
 func (c *Context) renderedSelfIn(n *html.Node, connected bool, st *cssState) bool {
+	return !closedDetailsChild(n) && c.generatesBox(n, connected, st)
+}
+
+func closedDetailsChild(n *html.Node) bool {
+	return isTag(n.Parent, "details") && !hasAttr(n.Parent, "open") &&
+		(!isTag(n, "summary") || firstChildTag(n.Parent, "summary") != n)
+}
+
+// The contents of a closed disclosure are laid out for geometry
+// queries, but ::details-content skips them for display and hit testing.
+func (c *Context) generatesBox(n *html.Node, connected bool, st *cssState) bool {
 	if n.Type != html.ElementNode {
 		return true
 	}
@@ -585,11 +616,6 @@ func (c *Context) renderedSelfIn(n *html.Node, connected bool, st *cssState) boo
 				if !hasAttr(n, "open") {
 					return false
 				}
-			}
-		}
-		if p := n.Parent; p != nil && isTag(p, "details") && !hasAttr(p, "open") {
-			if !isTag(n, "summary") || firstChildTag(p, "summary") != n {
-				return false
 			}
 		}
 	}

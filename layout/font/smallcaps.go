@@ -70,7 +70,7 @@ func (r *Run) startCaps(c rune) (small, upper bool) {
 			r.size *= r.CapsScale
 		}
 		if r.f.comp == nil {
-			r.scale = r.size / r.f.advUpem
+			r.scale = r.f.advanceScale(r.size)
 		}
 	}
 	return small, kind == capsLower && r.Caps != Unicase
@@ -158,7 +158,7 @@ func (r *Run) capsKernOf(c rune) float64 {
 // At returns the size to draw g at in a run of the given size.
 func (g Glyph) At(size float64) float64 {
 	if g.Scale != 0 {
-		return size * g.Scale
+		size *= g.Scale
 	}
-	return size
+	return g.Font.adjustedSize(size)
 }

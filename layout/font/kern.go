@@ -12,7 +12,8 @@ import (
 // lookup is a few array reads.
 
 type kernTable struct {
-	any bool // some glyphs kern
+	any    bool // some glyphs kern
+	legacy bool // 'kern' pairs share the adjustment between both advances
 	// subs are the subtables of Latin text's lookups, and of any text
 	// whose script has no others; other those of the scripts that have,
 	// script the script of each glyph (0: none of these)
@@ -181,6 +182,7 @@ func parseKern(gpos *otTable, old []byte, numGlyphs int, scripts func(add func(t
 	if gpos.findFeatureAnywhere(kernTag) < 0 {
 		k.subs = parseOldKern(old, numGlyphs)
 		k.any = len(k.subs) > 0
+		k.legacy = k.any
 		k.fill(numGlyphs)
 		return k
 	}

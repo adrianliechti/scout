@@ -35,6 +35,7 @@ import (
 	"embed"
 	"io"
 	"math"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -80,6 +81,7 @@ type Font struct {
 	axes      []Axis
 	instMu    sync.Mutex
 	instances map[string]*Font
+	scaled    map[float64]*Font // font-size-adjust before feature selection
 
 	// a font with features set (features.go): the font it is of, the
 	// features and the glyphs they replace; and the fonts made so of it
@@ -108,11 +110,14 @@ type Font struct {
 	// whatever USE_TYPO_METRICS says; zero without the table
 	typoAscent, typoDescent float64
 	// tall adds 15% of the font's height to its ascent (tallenMac)
-	tall bool
+	tall      bool
+	trak      []trackPoint
+	overrides *Overrides
 
 	// advUpem is the units per em of glyph advances: upem, or the ppem of
 	// the bitmap strike a font without outlines takes them from (color.go)
-	advUpem float64
+	advUpem       float64
+	advanceDeltas []float32 // HVAR fractions lost in the static instance's hmtx
 
 	// dense rune table for runes < denseRunes: glyph index and advance
 	dense []glyphInfo
@@ -364,6 +369,13 @@ func (f *Font) parseData(data []byte) error {
 			f.capHeight = float64(i16(t, 88))
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		// Core Text uses 16.16 em values for line metrics. Rounding in
+		// font units alone can add one pixel per line at half-pixel ties.
+		f.ascent = macLineMetric(f.ascent, f.upem)
+		f.descent = macLineMetric(f.descent, f.upem)
+		f.lineGap = macLineMetric(f.lineGap, f.upem)
+	}
 	if f.xHeight == 0 {
 		f.xHeight = f.upem * 0.52
 	}
@@ -407,6 +419,13 @@ func (f *Font) parseData(data []byte) error {
 		f.kern = kernTable{} // (its units would be the strike's)
 	}
 	return nil
+}
+
+func (f *Font) advanceDelta(g uint16) float64 {
+	if int(g) < len(f.advanceDeltas) {
+		return float64(f.advanceDeltas[g])
+	}
+	return 0
 }
 
 // glyphAdvance returns the advance of glyph g in the units of advUpem: a
@@ -494,6 +513,10 @@ type Metrics struct {
 	AvgCharWidth, MaxCharWidth float64
 }
 
+func macLineMetric(units, upem float64) float64 {
+	return math.Round(units*65536/upem) * upem / 65536
+}
+
 func round(x float64) float64 {
 	if x < 0 {
 		return -round(-x)
@@ -508,6 +531,11 @@ func (f *Font) Metrics(size float64) Metrics {
 		f = f.comp.primaryFace()
 	}
 	f.load()
+	return f.metricsAt(f.adjustedSize(size))
+}
+
+// metricsAt takes a glyph size that already includes face adjustments.
+func (f *Font) metricsAt(size float64) Metrics {
 	s := size / f.upem
 	m := Metrics{
 		Ascent:       round(f.ascent * s),
@@ -532,7 +560,7 @@ func (f *Font) Descent(size float64) float64 {
 		f = f.comp.primaryFace()
 	}
 	f.load()
-	return f.descent * size / f.upem
+	return f.descent * f.adjustedSize(size) / f.upem
 }
 
 // Underline returns where the font's underline starts below the baseline
@@ -549,7 +577,7 @@ func (f *Font) Underline(size float64) (pos, thick float64) {
 	if post == nil {
 		return 0, 0
 	}
-	s := size / f.upem
+	s := f.adjustedSize(size) / f.upem
 	return -float64(post.UnderlinePosition) * s, float64(post.UnderlineThickness) * s
 }
 

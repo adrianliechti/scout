@@ -50,7 +50,7 @@ func markOf(st *layout.Style, f *font.Font) emphasisMark {
 	m.emA, m.emD = m.g.Font.EmBox(m.size)
 	fm := m.g.Font.Metrics(m.size)
 	m.asc, m.desc = fm.Ascent, fm.Descent
-	m.cx, m.cy = glyphCenter(m.g.Font, m.g.ID, m.size)
+	m.cx, m.cy = glyphCenter(m.g.Font, m.g.ID, m.g.At(m.size))
 	m.ok = true
 	return m
 }
@@ -133,7 +133,7 @@ func emphasisCenters(run font.Run, st *layout.Style, text string, wordGap float6
 			g, gn, _, _ := run.GlyphCluster(text[i:lim])
 			if upright = g.ID != 0 && layout.Upright(st, r, g.Font, g.ID); upright {
 				run.Break()
-				n, adv = gn, g.Font.VerticalAdvance(g.Font.VerticalGlyph(r, g.ID), run.Size())+run.LetterSpacing
+				n, adv = gn, g.Font.VerticalAdvance(g.Font.VerticalGlyph(r, g.ID), g.At(run.Size()))+run.LetterSpacing
 			} else {
 				run = before
 				n, adv = run.Cluster(text[i:lim])

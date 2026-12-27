@@ -18,10 +18,8 @@ import (
 // ---------------------------------------------------------------------------
 // Style sheet text
 
-var cssClient = &http.Client{Timeout: 20 * time.Second}
-
 // fetchCSS fetches a style sheet's text the way a browser asks for it.
-func fetchCSS(ctx context.Context, href string) (string, bool) {
+func fetchCSS(ctx context.Context, transport http.RoundTripper, href string) (string, bool) {
 	if !strings.HasPrefix(href, "http://") && !strings.HasPrefix(href, "https://") {
 		return "", false
 	}
@@ -31,6 +29,8 @@ func fetchCSS(ctx context.Context, href string) (string, bool) {
 	}
 	req.Header.Set("User-Agent", browser.DefaultUserAgent)
 	req.Header.Set("Accept", "text/css,*/*;q=0.1")
+	req.Header.Set("Sec-Fetch-Dest", "style")
+	cssClient := &http.Client{Timeout: 20 * time.Second, Transport: transport}
 	resp, err := cssClient.Do(req)
 	if err != nil {
 		return "", false

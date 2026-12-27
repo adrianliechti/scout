@@ -46,3 +46,21 @@ func TestReplacedIntrinsicWidths(t *testing.T) {
 	d.eq("compressible item", d.find("item").W, 300)
 	d.eq("compressible canvas", d.find("c").H, 225)
 }
+
+func TestRowItemImageHeight(t *testing.T) {
+	d := lay(t, sans+`<style>
+		.row { display:flex;width:920px;height:200px }
+		.item { align-self:center;height:60% }
+		svg { width:auto;height:100%;vertical-align:top }
+	</style>
+	<div class=row>
+		<div class=item id=pct><svg width=130 height=100></svg></div>
+		<div class=item id=pad style="height:50%;padding:5px;box-sizing:border-box"><svg width=130 height=100></svg></div>
+		<div class=item id=stretch style="height:auto;align-self:stretch"><svg width=130 height=100></svg></div>
+		<div class=item id=auto style="height:auto"><svg width=130 height=100></svg></div>
+		<div class=item id=fixed style="height:110px"><svg width=130 height=100></svg></div>
+	</div>`)
+	for id, width := range map[string]float64{"pct": 156, "pad": 127, "stretch": 260, "auto": 130, "fixed": 143} {
+		d.eq(id, d.find(id).W, width)
+	}
+}

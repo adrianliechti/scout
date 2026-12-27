@@ -802,11 +802,16 @@ func cssSplitOn(vals []cssValue, delim string) [][]cssValue {
 func cssExpandFont(vals []cssValue) ([][2]string, bool) {
 	// system fonts
 	if len(vals) == 1 && vals[0].isToken(tkIdent) {
+		var size string
 		switch strings.ToLower(vals[0].tok.value) {
-		case "caption", "icon", "menu", "message-box", "small-caption", "status-bar", "-webkit-small-control",
-			"-webkit-control", "-webkit-mini-control":
-			return slices.Concat([][2]string{{"font-style", "normal"}, {"font-weight", "400"}, {"font-size", "13.3333px"},
-				{"line-height", "normal"}, {"font-family", "system-ui"}, {"font-variant-caps", "normal"},
+		case "caption", "icon", "menu", "message-box", "small-caption", "status-bar":
+			size = "16px"
+		case "-webkit-small-control", "-webkit-control", "-webkit-mini-control":
+			size = "13.3333px"
+		}
+		if size != "" {
+			return slices.Concat([][2]string{{"font-style", "normal"}, {"font-weight", "400"}, {"font-size", size},
+				{"line-height", "normal"}, {"font-family", "Arial"}, {"font-variant-caps", "normal"},
 				{"font-stretch", "100%"}}, cssFontResets), true
 		}
 	}

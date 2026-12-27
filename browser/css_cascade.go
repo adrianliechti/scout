@@ -280,6 +280,8 @@ rt { line-height: normal; text-emphasis: none; text-indent: 0; }
 ruby > rt { display: ruby-text; font-size: 50%; text-align: start; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: inside disclosure-closed; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+details::details-content { display: block; }
+details:not([open])::details-content { content-visibility: hidden; }
 ::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; text-transform: none; text-indent: 0 !important; }
 slot { display: contents; }
 body { margin: 8px; }
@@ -643,6 +645,7 @@ type cssScope struct {
 	layers       *cssLayer
 	hasState     bool
 	fontFaces    []*cssRule
+	fontValues   *featureValues
 	keyframes    []*cssRule
 	properties   []*cssRule
 	tryRules     []*cssRule       // @position-try rules (css_anchor.go)
@@ -1147,6 +1150,8 @@ func (cc *cssCompiler) addRule(r *cssRule, sheet *cssSheet, layer *cssLayer, par
 			}
 		}
 		cc.addRules(r.importSheet.rules, r.importSheet, l, nil, scope, depth+1)
+	case cssRuleFontFeatureValues:
+		cc.sc.addFeatureValues(r)
 	case cssRuleFontFace:
 		cc.sc.fontFaces = append(cc.sc.fontFaces, r)
 	case cssRuleKeyframes:

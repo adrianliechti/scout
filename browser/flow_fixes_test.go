@@ -6,6 +6,48 @@ import (
 	"time"
 )
 
+func TestOverflowPropagationContainment(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+		body { margin:0; overflow:hidden }
+		footer { position:sticky; bottom:0; height:20px }
+	</style><main style="height:2000px"></main><footer></footer>`)
+	for _, tc := range []struct {
+		root, body string
+		contained  bool
+	}{
+		{"", "", false},
+		{"", "container-type:inline-size", true},
+		{"", "container-type:scroll-state", false},
+		{"contain:style", "", true},
+		{"", "", false},
+		{"", "contain:layout", true},
+		{"content-visibility:auto", "", true},
+		{"", "", false},
+	} {
+		got := eval(t, p, `(() => {
+			document.documentElement.style.cssText = '`+tc.root+`';
+			document.body.style.cssText = '`+tc.body+`';
+			const y = document.querySelector('footer').getBoundingClientRect().y;
+			return y === 2000 ? 'body' : y === innerHeight - 20 ? 'viewport' : String(y);
+		})()`)
+		want := "viewport"
+		if tc.contained {
+			want = "body"
+		}
+		if got != want {
+			t.Errorf("root %q, body %q: sticky footer at %s, want %s", tc.root, tc.body, got, want)
+		}
+		var scrolls bool
+		if err := p.Do(func(c *Context) { _, scrolls = c.ViewportUserScrolls() }); err != nil {
+			t.Fatal(err)
+		}
+		if scrolls != tc.contained {
+			t.Errorf("root %q, body %q: viewport scrollable = %t", tc.root, tc.body, scrolls)
+		}
+	}
+}
+
 // TestFlowFixes: stacking contexts, clearance, aspect-ratio and
 // containment in block flow, sticky positioning and static positions in
 // lines. The expected values are Chrome's (1440x900 viewport, no

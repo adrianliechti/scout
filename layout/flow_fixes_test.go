@@ -23,6 +23,36 @@ func TestStickyScroll(t *testing.T) {
 	}
 }
 
+// The second line needs the same width as the same words set alone,
+// even if the preceding line ended between two layout units.
+func TestWrappedLineRounding(t *testing.T) {
+	d := lay(t, sans+`<style>p{margin:0;font:16px/20px Arial;width:126.296875px}</style>
+ <p id=alone>late at night again</p>
+ <p id=wrapped>W aaaaaaaaaa late at night again</p>
+ <p id=wider style="width:126.3125px">W aaaaaaaaaa late at night again</p>`)
+	d.eq("alone", d.find("alone").H, 40)
+	d.eq("wrapped", d.find("wrapped").H, 60)
+	d.eq("one layout unit wider", d.find("wider").H, 40)
+}
+
+func TestBlockInInlineStaticPosition(t *testing.T) {
+	d := lay(t, sans+`<style>
+		section {display:flow-root;position:relative}
+		header {height:32px;margin-bottom:8px}
+		h3 {position:absolute;margin:0;width:1px;height:20px}
+		.part {display:inline} p {height:24px;margin:16px 0 8px}
+	</style>
+	<section><header></header><h3 id=a></h3><div class=part><div><p></p></div></div></section>
+	<section id=b><header></header><h3 id=plain></h3><div><p></p></div></section>
+	<section id=c><header></header><h3 id=negative></h3><div class=part><div id=empty></div><p style="margin-top:-16px"></p></div></section>
+	<section id=d><header></header><h3 id=end></h3><div class=part><div></div></div><p></p></section>`)
+	d.eq("static position in split inline", d.find("a").Y, 48)
+	d.eq("ordinary block", d.find("plain").Y-d.find("b").Y, 40)
+	d.eq("negative margin", d.find("negative").Y-d.find("c").Y, 24)
+	d.eq("collapsed empty block", d.find("empty").Y-d.find("c").Y, 24)
+	d.eq("outside the inline", d.find("end").Y-d.find("d").Y, 40)
+}
+
 // Inline content is painted once, in the inline phase of its (pseudo)
 // stacking context: that of a positioned inline box, and the text of a
 // float (whose text runs share its style) in a float.
