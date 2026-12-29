@@ -39,7 +39,7 @@ func fieldsetStyle(st *Style, inline bool) *Style {
 		u.Display = DisplayInlineBlock
 	}
 	u.OverflowX, u.OverflowY = OverflowVisible, OverflowVisible
-	u.ColumnCount, u.ColumnWidth = 0, Auto
+	u.ColumnCount, u.ColumnWidth, u.ColumnHeight = 0, Auto, Auto
 	u.LineClamp, u.TextOverflow = 0, 0
 	return &u
 }
@@ -63,6 +63,7 @@ func fieldsetContentStyle(st *Style) *Style {
 	s.Radius = st.Radius
 	s.Padding = st.Padding
 	s.ColumnCount, s.ColumnWidth, s.ColumnGap, s.RowGap = st.ColumnCount, st.ColumnWidth, st.ColumnGap, st.RowGap
+	s.ColumnHeight, s.ColumnWrap = st.ColumnHeight, st.ColumnWrap
 	s.FlexDirection, s.FlexWrap = st.FlexDirection, st.FlexWrap
 	s.GridTemplateColumns, s.GridTemplateRows = st.GridTemplateColumns, st.GridTemplateRows
 	s.GridAutoColumns, s.GridAutoRows, s.GridAutoFlow, s.GridAreas = st.GridAutoColumns, st.GridAutoRows, st.GridAutoFlow, st.GridAreas

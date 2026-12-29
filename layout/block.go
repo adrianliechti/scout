@@ -855,7 +855,7 @@ func (b *Box) columns(cw float64) (n int, w, gap float64) {
 	gap = b.columnGap(cw)
 	cw = math.Max(0, cw)
 	if st.ColumnWidth.IsAuto() {
-		n = st.ColumnCount
+		n = max(1, st.ColumnCount) // (column-height alone: one)
 	} else {
 		cwid, _ := st.ColumnWidth.Resolve(cw)
 		n = int(math.Floor((cw + gap) / (math.Max(cwid, 1) + gap)))

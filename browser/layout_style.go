@@ -398,6 +398,8 @@ var lyBorderStyles = map[string]layout.BorderStyle{"none": layout.BorderNone, "h
 	"groove": layout.BorderGroove, "ridge": layout.BorderRidge, "inset": layout.BorderInset, "outset": layout.BorderOutset}
 
 // lyBreaks are the values of the break properties that apply to columns.
+var lyColumnWraps = map[string]layout.ColumnWrap{"nowrap": layout.ColumnWrapOff, "wrap": layout.ColumnWrapOn}
+
 var lyBreaks = map[string]layout.Break{"avoid": layout.BreakAvoid, "avoid-column": layout.BreakAvoid,
 	"column": layout.BreakForce, "always": layout.BreakForce, "all": layout.BreakForce}
 
@@ -1015,6 +1017,10 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	if w := get("column-width"); w != "auto" && w != "" {
 		st.ColumnWidth = s.length(es, w, fs)
 	}
+	if h := get("column-height"); h != "auto" && h != "" {
+		st.ColumnHeight = s.length(es, h, fs)
+	}
+	st.ColumnWrap = lyColumnWraps[get("column-wrap")]
 	st.ColumnFillAuto = get("column-fill") == "auto"
 	st.ColumnSpanAll = get("column-span") == "all"
 	if rs := lyBorderStyles[get("column-rule-style")]; rs > layout.BorderHidden {

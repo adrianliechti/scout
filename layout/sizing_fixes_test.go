@@ -34,3 +34,28 @@ func TestContentKeywordMinMax(t *testing.T) {
 	d.rect("b5", 0, 150, 190, 10)
 	d.rect("b6", 0, 160, 170, 20) // the minimum wins
 }
+
+// TestPercentHeightRatioWidth: a percentage height that heights further
+// up make definite gives a box's max-content width through its ratio, for
+// boxes with an aspect-ratio and for replaced ones. The expected values
+// are Chrome's.
+func TestPercentHeightRatioWidth(t *testing.T) {
+	d := lay(t, `<style>body { margin: 0 } .o, .a, .h { display: flex; align-items: center }
+		.o { height: 56px } .a { height: 40px } .h { height: 100% }
+		.i { height: 100%; aspect-ratio: 1 } .s { flex-shrink: 0; overflow: hidden; height: 100% }
+		svg { display: block; height: 100%; width: auto }</style>
+		<div class=o><div class=a id=t1><div class=h><div class=i></div></div></div></div>
+		<div class=o><div class=a id=t2><div class=h><div class=s><svg viewBox="0 0 98 40"></svg></div></div></div></div>
+		<div class=o><div class=o style="height:100%"><div class=a id=t3><div class=h><div class=i></div><div class=s><svg viewBox="0 0 98 40"></svg></div></div></div></div></div>
+		<div class=o><div id=t4 style="height:40px"><div style="height:100%"><div class=i></div></div></div></div>
+		<div class=o style="align-items:stretch"><div id=t5><div class=i></div></div></div>
+		<div class=o><div id=t6 style="height:40px"><div><div class=i></div></div></div></div>
+		<div style="float:left;height:40px" id=t7><div class=h style="max-height:50%"><div class=i></div></div></div>`)
+	d.rect("t1", 0, 8, 40, 40)
+	d.rect("t2", 0, 64, 98, 40)
+	d.rect("t3", 0, 120, 138, 40)
+	d.rect("t4", 0, 176, 40, 40)
+	d.rect("t5", 0, 224, 56, 56)
+	d.rect("t6", 0, 288, 0, 40) // (an auto height between them)
+	d.rect("t7", 0, 336, 20, 40)
+}

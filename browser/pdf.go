@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/internal/office"
 	"github.com/adrianliechti/scout/internal/pdf"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/adrianliechti/scout/layout/font"
@@ -21,8 +22,10 @@ import (
 
 // Index during the fetch, off the page loop for network navigations.
 // Ordinary resource requests (including fetch) still get the original PDF.
+// An office document (office.go) is viewed the same way.
 type pdfView struct {
 	doc            *pdf.Document
+	office         *office.Document
 	file           *pdfFile
 	title, message string
 	first          int
@@ -66,12 +69,15 @@ func (p *Page) SetPDFReader(ctx context.Context, r io.Reader) error {
 }
 
 func (p *Page) setPDF(ctx context.Context, res *resourceResponse) error {
-	view := readPDF(ctx, res)
+	return p.setView(ctx, readPDF(ctx, res), "application/pdf")
+}
+
+func (p *Page) setView(ctx context.Context, view *pdfView, contentType string) error {
 	if err := ctx.Err(); err != nil {
 		view.file.close()
 		return err
 	}
-	return p.setContent(ctx, &fetchedDocument{pdf: view, contentType: "application/pdf"})
+	return p.setContent(ctx, &fetchedDocument{pdf: view, contentType: contentType})
 }
 
 // Only PDF plug-ins become child browsing contexts. Other object and
@@ -112,6 +118,17 @@ func pdfSource(n *html.Node) string {
 	return ""
 }
 
+// fragmentPage returns the index of the page that a fragment asks for.
+func fragmentPage(fragment string, pages int) int {
+	fragment, _, _ = strings.Cut(fragment, "&")
+	if s, ok := strings.CutPrefix(fragment, "page="); ok {
+		if n, _ := strconv.Atoi(s); n > 0 && n <= pages {
+			return n - 1
+		}
+	}
+	return 0
+}
+
 func readPDF(ctx context.Context, res *resourceResponse) *pdfView {
 	v := &pdfView{title: res.documentName()}
 	if v.title == "" {
@@ -126,12 +143,7 @@ func readPDF(ctx context.Context, res *resourceResponse) *pdfView {
 	}
 	if err == nil {
 		if res.url != nil {
-			fragment, _, _ := strings.Cut(res.url.Fragment, "&")
-			if s, ok := strings.CutPrefix(fragment, "page="); ok {
-				if n, _ := strconv.Atoi(s); n > 0 && n <= len(doc.Pages) {
-					v.first = n - 1
-				}
-			}
+			v.first = fragmentPage(res.url.Fragment, len(doc.Pages))
 		}
 		err = doc.LoadPage(ctx, v.first)
 	}
@@ -170,6 +182,10 @@ func (c *Context) pdfElement(parent *html.Node, tag, style string) *html.Node {
 func (c *Context) showPDF(v *pdfView) {
 	if v.file != nil {
 		c.onDispose = append(c.onDispose, v.file.close)
+	}
+	if v.office != nil {
+		c.showOffice(v)
+		return
 	}
 	c.parsePending, c.source = false, nil
 	c.doc.AppendChild(&html.Node{Type: html.DoctypeNode, Data: "html"})
@@ -244,6 +260,10 @@ func (c *Context) loadPDFSheet(v *pdfView, i int) {
 	if v.remaining == 0 {
 		c.ly.pdf = nil
 	}
+	if v.office != nil {
+		c.loadOfficePage(v, sheet, i)
+		return
+	}
 	prev := sheet.LastChild
 	if err := v.doc.LoadPage(c.resourceContext(), i); err != nil {
 		c.pdfElement(sheet, "p", "position:relative;text-align:center").AppendChild(newText("Couldn’t display this PDF page."))
@@ -284,6 +304,9 @@ func (c *Context) pdfInView(tree *layout.Tree, view layout.Rect) bool {
 // DOM readers, including text extraction and find, need all the pages
 // even when no viewport has visited them.
 func (c *Context) completePDF() {
+	if c.ly != nil && c.ly.office != nil && c.ly.office.passes == 0 {
+		c.layoutTree() // makes the pages
+	}
 	if c.ly == nil || c.ly.pdf == nil {
 		return
 	}

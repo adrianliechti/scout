@@ -1140,7 +1140,7 @@ func (c *Context) cssStyleSheetFor(n *html.Node) *cssSheet {
 		}
 		return s
 	}
-	if text != "" && !c.inlineAllowed(inlineCode{directive: "style-src-elem", refused: "apply inline style",
+	if text != "" && n != c.viewerStyle && !c.inlineAllowed(inlineCode{directive: "style-src-elem", refused: "apply inline style",
 		src: text, node: n, nonce: nonceOf(n), element: true}) {
 		if s != nil {
 			s.ownerNode = nil

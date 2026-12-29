@@ -397,10 +397,14 @@ func (c *Context) cssComputedShorthand(es *cssElemStyle, name string) string {
 	case "font-variant":
 		return cssComputedFontVariant(get)
 	case "columns":
-		if v := cssJoin(cssUnless(get("column-width"), "auto"), cssUnless(get("column-count"), "auto")); v != "" {
-			return v
+		v := cssJoin(cssUnless(get("column-width"), "auto"), cssUnless(get("column-count"), "auto"))
+		if v == "" {
+			v = "auto"
 		}
-		return "auto"
+		if h := get("column-height"); h != "auto" {
+			v += " / " + h
+		}
+		return v
 	case "container":
 		if t := get("container-type"); t != "normal" {
 			return get("container-name") + " / " + t

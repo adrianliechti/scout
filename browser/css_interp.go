@@ -760,7 +760,7 @@ var cssInterpRange = func() map[string][2]float64 {
 		outline-width column-rule-width -webkit-text-stroke-width
 		border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius
 		border-start-start-radius border-start-end-radius border-end-start-radius border-end-end-radius
-		font-size line-height column-gap row-gap column-width flex-grow flex-shrink flex-basis
+		font-size line-height column-gap row-gap column-width column-height flex-grow flex-shrink flex-basis
 		stroke-width r rx ry perspective background-size mask-size shape-margin tab-size
 		border-image-width border-image-outset border-image-slice font-size-adjust zoom
 		text-size-adjust font-stretch border-spacing

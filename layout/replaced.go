@@ -664,22 +664,12 @@ func stretchedH(b *Box) (float64, bool) {
 }
 
 // replacedDefiniteH returns the content height of a replaced box when it
-// is definite before layout: a length, or a percentage of a parent with a
-// fixed height (an <img style="height:100%"> in a 28px link), clamped by
-// min- and max-height.
+// is definite before layout: a length, or a percentage of a definite
+// height (an <img style="height:100%"> in a 28px link), clamped by min-
+// and max-height.
 func (lc *lctx) replacedDefiniteH(b *Box) (float64, bool) {
 	st := b.Style
-	cbH := -1.0
-	if p := b.Parent; p != nil && p.Style != nil && st.Height.HasPct() {
-		if p == lc.crossItem {
-			cbH = lc.crossHeight
-		} else if ph, ok := p.Style.Height.Resolve(-1); ok {
-			if p.Style.BoxSizing == BorderBox {
-				ph -= fixedBPV(p.Style)
-			}
-			cbH = math.Max(0, ph)
-		}
-	}
+	cbH := lc.pctBase(b)
 	h, ok := st.Height.Resolve(cbH)
 	if ok && st.BoxSizing == BorderBox {
 		h -= fixedBPV(st)

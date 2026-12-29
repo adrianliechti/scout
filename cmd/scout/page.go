@@ -347,6 +347,10 @@ func open(ctx context.Context, s *agent.Session, page string, o options) error {
 			input := &stdinReader{Reader: src}
 			err = s.Active().Page.SetPDFReader(cctx, input)
 			res.Summary = fmt.Sprintf("loaded %d bytes of PDF from stdin", input.n)
+		} else if bytes.HasPrefix(prefix, []byte("PK\x03\x04")) || bytes.HasPrefix(prefix, []byte("\xd0\xcf\x11\xe0")) {
+			input := &stdinReader{Reader: src}
+			err = s.Active().Page.SetOfficeReader(cctx, input)
+			res.Summary = fmt.Sprintf("loaded %d bytes of an Office document from stdin", input.n)
 		} else {
 			data, errRead := io.ReadAll(src)
 			if errRead != nil {
@@ -391,11 +395,11 @@ func pageURL(arg string) (string, bool, error) {
 	if u, err := url.Parse(arg); err == nil && !filepath.IsAbs(arg) && u.Scheme != "" && (u.Host != "" || u.Opaque != "" || u.Scheme == "file") {
 		return arg, u.Scheme == "file", nil
 	}
-	// A literal filename containing '#' wins over a PDF page fragment.
+	// A literal filename containing '#' wins over the page fragment of a document.
 	path, fragment := arg, ""
 	st, err := os.Stat(path)
 	if err != nil {
-		if file, page, ok := strings.Cut(arg, "#page="); ok && strings.EqualFold(filepath.Ext(file), ".pdf") {
+		if file, page, ok := strings.Cut(arg, "#page="); ok && browser.IsDocumentFile(file) {
 			path, fragment = file, "page="+page
 			st, err = os.Stat(path)
 		}

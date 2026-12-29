@@ -642,12 +642,13 @@ func (lc *lctx) flexBase(it *flexItem, ib *Box, row bool, cw, ch, availMain, cro
 				base, ok, ratioMain = w, true, w
 			}
 		}
-		// A percentage-height image can determine both the flex basis
-		// and the automatic minimum width of its containing block. Its
-		// percentage resolves against the item's definite content height.
-		if h >= 0 && ib.kind == kBlock && !ib.wmRoot() && (st.Height.HasPct() || st.Height.IsAuto()) &&
+		// A percentage height can give a child's width through its aspect
+		// ratio, and with it the flex basis and the automatic minimum
+		// width of the item. The percentage resolves against the item's
+		// definite content height.
+		if h >= 0 && (ib.kind == kBlock || ib.kind == kFlex || ib.kind == kGrid) && !ib.wmRoot() && (st.Height.HasPct() || st.Height.IsAuto()) &&
 			slices.ContainsFunc(ib.Children, func(b *Box) bool {
-				return b.kind == kReplaced && b.Style.Height.HasPct() && !b.isOutOfFlow()
+				return (b.anonymous || b.Style.Height.HasPct()) && !b.isOutOfFlow()
 			}) {
 			parent, height := lc.crossItem, lc.crossHeight
 			lc.crossItem, lc.crossHeight = ib, math.Max(0, h-ib.bpV())

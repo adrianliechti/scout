@@ -173,11 +173,13 @@ color-scheme i a normal
 column-count - a auto
 column-fill - k balance balance,auto
 column-gap - L normal normal
+column-height - L auto auto
 column-rule-color - c currentcolor currentcolor
 column-rule-style - k none none,hidden,dotted,dashed,solid,double,groove,ridge,inset,outset
 column-rule-width - b 3px
 column-span - k none none,all
 column-width - L auto auto
+column-wrap - k auto auto,nowrap,wrap
 contain - a none
 contain-intrinsic-block-size - a none
 contain-intrinsic-height - a none
@@ -852,7 +854,7 @@ var cssWholeShorthands = map[string][]string{
 	"column-rule":          {"column-rule-width", "column-rule-style", "column-rule-color"},
 
 	"-webkit-text-stroke": {"-webkit-text-stroke-width", "-webkit-text-stroke-color"},
-	"columns":             {"column-width", "column-count"},
+	"columns":             {"column-width", "column-count", "column-height", "column-wrap"},
 	"text-decoration":     {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"},
 	"border-radius":       {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"},
 	"place-content":       {"align-content", "justify-content"},

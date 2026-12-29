@@ -248,7 +248,7 @@ func (b *Box) setCollapsed(w *[4]float64) {
 		}
 		b.tb = &tableBox{collapsed: true, border: *w}
 	}
-	b.cur, b.earlier, b.intrValid = nil, nil, false
+	b.cur, b.earlier, b.intrKey = nil, nil, 0
 }
 
 // hEdge is the edge above row r at column c, vEdge the one before column c
@@ -340,7 +340,44 @@ func (b *Box) TableBorders(r int, f func(TableBorder)) {
 	if wm.Vertical() {
 		hSide, vSide = Left, Top
 	}
-	paint := func(k edge, along bool, at, from, to float64) {
+	var place func(k edge, along bool, at, from, to, di, db float64)
+	paint := func(k edge, along bool, at, from, to float64) { place(k, along, at, from, to, 0, 0) }
+	if sp := b.split; sp != nil {
+		// a table in several columns: each part has its borders, and a
+		// line between two rows in different ones ends the first and
+		// starts the second
+		segs, first := sp.cf.segs, sp.cf.at(sp.t)
+		start := sp.t + oy
+		paint = func(k edge, along bool, at, from, to float64) {
+			in := func(i int, at, from, to float64) {
+				place(k, along, at, from, to, segs[i].di-segs[first].di, segs[i].db-segs[first].db)
+			}
+			if along {
+				i := max(first, sp.cf.at(start+at))
+				if i > first && start+at < segs[i].from+breakEps {
+					in(i-1, at, from, to)
+				}
+				in(i, at, from, to)
+				return
+			}
+			for i := first; i < len(segs); i++ {
+				lo, hi := start+from, start+to
+				if i > first {
+					lo = math.Max(lo, segs[i].from)
+				}
+				if i+1 < len(segs) {
+					hi = math.Min(hi, segs[i+1].from)
+				}
+				if i+1 < len(segs) || i > first {
+					hi = math.Min(hi, math.Max(segs[i].bottom, lo))
+				}
+				if hi > lo {
+					in(i, at, lo-start, hi-start)
+				}
+			}
+		}
+	}
+	place = func(k edge, along bool, at, from, to, di, db float64) {
 		kd := &e.kinds[k]
 		var q Rect
 		if along {
@@ -348,7 +385,8 @@ func (b *Box) TableBorders(r int, f func(TableBorder)) {
 		} else {
 			q.X, q.Y, q.W, q.H = physRect(wm, ox+at-kd.w/2, oy+from, kd.w, to-from, bb.W, bb.H)
 		}
-		q.X, q.Y = q.X+bb.X, q.Y+bb.Y
+		dx, dy := physShift(wm, di, db)
+		q.X, q.Y = q.X+bb.X+dx, q.Y+bb.Y+dy
 		st := kd.box.Style
 		s := side[kd.side]
 		t := TableBorder{Rect: q, Side: vSide, Style: st.BorderSt[s], Color: st.BorderCol[s]}

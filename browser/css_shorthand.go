@@ -226,6 +226,22 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		return cssExpandListStyle(vals)
 	case "columns":
 		var w, n string
+		h := "auto"
+		if parts := cssSplitOn(vals, "/"); len(parts) == 2 {
+			p := cssSplitSpaces(parts[1])
+			if len(p) != 1 || len(p[0]) != 1 {
+				return nil, false
+			}
+			if !p[0][0].isIdent("auto") {
+				var ok bool
+				if h, ok = cssLengthValue(&p[0][0], false, true, false); !ok {
+					return nil, false
+				}
+			}
+			vals = parts[0]
+		} else if len(parts) != 1 {
+			return nil, false
+		}
 		for _, p := range cssSplitSeq(vals, tkWhitespace) {
 			if len(p) != 1 {
 				return nil, false
@@ -253,7 +269,7 @@ func cssExpandWhole(name string, vals []cssValue, _ any) ([][2]string, bool) {
 		if n == "" {
 			n = "auto"
 		}
-		return [][2]string{{"column-width", w}, {"column-count", n}}, true
+		return [][2]string{{"column-width", w}, {"column-count", n}, {"column-height", h}, {"column-wrap", "auto"}}, true
 	case "text-decoration":
 		return cssExpandTextDecoration(vals)
 	case "border-radius":

@@ -192,6 +192,7 @@ type docState struct {
 	orderedScripts          []*scriptRun
 	preloads                map[string]*scriptFetch // URL -> unconsumed speculative fetch
 	cssPreloads             map[string]*cssFetch    // URL -> unconsumed speculative style sheet fetch
+	viewerStyle             *html.Node              // the viewer's own style element (office.go)
 	imgPreloads             map[string]*imageLoad   // unconsumed speculative image downloads (image_resource.go)
 	imgLoads                map[string]weak.Pointer[imageLoad]
 	imgLoadsMax             int             // when to drop those that are gone

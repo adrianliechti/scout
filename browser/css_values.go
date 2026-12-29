@@ -459,7 +459,7 @@ func cssNormalizeValue(name string, vals []cssValue) (string, bool) {
 				return "", false
 			}
 		}
-		return cssLengthValue(v, true, p.nonNeg, false)
+		return cssLengthValue(v, name != "column-width" && name != "column-height", p.nonNeg, false)
 	case pkBorderWidth:
 		if kw == "thin" || kw == "medium" || kw == "thick" {
 			return kw, true

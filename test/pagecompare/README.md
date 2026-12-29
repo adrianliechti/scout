@@ -20,7 +20,7 @@ go to `pagecompare-out/` (`-o`).
 
 ## Compare layout and loading across builds
 
-[layout.txt](layout.txt) has 30 public pages, including the Blick article.
+[layout.txt](layout.txt) has 31 public pages, including the Blick article.
 The script tests 1280×850 and 390×844 CSS pixels. Both use the desktop
 browser profile at scale 1. The narrow width exercises responsive layout.
 Use the same machine, installed fonts and Chrome build for both runs.

@@ -28,16 +28,16 @@ var errLargeSelection = errors.New("Select up to 10,000 files totaling at most 1
 // The native picker supplies the path. A tab can request the dialog but
 // cannot supply a file URL to grant. Use the same per-document permission
 // and regular-window queue as an open event from the operating system.
-func (a *app) pickPDF(ctx context.Context, window string, choose func(shell.FilePickerOptions) ([]string, error)) {
-	paths, err := choose(shell.FilePickerOptions{Title: "Open PDF", Extensions: []string{"pdf"}})
+func (a *app) pickDocument(ctx context.Context, window string, choose func(shell.FilePickerOptions) ([]string, error)) {
+	paths, err := choose(shell.FilePickerOptions{Title: "Open File", Extensions: browser.DocumentExtensions()})
 	if ctx.Err() != nil {
 		return
 	}
 	if err != nil {
-		_ = shell.ShowMessage("Open PDF", "Scout could not open the file picker.")
+		_ = shell.ShowMessage("Open File", "Scout could not open the file picker.")
 		return
 	}
-	if len(paths) != 1 || !filepath.IsAbs(paths[0]) || !strings.EqualFold(filepath.Ext(paths[0]), ".pdf") {
+	if len(paths) != 1 || !filepath.IsAbs(paths[0]) || !browser.IsDocumentFile(paths[0]) {
 		return
 	}
 	path := filepath.ToSlash(paths[0])

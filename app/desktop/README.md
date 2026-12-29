@@ -88,14 +88,14 @@ video recording, simulcast and encoded media transforms for
 application-level end-to-end encryption are unavailable. Closing the
 tab releases its capture devices.
 
-## Viewing PDFs
+## Viewing PDFs and Office files
 
-PDF links open in the tab. To read a local PDF in a regular window,
-choose **File → Open PDF…** (⌘O on macOS or Ctrl+O on Windows).
+Links to PDF, Word, Excel and PowerPoint files open in the tab. To read a
+local one in a regular window, choose **File → Open File…** (⌘O on macOS or Ctrl+O on Windows).
 Only the selected document is granted access for this session.
 Scroll through the pages, select text or follow links. Add `#page=3`
-to a PDF URL to jump to page three. See [PDFs](../../README.md#pdfs)
-for format support and limitations.
+to the URL to jump to page three. See [PDFs](../../README.md#pdfs) and
+[Office files](../../README.md#office-files) for format support and limitations.
 
 ## Settings
 
@@ -612,7 +612,7 @@ The keys are Chrome's on each platform.
 | Actual size | ⌘0 | Ctrl+0 |
 | Show all history | ⌘Y | Ctrl+H |
 | Clear history | ⇧⌘⌫ | Ctrl+Shift+Delete |
-| Open PDF | ⌘O | Ctrl+O |
+| Open file | ⌘O | Ctrl+O |
 | Export as PDF / image | ⌘P / ⇧⌘S | Ctrl+P / Ctrl+Shift+S |
 | Settings | ⌘, | Ctrl+, |
 | Toggle Scout's inspector | ⌥⌘I | Ctrl+Shift+I or F12 |

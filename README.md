@@ -35,7 +35,7 @@ the pixels with code from this repository.
 The same engine comes in several shapes:
 
 - **A desktop browser** for macOS and Windows, with tabs, private windows,
-  history, a PDF viewer and content blocking. It has
+  history, a viewer for PDF and Office files, and content blocking. It has
   [developer tools](#web-inspector) built in and fills in logins, cards and
   one-time codes from your [password manager](#desktop-app).
 - **An iPhone and iPad app**, coming up.
@@ -61,6 +61,7 @@ The same engine comes in several shapes:
 | **Painting**<br>[`paint`](paint) | Filters, backdrop filters, blend modes, clip paths, masks and SVG. |
 | **[WebGPU and WebGL](browser/ENGINE.md#webgpu-and-webgl)**<br>[`webgpu`](webgpu), [`webgl`](webgl), [`gpu`](gpu) | WebGPU, WebGL 1 and 2, and compilers for WGSL and GLSL. Draws and computes in software anywhere, or with Metal on Apple silicon. |
 | **[PDF](#pdfs)**<br>[`internal/pdf`](internal/pdf) | Views PDFs, including scans, with selectable text and links. Loads pages as you scroll. |
+| **[Office files](#office-files)**<br>[`internal/office`](internal/office) | Views Word, Excel and PowerPoint files as native pages, with charts, shapes and equations. |
 | **Codecs**<br>[`internal/codec`](internal/codec) | AVIF images, animated GIF, PNG and WebP, Brotli and Zstandard, and readers for MP4, WebM, MP3 and HLS. |
 | **[Web inspector](devtools/README.md)**<br>[`devtools`](devtools) | Elements, console, network and storage, like Chrome's DevTools. |
 
@@ -231,7 +232,7 @@ scout <server> [flags]
 | `screenshot` | a PNG or JPEG of the page |
 
 The page is a URL (`https://` is added when the scheme is missing), a
-local HTML or PDF file, or `-` for HTML or PDF on stdin. Only a local path
+local HTML, PDF or Office file, or `-` for one of these on stdin. Only a local path
 or an explicit `file:` URL enables file access for that run. Use trusted
 files only.
 
@@ -281,7 +282,7 @@ scout eval -trace-probes probes.txt https://example.com 'document.title'
 ### PDFs
 
 Open a PDF link like any page. For a local file in the [desktop
-app](app/desktop#viewing-pdfs), choose **File → Open PDF…**. Scroll,
+app](app/desktop#viewing-pdfs-and-office-files), choose **File → Open File…**. Scroll,
 select text, follow links, or append `#page=2` to a URL or CLI file path
 to jump to page two. Each sheet is a `section` with a one-based
 `data-page` attribute.
@@ -312,6 +313,42 @@ be viewed, but Scout doesn't perform OCR. The reader supports up to
 It doesn't run PDF JavaScript or open encrypted files.
 JPEG 2000 and JBIG2 images are unsupported. Some fonts and advanced
 graphics may render differently or be missing.
+
+### Office files
+
+Word (`.docx`), Excel (`.xlsx`) and PowerPoint (`.pptx`) files, their
+templates and their variants with macros open like PDFs, from links, the
+desktop app, the CLI and stdin:
+
+```sh
+scout md report.docx
+scout screenshot -selector '[data-page="3"]' -scale 2 -o slide.png talk.pptx
+scout md -selector '[data-page="1"]' prices.xlsx
+```
+
+The [reader](internal/office) turns the file into elements that Scout's
+own engine lays out, so text can be selected, searched and extracted, and
+pages stay sharp at any zoom. A slide or a sheet of a workbook is a
+`section` with a `data-page`, loaded as you scroll to it. The pages of a
+Word document come from layout: its text flows through columns as high as
+a page (`column-height` and `column-wrap`), and headers and footers are
+added to each. `#page=2` jumps to a page, slide or sheet.
+
+In Go, use `Page.Navigate`, `Page.SetOffice(ctx, data)` or
+`Page.SetOfficeReader(ctx, r)`. Scout never runs macros or fetches linked
+content. It shows the values saved in a workbook and doesn't recalculate
+them.
+
+Page breaks can differ from Word's, most of all when the document's fonts
+aren't installed. Known limits:
+
+- Footnotes are at the end of the document, table headers don't repeat on
+  each page, and vertical text sections are laid out horizontally.
+- 3-D charts are drawn flat. Newer chart types, such as waterfall, show the
+  stand-in the file has for them.
+- EMF and WMF pictures show as empty boxes.
+- Encrypted files and the binary formats of Office 97 (`.doc`, `.xls`,
+  `.ppt`) show a message instead.
 
 ### Content blocking
 

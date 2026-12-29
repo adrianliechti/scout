@@ -230,7 +230,7 @@ func paintableURL(u string) (*url.URL, bool) {
 		return nil, false
 	}
 	switch pu.Scheme {
-	case "data", "http", "https", "file", "blob":
+	case "data", "http", "https", "file", "blob", officeImages:
 		return pu, true
 	}
 	return nil, false

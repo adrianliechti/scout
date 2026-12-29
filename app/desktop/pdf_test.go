@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -140,8 +141,8 @@ func TestViewPDFExport(t *testing.T) {
 	}
 	a, shutdown := application("", nil)
 	defer shutdown()
-	a.pickPDF(t.Context(), "", func(opts shell.FilePickerOptions) ([]string, error) {
-		if opts.Multiple || strings.Join(opts.Extensions, ",") != "pdf" {
+	a.pickDocument(t.Context(), "", func(opts shell.FilePickerOptions) ([]string, error) {
+		if opts.Multiple || !slices.Contains(opts.Extensions, "pdf") || !slices.Contains(opts.Extensions, "docx") {
 			t.Fatalf("unexpected picker options %+v", opts)
 		}
 		return []string{filename}, nil

@@ -231,6 +231,8 @@ func inputFileType(p string) string {
 		return "text/csv"
 	case ".xml":
 		return "text/xml"
+	case ".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt":
+		return officeExtensions[strings.ToLower(filepath.Ext(p))]
 	case ".zip":
 		return "application/zip"
 	case ".mp4":

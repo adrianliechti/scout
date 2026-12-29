@@ -222,7 +222,7 @@ type colBreak struct{ at, next float64 }
 func (th *thread) fill(start, h float64) (breaks []colBreak, bad bool, short float64) {
 	short = math.Inf(1)
 	forced := th.forced
-	for len(breaks) < 1000 {
+	for len(breaks) < 10000 {
 		limit := start + h
 		for len(forced) > 0 && forced[0][1] <= start+breakEps {
 			forced = forced[1:]
@@ -315,6 +315,43 @@ func (th *thread) balance(start, total float64, n int) float64 {
 	return math.Ceil(h*64-1e-6) / 64
 }
 
+// balanced returns the breaks that divide the end of the thread, from
+// start, total long, evenly among up to n columns at most maxH high.
+func (th *thread) balanced(start, total, maxH float64, n int) []colBreak {
+	h := th.balance(start, total, n)
+	for i := 0; ; i++ {
+		h = math.Min(h, maxH)
+		breaks, bad, short := th.fill(start, h)
+		if len(breaks) < n && !bad || h >= maxH || math.IsInf(short, 1) || i > 200 {
+			return breaks
+		}
+		h += math.Max(short, 1.0/64)
+	}
+}
+
+// columnRows returns the height of a multi-column container's columns that
+// column-height sets (-1: none), and whether those that don't fit side by
+// side go to another row of columns, a gap below. The container's content
+// box is cw wide and cbH high.
+func (b *Box) columnRows(cw, cbH float64) (h float64, wrap bool, gap float64) {
+	st := b.Style
+	h, ok := st.ColumnHeight.Resolve(-1)
+	if !ok {
+		h = -1
+	}
+	if wrap = st.ColumnWrap == ColumnWrapOn || st.ColumnWrap == ColumnWrapAuto && ok; wrap && !ok {
+		h = cbH
+	}
+	if h <= 0 {
+		return h, false, 0
+	}
+	gap = st.FontSize // normal: 1em
+	if !st.RowGap.IsAuto() {
+		gap = math.Max(0, st.RowGap.Or(cbH, 0))
+	}
+	return h, wrap, gap
+}
+
 // layoutColumns lays out the content of a multi-column container in n
 // columns colW wide with gaps between them, cw in all: balanced, or
 // filled one after the other to the end of a definite height (cbH; -1:
@@ -325,16 +362,29 @@ func (lc *lctx) layoutColumns(b *Box, n int, colW, gap, cw, cbH, maxH float64) f
 	if cbH >= 0 && (limit < 0 || cbH < limit) {
 		limit = cbH
 	}
+	rowH, wrap, rowGap := b.columnRows(cw, cbH)
+	if rowH >= 0 && !wrap && (limit < 0 || rowH < limit) {
+		limit = rowH
+	}
 	cf := &columnFlow{colW: colW, gap: gap}
 	kids := b.Children
+	y := oy      // where it starts in the box
+	rowTop := oy // and where its row of columns does
+	// nextRow goes to the next row when h does not fit in this one.
+	nextRow := func(h float64) {
+		if wrap && y > rowTop+breakEps && y+h > rowTop+rowH+breakEps {
+			rowTop += rowH + rowGap
+			y = rowTop
+		}
+	}
 	thread0 := oy // where the next run starts in the thread
-	y := oy       // and in the box
 	base := 0.0   // the start of the first column, right to left
 	dir := 1.0
 	if b.Style.RTL {
 		base, dir = cw-colW, -1
 	}
 	run := func(kids []*Box, last bool) {
+		nextRow(breakEps)
 		all := b.Children
 		b.Children = kids
 		f := lc.newFloats()
@@ -350,6 +400,7 @@ func (lc *lctx) layoutColumns(b *Box, n int, colW, gap, cw, cbH, maxH float64) f
 		if limit >= 0 {
 			avail = math.Max(0, limit-(y-oy))
 		}
+		tail := -1.0 // the height of the last row, when something follows it
 		var breaks []colBreak
 		auto := last && cbH >= 0 && b.Style.ColumnFillAuto
 		if auto {
@@ -370,6 +421,51 @@ func (lc *lctx) layoutColumns(b *Box, n int, colW, gap, cw, cbH, maxH float64) f
 		if len(breaks) == 0 && auto {
 			h = math.Min(h, total)
 		}
+		if wrap {
+			// rows of columns, all as high (css-multicol-2): balancing
+			// is for the last of them
+			h = rowH - (y - rowTop)
+			at := oy
+			if breaks, _, _ = th.fill(oy, h); len(breaks) >= n && h < rowH {
+				// (a spanning box took a part of the first)
+				at = breaks[n-1].next
+				rest, _, _ := th.fill(at, rowH)
+				breaks = append(breaks[:n:n], rest...)
+			}
+			if k := len(breaks) / n * n; n > 1 && !(last && b.Style.ColumnFillAuto) {
+				lastH := rowH
+				if k > 0 {
+					at = breaks[k-1].next
+				} else {
+					lastH = h
+				}
+				even := th.balanced(at, oy+total-at, lastH, n)
+				breaks = append(breaks[:k:k], even...)
+				if !last {
+					// the next box follows the last row
+					tail = 0
+					for i := range len(even) + 1 {
+						end := th.end
+						if i < len(even) {
+							end = even[i].at
+						}
+						tail = math.Max(tail, end-at)
+						if i < len(even) {
+							at = even[i].next
+						}
+					}
+				}
+			} else if n == 1 && !last {
+				if len(breaks) > 0 {
+					at = breaks[len(breaks)-1].next
+				}
+				tail = th.end - at
+			}
+		}
+		rows := (len(breaks) + n) / n
+		if wrap && rows == 1 && tail >= 0 {
+			h = math.Min(h, tail)
+		}
 		d := thread0 - oy // how far the run is down the thread
 		seg := colSeg{from: d, di: base, db: y - thread0, run: len(cf.rows)}
 		if len(cf.segs) > 0 {
@@ -378,13 +474,28 @@ func (lc *lctx) layoutColumns(b *Box, n int, colW, gap, cw, cbH, maxH float64) f
 		for k := range len(breaks) + 1 {
 			if k > 0 {
 				seg.from = breaks[k-1].next + d
-				seg.di = base + dir*float64(k)*(colW+gap)
+				col := k
+				if wrap {
+					if col = k % n; col == 0 {
+						rowTop += rowH + rowGap
+						y, h = rowTop, rowH
+						if tail >= 0 && k/n == rows-1 {
+							h = math.Min(h, tail)
+						}
+					}
+				}
+				seg.di = base + dir*float64(col)*(colW+gap)
 				seg.db = y - seg.from
 			}
 			seg.bottom = y + h - seg.db
 			cf.segs = append(cf.segs, seg)
+			if wrap && k%n == 0 {
+				cf.rows = append(cf.rows, colRow{y, h, min(n, len(breaks)+1-k)})
+			}
 		}
-		cf.rows = append(cf.rows, colRow{y, h, len(breaks) + 1})
+		if !wrap {
+			cf.rows = append(cf.rows, colRow{y, h, len(breaks) + 1})
+		}
 		if d != 0 {
 			for _, ch := range kids {
 				ch.y += d
@@ -409,6 +520,7 @@ func (lc *lctx) layoutColumns(b *Box, n int, colW, gap, cw, cbH, maxH float64) f
 			} else {
 				y += ch.Margin[Top]
 			}
+			nextRow(ch.H)
 			ch.x, ch.y = ox+ch.Margin[Left], thread0
 			ch.static.y = ch.y
 			cf.segs = append(cf.segs, colSeg{from: thread0, db: y - thread0, bottom: thread0 + ch.H, run: -1, span: true})

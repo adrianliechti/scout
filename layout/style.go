@@ -1093,6 +1093,11 @@ type Style struct {
 	// gap between its columns (normal: 1em).
 	ColumnCount int
 	ColumnWidth Length
+	// ColumnHeight is the height of the columns, and ColumnWrap whether
+	// those that don't fit side by side make another row (css-multicol-2).
+	// They also break documents into pages (browser/office.go).
+	ColumnHeight Length
+	ColumnWrap   ColumnWrap
 	// ColumnFillAuto fills the columns of a definite height one after the
 	// other; ColumnSpanAll is a box across all columns; ColumnRule is the
 	// line between columns
@@ -1431,6 +1436,7 @@ func NewStyle() *Style {
 		RowGap:          Auto,
 		ColumnGap:       Auto,
 		ColumnWidth:     Auto,
+		ColumnHeight:    Auto,
 		GridColumnStart: GridLine{Auto: true}, GridColumnEnd: GridLine{Auto: true},
 		GridRowStart: GridLine{Auto: true}, GridRowEnd: GridLine{Auto: true},
 		BorderSpacingX: 0, BorderSpacingY: 0,
@@ -1515,8 +1521,20 @@ func (s *Style) isScrollContainer() bool {
 	return s.OverflowX.IsScroll() || s.OverflowY.IsScroll()
 }
 
-// multicol reports whether column-count or column-width is set.
-func (s *Style) multicol() bool { return s.ColumnCount > 0 || !s.ColumnWidth.IsAuto() }
+// ColumnWrap is a column-wrap: auto wraps when there is a column-height.
+type ColumnWrap uint8
+
+const (
+	ColumnWrapAuto ColumnWrap = iota
+	ColumnWrapOff
+	ColumnWrapOn
+)
+
+// multicol reports whether column-count, column-width or column-height is
+// set.
+func (s *Style) multicol() bool {
+	return s.ColumnCount > 0 || !s.ColumnWidth.IsAuto() || !s.ColumnHeight.IsAuto()
+}
 
 func (s *Style) clips() bool { return s.OverflowX != OverflowVisible || s.OverflowY != OverflowVisible }
 

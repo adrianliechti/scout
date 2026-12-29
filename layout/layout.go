@@ -498,7 +498,7 @@ type lctx struct {
 	// it is to have (table.go)
 	measuring *Box
 	// A row item's definite cross size while measuring the intrinsic
-	// widths of percentage-height replaced children (flexBase).
+	// widths of percentage-height children (flexBase).
 	crossItem   *Box
 	crossHeight float64
 	// anchor positioning (anchor.go): the anchors of the current
@@ -534,6 +534,9 @@ type cons struct {
 	// A flex item can have a forced size without providing a definite
 	// height for percentages in its contents (css-flexbox-1 §9.8).
 	indefiniteH bool
+	// what intrinsic sizes in b take percentage heights of (lctx.pctBase),
+	// set by layout and measure
+	pctBase float64
 }
 
 // tiny is the available width where there is none (0: unknown).
@@ -867,6 +870,7 @@ var noCache bool
 // and of b's border-box top.
 func (lc *lctx) layout(b *Box, c cons, f *floats, fx, fy float64) {
 	c = c.normalize(b, lc.quirks)
+	c.pctBase = lc.pctBase(b)
 	// a block in flow where there are no floats
 	inFlow := !b.bfcRoot && b.kind == kBlock && f != nil && len(f.list) == 0
 	if b.cur != nil && b.cur.c == c && !noCache &&
@@ -981,6 +985,7 @@ func (b *Box) keep(r result) {
 // lays b out under its final constraints after.
 func (lc *lctx) measure(b *Box, c cons) result {
 	c = c.normalize(b, lc.quirks)
+	c.pctBase = lc.pctBase(b)
 	if b.bfcRoot && b.cur != nil && !noCache {
 		if b.cur.c == c {
 			b.cur.apply(b)

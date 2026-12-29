@@ -518,7 +518,7 @@ func imgIsLazy(n *html.Node) bool {
 // imgDownloads reports whether image u is downloaded for the elements that
 // show it.
 func (c *Context) imgDownloads(u *url.URL) bool {
-	return u.Scheme == "data" || c.page != nil && c.page.b != nil && c.page.b.opts.LoadImages
+	return u.Scheme == "data" || u.Scheme == officeImages || c.page != nil && c.page.b != nil && c.page.b.opts.LoadImages
 }
 
 // updateImage runs "update the image data" for img n. A forced update

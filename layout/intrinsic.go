@@ -18,13 +18,13 @@ func (lc *lctx) intrinsic(b *Box) (float64, float64) {
 		}
 		return b.wm.ortho[0], b.wm.ortho[1]
 	}
-	// The ordinary intrinsic cache is independent of the size of the
-	// containing block. Don't reuse or fill it for this measurement.
-	if lc.crossItem != nil && (b == lc.crossItem ||
-		b.Parent == lc.crossItem && b.kind == kReplaced && b.Style.Height.HasPct()) {
+	// The item's own sizes with its definite cross size are not its
+	// ordinary ones. Those of its contents are cached by their base.
+	if lc.crossItem != nil && b == lc.crossItem {
 		return lc.computeIntrinsic(b)
 	}
-	if b.intrValid {
+	key := float32(lc.pctBase(b) + 2) // (at least 1)
+	if b.intrKey == key {
 		return b.minC, b.maxC
 	}
 	var mn, mx float64
@@ -33,8 +33,64 @@ func (lc *lctx) intrinsic(b *Box) (float64, float64) {
 	} else {
 		mn, mx = lc.computeIntrinsic(b)
 	}
-	b.minC, b.maxC, b.intrValid = mn, mx, true
+	b.minC, b.maxC, b.intrKey = mn, mx, key
 	return mn, mx
+}
+
+// pctBase returns the content height that percentage heights of b, or of
+// what is in b when it is an anonymous box, resolve against, when styles
+// alone make it definite, else -1. What b's subtree reads of the heights
+// around b goes through this, so it keys b's cached sizes and layouts.
+func (lc *lctx) pctBase(b *Box) float64 {
+	if !b.anonymous && !b.Style.Height.HasPct() {
+		return -1
+	}
+	p := b.Parent
+	for p != nil && p.Style != nil && (p.anonymous || p.kind == kInline) && p != lc.crossItem {
+		p = p.Parent
+	}
+	if p == nil || p.Style == nil {
+		return -1
+	}
+	if p == lc.crossItem {
+		return lc.crossHeight
+	}
+	st := p.Style
+	cbH := -1.0
+	if st.Height.HasPct() {
+		switch p.kind {
+		case kBlock, kFlex, kGrid:
+		default:
+			return -1 // (tables have rules of their own)
+		}
+		if st.isOutOfFlow() || p.wmRoot() {
+			return -1 // (not a percentage of its parent's height)
+		}
+		cbH = lc.pctBase(p)
+	}
+	h, ok := st.Height.Resolve(cbH)
+	if !ok {
+		if h, ok = stretchedH(p); !ok {
+			return -1
+		}
+		h -= fixedBPV(st) // (a border-box height)
+	} else if st.BoxSizing == BorderBox {
+		h -= fixedBPV(st)
+	}
+	lo, hi := 0.0, math.Inf(1)
+	toContent := func(v float64) float64 {
+		if st.BoxSizing == BorderBox {
+			return v - fixedBPV(st)
+		}
+		return v
+	}
+	if v, ok := st.MinHeight.Resolve(cbH); ok {
+		lo = toContent(v)
+	}
+	if v, ok := st.MaxHeight.Resolve(cbH); ok {
+		hi = toContent(v)
+	}
+	return math.Max(0, math.Max(lo, math.Min(hi, h)))
 }
 
 // fixedBP returns the horizontal borders and non-percentage padding.
@@ -152,7 +208,7 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (fl
 		}
 		return w, w
 	}
-	if h, ok := st.Height.Resolve(-1); ok && st.AspectRatio > 0 && !ignoreWidth && b.kind != kInline && b.kind != kText && b.kind != kReplaced {
+	if h, ok := st.Height.Resolve(lc.pctBase(b)); ok && st.AspectRatio > 0 && !ignoreWidth && b.kind != kInline && b.kind != kText && b.kind != kReplaced {
 		// a definite height and a ratio give the width
 		w := st.ratioWidth(h, bp)
 		if !st.MaxWidth.contentKeyword() { // (which is w)

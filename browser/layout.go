@@ -52,6 +52,7 @@ type lyState struct {
 	anchorY   float64                // cumulative movement of viewport anchors before scroll rounding (CSS px)
 	images    map[string]image.Image // decoded images (screenshots)
 	pdf       *pdfView               // sheets still waiting for their contents
+	office    *officeView            // a text document, whose pages the layout makes
 	pdfPages  nodeMap[image.Image]   // page drawings of a PDF document
 	imageSets bool                   // styles picked among image-set()s
 	// kept is the image an img element showed before its source changed,
@@ -197,6 +198,9 @@ func (c *Context) layoutTree() *layout.Tree {
 		if c.pdfInView(tree, layout.Rect{X: x, Y: y - h/2, W: w, H: h * 2}) {
 			tree = c.computeLayoutTree()
 		}
+	}
+	for c.ly != nil && c.ly.office != nil && c.officePages(tree) {
+		tree = c.computeLayoutTree()
 	}
 	if c.cssSampleScrollAnimations(tree) {
 		tree = c.computeLayoutTree()

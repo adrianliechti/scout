@@ -166,14 +166,15 @@ type Box struct {
 	// axes with a last remembered content size (rem)
 	hasRem  [2]bool
 	skip    bool
-	inner   bool  // being laid out in its own writing mode (writing.go)
-	noStart bool  // a continuation: no start edge
-	noEnd   bool  // split before its end: no end edge
-	fs      uint8 // what the box is to a fieldset (fieldset.go)
-	// intrValid: minC and maxC are its content's sizes
-	intrValid bool
-	made      uint8  // the parent box it was made in (madeIn), see pseudoSt
-	pass      uint32 // the last layout that reused the box (Tree.pass)
+	inner   bool   // being laid out in its own writing mode (writing.go)
+	noStart bool   // a continuation: no start edge
+	noEnd   bool   // split before its end: no end edge
+	fs      uint8  // what the box is to a fieldset (fieldset.go)
+	made    uint8  // the parent box it was made in (madeIn), see pseudoSt
+	pass    uint32 // the last layout that reused the box (Tree.pass)
+	// intrKey is not 0 when minC and maxC are its content's sizes: what
+	// they were measured with (lctx.intrinsic)
+	intrKey float32
 	// a ruby column's: how far its annotation may overhang the text
 	// before and after its ruby container (ruby.go)
 	rubyOH [2]float64

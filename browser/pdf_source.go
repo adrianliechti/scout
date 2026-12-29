@@ -70,7 +70,7 @@ func localPDF(path, typ string) (*pdfFile, error) {
 	}
 	st, err := f.Stat()
 	if err == nil && st.Mode().IsRegular() && st.Size() > pdfMemoryLimit {
-		if pdfType(typ) {
+		if pdfType(typ) || officeType(typ) {
 			return newPDFFile(f, st.Size(), false), nil
 		}
 		var buf [1024]byte
@@ -99,7 +99,9 @@ func (res *resourceResponse) readDocumentBody(ctx context.Context, resp *http.Re
 	if coding != "" {
 		r = &decodedBody{body: resp.Body, coding: coding}
 	}
-	if !pdfType(typ) {
+	if officeType(typ) {
+		res.office = true
+	} else if !pdfType(typ) {
 		b := bufio.NewReader(r)
 		prefix, err := b.Peek(1024)
 		if err != nil && err != io.EOF {
@@ -112,14 +114,14 @@ func (res *resourceResponse) readDocumentBody(ctx context.Context, resp *http.Re
 		r = b
 	}
 	// Refuse a response that exceeds the budget, never pass a truncated
-	// PDF to the index reader.
+	// file to the index reader.
 	if err := res.bufferPDF(ctx, io.LimitReader(r, budget+1), resp.ContentLength); err != nil {
 		return err
 	}
 	if f := res.pdfFile; f != nil && f.size > budget {
 		f.close()
 		res.pdfFile = nil
-		return fmt.Errorf("pdf: response exceeds %d MiB of temporary storage", budget>>20)
+		return fmt.Errorf("document: response exceeds %d MiB of temporary storage", budget>>20)
 	}
 	return nil
 }
@@ -139,7 +141,7 @@ func (res *resourceResponse) bufferPDF(ctx context.Context, r io.Reader, length 
 		}
 		r = io.MultiReader(bytes.NewReader(b), r)
 	}
-	file, err := os.CreateTemp("", "scout-pdf-*")
+	file, err := os.CreateTemp("", "scout-document-*")
 	if err != nil {
 		return err
 	}

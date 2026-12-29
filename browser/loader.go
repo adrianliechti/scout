@@ -109,7 +109,8 @@ type resourceRequest struct {
 type resourceResponse struct {
 	document   *documentHeaders // set for a navigation with Link headers
 	download   *Download        // streamed instead of buffering body
-	pdfFile    *pdfFile         // seekable PDF navigation
+	pdfFile    *pdfFile         // seekable PDF or office navigation
+	office     bool             // pdfFile is not a PDF
 	url        *url.URL
 	status     int
 	statusText string
@@ -255,7 +256,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	var pdf *pdfView
 	var img *resourceResponse
 	switch {
-	case res.pdfFile != nil || pdfType(mediaType) ||
+	case res.pdfFile != nil && !res.office || pdfType(mediaType) ||
 		(ct == "" || mediaType == "application/octet-stream") && hasPDFHeader(body):
 		pdf = readPDF(ctx, res)
 		if err := ctx.Err(); err != nil {
@@ -263,6 +264,16 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 			return nil, err
 		}
 		mediaType, body = "application/pdf", nil
+	case officeResponse(res, mediaType):
+		pdf = readOffice(ctx, res)
+		if err := ctx.Err(); err != nil {
+			pdf.file.close()
+			return nil, err
+		}
+		if !officeType(mediaType) {
+			mediaType = officeExtensions[strings.ToLower(fileExt(res.documentName()))]
+		}
+		body = nil
 	case isXMLMIME(mediaType): // an XML document (xml_nav.go)
 		dec = decodeXMLDocument(body, ct) // encoding.go
 		body = dec.body
@@ -435,14 +446,21 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		if !ok {
 			return nil, errors.New("invalid local file URL")
 		}
-		ct := mime.TypeByExtension(fileExt(r.url.Path))
-		if r.mode == "navigate" && possiblePDF(ct) {
+		ct := officeExtensions[strings.ToLower(fileExt(r.url.Path))]
+		if ct == "" {
+			ct = mime.TypeByExtension(fileExt(r.url.Path))
+		}
+		if r.mode == "navigate" && (possiblePDF(ct) || officeType(ct)) {
 			f, err := localPDF(path, ct)
 			if err != nil {
 				return nil, err
 			}
 			if f != nil {
-				return &resourceResponse{url: r.url, status: 200, statusText: "OK", headers: http.Header{"Content-Type": {"application/pdf"}}, pdfFile: f}, nil
+				typ := "application/pdf"
+				if officeType(ct) {
+					typ = ct
+				}
+				return &resourceResponse{url: r.url, status: 200, statusText: "OK", headers: http.Header{"Content-Type": {typ}}, pdfFile: f, office: officeType(ct)}, nil
 			}
 		}
 		b, err := os.ReadFile(path)
