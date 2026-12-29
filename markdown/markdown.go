@@ -324,6 +324,9 @@ func isSpace(b byte) bool { return b == ' ' || b == '\n' || b == '\t' || b == '\
 
 var mdEscaper = strings.NewReplacer("\\", "\\\\", "*", "\\*", "_", "\\_", "`", "\\`", "[", "\\[", "]", "\\]")
 
+// urlEscaper escapes what would end a link's destination early.
+var urlEscaper = strings.NewReplacer("(", "%28", ")", "%29", " ", "%20")
+
 func escape(s string) string {
 	s = mdEscaper.Replace(s)
 	return s
@@ -680,7 +683,7 @@ func (w *writer) link(n *html.Node) {
 		w.owe()
 	}
 	w.sep(sub.first)
-	w.raw("[" + t + "](" + strings.ReplaceAll(u, ")", "%29") + ")")
+	w.raw("[" + t + "](" + urlEscaper.Replace(u) + ")")
 	w.painted(sub.first, sub.last)
 	if s := textContent(n); len(s) > 0 && isSpace(s[len(s)-1]) {
 		w.space = true
@@ -713,7 +716,7 @@ func (w *writer) image(n *html.Node) {
 	if w.o.Images {
 		if src := attr(n, "src"); src != "" && !strings.HasPrefix(src, "data:") {
 			w.sep(p)
-			w.raw("![" + escape(alt) + "](" + w.resolve(src) + ")")
+			w.raw("![" + escape(alt) + "](" + urlEscaper.Replace(w.resolve(src)) + ")")
 			w.painted(p, p)
 			return
 		}
