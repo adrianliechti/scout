@@ -162,6 +162,10 @@ form {
 }
 form:focus-within { outline: 2px solid var(--accent); background: var(--bar); }
 form svg { width: 14px; height: 14px; }
+#certificate-warning { display: flex; align-items: center; gap: 5px; flex: none; color: light-dark(#994409, #ffb569); font-size: 12px; font-weight: 600; }
+form:not(:focus-within):has(#certificate-warning:not([hidden])) > svg,
+form:focus-within #certificate-warning { display: none; }
+@media (max-width: 680px) { #certificate-warning span { display: none; } }
 #zoom { width: auto; height: 23px; margin-right: -7px; padding: 0 7px; font-size: 12px; font-variant-numeric: tabular-nums; }
 input { min-width: 0; flex: 1; outline: none; border: none; padding: 0; color: var(--ink); background: transparent; font: inherit; }
 

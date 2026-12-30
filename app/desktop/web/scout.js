@@ -414,6 +414,7 @@ function toolbar() {
   const app = privateWindow ? 'Scout Private' : 'Scout';
   document.title = active.title === 'Scout' ? app : active.title + ' – ' + app;
   bar.sync();
+  byId('certificate-warning').hidden = !loc.UnverifiedTLS;
   for (const [command, enabled] of [['back', !!loc.Back], ['forward', !!loc.Forward]]) {
     byId(command).disabled = !enabled;
     dispatchEvent(new CustomEvent('shell:command-state', { detail: { command, enabled } }));

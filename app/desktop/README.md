@@ -374,6 +374,19 @@ no storage on disk. Their visits are left out of History. A private
 window's new windows and links opened in a new window are private too.
 What its pages stored goes when the last private window closes.
 
+### Certificate warnings
+
+If Scout can’t verify a site’s certificate, open **Certificate details**
+to see the error and compare the SHA-256 fingerprint with one you trust.
+Choose **Accept until Scout quits** to retry the page. The address bar
+shows **Not verified** while you’re on a page loaded with an exception.
+
+The exception covers only that certificate on the displayed host and port.
+Tabs in regular windows share it until Scout quits. Private windows keep
+their own exceptions until the last private window closes. A different
+certificate goes through normal verification again. Scout never offers an
+exception for a site that requires strict transport security (HSTS).
+
 ### Address bar
 
 Click the address bar or press ⌘L (Ctrl+L on Windows) to see up to six

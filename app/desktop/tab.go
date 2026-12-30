@@ -501,7 +501,8 @@ func (v *view) ShowLocation(loc engine.Location) {
 	v.send("location", struct {
 		URL, Title, Icon       string
 		Back, Forward, Loading bool
-	}{loc.URL, loc.Title, icon, loc.CanGoBack, loc.CanGoForward, loc.Loading})
+		UnverifiedTLS          bool
+	}{loc.URL, loc.Title, icon, loc.CanGoBack, loc.CanGoForward, loc.Loading, loc.UnverifiedTLS})
 }
 
 func (v *view) ShowHover(cursor, link string) {

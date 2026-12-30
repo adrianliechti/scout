@@ -1200,6 +1200,7 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	}
 	c.charset = res.encoding // encoding.go
 	c.referrer = res.referrer
+	c.unverifiedTLS = res.unverifiedTLS
 	c.isolated = res.coop && res.coep && potentiallyTrustworthy(res.url) // window_surface.go
 	p.ctx = c
 	c.swControllerSeen = res.controller

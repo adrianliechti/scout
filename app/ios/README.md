@@ -7,6 +7,11 @@ page tiles independently of the page's event loop. Scout handles nested
 scroll areas and sites that intercept wheel events. The session lives in
 memory. There are no saved tabs, downloads or browser extensions.
 
+On a [certificate warning](../desktop/README.md#certificate-warnings),
+**Accept until Scout quits** allows the displayed certificate for this
+host and port for the session. An orange shield in the address bar marks
+pages loaded this way.
+
 Scout fetches inline media and passes compressed samples to AVFoundation
 for playback, including in iframes. The engine handles MP4, Media Source
 Extensions and clear HLS with H.264 video and AAC audio. It supports

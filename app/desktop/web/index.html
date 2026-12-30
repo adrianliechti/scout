@@ -36,6 +36,10 @@
     </button>
     <form>
       <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+      <span id="certificate-warning" hidden role="img" aria-label="Unverified certificate" title="Scout couldn’t verify this site’s certificate. You accepted it until Scout quits.">
+        <svg viewBox="0 0 24 24"><path d="M12 2 3.5 5v6c0 5.5 4.5 9.5 8.5 11 4-1.5 8.5-5.5 8.5-11V5L12 2Z"/><path d="M12 7v5m0 4h.01"/></svg>
+        <span>Not verified</span>
+      </span>
       <input id="address" aria-label="Address" placeholder="Search DuckDuckGo or enter an address"
              role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false"
              autocomplete="off" autocapitalize="off" spellcheck="false">

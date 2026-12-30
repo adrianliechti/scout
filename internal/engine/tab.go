@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"html"
@@ -126,6 +127,7 @@ type Location struct {
 	Icon                    *image.RGBA // 32x32, or nil while unavailable
 	CanGoBack, CanGoForward bool
 	Loading                 bool
+	UnverifiedTLS           bool
 }
 
 // Tab is one scout page shown in a View. The window scrolls the page by
@@ -178,9 +180,8 @@ type Tab struct {
 	canceled bool        // a wheel listener canceled a wheel event
 
 	// The tab's own pages, the start page and error pages, are data: URLs.
-	// shown maps them to the URL the address bar shows instead: "" for the
-	// start page, the URL that failed for an error page.
-	shown map[string]string
+	// shown maps them to the address and actions of the page.
+	shown map[string]tabPage
 
 	menuEvent     *browser.ContextMenuEvent // the page let a contextmenu through (event loop)
 	hovered       any                       // the element under the mouse (input goroutine)
@@ -206,6 +207,11 @@ type Tab struct {
 	visitTitle string
 	visitIcon  *image.RGBA
 	titleUntil time.Time
+}
+
+type tabPage struct {
+	url         string // "" for the start page, the failed address for an error
+	certificate browser.CertificateException
 }
 
 // Like Chrome, keep the titles a document sets while it loads and for a
@@ -256,7 +262,7 @@ func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, hei
 		done:          make(chan struct{}),
 		size:          viewport{width, height, scale},
 		cursor:        "default",
-		shown:         map[string]string{startURL: "", historyURL: HistoryURL},
+		shown:         map[string]tabPage{startURL: {}, historyURL: {url: HistoryURL}},
 		frameInterval: time.Second / 120,
 		titles:        map[string]string{},
 	}
@@ -419,7 +425,7 @@ func (t *Tab) Capture(ctx context.Context) (*Capture, error) {
 	t.mu.Lock()
 	scale := t.size.scale
 	if shown, ok := t.shown[u]; ok {
-		u = shown
+		u = shown.url
 	}
 	t.mu.Unlock()
 	w, h := max(doc.Width, 1), max(doc.Height, 1)
@@ -488,9 +494,9 @@ func (t *Tab) SessionHistory(forward bool) []HistoryItem {
 	defer t.mu.Unlock()
 	add := func(i int) {
 		u := urls[i]
-		shown, own := t.shown[u]
-		if !own {
-			shown = u
+		shown := u
+		if page, own := t.shown[u]; own {
+			shown = page.url
 		}
 		title := cmp.Or(t.titles[u], shown)
 		if u == startURL {
@@ -520,7 +526,7 @@ func (t *Tab) Reload() {
 	t.post(func() {
 		u := t.url()
 		t.mu.Lock()
-		failed := t.shown[u]
+		failed := t.shown[u].url
 		t.mu.Unlock()
 		if failed == "" || u == historyURL {
 			t.page.Reload(func(string, error) {})
@@ -992,6 +998,10 @@ func (t *Tab) onEvent(ev browser.Event) {
 		if !strings.HasPrefix(ev.URL, "data:") {
 			t.post(func() { t.showError(ev) })
 		}
+	case browser.LifecycleEvent:
+		if ev.Name == "load" {
+			t.installCertificateButtons(t.page.LoopContext())
+		}
 	}
 	t.signal(t.repaint)
 }
@@ -1000,14 +1010,49 @@ func (t *Tab) onEvent(ev browser.Event) {
 // bar shows the URL that failed, and reloading tries it again: in the
 // sandbox that it had, which the error page keeps for it.
 func (t *Tab) showError(failed browser.NavigationFailedEvent) {
-	u := dataURL(strings.NewReplacer("{{url}}", html.EscapeString(failed.URL), "{{error}}", html.EscapeString(failed.Err.Error())).Replace(errorPage))
+	page := tabPage{url: failed.URL}
+	template, reason := errorPage, failed.Err
+	if cert, ok := errors.AsType[*browser.CertificateError](failed.Err); ok {
+		page.certificate = cert.CertificateException
+		template, reason = certificatePage, cert
+	}
+	u := dataURL(strings.NewReplacer(
+		"{{url}}", html.EscapeString(failed.URL),
+		"{{error}}", html.EscapeString(reason.Error()),
+		"{{host}}", html.EscapeString(page.certificate.Host),
+		"{{fingerprint}}", hex.EncodeToString(page.certificate.Fingerprint[:]),
+	).Replace(template))
 	t.mu.Lock()
-	t.shown[u] = failed.URL
+	t.shown[u] = page
 	t.mu.Unlock()
 	if t.url() == u {
 		return // retrying failed the same way
 	}
 	t.page.OpenHere(browser.WindowOpenEvent{URL: u, Sandbox: failed.Sandbox}, func(string, error) {})
+}
+
+// Bind the action to the real warning document, including on history
+// traversal. No global binding or navigable URL can grant an exception.
+func (t *Tab) installCertificateButtons(c *browser.Context) {
+	if c == nil || c.URL().Scheme != "data" {
+		return
+	}
+	raw := c.URL().String()
+	t.mu.Lock()
+	page := t.shown[raw]
+	t.mu.Unlock()
+	if page.certificate.Host == "" {
+		return
+	}
+	accept := c.VM().NewFunction("", 0, func(*js.Call) (js.Value, error) {
+		if navigating, _, _ := c.LoadState(); navigating || c.Disposed() || c.URL().String() != raw || t.hidden.Load() {
+			return js.Bool(false), nil
+		}
+		t.page.Browser().AcceptCertificate(page.certificate)
+		return js.Bool(true), nil
+	})
+	_, index := c.History()
+	_, _ = c.CallFunction(certificateButtonsJS, js.Undefined, accept.Value(), js.Str(page.url), js.Bool(index > 0), js.Str(startURL))
 }
 
 // dataURL returns a data: URL for an HTML page.
@@ -1268,7 +1313,7 @@ func (t *Tab) updateLocation() {
 		ran = true
 		nav = t.navs
 		navigating, loaded, _ := c.LoadState()
-		read = Location{URL: c.URL().String(), Title: c.Title(), Loading: navigating || !loaded}
+		read = Location{URL: c.URL().String(), Title: c.Title(), Loading: navigating || !loaded, UnverifiedTLS: c.UnverifiedTLS()}
 		if !read.Loading {
 			iconURL = c.FaviconURL()
 		}
@@ -1281,7 +1326,7 @@ func (t *Tab) updateLocation() {
 	loc := read
 	t.mu.Lock()
 	if shown, ok := t.shown[loc.URL]; ok {
-		loc.URL = shown
+		loc.URL = shown.url
 	}
 	t.mu.Unlock()
 	if loc.URL == "about:blank" {

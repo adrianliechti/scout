@@ -13,7 +13,7 @@
 @property(nonatomic, strong) NSLayoutConstraint *addressEnd;
 @property(nonatomic, strong) NSArray<NSLayoutConstraint *> *wide, *compact, *expanded, *activeLayout;
 @property(nonatomic, copy) NSString *url;
-@property(nonatomic) BOOL loading, dark, fullscreen;
+@property(nonatomic) BOOL loading, unverifiedTLS, dark, fullscreen;
 @property(nonatomic) CGSize viewport;
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) CGPoint touch, velocity;
@@ -54,7 +54,6 @@ static __weak BrowserController *front;
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     self.address = [[UITextField alloc] init];
     self.address.delegate = self;
-    self.address.accessibilityLabel = @"Address";
     self.address.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"Search or enter address"
         attributes:@{NSForegroundColorAttributeName: UIColor.secondaryLabelColor}];
     self.address.font = [UIFont systemFontOfSize:16];
@@ -165,6 +164,7 @@ static __weak BrowserController *front;
 - (void)styleToolbar {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     BOOL editing = self.address.isFirstResponder;
+    BOOL warning = self.unverifiedTLS && !editing;
     UIColor *accent = dark ? [UIColor colorWithRed:0.64 green:0.81 blue:0.57 alpha:1]
                            : [UIColor colorWithRed:0.24 green:0.43 blue:0.22 alpha:1];
     self.view.backgroundColor = self.fullscreen ? UIColor.blackColor : dark ? [UIColor colorWithRed:0.102 green:0.11 blue:0.125 alpha:1]
@@ -174,9 +174,11 @@ static __weak BrowserController *front;
     self.field.backgroundColor = dark ? [UIColor colorWithWhite:1 alpha:editing ? 0.105 : 0.07] : UIColor.whiteColor;
     self.field.layer.borderColor = (editing ? [accent colorWithAlphaComponent:0.8] : UIColor.separatorColor).CGColor;
     self.field.layer.borderWidth = editing ? 1.5 : 0.5;
-    self.icon.tintColor = editing ? accent : UIColor.secondaryLabelColor;
-    self.icon.image = [UIImage systemImageNamed:editing || !self.url.length ? @"magnifyingglass" : @"globe"];
-    self.icon.hidden = self.loading && !editing;
+    self.address.accessibilityLabel = warning ? @"Address, certificate not verified" : @"Address";
+    self.icon.tintColor = warning ? UIColor.systemOrangeColor : editing ? accent : UIColor.secondaryLabelColor;
+    self.icon.image = [UIImage systemImageNamed:warning ? @"exclamationmark.shield" :
+                       editing || !self.url.length ? @"magnifyingglass" : @"globe"];
+    self.icon.hidden = self.loading && !editing && !warning;
     if (self.icon.hidden) [self.spinner startAnimating]; else [self.spinner stopAnimating];
     self.reload.hidden = editing || (!self.url.length && !self.loading);
     self.addressEnd.constant = self.reload.hidden ? -12 : -44;
@@ -404,7 +406,7 @@ void endFrame(void *raw, uintptr_t session) {
     }
 }
 
-void location(uintptr_t session, const char *url, const char *title, int back, int forward, int loading) {
+void location(uintptr_t session, const char *url, const char *title, int back, int forward, int loading, int unverifiedTLS) {
     @autoreleasepool {
         NSString *address = [NSString stringWithUTF8String:url];
         NSString *name = [NSString stringWithUTF8String:title];
@@ -421,6 +423,7 @@ void location(uintptr_t session, const char *url, const char *title, int back, i
             c.back.enabled = back;
             c.forward.enabled = forward;
             c.loading = loading;
+            c.unverifiedTLS = unverifiedTLS;
             c.share.enabled = [address hasPrefix:@"https://"] || [address hasPrefix:@"http://"];
             [c styleToolbar];
             c.reload.accessibilityLabel = loading ? @"Stop" : @"Reload";

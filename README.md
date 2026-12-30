@@ -532,6 +532,30 @@ b := browser.New(browser.Options{Hooks: browser.Hooks{
 
 `Page.SetRequestFilter` is `Request` for a single page.
 
+To trust an internal CA in one browser, supply its parsed certificate
+in `Options.TLS`. Scout adds it to the system roots for that browser’s
+HTTPS and secure WebSocket connections. Hostname and expiry checks still
+apply.
+
+```go
+ca, err := x509.ParseCertificate(caDER) // DER bytes of the CA certificate
+if err != nil {
+	log.Fatal(err)
+}
+b := browser.New(browser.Options{TLS: browser.TLSConfig{
+	AdditionalCAs: []*x509.Certificate{ca},
+}})
+defer b.Close()
+```
+
+For a [temporary certificate exception](app/desktop/README.md#certificate-warnings),
+check the navigation error with `cert, ok := errors.AsType[*browser.CertificateError](err)`.
+If `ok`, show the user `cert.Host` and the SHA-256 `cert.Fingerprint`. After
+approval, call `b.AcceptCertificate(cert.CertificateException)` and retry
+the navigation. The approval lasts until `b.Close()`. You can also supply
+initial approvals in `TLSConfig.Exceptions`. Both use the same per-browser
+list. A custom `HTTPClient` or `Transport` manages its own TLS.
+
 Pages fetch web fonts when something paints them (screenshots, the
 desktop apps), as they fetch images; until then layout measures text in
 the embedded fonts. With `browser.Options{LoadFonts: true}` a page fetches

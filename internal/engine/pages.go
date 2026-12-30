@@ -201,3 +201,72 @@ const errorPage = `<!doctype html>
 </body>
 </html>
 `
+
+const certificatePage = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Certificate warning</title>
+<style>
+  body { margin: 0; background: #faf9f6; color: #252622; font: 16px/1.5 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 540px; margin: 0 auto; padding: 12vh 24px 32px; overflow-wrap: anywhere; }
+  svg { color: #ad510b; }
+  h1 { font-size: 25px; margin: 12px 0; line-height: 1.25; }
+  p { margin: 0 0 12px; }
+  details { font-size: 14px; color: #585c62; }
+  summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  details p { margin: 8px 0; }
+  code { font-size: 13px; }
+  div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+  button { font: 600 14px -apple-system, "Helvetica Neue", Arial, sans-serif; color: inherit; background: transparent;
+    border: 1px solid #bbbdbe; padding: 10px 16px; border-radius: 8px; cursor: pointer; }
+  button:hover { background: #ebebea; }
+  #leave { color: white; background: #1868c8; border-color: #1868c8; }
+  #leave:hover { background: #1055aa; }
+  button:focus-visible, summary:focus-visible { outline: 2px solid #4389dc; outline-offset: 3px; }
+  @media (max-width: 420px) {
+    main { padding-top: 7vh; }
+    button { box-sizing: border-box; width: 100%; min-height: 44px; }
+  }
+  @media (prefers-color-scheme: dark) {
+    body { background: #1a1c20; color: #f0f1f2; }
+    svg { color: #ffb569; }
+    details { color: #b4bac1; }
+    button { border-color: #606770; }
+    button:hover { background: #333840; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 2 3.5 5v6c0 5.5 4.5 9.5 8.5 11 4-1.5 8.5-5.5 8.5-11V5L12 2Z"/><path d="M12 7v5m0 4h.01"/>
+  </svg>
+  <h1>Can’t verify this site’s identity</h1>
+  <p>Scout couldn’t verify the certificate for <strong>{{host}}</strong>. Someone could be impersonating this site and reading what you send.</p>
+  <p>Only continue if you trust this certificate. Scout will accept it for this address until you quit.</p>
+  <details>
+    <summary>Certificate details</summary>
+    <p>{{url}}</p>
+    <p>{{error}}</p>
+    <p>SHA-256 fingerprint<br><code>{{fingerprint}}</code></p>
+  </details>
+  <div>
+    <button id="leave" type="button">Go back</button>
+    <button id="accept" type="button">Accept until Scout quits</button>
+  </div>
+</main>
+</body>
+</html>
+`
+
+const certificateButtonsJS = `function (accept, url, back, start) {
+	const leave = document.getElementById('leave');
+	if (!back) leave.textContent = 'Go to start page';
+	leave.onclick = () => back ? history.back() : location.replace(start);
+	document.getElementById('accept').addEventListener('click', e => {
+		if (e.isTrusted && accept()) location.replace(url);
+	});
+}`

@@ -135,6 +135,7 @@ type docState struct {
 	cqEval         *cssCQEval    // the container a container query reads (css_container.go)
 	loaderID       string
 	mimeType       string
+	unverifiedTLS  bool
 	askedBy        string     // the origin that navigated here, "" for the user (samesite.go)
 	cookies        cookieSite // which cookies its requests and scripts have
 	disposed       bool
@@ -467,6 +468,10 @@ func (c *Context) Document() *html.Node {
 
 // URL returns the document URL.
 func (c *Context) URL() *url.URL { return c.url }
+
+// UnverifiedTLS reports whether the top-level document loaded over TLS
+// without a verified certificate chain, e.g. with a certificate exception.
+func (c *Context) UnverifiedTLS() bool { return c.unverifiedTLS }
 
 // LoaderID identifies the navigation that created the context.
 func (c *Context) LoaderID() string { return c.loaderID }

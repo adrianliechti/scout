@@ -5,7 +5,7 @@ package main
 #include <stdint.h>
 #include <os/proc.h>
 #include "ui/frame.h"
-void location(uintptr_t id, const char *url, const char *title, int back, int forward, int loading);
+void location(uintptr_t id, const char *url, const char *title, int back, int forward, int loading, int unverifiedTLS);
 void keyboard(uintptr_t id, const char *kind);
 */
 import "C"
@@ -136,7 +136,7 @@ func (w window) locate(l engine.Location) {
 	url, title := C.CString(l.URL), C.CString(l.Title)
 	defer C.free(unsafe.Pointer(url))
 	defer C.free(unsafe.Pointer(title))
-	C.location(C.uintptr_t(w), url, title, flag(l.CanGoBack), flag(l.CanGoForward), flag(l.Loading))
+	C.location(C.uintptr_t(w), url, title, flag(l.CanGoBack), flag(l.CanGoForward), flag(l.Loading), flag(l.UnverifiedTLS))
 }
 
 func (w window) keyboard(kind string) {

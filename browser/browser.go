@@ -60,7 +60,10 @@ type Options struct {
 	// Transport, when HTTPClient is nil, is the round tripper of the default
 	// client (tests use it to serve pages in-process).
 	Transport http.RoundTripper
-	Logger    *slog.Logger
+	// TLS configures the default transport. A supplied HTTPClient or
+	// Transport manages its own TLS settings.
+	TLS    TLSConfig
+	Logger *slog.Logger
 	// ContentBlocker optionally blocks subresources and hides elements
 	// according to filter lists. With nil, no content is filtered.
 	ContentBlocker *ContentBlocker
@@ -168,11 +171,11 @@ type Browser struct {
 	downloadCtx   context.Context
 	stopDownloads context.CancelFunc
 	client        *http.Client
-	jar           *CookieJar      // the cookie store of the default client (cookies.go)
-	transport     *http.Transport // only the pool owned by this browser
-	cache         *httpCache      // nil without Options.Cache (httpcache.go)
-	preflights    preflightCache  // cors.go
-	profile       *profile        // nil without Options.Storage (profile.go)
+	jar           *CookieJar     // the cookie store of the default client (cookies.go)
+	transport     *tlsTransport  // only the pools owned by this browser
+	cache         *httpCache     // nil without Options.Cache (httpcache.go)
+	preflights    preflightCache // cors.go
+	profile       *profile       // nil without Options.Storage (profile.go)
 	log           *slog.Logger
 
 	mu       sync.Mutex
@@ -238,6 +241,7 @@ func New(opts Options) *Browser {
 			transport = tr.Clone()
 			transport.MaxConnsPerHost = 6
 			transport.MaxIdleConnsPerHost = transport.MaxConnsPerHost
+			opts.TLS.configure(transport)
 			client.Transport = codingTransport{transport}
 		}
 		// Cookies travel as raw headers (cookies.go), past net/http's
@@ -265,13 +269,22 @@ func New(opts Options) *Browser {
 		opts:          opts,
 		client:        client,
 		jar:           jar,
-		transport:     transport,
 		cache:         cache,
 		log:           opts.Logger,
 		origins:       map[string]*originStorage{},
 		pages:         map[string]*Page{},
 		contexts:      map[string]bool{},
 		hsts:          hsts,
+	}
+	if transport != nil {
+		b.transport = &tlsTransport{
+			base: transport, next: client.Transport, hsts: hsts, jar: jar,
+			allowed: make(map[string]*http.Transport),
+		}
+		for _, exception := range opts.TLS.Exceptions {
+			b.transport.allow(exception)
+		}
+		client.Transport = b.transport
 	}
 	if opts.MediaCapture != nil {
 		b.mediaKey = randomBytes(32)
@@ -334,7 +347,7 @@ func (b *Browser) Close() {
 		p.Close()
 	}
 	if b.transport != nil {
-		b.transport.CloseIdleConnections()
+		b.transport.close()
 	}
 	if b.profile != nil {
 		b.profile.close() // (what the pages stored last)

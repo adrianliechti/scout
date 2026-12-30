@@ -597,6 +597,7 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	coding := contentCoding(resp.Header.Get("Content-Encoding"))
 	if r.mode == "navigate" && r.dest == "document" && !r.noWorker {
 		res.document = readDocumentHeaders(res)
+		res.document.unverifiedTLS = resp.TLS != nil && len(resp.TLS.VerifiedChains) == 0
 		p.startResponseLinks(r, res, resp, decoded || resp.Header.Get("Content-Encoding") == "")
 	}
 	res.decoded = true

@@ -119,6 +119,7 @@ type documentHeaders struct {
 	policy         *responsePolicy
 	permissions    permissionsPolicy
 	headerReferrer string
+	unverifiedTLS  bool
 }
 
 func readDocumentHeaders(res *resourceResponse) *documentHeaders {
