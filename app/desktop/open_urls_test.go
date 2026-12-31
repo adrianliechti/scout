@@ -182,6 +182,7 @@ func TestProfilePathBeforeStartup(t *testing.T) {
 }
 
 func TestOnlyOpenedHTMLDocumentIsGranted(t *testing.T) {
+	t.Setenv("SCOUT_PROFILE", t.TempDir())
 	dir := t.TempDir()
 	makeFile := func(name, body string) string {
 		t.Helper()
@@ -216,4 +217,57 @@ func TestOnlyOpenedHTMLDocumentIsGranted(t *testing.T) {
 	if err := private.NewPage().Navigate(t.Context(), doc); err == nil {
 		t.Fatal("a private window inherited the document grant")
 	}
+}
+
+// As in a local screenshot gallery, the page builds images from links
+// after the user opens it. The images themselves are not document grants.
+func TestOpenLocalGallery(t *testing.T) {
+	t.Setenv("SCOUT_PROFILE", t.TempDir())
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "gallery #1.html")
+	const gallery = `<!doctype html><body style="margin:0">
+		<a href="frame%20%231.png"></a>
+		<script>
+		const image = new Image();
+		image.src = document.querySelector('a').href;
+		document.body.append(image);
+		</script>`
+	if err := os.WriteFile(doc, []byte(gallery), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeExport(filepath.Join(dir, "frame #1.png"), testCapture(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	a, shutdown := application("", nil)
+	defer shutdown()
+	a.pickDocument(t.Context(), "", func(opts shell.FilePickerOptions) ([]string, error) {
+		if !slices.Contains(opts.Extensions, "html") || !slices.Contains(opts.Extensions, "xhtml") {
+			t.Fatalf("missing web pages in picker: %v", opts.Extensions)
+		}
+		return []string{doc}, nil
+	})
+	raw := a.firstURL("")
+	w := openWindowPage(t, a.browser, raw+"#first")
+	w.wait("local image", "document.images[0]?.naturalWidth > 0", "true")
+	if a.documents.allowed(w.eval("image.src")) {
+		t.Error("a displayed image was granted as a separate document")
+	}
+
+	// Browsing the gallery changes only the fragment. Reload and Back
+	// must still be able to open the original file and show its images.
+	w.eval(`location.hash = "next"; 0`)
+	w.wait("next screen", "location.hash", "#next")
+	done := make(chan error, 1)
+	w.page.Reload(func(_ string, err error) { done <- err })
+	if err := <-done; err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	w.wait("image after reload", "document.images[0]?.naturalWidth > 0", "true")
+	w.eval(`history.replaceState(null, "", "#more"); 0`)
+	if err := w.page.Navigate(t.Context(), "data:text/html,<title>Away</title>"); err != nil {
+		t.Fatal(err)
+	}
+	w.page.GoHistory(-1)
+	w.wait("back to the gallery", "location.hash", "#more")
+	w.wait("image after Back", "document.images[0]?.naturalWidth > 0", "true")
 }

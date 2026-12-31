@@ -60,6 +60,9 @@ func (c *Context) elementCORS(req *resourceRequest) {
 // elementResponse reports whether a no-cors response is opaque. A CORS
 // response must allow the requesting document, including after redirects.
 func (p *Page) elementResponse(res *resourceResponse, cors *corsState, origin string) (tainted bool, err error) {
+	if res.opaqueFile {
+		return true, nil
+	}
 	other := res.workerType == "opaque"
 	if res.workerType == "" {
 		other = responseCrossOrigin(origin, res)

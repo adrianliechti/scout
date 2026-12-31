@@ -655,8 +655,12 @@ eviction leaves those files alone. OPFS allows 1 GiB per storage key,
 including pending writes. Memory-only sessions also limit each file to
 64 MiB.
 
-By default, the browser blocks `file:` navigations and subresources. For
-trusted local content, set `browser.Options{AllowFileURLs: true}`. If you
+By default, the browser blocks `file:` navigations and subresources.
+`Options.AllowFileDocument` can grant individual files for top-level
+user navigation. With `Options.AllowFileDocumentImages` enabled too,
+an approved HTML or XHTML page can display images from its directory
+and subdirectories. For trusted local content that needs unrestricted
+file access, set `browser.Options{AllowFileURLs: true}`. If you
 use an agent session, also set `agent.Options{AllowFileURLs: true}` to
 allow the agent to navigate to files. File reads bypass `HTTPClient`.
 

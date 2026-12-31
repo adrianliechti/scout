@@ -116,6 +116,7 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 		} else {
 			opts.Cache, opts.Storage = httpCache(), profileStorage(dir)
 			opts.AllowFileDocument = a.documents.allowed
+			opts.AllowFileDocumentImages = true
 		}
 		return opts
 	}

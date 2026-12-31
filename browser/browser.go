@@ -35,8 +35,12 @@ type Options struct {
 	AllowFileURLs bool
 	// AllowFileDocument may grant an individual file URL for a top-level
 	// user navigation, e.g. a document the OS asked this app to open.
-	// It never grants subresource, frame or script access to local files.
+	// By itself this grants no subresource, frame or script access.
 	AllowFileDocument func(rawURL string) bool
+	// AllowFileDocumentImages lets an HTML or XHTML document granted by
+	// AllowFileDocument display images from its directory and below.
+	// Scripts cannot read their bytes or the pixels drawn to a canvas.
+	AllowFileDocumentImages bool
 	// Developer optionally supplies the desktop browser’s live developer settings.
 	Developer *DeveloperSettings
 	// FilePicker handles user-activated HTML file and directory inputs.

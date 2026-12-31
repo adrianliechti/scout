@@ -49,9 +49,14 @@ After installation, select Scout in the operating system.
   `.\Scout.exe --unregister-browser` before moving or deleting it.
 
 Links from other apps open in regular tabs. When launching Scout, the
-first link replaces the start page. Opening a local HTML or XHTML file
-allows Scout to load that document for this session. Other local files
-remain subject to the [developer settings](#developer).
+first link replaces the start page.
+
+Open a local HTML or XHTML page from your file manager or choose
+**File → Open File…** in a regular window. For this session, Scout can
+reopen the selected page and display images from its folder and
+subfolders. By default, page scripts cannot read those files or extract
+their pixels from a canvas. Loading local scripts, stylesheets or other
+documents still requires the [developer setting](#developer).
 
 ## Audio and video
 

@@ -1192,6 +1192,9 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	if res.blob != nil {
 		c.setDocumentBlob(res.blob)
 	}
+	if res.url.Scheme == "file" && req.content == nil && req.userNav() && req.initiatorURL == nil {
+		c.openFileImages()
+	}
 	c.reloadScroll = reloadScroll
 	if res.pdf != nil {
 		c.showPDF(res.pdf)
