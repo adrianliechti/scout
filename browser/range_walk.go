@@ -47,7 +47,7 @@ func (c *Context) flatPath(n *html.Node) map[*html.Node]bool {
 // walk visits root, which contains both boundaries.
 func (w *rangeWalk) walk(root *html.Node) {
 	w.toStart, w.toEnd = w.c.flatPath(w.start.node), w.c.flatPath(w.end.node)
-	if root.Type == html.ElementNode {
+	if root.Type == html.ElementNode || root.Type == html.TextNode {
 		w.node(root)
 		return
 	}

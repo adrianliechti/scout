@@ -155,16 +155,18 @@ func HighlightAreas(t *layout.Tree, opt Options) func(it *layout.DisplayItem) im
 	p := &painter{opt: opt, s: opt.Scale, ox: clip.X, oy: clip.Y, tree: t, alpha: 1}
 	return func(it *layout.DisplayItem) image.Rectangle {
 		b := it.Box
+		// (from the item's corner: from an empty Rect it would reach to the
+		// page's)
 		var r layout.Rect
 		switch {
 		case b == nil || b.Node == nil:
 			return image.Rectangle{}
 		case it.Kind == layout.ItemText && it.Frag < len(b.Frags):
 			f := &b.Frags[it.Frag]
-			r = p.highlightExtent(r, b.Node, it.Frag, f.X, f.Y)
+			r = p.highlightExtent(layout.Rect{X: f.X, Y: f.Y}, b.Node, it.Frag, f.X, f.Y)
 		case it.Kind == layout.ItemBox:
 			bb := b.BorderBox()
-			r = p.highlightExtent(r, b.Node, it.Frag, bb.X, bb.Y)
+			r = p.highlightExtent(layout.Rect{X: bb.X, Y: bb.Y}, b.Node, it.Frag, bb.X, bb.Y)
 		}
 		if r.W <= 0 || r.H <= 0 {
 			return image.Rectangle{}

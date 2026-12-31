@@ -123,6 +123,9 @@ func TestHighlightColors(t *testing.T) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
+	if got := at("setBaseAndExtent(a.firstChild, 0, a.firstChild, 5)", 2, 2); got != blue {
+		t.Errorf("within one text: %v, want %v", got, blue)
+	}
 	if got := at("removeAllRanges()", 40, 2); got != white {
 		t.Errorf("no selection: %v", got)
 	}
