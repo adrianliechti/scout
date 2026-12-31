@@ -38,6 +38,7 @@ type Page struct {
 
 	mediaMu   sync.Mutex
 	mediaHost MediaHost // plays the media (media_host.go)
+	feeds     map[*mediaFeed]struct{}
 
 	b   *Browser
 	log interface {

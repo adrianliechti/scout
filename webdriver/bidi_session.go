@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"sort"
 
-	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/wire"
 )
 
@@ -58,7 +57,7 @@ func init() {
 			}
 			bo.Transport, bo.HTTPClient = tr, nil
 		}
-		u := &userCtx{id: newHexID(), b: browser.New(bo)}
+		u := &userCtx{id: newHexID(), b: newBrowser(bo)}
 		ss.mu.Lock()
 		ss.bidi.users[u.id] = u
 		ss.mu.Unlock()

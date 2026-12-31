@@ -44,11 +44,11 @@ func TestTabWriterFailure(t *testing.T) {
 	surface := &brokenSurface{}
 	n := &nativePage{surface: surface}
 	n.viewport(input{Type: "open", Width: 200, Height: 120, Ratio: 1})
-	v := &view{ctx: ctx, cancel: cancel, frames: make(chan paintRequest, 1)}
+	v := &view{ctx: ctx, cancel: cancel, frames: make(chan paintRequest, 1), tab: &engine.Tab{}}
 	done := make(chan struct{})
 	v.frames <- paintRequest{frame: browser.CompositorFrame{Reset: true, Scale: 1}, done: done}
 	// The surface fails before the writer has a packet for the socket.
-	v.write(nil, &engine.Tab{}, n)
+	(&showing{view: v}).write(n)
 	if ctx.Err() == nil || !surface.closed {
 		t.Error("failed tab kept its socket or surface")
 	}
@@ -174,6 +174,16 @@ func TestNativePresentation(t *testing.T) {
 	if s.bounds.Min.Y != 126 || s.layers[2].Bounds != old[2].Bounds {
 		t.Fatal("dismissing the omnibar did not restore the surface")
 	}
+	n.viewport(input{Type: "cover", Modal: true})
+	show(3)
+	if !s.bounds.Empty() || n.hidden {
+		t.Fatal("a dialog should cover the native surface and leave the page visible to scripts")
+	}
+	n.viewport(input{Type: "cover"})
+	show(3)
+	if s.bounds != image.Rect(0, 126, 480, 426) {
+		t.Fatalf("viewport after dismissing a dialog: %v", s.bounds)
+	}
 	n.viewport(input{Type: "scroll", Mouse: browser.MouseInit{Y: 100}, Seq: 2})
 	show(3)
 	for i, y := range []int{-150, 0, old[2].Bounds.Min.Y} {
@@ -286,15 +296,18 @@ func TestNativeFallback(t *testing.T) {
 	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1)}
 	tab := engine.NewTab(b, v, browser.Window{}, 200, 120, 1, false, "data:text/html,<title>Test</title><body style='height:1200px;margin:0'>Hello")
 	defer tab.Close()
+	v.tab = tab
+	accepted := make(chan *websocket.Conn, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
 		defer conn.CloseNow()
+		accepted <- conn
 		n := &nativePage{surface: &recordingSurface{failOnScroll: true}}
 		n.viewport(input{Type: "open", Width: 200, Height: 120, Ratio: 1})
-		v.write(conn, tab, n)
+		(&showing{view: v, conn: conn}).write(n)
 	}))
 	defer server.Close()
 	defer cancel()
@@ -320,7 +333,7 @@ func TestNativeFallback(t *testing.T) {
 			}
 			if !lost && frame.Height == 1200 {
 				lost = true
-				v.send("viewport", input{Type: "scroll", Seq: 1, Mouse: browser.MouseInit{Y: 80}})
+				v.send("viewport", viewport{<-accepted, input{Type: "scroll", Seq: 1, Mouse: browser.MouseInit{Y: 80}}})
 			}
 			continue
 		}

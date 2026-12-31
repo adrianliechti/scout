@@ -3,11 +3,24 @@ const mac = navigator.platform.startsWith('Mac');
 // The address field keeps focus while the arrow keys preview a result.
 // Enter on the original text always goes through the tab's normal URL or
 // search handling. Only the local history receives edits.
-export function omnibar(address, { send, current, open, focusPage, cover }) {
+export function omnibar(address, { send, current, open, focusPage, cover, reveal }) {
   const list = document.getElementById('suggestions');
+  const ghost = document.getElementById('completion');
   let seq = 0, pending = false, step = 0;
   let typed = '', query = '', selected = -1;
   let editing = false;
+  let searchProvider;
+  let pages = [], completion = ''; // the listed pages, and the address of the one shown as ghost text
+  // The field can be in a document of its own (scoutFullScreen).
+  const focused = () => address.ownerDocument.activeElement === address;
+
+  function setSearchProvider(name) {
+    searchProvider = name;
+    address.placeholder = `Search ${name} or enter an address`;
+    // Another window can change the provider while the list is open.
+    const label = list.querySelector('[data-search]');
+    if (label) label.textContent = 'Search ' + name;
+  }
 
   function request(text, direction = 0) {
     typed = address.value;
@@ -23,6 +36,8 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
     pending = false;
     step = 0;
     selected = -1;
+    pages = [];
+    complete();
     address.removeAttribute('aria-activedescendant');
     address.setAttribute('aria-expanded', 'false');
     if (!list.hidden) {
@@ -33,11 +48,14 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
   }
 
   function show({ Seq, Search, Pages }) {
-    if (Seq !== seq || document.activeElement !== address) return;
+    if (Seq !== seq || !focused()) return;
     pending = false;
+    // A completion can be accepted before the reply to the last key.
+    const accepted = address.value !== typed && address.value;
     const rows = document.createDocumentFragment();
-    if (query) rows.append(option(query, Search ? 'Search DuckDuckGo' : 'Go to address', '', Search ? 'search' : 'go'));
-    for (const { URL, Title, Icon } of Pages ?? []) {
+    if (query) rows.append(option(query, Search ? 'Search ' + searchProvider : 'Go to address', '', Search ? 'search' : 'go'));
+    pages = Pages ?? [];
+    for (const { URL, Title, Icon } of pages) {
       rows.append(option(Title || URL, Title && Title !== URL ? URL : '', Icon, 'history', URL));
     }
     if (!rows.childElementCount) return dismiss();
@@ -45,8 +63,31 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
     list.hidden = false;
     list.scrollTop = 0;
     address.setAttribute('aria-expanded', 'true');
-    select(query ? 0 : -1);
+    select(accepted ? rowOf(accepted) : query ? 0 : -1);
     if (step) move(step);
+  }
+
+  // rowOf is the row of a listed page: they follow the one for the query.
+  const rowOf = url => pages.findIndex(page => page.URL === url) + (query ? 1 : 0);
+
+  // complete shows the rest of the first listed address that starts with the
+  // typed text. It is not in the field until it is accepted, so that typing
+  // goes on as if it weren't there, and Enter opens what was typed.
+  function complete() {
+    let rest = '';
+    if (selected < 1 && address.value === typed && address.scrollWidth <= address.clientWidth) {
+      completion = pages.find(({ URL }) => rest = remainder(URL, typed))?.URL ?? '';
+    } else {
+      completion = '';
+    }
+    ghost.hidden = !completion;
+    ghost.firstElementChild.textContent = completion && typed;
+    ghost.lastElementChild.textContent = rest;
+  }
+
+  function accepts(e) {
+    if (!completion || address.selectionStart !== address.value.length || e.shiftKey || e.altKey || e.ctrlKey) return false;
+    return e.key === 'ArrowRight' || !e.metaKey && (e.key === 'Tab' || e.key === 'End');
   }
 
   function select(index) {
@@ -64,6 +105,7 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
     }
     const value = row?.dataset.url ?? typed;
     if (address.value !== value) address.value = value;
+    complete();
   }
 
   function move(direction) {
@@ -75,6 +117,7 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
   // A new tab focuses the empty field without covering the start page.
   // A click, Open Location or the arrow keys still show recent pages.
   function focus(recent = true) {
+    reveal?.();
     address.focus();
     address.select();
     editing = false;
@@ -84,12 +127,11 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
   // A new tab can learn its homepage after it has already focused the
   // address field. Keep it selected until the user types or picks a row.
   function sync() {
-    const focused = document.activeElement === address;
-    if (focused && (editing || pending || !list.hidden)) return;
+    if (focused() && (editing || pending || !list.hidden)) return;
     const value = current();
     if (address.value === value) return;
     address.value = value;
-    if (focused) address.select();
+    if (focused()) address.select();
   }
 
   address.onfocus = () => address.select();
@@ -103,8 +145,11 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
   };
   address.oninput = e => {
     editing = true;
-    if (e.isComposing) dismiss();
-    else request(address.value);
+    if (e.isComposing) return dismiss();
+    // Until the reply, the pages listed now can complete a longer text.
+    if (!address.value.startsWith(typed)) pages = [];
+    request(address.value);
+    complete();
   };
   address.onkeydown = e => {
     if (e.isComposing || e.defaultPrevented) return;
@@ -116,6 +161,9 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
       } else {
         focusPage();
       }
+    } else if (accepts(e)) {
+      e.preventDefault();
+      select(rowOf(completion));
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const direction = e.key === 'ArrowDown' ? 1 : -1;
@@ -150,16 +198,23 @@ export function omnibar(address, { send, current, open, focusPage, cover }) {
 
   // Align the rows to the field. The native page sits above the web view
   // and clips this strip out of its surface while the list is visible.
-  const resize = new ResizeObserver(() => {
-    if (list.hidden) return;
+  function layout() {
+    list.style.setProperty('--most', Math.round(innerHeight * .6) + 'px');
     const r = address.form.getBoundingClientRect();
     list.style.setProperty('--left', r.left + 'px');
-    list.style.setProperty('--right', (innerWidth - r.right) + 'px');
+    list.style.setProperty('--right', (address.ownerDocument.defaultView.innerWidth - r.right) + 'px');
     cover?.(list.offsetHeight);
-  });
-  resize.observe(address.form);
-  resize.observe(list, { box: 'border-box' });
-  return { focus, show, dismiss, sync };
+  }
+  let resize;
+  // moved follows the field to another document.
+  function moved() {
+    resize?.disconnect();
+    resize = new address.ownerDocument.defaultView.ResizeObserver(() => { if (!list.hidden) layout(); });
+    resize.observe(address.form);
+    resize.observe(list, { box: 'border-box' });
+  }
+  moved();
+  return { focus, focused, show, dismiss, sync, moved, setSearchProvider, get searchProvider() { return searchProvider; } };
 }
 
 const paths = {
@@ -167,6 +222,17 @@ const paths = {
   go: 'M4 12h16 M13 5l7 7-7 7',
   history: 'M3 12a9 9 0 1 0 3-6.7L3 8 M3 3v5h5 M12 7v5l3 2',
 };
+
+// remainder is what follows text in an address, '' if it doesn't start with
+// it. The scheme and www. count only once they are typed.
+function remainder(url, text) {
+  const typed = text.toLowerCase();
+  if (!typed) return '';
+  let address = url.replace(/^(https?:\/\/[^/?#]*)\/$/i, '$1');
+  if (!typed.includes('://')) address = address.replace(/^https?:\/\//i, '');
+  if (!typed.startsWith('www.')) address = address.replace(/^www\./i, '');
+  return address.toLowerCase().startsWith(typed) ? address.slice(typed.length) : '';
+}
 
 function option(title, detail, icon, kind, url) {
   const row = document.createElement('div');
@@ -192,6 +258,7 @@ function option(title, detail, icon, kind, url) {
   row.append(label);
   if (detail) {
     const description = document.createElement('span');
+    if (kind === 'search') description.dataset.search = '';
     description.textContent = detail;
     row.append(description);
   }

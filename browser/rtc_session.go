@@ -284,11 +284,17 @@ func (s *rtcMediaSession) receiveVideo(track *rtcMediaBinding, packet rtcVideoPa
 	if len(data) > 0 {
 		in.frames++
 	}
-	if len(data) == 0 || !in.received && !key {
+	if key {
+		track.receive.wantKey.Store(false)
+	}
+	lost := len(data) == 0 || !in.received && !key
+	if lost || track.receive.wantKey.Load() {
 		if packet.marker && containsRTCValue(track.config.PLIPayloads, packet.payload) && time.Since(in.lastPLI) >= time.Second {
 			s.pictureLoss(track.config.SendSSRC, track.receiveSSRC)
 			in.lastPLI = time.Now()
 		}
+	}
+	if lost {
 		return
 	}
 	s.deliverMedia(track, packet.seq, packet.stamp, 3000, key, data)

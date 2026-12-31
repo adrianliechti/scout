@@ -58,8 +58,8 @@ func (a *app) openURLs(window string, urls []string) {
 	defer a.mu.Unlock()
 	links := a.links[window]
 	if links == nil {
-		// Only private windows or Settings remain. Links that arrive
-		// while a regular window is opening belong to it too.
+		// No regular window remains. Links that arrive while a regular
+		// window is opening belong to it too.
 		if a.opening == nil {
 			a.opening = newWindowLinks()
 			go a.openRegularWindow(a.opening)
@@ -72,7 +72,7 @@ func (a *app) openURLs(window string, urls []string) {
 }
 
 func (a *app) openRegularWindow(links *windowLinks) {
-	if err := a.openWindow("", "", false, links); err != nil {
+	if err := a.openWindow(openWindow{links: links}); err != nil {
 		log.Printf("open links: %v", err)
 	}
 	a.mu.Lock()

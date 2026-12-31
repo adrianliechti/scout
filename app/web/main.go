@@ -7,9 +7,9 @@
 // socket: it posts page.js's input as JSON, and gets back the compositor's
 // frames as ArrayBuffers (engine.EncodeFrame) and other events as JSON.
 //
-// The worker posts {"Type":"ready"} once it listens. The first message to
-// it is an open input, with the viewport, the address to open (Text) and
-// the proxy to fetch through (see package proxy).
+// The worker posts "ready" with the search provider once it listens. The
+// first message to it is an open input, with the viewport, the address to
+// open (Text) and the proxy to fetch through (see package proxy).
 package main
 
 import (
@@ -26,6 +26,7 @@ import (
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
 	"github.com/adrianliechti/scout/internal/engine"
+	"github.com/adrianliechti/scout/internal/providers/search"
 )
 
 func main() {
@@ -35,7 +36,7 @@ func main() {
 		v.receive(args[0].Get("data"))
 		return nil
 	}))
-	v.post("ready", nil)
+	v.post("ready", struct{ Search string }{search.Default().Name})
 	v.run()
 }
 
@@ -120,8 +121,8 @@ func (v *view) run() {
 				if in.Type != "open" || !in.validSize() {
 					continue
 				}
-				t = engine.NewTab(newBrowser(in.Proxy), v, in.Window, in.Width, in.Height, in.Scale, in.Dark, in.Text)
-				t.SetHidden(in.Hidden)
+				t = engine.NewTabFrom(newBrowser(in.Proxy), v, in.Window, in.Width, in.Height, in.Scale, in.Dark,
+					browser.WindowOpenEvent{URL: in.Text, Background: in.Hidden})
 				continue
 			}
 			switch {

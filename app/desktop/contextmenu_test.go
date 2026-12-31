@@ -7,6 +7,7 @@ import (
 
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/internal/engine"
+	"github.com/adrianliechti/scout/internal/providers/search"
 )
 
 // menu lists a menu's commands, "-" for a separator, and the disabled
@@ -44,20 +45,20 @@ func TestContextMenuItems(t *testing.T) {
 		{"field", engine.ContextMenu{Editable: true}, "(undo) (redo) - (cut) (copy) paste select-all - inspect"},
 		{"field selection", engine.ContextMenu{Editable: true, CanUndo: true, Selection: "x"}, "undo (redo) - cut copy paste select-all - inspect"},
 	} {
-		if got := menu(contextMenuItems(tc.m, false)); got != tc.want {
+		if got := menu(contextMenuItems(tc.m, "Google", false)); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
 		}
 	}
 
 	link := engine.ContextMenu{Link: "https://go.dev/", Selection: "a  very\nlong selection that goes on and on"}
-	mac, win := contextMenuItems(link, false), contextMenuItems(link, true)
+	mac, win := contextMenuItems(link, "Google", false), contextMenuItems(link, "Google", true)
 	if mac[0].Title != "Open Link in New Tab" || win[0].Title != "Open link in new tab" {
 		t.Errorf("labels %q and %q", mac[0].Title, win[0].Title)
 	}
-	if search := mac[len(mac)-3].Title; search != "Search DuckDuckGo for “a very long selection that goes…”" {
-		t.Errorf("search item %q", search)
+	if item := mac[len(mac)-3].Title; item != "Search Google for “a very long selection that goes…”" {
+		t.Errorf("search item %q", item)
 	}
-	if got := menu(contextMenuItems(engine.ContextMenu{}, true)); !strings.Contains(got, " - settings - ") {
+	if got := menu(contextMenuItems(engine.ContextMenu{}, "Google", true)); !strings.Contains(got, " - settings - ") {
 		t.Errorf("missing Windows Settings item in %q", got)
 	}
 }
@@ -88,7 +89,7 @@ func TestRunMenuCommand(t *testing.T) {
 	for _, want := range []openTab{
 		{URL: "https://go.dev/doc", Background: true},
 		{URL: "https://go.dev/a.png", Background: true},
-		{URL: engine.SearchURL("go modules")},
+		{URL: search.Default().URL("go modules")},
 	} {
 		if ev := <-v.events; ev.Type != "open" || ev.Data != want {
 			t.Errorf("got %+v, want to open %+v", ev, want)
@@ -115,7 +116,7 @@ func TestHistoryMenuItems(t *testing.T) {
 	}
 	menu := historyMenuItems(items, false)
 	if len(menu) != 14 || menu[0].Command != "go:-1" || menu[11].Command != "go:-12" || !menu[12].Separator ||
-		menu[13] != (shell.MenuItem{Title: "Show Full History", Command: "history"}) {
+		menu[13] != (shell.MenuItem{Title: "Show Full History", Command: "history", Symbol: icons["history"].symbol, Glyph: icons["history"].glyph}) {
 		t.Fatalf("menu: %+v", menu)
 	}
 	if n := len([]rune(menu[11].Title)); n > 60 {

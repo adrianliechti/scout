@@ -99,11 +99,38 @@ func TestProfileInPage(t *testing.T) {
 	}
 }
 
-func TestDefaultAndSafariProfiles(t *testing.T) {
-	c := DeriveProfile(scout.UserAgent, nil, 1440, 900)
+// By default the browser is Scout: it has no client hints, and no members
+// that tell Chrome.
+func TestDefaultProfile(t *testing.T) {
+	d := DeriveProfile(scout.UserAgent, nil, 1440, 900)
+	if d.Chromium || d.Engine != "scout" || d.Vendor != "" || d.Platform != "MacIntel" || d.SecCHUA() != "" {
+		t.Errorf("default profile: %+v", d)
+	}
+	p := fingerprintPage(t, Options{})
+	expectEval(t, p, [][2]string{
+		{`navigator.userAgent`, scout.UserAgent},
+		{`typeof chrome + ' ' + typeof navigator.userAgentData + ' ' + navigator.vendor`, "undefined undefined "},
+	})
+}
+
+// Pages learn at once whether a program drives the browser.
+func TestAutomated(t *testing.T) {
+	p := fingerprintPage(t, Options{UserAgent: chromeMacUA})
+	eval(t, p, `document.body.append(document.createElement('iframe')); ''`)
+	const flags = `[navigator, frames[0].navigator].map(n => n.webdriver).join()`
+	expectEval(t, p, [][2]string{{flags, "false,false"}})
+	p.b.SetAutomated(true)
+	expectEval(t, p, [][2]string{{flags, "true,true"},
+		{`typeof Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver').get`, "function"}})
+	p.b.SetAutomated(false)
+	expectEval(t, p, [][2]string{{flags, "false,false"}})
+}
+
+func TestChromeAndSafariProfiles(t *testing.T) {
+	c := DeriveProfile(scout.ChromeUserAgent, nil, 1440, 900)
 	if !c.Chromium || c.FullVersion != "159.0.8154.59" ||
 		c.SecCHUA() != `"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"` {
-		t.Errorf("default profile: %s %s", c.FullVersion, c.SecCHUA())
+		t.Errorf("chrome profile: %s %s", c.FullVersion, c.SecCHUA())
 	}
 	s := DeriveProfile(scout.SafariUserAgent, nil, 1440, 900)
 	if s.Chromium || s.Engine != "webkit" || s.Vendor != "Apple Computer, Inc." || s.DeviceMemory != 0 || s.SecCHUA() != "" {

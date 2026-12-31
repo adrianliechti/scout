@@ -96,7 +96,7 @@ func (s *bidiSerializer) value(v js.Value, objDepth, domDepth int, root bool) (m
 	if root && s.ownRoot {
 		rec["handle"] = s.handle(v)
 	}
-	if o.IsCallable() {
+	if o.IsFunction() {
 		rec["type"] = "function"
 		return rec, nil
 	}

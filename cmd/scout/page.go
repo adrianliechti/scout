@@ -176,7 +176,7 @@ func newFlags(cmd string, o *options) *flag.FlagSet {
 	fs.DurationVar(&o.wait, "wait", 0, "extra time to let the page run after loading, e.g. 2s")
 	fs.BoolVar(&o.noJS, "no-js", false, "do not run the page's JavaScript (fastest for server-rendered pages)")
 	fs.DurationVar(&o.timeout, "timeout", 30*time.Second, "navigation and wait timeout")
-	fs.StringVar(&o.userAgent, "user-agent", "", "user agent (default: scout.UserAgent, Chrome on macOS)")
+	fs.StringVar(&o.userAgent, "user-agent", "", "user agent (default: Scout's own)")
 	fs.StringVar(&o.timeZone, "timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
 	fs.BoolVar(&o.systemFonts, "system-fonts", false, "set text in the fonts installed on this computer that pages name (default: the embedded fonts only)")
 	fs.BoolVar(&o.media, "media", false, "play audio and video, of the types Chrome plays: media load, and canPlayType and MediaSource answer as Chrome's (default: no media)")

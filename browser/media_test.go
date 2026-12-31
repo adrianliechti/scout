@@ -428,6 +428,7 @@ type fakeHost struct {
 	mu       sync.Mutex
 	reformat map[int][]int // by player, the tracks reformatted
 	opened   map[int][]MediaTrack
+	opens    []int                   // the players opened, in order
 	samples  map[int][][]MediaSample // by player, by track
 	flushes  map[int]int
 	playback map[int][]MediaPlayback
@@ -442,7 +443,8 @@ func newFakeHost() *fakeHost {
 func (h *fakeHost) OpenPlayer(id int, tracks []MediaTrack) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.opened[id] = tracks
+	h.opened[id], h.closed[id] = tracks, false
+	h.opens = append(h.opens, id)
 	h.samples[id] = make([][]MediaSample, len(tracks))
 }
 
@@ -630,6 +632,156 @@ func TestMediaHost(t *testing.T) {
 			t.Fatal("the player wasn't closed")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The tab can move while its first decoder is still opening. The decoder
+// belongs to the old window, so the new one must open its own.
+type movingHost struct {
+	*fakeHost
+	move func()
+}
+
+func (h *movingHost) OpenPlayer(id int, tracks []MediaTrack) {
+	h.fakeHost.OpenPlayer(id, tracks)
+	h.move()
+}
+
+func TestMoveWhileOpeningPlayer(t *testing.T) {
+	ms := newMediaServer(t)
+	p := newMediaPage(t)
+	h := &movingHost{newFakeHost(), sync.OnceFunc(p.ReopenPlayers)}
+	p.SetMediaHost(h)
+	loadHTML(t, p, mediaLog+`<video id=v src="`+ms.URL+`/av.mp4"></video>`)
+	waitFor(t, p, `v.readyState`, "4")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.opens) != 2 || h.opens[0] != h.opens[1] {
+		t.Fatalf("players opened: %v, want the same player twice", h.opens)
+	}
+}
+
+// A change from the page between the two players goes to the new one.
+func TestPlaybackDuringMove(t *testing.T) {
+	h := newFakeHost()
+	f := &mediaFeed{host: h, id: 1}
+	f.openPlayer()
+	f.closePlayer()
+	want := MediaPlayback{Time: 2, Volume: 0.5, Muted: true}
+	f.setPlayback(want)
+	if _, _, _, pb, _, _ := h.player(); len(pb) != 0 {
+		t.Errorf("playback sent to the closed player: %v", pb)
+	}
+	f.openPlayer()
+	defer f.closePlayer()
+	if _, _, _, pb, _, _ := h.player(); len(pb) != 1 || pb[0] != want {
+		t.Errorf("playback after the move: %v, want %v", pb, want)
+	}
+}
+
+// A window that takes a page over opens its players anew, where they were.
+func TestReopenPlayers(t *testing.T) {
+	ms := newMediaServer(t)
+	p, host := newHostPage(t)
+	loadHTML(t, p, mediaLog+`<video id=v src="`+ms.URL+`/av.mp4"></video>`)
+	waitFor(t, p, `v.readyState`, "4")
+	eval(t, p, `v.muted = true; v.currentTime = 0.5; 0`)
+	waitFor(t, p, `v.seeking`, "false")
+	reopened := func(n int) (int, []MediaTrack, [][]MediaSample, []MediaPlayback) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			host.mu.Lock()
+			opens := len(host.opens)
+			host.mu.Unlock()
+			id, tracks, samples, pb, _, closed := host.player()
+			if opens == n && !closed && len(samples[0]) > 1 && len(samples[1]) > 1 {
+				return id, tracks, samples, pb
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d players opened, want %d", opens, n)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	id, tracks, _, _ := reopened(1)
+	host.mu.Lock()
+	host.playback[id] = nil
+	host.mu.Unlock()
+	events := eval(t, p, `log.length`)
+	p.ReopenPlayers()
+	id2, tracks2, samples, pb := reopened(2)
+	if id2 != id || fmt.Sprint(tracks2) != fmt.Sprint(tracks) {
+		t.Errorf("player %d reopened as %d: %+v", id, id2, tracks2)
+	}
+	if s := samples[0][0]; s.PTS != 5120 || !s.Sync || !s.Preroll {
+		t.Errorf("reopened at 0.5, video starts with %+v", s)
+	}
+	if len(pb) != 1 || pb[0].Time != 0.5 || pb[0].Rate != 0 || !pb[0].Muted {
+		t.Errorf("clock of the player reopened: %+v", pb)
+	}
+	if got := eval(t, p, `log.length`); got != events {
+		t.Errorf("the page saw events: %s", eval(t, p, `log.join()`))
+	}
+	// It is closed only once more, with its element's resource.
+	eval(t, p, "v.removeAttribute('src'); v.load(); 0")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		p.mediaMu.Lock()
+		feeds := len(p.feeds)
+		p.mediaMu.Unlock()
+		if _, _, _, _, _, closed := host.player(); closed && feeds == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the player wasn't closed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.ReopenPlayers()
+	time.Sleep(50 * time.Millisecond)
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if len(host.opens) != 2 {
+		t.Errorf("a closed player reopened: %v", host.opens)
+	}
+}
+
+// Moving a playing WebRTC tab gives one decoder a fresh start. The other
+// decoder on the same stream can keep using the pictures between key frames.
+func TestRTCPlayerMove(t *testing.T) {
+	source := &rtcMediaSource{kind: mp4.Video, timescale: 90000}
+	player := func() *rtcFeedTrack {
+		return &rtcFeedTrack{ref: newRTCMediaRef(source), typ: source.kind, size: source.timescale, notify: func() {}}
+	}
+	moved, other := player(), player()
+	source.sinks = map[*rtcFeedTrack]struct{}{moved: {}, other: {}}
+	track := &rtcMediaBinding{receive: source, config: rtcMediaConfig{PLIPayloads: []uint8{96}}}
+	track.in.format = MediaTrack{Config: []byte{1}, Width: 320, Height: 240}
+	s := rtcMediaSession{notify: func(string, string) {}}
+	receive := func(seq uint16, nal byte) {
+		s.receiveVideo(track, rtcVideoPacket{seq: seq, stamp: uint32(seq) * 3000, payload: 96, marker: true, data: []byte{nal, 1}})
+	}
+	receive(1, 0x65) // key frame
+	for _, p := range []*rtcFeedTrack{moved, other} {
+		if sample, _, state := p.next(1); state != feedSample || !sample.Sync {
+			t.Fatal("missing first key frame")
+		}
+	}
+	moved.seek(0)
+	receive(2, 0x41)
+	if track.in.lastPLI.IsZero() {
+		t.Error("did not ask the peer for a key frame")
+	}
+	if _, _, state := moved.next(1); state != feedWait {
+		t.Error("the new player got a frame that depends on the previous player")
+	}
+	if sample, _, state := other.next(1); state != feedSample || sample.Sync {
+		t.Error("interrupted the other player")
+	}
+	receive(3, 0x65)
+	if sample, _, state := moved.next(1); state != feedSample || !sample.Sync || source.wantKey.Load() {
+		t.Error("did not resume at the new key frame")
 	}
 }
 

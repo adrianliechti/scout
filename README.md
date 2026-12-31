@@ -264,6 +264,13 @@ JavaScript entirely, which is fastest for server-rendered pages. Run
 `scout help` for the commands, and `scout help <command>` for the flags of
 a command or server.
 
+The default user agent identifies Scout. Pages driven by the CLI, CDP,
+WebDriver or an `agent.Session` see `navigator.webdriver` set to `true`.
+In the desktop app it defaults to `false`. You can choose a different
+user agent with `-user-agent`. A Chrome user agent also enables Chrome's
+client hints and `navigator.userAgentData`. This leaves the automation
+flag unchanged.
+
 When a site's bot check rejects scout, `-trace-probes FILE` writes what the
 page's scripts looked at: every native call, and every computed property
 read or `in` test on a browser object, with the values scout returned.
@@ -741,6 +748,11 @@ check for those files. Only install from a tap you trust. Direct downloads may s
 [macOS verification warning](https://support.apple.com/en-us/102445).
 
 ## Tests
+
+Run `sh test/reference-fonts.sh` once per checkout before the first test
+run. It downloads the [reference fonts](test/README.md) used for layout
+and screenshot comparisons into `test/reference-fonts`. The fonts stay
+local to the checkout.
 
 ```sh
 go test ./...

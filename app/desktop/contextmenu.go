@@ -42,11 +42,8 @@ func historyMenuItems(items []engine.HistoryItem, windows bool) []shell.MenuItem
 	for _, it := range items[:min(len(items), maxHistoryMenu)] {
 		menu = append(menu, shell.MenuItem{Title: excerptN(it.Title, 60), Command: "go:" + strconv.Itoa(it.Delta)})
 	}
-	title := "Show Full History"
-	if windows {
-		title = "Show full history"
-	}
-	return append(menu, shell.MenuItem{Separator: true}, shell.MenuItem{Title: title, Command: "history"})
+	return append(menu, shell.MenuItem{Separator: true},
+		addIcons([]shell.MenuItem{{Title: labels(windows)("Show Full History", "Show full history"), Command: "history"}})[0])
 }
 
 // showHistoryPageMenu shows the context menu of the rows selected on the
@@ -76,12 +73,7 @@ func (v *view) showHistoryPageMenu(urls []string) {
 }
 
 func historyPageMenuItems(pages int, windows bool) []shell.MenuItem {
-	title := func(mac, win string) string {
-		if windows {
-			return win
-		}
-		return mac
-	}
+	title := labels(windows)
 	var menu []shell.MenuItem
 	switch {
 	case pages == 1:
@@ -99,7 +91,7 @@ func historyPageMenuItems(pages int, windows bool) []shell.MenuItem {
 			shell.MenuItem{Title: title("Copy Addresses", "Copy addresses"), Command: "copy"},
 			shell.MenuItem{Separator: true})
 	}
-	return append(menu, shell.MenuItem{Title: "Delete", Command: "delete"})
+	return addIcons(append(menu, shell.MenuItem{Title: "Delete", Command: "delete"}))
 }
 
 // ShowContextMenu shows Chrome's context menu for what the user
@@ -107,7 +99,7 @@ func historyPageMenuItems(pages int, windows bool) []shell.MenuItem {
 // menu waits for the user on a goroutine of its own.
 func (v *view) ShowContextMenu(m engine.ContextMenu) {
 	go func() {
-		command, err := shell.ShowContextMenu(contextMenuItems(m, runtime.GOOS == "windows"))
+		command, err := shell.ShowContextMenu(contextMenuItems(m, v.SearchProvider().Name, runtime.GOOS == "windows"))
 		if err != nil {
 			log.Printf("scout: context menu: %v", err)
 			return
@@ -121,7 +113,7 @@ func (v *view) runMenuCommand(command string, m engine.ContextMenu) {
 	case "link-tab":
 		v.send("open", openTab{URL: m.Link, Origin: m.Origin, Background: true})
 	case "link-window":
-		if err := v.app.openWindow(m.Link, m.Origin, v.private, nil); err != nil {
+		if err := v.app.openWindow(openWindow{url: m.Link, origin: m.Origin, private: v.private}); err != nil {
 			log.Printf("scout: new window: %v", err)
 		}
 	case "copy-link":
@@ -131,7 +123,7 @@ func (v *view) runMenuCommand(command string, m engine.ContextMenu) {
 	case "copy-image":
 		writeText(m.Image)
 	case "search":
-		v.send("open", openTab{URL: engine.SearchURL(m.Selection)})
+		v.send("open", openTab{URL: v.SearchProvider().URL(m.Selection)})
 	case "undo":
 		v.tab.Undo()
 	case "redo":
@@ -172,14 +164,10 @@ func writeText(text string) {
 
 // contextMenuItems are Chrome's items for what the user right-clicked: a
 // link's and an image's, then a field's or the selection's, or else the
-// page's, and Inspect. Windows labels are in sentence case, as there.
-func contextMenuItems(m engine.ContextMenu, windows bool) []shell.MenuItem {
-	label := func(mac, win string) string {
-		if windows {
-			return win
-		}
-		return mac
-	}
+// page's, and Inspect. search names the provider of web searches. Windows
+// labels are in sentence case, as there.
+func contextMenuItems(m engine.ContextMenu, search string, windows bool) []shell.MenuItem {
+	label := labels(windows)
 	var groups [][]shell.MenuItem
 	add := func(items ...shell.MenuItem) { groups = append(groups, items) }
 	link := m.Link != "" && !strings.HasPrefix(strings.ToLower(m.Link), "javascript:")
@@ -212,7 +200,7 @@ func contextMenuItems(m engine.ContextMenu, windows bool) []shell.MenuItem {
 	case m.Selection != "":
 		add(
 			shell.MenuItem{Title: label("Copy", "Copy"), Command: "copy"},
-			shell.MenuItem{Title: "Search DuckDuckGo for “" + excerpt(m.Selection) + "”", Command: "search"},
+			shell.MenuItem{Title: "Search " + search + " for “" + excerpt(m.Selection) + "”", Command: "search"},
 		)
 	case !link && m.Image == "":
 		add(
@@ -238,7 +226,7 @@ func contextMenuItems(m engine.ContextMenu, windows bool) []shell.MenuItem {
 		}
 		items = append(items, g...)
 	}
-	return items
+	return addIcons(items)
 }
 
 // excerpt is the start of the selected text on one line, as a menu item

@@ -8,6 +8,7 @@ import (
 
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/providers/search"
 )
 
 // app is Scout with its windows. They share one browser.Browser, and with
@@ -28,13 +29,11 @@ type app struct {
 	links     map[string]*windowLinks    // regular windows only
 	opening   *windowLinks               // a regular window requested by the OS
 	documents openedDocuments
-	private   map[string]bool  // the private windows open, by ID
-	incognito *browser.Browser // the private windows' (nil: none open)
+	windows   map[string]*windowState
+	parked    map[string]*parkedTab // tabs on their way to another window (moving.go)
+	private   map[string]bool       // the private windows open, by ID
+	incognito *browser.Browser      // the private windows' (nil: none open)
 	next      int
-
-	// Settings can wait for the UI thread without blocking OS link delivery.
-	settingsMu sync.Mutex
-	settings   *settingsWindow
 
 	open       func(shell.WindowOptions) (appWindow, error)
 	newPrivate func() *browser.Browser
@@ -44,8 +43,6 @@ type app struct {
 type appWindow interface {
 	Show() error
 	Close() error
-	Bounds() (shell.Rect, error)
-	SetBounds(shell.Rect) error
 }
 
 func newApp(ctx context.Context, b *browser.Browser, h *history, first *shell.Renderer) *app {
@@ -53,6 +50,7 @@ func newApp(ctx context.Context, b *browser.Browser, h *history, first *shell.Re
 		ctx: ctx, browser: b, history: h, native: first != nil,
 		renderers: map[string]*shell.Renderer{},
 		links:     map[string]*windowLinks{"": newWindowLinks()},
+		windows:   map[string]*windowState{"": {}},
 		private:   map[string]bool{},
 		open: func(opts shell.WindowOptions) (appWindow, error) {
 			return shell.NewWindow(opts)
@@ -70,10 +68,21 @@ func newApp(ctx context.Context, b *browser.Browser, h *history, first *shell.Re
 func (a *app) browserFor(window string) (*browser.Browser, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.windows[window] == nil {
+		return nil, false
+	}
 	if a.private[window] {
 		return a.incognito, true
 	}
 	return a.browser, false
+}
+
+// search is the provider of the user's web searches.
+func (a *app) search() search.Provider {
+	if a == nil {
+		return search.Default()
+	}
+	return a.prefs.search()
 }
 
 func (a *app) isPrivate(window string) bool {
@@ -114,12 +123,20 @@ func browserBackground(dark bool) string {
 // newWindow opens a window showing url, or the start page for "", private
 // or not. It returns when the native window has opened.
 func (a *app) newWindow(url string, private bool) error {
-	return a.openWindow(url, "", private, nil)
+	return a.openWindow(openWindow{url: url, private: private})
 }
 
-// openWindow opens a window showing url, for a page of an origin ("": for
-// the user).
-func (a *app) openWindow(url, origin string, private bool, links *windowLinks) error {
+// openWindow is a window to open.
+type openWindow struct {
+	url      string
+	origin   string // of the page that opens it ("": the user does)
+	private  bool
+	links    *windowLinks // those waiting for it (nil: none)
+	tab      string       // a tab of another window to show, instead of url (windowState)
+	position *shell.Point // on the screen (nil: next to the window in front)
+}
+
+func (a *app) openWindow(o openWindow) error {
 	a.mu.Lock()
 	a.next++
 	id := strconv.Itoa(a.next)
@@ -128,36 +145,45 @@ func (a *app) openWindow(url, origin string, private bool, links *windowLinks) e
 		r = new(shell.Renderer)
 		a.renderers[id] = r
 	}
-	if private {
+	state := &windowState{tab: o.tab}
+	a.windows[id] = state
+	if o.private {
 		a.private[id] = true
 		if a.incognito == nil {
 			a.incognito = a.newPrivate()
 		}
 	} else {
-		if links == nil {
-			links = newWindowLinks()
+		if o.links == nil {
+			o.links = newWindowLinks()
 		}
-		a.links[id] = links
+		if o.tab != "" {
+			o.links.started = true // the moved tab takes the place of the start page
+		}
+		a.links[id] = o.links
 	}
 	a.mu.Unlock()
 	params := map[string]string{"window": id}
-	if url != "" {
-		params["open"] = url
+	if o.url != "" {
+		params["open"] = o.url
 	}
-	if origin != "" {
-		params["origin"] = origin
+	if o.origin != "" {
+		params["origin"] = o.origin
 	}
 	// A new window can open after the system appearance changed.
-	opts := shell.WindowOptions{Params: params, Renderer: r, OnClose: func() { a.forget(id) }, Auxiliary: private,
-		BackgroundColor: browserBackground(shell.DarkMode())}
-	if !private {
+	opts := shell.WindowOptions{Params: params, Renderer: r, OnClose: func() { a.forget(id) }, Auxiliary: o.private,
+		Position: o.position, OnWindowCreated: windowCreated, BackgroundColor: browserBackground(shell.DarkMode())}
+	if !o.private {
 		opts.OnOpenURLs = func(urls []string) { a.openURLs(id, urls) }
 	}
-	_, err := a.open(opts)
+	w, err := a.open(opts)
 	if err != nil {
 		a.forget(id)
+		return err
 	}
-	return err
+	a.mu.Lock()
+	state.native = w
+	a.mu.Unlock()
+	return nil
 }
 
 // forget forgets a window that closed. The last private window to close
@@ -166,6 +192,7 @@ func (a *app) forget(window string) {
 	a.mu.Lock()
 	delete(a.renderers, window)
 	delete(a.links, window)
+	delete(a.windows, window)
 	var done *browser.Browser
 	if a.private[window] {
 		delete(a.private, window)

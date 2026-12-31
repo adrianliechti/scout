@@ -62,8 +62,8 @@ func mediaPlayers() (*browser.VideoPlayer, *browser.AudioPlayer) {
 // Without a renderer, or where go-shell plays no video, the media play
 // silently.
 type mediaHost struct {
-	renderer *shell.Renderer
 	mu       sync.Mutex
+	renderer *shell.Renderer
 	players  map[int]*shell.Video
 }
 
@@ -96,20 +96,29 @@ func (h *mediaHost) video(id int) *shell.Video {
 }
 
 func (h *mediaHost) OpenPlayer(id int, tracks []browser.MediaTrack) {
-	if h.renderer == nil {
+	h.mu.Lock()
+	r := h.renderer
+	h.mu.Unlock()
+	if r == nil {
 		return
 	}
 	list := make([]shell.MediaTrack, len(tracks))
 	for i, t := range tracks {
 		list[i] = shellTrack(t)
 	}
-	v, err := h.renderer.NewVideo(list)
+	v, err := r.NewVideo(list)
 	if err != nil {
 		return
 	}
 	h.mu.Lock()
-	h.players[id] = v
+	moved := r != h.renderer
+	if !moved {
+		h.players[id] = v
+	}
 	h.mu.Unlock()
+	if moved { // (the page is about to open it again)
+		v.Close()
+	}
 }
 
 func (h *mediaHost) Enqueue(id, track int, samples []browser.MediaSample) {
@@ -147,8 +156,14 @@ func (h *mediaHost) ClosePlayer(id int) {
 }
 
 // close closes the players still open (the tab closed).
-func (h *mediaHost) close() {
+func (h *mediaHost) close() { h.move(nil) }
+
+// move plays the media in another window from now on. A video belongs to
+// the renderer of one window: the page opens its players again
+// (engine.Tab.Moved).
+func (h *mediaHost) move(r *shell.Renderer) {
 	h.mu.Lock()
+	h.renderer = r
 	players := h.players
 	h.players = map[int]*shell.Video{}
 	h.mu.Unlock()

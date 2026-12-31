@@ -45,7 +45,7 @@ func settled(t *testing.T, p *Page, src string) string {
 }
 
 func TestDevice(t *testing.T) {
-	b := New(Options{Transport: siteFunc(deviceSite), Device: &Device{Cores: 12, Memory: 24 << 30, PlatformVersion: "26.1.0", Architecture: "arm"}})
+	b := New(Options{UserAgent: chromeMacUA, Transport: siteFunc(deviceSite), Device: &Device{Cores: 12, Memory: 24 << 30, PlatformVersion: "26.1.0", Architecture: "arm"}})
 	defer b.Close()
 	p := b.NewPage()
 	defer p.Close()
@@ -197,7 +197,7 @@ func TestClientHints(t *testing.T) {
 		}
 		return res
 	}
-	b := New(Options{Transport: siteFunc(site), ViewportWidth: 900})
+	b := New(Options{UserAgent: chromeMacUA, Transport: siteFunc(site), ViewportWidth: 900})
 	defer b.Close()
 	p := b.NewPage()
 	defer p.Close()

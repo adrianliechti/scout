@@ -38,7 +38,7 @@ var pageClasses = [][2]string{
 	{"SVGTextContentElement", "SVGGraphicsElement"}, {"SVGTextPathElement", "SVGTextContentElement"},
 	{"Navigator", ""}, {"Location", ""}, {"History", ""}, {"Screen", ""}, {"Storage", ""},
 	{"AbstractRange", ""}, {"Range", "AbstractRange"}, {"Selection", ""}, {"NodeList", ""},
-	{"HTMLCollection", ""}, {"DOMTokenList", ""}, {"NamedNodeMap", ""}, {"CSSStyleDeclaration", ""},
+	{"HTMLCollection", ""}, {"HTMLAllCollection", ""}, {"DOMTokenList", ""}, {"NamedNodeMap", ""}, {"CSSStyleDeclaration", ""},
 	{"MutationObserver", ""}, {"MutationRecord", ""}, {"ElementInternals", ""}, {"DOMStringList", ""},
 }
 

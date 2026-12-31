@@ -55,8 +55,10 @@ type Server struct {
 	defCtx string
 }
 
-// NewServer wraps b. Existing pages of b become targets.
+// NewServer wraps b. Existing pages of b become targets, and pages learn that
+// b is automated (Browser.SetAutomated).
 func NewServer(b *browser.Browser, opts Options) *Server {
+	b.SetAutomated(true)
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}

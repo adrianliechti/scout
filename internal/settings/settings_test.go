@@ -40,7 +40,7 @@ func TestSettingsJSON(t *testing.T) {
 	if got, err := Read(path); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("normalized homepage: %+v, %v", got, err)
 	}
-	want.General.Homepage = "http://localhost:8080/"
+	want.General.Homepage, want.General.Search = "http://localhost:8080/", "google"
 	want.Privacy = Privacy{Ads: true, Trackers: true, WebRTC: true, MediaCapture: true}
 	if want.Privacy.ListsOnly() != (Privacy{Ads: true, Trackers: true}) {
 		t.Fatal("media settings changed filter subscriptions")
@@ -73,6 +73,7 @@ func TestSettingsJSON(t *testing.T) {
 		`{"general":{"homepage":"not a website"}}`,
 		`{"general":{"new_windows":"homepage"}}`,
 		`{"general":{"new_tabs":"blank"}}`,
+		`{"general":{"search":"other"}}`,
 		`{"privacy":{"unknown":true}}`,
 		`{"privacy":{"cookie_rules":true,"unknown":true}}`,
 		`{"privacy":{"cookie_rules":"yes"}}`,

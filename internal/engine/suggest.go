@@ -56,9 +56,15 @@ func Suggest(seq uint64, text string, visits iter.Seq[Suggestion]) Suggestions {
 			}) {
 				continue
 			}
-			host := strings.TrimPrefix(strings.TrimPrefix(addr, "https://"), "http://")
+			// (each address starts with "h", and many with "www.")
+			if !strings.Contains(q, "://") {
+				addr = strings.TrimPrefix(strings.TrimPrefix(addr, "https://"), "http://")
+			}
+			if !strings.HasPrefix(q, "www.") {
+				addr = strings.TrimPrefix(addr, "www.")
+			}
 			switch {
-			case strings.HasPrefix(addr, q), strings.HasPrefix(host, q), strings.HasPrefix(strings.TrimPrefix(host, "www."), q):
+			case strings.HasPrefix(addr, q):
 				rank = 2
 			case strings.HasPrefix(title, q):
 				rank = 1

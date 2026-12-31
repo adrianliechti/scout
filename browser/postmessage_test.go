@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -82,4 +83,55 @@ func TestWindowPostMessageArrayIsOptions(t *testing.T) {
 		f.src = '/frame?js=' + encodeURIComponent("const c = new MessageChannel(); parent.postMessage('frame', [c.port2]); c.port1.onmessage = e => parent.postMessage('frame kept ' + e.data, '*'); c.port2.postMessage('port')");
 		document.body.appendChild(f); ''`)
 	waitEval(t, p, `got.slice().sort().join(', ')`, "array:0, frame kept port:0, frame:0, kept port, options:1")
+}
+
+// postMessage requires a message: without an argument it throws and posts
+// nothing, on a window, a port and a channel. Scout posted undefined, on
+// which listeners that read a member of the data threw. A message that is
+// posted fires a trusted event.
+func TestPostMessageRequiresMessage(t *testing.T) {
+	b := New(Options{Transport: postMessageSite{}})
+	defer b.Close()
+	p := b.NewPage()
+	if err := p.Navigate(t.Context(), "https://site.test/"); err != nil {
+		t.Fatal(err)
+	}
+	eval(t, p, `window.got = [];
+		const get = (name) => (e) => got.push(name + ' ' + e.data + ' ' + e.isTrusted);
+		const f = document.createElement('iframe');
+		document.body.appendChild(f);
+		const m = new MessageChannel(), a = new BroadcastChannel('c'), b = new BroadcastChannel('c');
+		addEventListener('message', get('window'));
+		f.contentWindow.addEventListener('message', get('frame'));
+		m.port2.onmessage = get('port');
+		b.onmessage = get('channel');
+		window.threw = [window, f.contentWindow, m.port1, a].map((target) => {
+			try { target.postMessage(); return 'posted'; } catch (e) { return e.name + ': ' + e.message; }
+		});
+		for (const target of [window, f.contentWindow, m.port1, a]) {
+			target.postMessage(undefined);
+			target.postMessage('end');
+		} ''`)
+	const missing = "TypeError: Failed to execute 'postMessage' on '%s': 1 argument required, but only 0 present."
+	var want []string
+	for _, iface := range []string{"Window", "Window", "MessagePort", "BroadcastChannel"} {
+		want = append(want, fmt.Sprintf(missing, iface))
+	}
+	waitEval(t, p, `threw.join('\n')`, strings.Join(want, "\n"))
+	waitEval(t, p, `got.slice().sort().join(', ')`,
+		"channel end true, channel undefined true, frame end true, frame undefined true, port end true, port undefined true, window end true, window undefined true")
+}
+
+// The browser fires these events, not the page, so they are trusted.
+func TestBrowserFiredEventsTrusted(t *testing.T) {
+	_, p := newTestPage(t)
+	setContent(t, p, `<!DOCTYPE html><form id=f><input name=a value=1></form>`)
+	eval(t, p, `window.got = [];
+		const get = (e) => got.push(e.type + ' ' + e.isTrusted);
+		f.addEventListener('formdata', get);
+		new FormData(f);
+		const r = new FileReader();
+		for (const type of ['loadstart', 'load', 'loadend']) r.addEventListener(type, get);
+		r.readAsText(new Blob(['x'])); ''`)
+	waitEval(t, p, `got.join(', ')`, "formdata true, loadstart true, load true, loadend true")
 }

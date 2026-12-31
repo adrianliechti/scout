@@ -21,11 +21,11 @@ tasks:
       - go run ./serve -dir build {{.CLI_ARGS}}
 
   test:
-    desc: Vet the web page's Go code and test the proxy
+    desc: Vet the WebAssembly build and test the web page and proxy
     cmds:
       - GOOS=js GOARCH=wasm go vet .
-      - go vet ./proxy ./serve
-      - go test ./proxy
+      - go vet ./...
+      - go test ./...
 
   clean:
     desc: Remove the build and the Task cache

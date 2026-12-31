@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/adrianliechti/scout"
@@ -190,7 +191,14 @@ type Browser struct {
 	fonts    fontCache          // web fonts loaded, by URL (fonts.go)
 	hints    map[string]hintSet // the client hints origins asked for (client_hints.go)
 	hsts     *hstsStore         // the hosts to reach over https only (hsts.go)
+
+	automated atomic.Bool // SetAutomated
 }
+
+// SetAutomated tells pages, in navigator.webdriver, whether a program drives
+// the browser rather than a person. The packages cdp, webdriver and agent
+// set it for the browsers they drive.
+func (b *Browser) SetAutomated(on bool) { b.automated.Store(on) }
 
 // New creates a Browser.
 func New(opts Options) *Browser {

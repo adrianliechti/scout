@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/providers/search"
 )
 
 type Settings struct {
@@ -30,6 +31,7 @@ type General struct {
 	NewTabs     string `json:"new_tabs"`
 	HistoryDays int    `json:"history_days"`
 	Downloads   string `json:"downloads"`
+	Search      string `json:"search"` // the ID of the provider of web searches
 }
 
 // Passwords says where what forms offer to fill in comes from: logins, and
@@ -61,7 +63,7 @@ type Privacy struct {
 }
 
 func Default() Settings {
-	return Settings{General: General{NewWindows: "start", NewTabs: "start", HistoryDays: 90, Downloads: "ask"},
+	return Settings{General: General{NewWindows: "start", NewTabs: "start", HistoryDays: 90, Downloads: "ask", Search: search.Default().ID},
 		Passwords: Passwords{Cards: true, Addresses: true}}
 }
 
@@ -93,6 +95,9 @@ func (s *Settings) Validate() error {
 	}
 	if g.Downloads != "ask" && g.Downloads != "downloads" {
 		return errors.New("choose a valid download location")
+	}
+	if _, ok := search.Find(g.Search); !ok {
+		return errors.New("choose a valid search provider")
 	}
 	g.Homepage = strings.TrimSpace(g.Homepage)
 	if g.Homepage != "" {

@@ -352,9 +352,13 @@ throw through `*hostThrow`. Use them only inside bindings, or defer
 
 ## What pages see
 
-Scripts that fingerprint the browser compare the surface pages see with
-the browser the User-Agent claims, Chrome by default. After the polyfills,
-`Context.install` evens out what is left:
+The default User-Agent identifies Scout. The DOM interfaces follow
+Chrome's object layout across profiles. A Chromium profile also exposes
+client hints and `window.chrome`. Independently, `Browser.SetAutomated`
+controls the value of `navigator.webdriver` in all pages and frames,
+including those already open.
+
+After the polyfills run, `Context.install` finishes setting up the interfaces.
 
 - `Realm.NameBuiltins` gives anonymous natives V8's names ("x",
   "get x") and takes `prototype` and [[Construct]] from built-in methods.

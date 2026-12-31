@@ -22,21 +22,13 @@ func (l *windowLog) open(opts shell.WindowOptions) (appWindow, error) {
 // A window is visible before the first frame. Keep both native theme
 // colors in sync with the background the embedded UI paints next.
 func TestWindowBackground(t *testing.T) {
-	for _, tc := range []struct {
-		css, property string
-		background    func(bool) string
-	}{
-		{"web/scout.css", "background", browserBackground},
-		{"web/settings.css", "--bg", settingsBackground},
-	} {
-		data, err := web.ReadFile(tc.css)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := tc.property + ": light-dark(" + tc.background(false) + ", " + tc.background(true) + ")"
-		if !strings.Contains(string(data), want) {
-			t.Errorf("window colors do not match %s, expected %q", tc.css, want)
-		}
+	data, err := web.ReadFile("web/scout.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "background: light-dark(" + browserBackground(false) + ", " + browserBackground(true) + ")"
+	if !strings.Contains(string(data), want) {
+		t.Errorf("window colors do not match scout.css, expected %q", want)
 	}
 }
 

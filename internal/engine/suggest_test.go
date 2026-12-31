@@ -46,6 +46,19 @@ func TestSuggestions(t *testing.T) {
 	}
 }
 
+// Every address starts with its scheme, and many go on with "www.": those
+// are no match for a letter of theirs.
+func TestSuggestionsScheme(t *testing.T) {
+	visits := []Suggestion{{URL: "https://www.other.example/"}, {URL: "https://www.other.example/"}, {URL: "https://hello.example/w"}, {URL: "http://web.example/"}}
+	for text, want := range map[string]string{
+		"h": "https://hello.example/w", "w": "http://web.example/", "www.": "https://www.other.example/", "https://": "https://www.other.example/",
+	} {
+		if got := Suggest(1, text, slices.Values(visits)); len(got.Pages) == 0 || got.Pages[0].URL != want {
+			t.Errorf("%q: got %+v, want %s first", text, got.Pages, want)
+		}
+	}
+}
+
 func TestSuggestionsLimit(t *testing.T) {
 	recent := []Suggestion{{URL: "data:text/html,example"}, {URL: "scout://history"}}
 	for i := range 20 {

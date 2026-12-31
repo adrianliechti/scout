@@ -137,7 +137,23 @@ header {
   .tab, .close { transition: background-color 100ms, color 100ms, opacity 100ms; }
 }
 .tab.dragging { opacity: .5; }
+/* Where a tab of another window would go. */
+#mark { position: fixed; z-index: 1; top: 9px; width: 2px; height: calc(var(--shell-titlebar-height, 40px) - 18px); margin-left: -2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
 #new { margin-left: 4px; }
+
+/* In macOS full screen the tabs are beside the window's controls, and the
+   toolbar is below, each in a document of its own. The tabs float in the
+   title bar, so they are round on both sides. */
+.title-bar { --shell-titlebar-height: 100vh; }
+.title-bar body { background: none; }
+.title-bar header { background: none; padding-right: 9px; }
+.title-bar body.private { background: var(--strip); }
+.title-bar #tabs { padding-block: 5px; gap: 4px; }
+.title-bar .tab { border-radius: 99px; }
+.title-bar .tab [role=tab] { padding-bottom: 0; }
+.title-bar .tab .close { margin-bottom: 0; }
+.title-bar .tab:has([aria-selected=true]) { background: color-mix(in srgb, var(--ink) 13%, transparent); }
+.title-bar nav { flex: none; background: var(--bar); }
 
 /* A private window's bars are dark, as Chrome's incognito windows. */
 body.private { color-scheme: dark; --strip: #18191c; --bar: #2b2d31; --field: #1d1f22; --ink: #e8eaed; --dim: #a6abb3; --line: #3d4046; --hover: #ffffff14; --accent: #a6b6ff; }
@@ -206,7 +222,7 @@ output {
 }
 output:empty { display: none; }
 iframe.inspector { width: 100%; height: 40%; border: none; border-top: 1px solid var(--line); }
-/* The History page covers the page of its tab, above the inspector. */
+/* History covers the page of its tab, above the inspector. */
 iframe.history { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none; background: var(--bar); }
 section:has(> iframe.inspector) > iframe.history { height: 60%; }
 section.showing-history > .viewport { visibility: hidden; }
@@ -218,3 +234,20 @@ section[inert] { visibility: hidden; }
 .viewport.picking { cursor: crosshair !important; }
 
 .viewport.native ~ output { display: none; }
+
+/* Leave the native window controls clear even at the minimum window size. */
+#settings {
+  width: min(960px, 100vw - 32px);
+  height: min(752px, 100dvh - 80px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bar);
+  box-shadow: 0 24px 60px #0004, 0 4px 16px #0002;
+  --shell-window-drag: no-drag;
+}
+#settings::backdrop { background: rgb(12 18 26 / 42%); }
+#settings iframe { display: block; width: 100%; height: 100%; border: 0; }

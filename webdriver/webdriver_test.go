@@ -318,6 +318,7 @@ func TestExecuteScript(t *testing.T) {
 	d.start(nil)
 	d.ok("POST", d.s("/url"), map[string]any{"url": ws.URL + "/"})
 
+	eq(t, "webdriver-active flag", d.exec(`return navigator.webdriver`), true)
 	eq(t, "sum", d.exec(`return arguments[0] + arguments[1]`, 2, 3), float64(5))
 	eq(t, "object", d.exec(`return {a: [1, 'x', null, true], b: {c: 1.5}, u: undefined}`), map[string]any{"a": []any{float64(1), "x", nil, true}, "b": map[string]any{"c": 1.5}, "u": nil})
 	eq(t, "promise", d.exec(`return new Promise(r => setTimeout(() => r('later'), 20))`), "later")

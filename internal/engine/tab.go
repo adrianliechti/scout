@@ -13,7 +13,6 @@ import (
 	"log"
 	"math"
 	"net"
-	"net/url"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
+	"github.com/adrianliechti/scout/internal/providers/search"
 	"github.com/adrianliechti/scout/js"
 	"github.com/adrianliechti/scout/layout"
 )
@@ -174,10 +174,12 @@ type Tab struct {
 
 	// where the window scrolled the page last (userSeq), and where the
 	// page was then or since (the frames)
-	userSeq  uint64
-	expect   [2]float64
-	smooth   *[2]float64 // where a key scrolled the page, till a frame finds it there
-	canceled bool        // a wheel listener canceled a wheel event
+	userSeq    uint64
+	expect     [2]float64
+	smooth     *[2]float64 // where a key scrolled the page, till a frame finds it there
+	canceled   bool        // a wheel listener canceled a wheel event
+	moved      bool        // another window shows the page, till it got a whole frame (Moved)
+	resetHover bool        // the new window needs a hover even over the same link
 
 	// The tab's own pages, the start page and error pages, are data: URLs.
 	// shown maps them to the address and actions of the page.
@@ -235,22 +237,22 @@ type viewport struct{ width, height, scale float64 }
 
 type scrollTo struct {
 	x, y, shift float64
-	seq         uint64
+	seq         uint64 // (0: of a window that no longer shows the page)
 }
 
 // NewTab opens a page in b and shows it in view: input, or the start page
 // when input is "". The page learns of window (the zero Window: of a common
 // one, see browser.Page.SetWindow).
 func NewTab(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, input string) *Tab {
-	return NewTabFrom(b, view, window, width, height, scale, dark, input, "", browser.Sandbox{})
+	return NewTabFrom(b, view, window, width, height, scale, dark, browser.WindowOpenEvent{URL: input})
 }
 
 // NewTabFrom is NewTab for a URL that a page of an origin opens, or that
 // the user opens from its link ("": the user's own). A site that another
 // one opens like that learns so, and doesn't get the cookies it keeps for
-// requests of its own pages (SameSite). sandbox is what the page that opens
-// it says its documents may not do (browser.WindowOpenEvent).
-func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, input, origin string, sandbox browser.Sandbox) *Tab {
+// requests of its own pages (SameSite). Apply the sandbox and visibility
+// before the new document runs its first script.
+func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, height, scale float64, dark bool, open browser.WindowOpenEvent) *Tab {
 	t := &Tab{
 		page:          b.NewPage(),
 		view:          view,
@@ -262,17 +264,20 @@ func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, hei
 		done:          make(chan struct{}),
 		size:          viewport{width, height, scale},
 		cursor:        "default",
-		shown:         map[string]tabPage{startURL: {}, historyURL: {url: HistoryURL}},
+		shown:         map[string]tabPage{historyURL: {url: HistoryURL}},
 		frameInterval: time.Second / 120,
 		titles:        map[string]string{},
 	}
 	t.recorder, _ = view.(Recorder)
+	if open.Background {
+		t.SetHidden(true)
+	}
 	t.page.SetViewport(int(math.Round(width)), int(math.Round(height)))
 	t.page.SetDeviceScaleFactor(scale)
 	t.page.SetWindow(window)
 	t.page.SetPrefersDark(dark)
 	t.page.ShowPopups(true)
-	t.page.SetSandbox(sandbox)
+	t.page.SetSandbox(open.Sandbox)
 	if h, ok := view.(browser.MediaHost); ok {
 		t.page.SetMediaHost(h) // (the window plays the media)
 	}
@@ -281,11 +286,11 @@ func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, hei
 	// A frame goes ahead of queued page tasks. Start painting at commit
 	// so the new page's temporary about:blank never reaches the window.
 	// The callback also runs if the navigation fails or is a download.
-	u := resolveInput(input)
+	u := resolveInput(open.URL, t.searchProvider())
 	if u == "" {
-		u, origin = startURL, ""
+		u, open.Origin = t.startPage(), ""
 	}
-	t.page.StartNavigationFrom(origin, u, "", func(string, error) {
+	t.page.StartNavigationFrom(open.Origin, u, "", func(string, error) {
 		go t.paint()
 		go t.locate()
 	})
@@ -323,6 +328,24 @@ func (t *Tab) ExitFullscreen() { t.post(func() { t.do((*browser.Context).ExitFul
 func (t *Tab) Repaint() {
 	t.full.Store(true)
 	t.signal(t.repaint)
+}
+
+// Moved tells the tab that another window shows it from now on, which knows
+// nothing of the page yet: the view gets the location, a whole frame and
+// where the page is scrolled, and the media play in its host anew. The
+// window counts its scrolling (ScrollTo) from the start.
+func (t *Tab) Moved() {
+	t.mu.Lock()
+	t.moved, t.userSeq, t.visual = true, 0, layout.Rect{}
+	t.move, t.resetHover = nil, true
+	if t.scroll != nil {
+		t.scroll.seq = 0
+	}
+	t.mu.Unlock()
+	t.SearchProviderChanged() // (the setting may have changed between windows)
+	t.page.ReopenPlayers()
+	t.view.ShowLocation(t.Location())
+	t.Repaint()
 }
 
 // SetHidden suspends painting while a view is offscreen, and tells the page
@@ -447,7 +470,7 @@ func (t *Tab) Capture(ctx context.Context) (*Capture, error) {
 // Navigate loads what was typed into the address bar: a URL, a host name
 // or words to search for.
 func (t *Tab) Navigate(input string) {
-	u := resolveInput(input)
+	u := resolveInput(input, t.searchProvider())
 	if u == "" {
 		return
 	}
@@ -462,7 +485,7 @@ func (t *Tab) OpenHere(w browser.WindowOpenEvent) {
 
 // Home shows the start page.
 func (t *Tab) Home() {
-	t.post(func() { t.page.StartNavigation(startURL, "", func(string, error) {}) })
+	t.post(func() { t.page.StartNavigation(t.startPage(), "", func(string, error) {}) })
 }
 
 // Back and Forward move through the session history.
@@ -495,11 +518,12 @@ func (t *Tab) SessionHistory(forward bool) []HistoryItem {
 	add := func(i int) {
 		u := urls[i]
 		shown := u
-		if page, own := t.shown[u]; own {
+		page, own := t.shown[u]
+		if own {
 			shown = page.url
 		}
 		title := cmp.Or(t.titles[u], shown)
-		if u == startURL {
+		if own && page.url == "" {
 			title = "Start Page"
 		}
 		items = append(items, HistoryItem{Title: title, URL: shown, Delta: i - current})
@@ -894,6 +918,10 @@ func (t *Tab) applyPending() {
 	t.mu.Lock()
 	size, window, move, wh, pwh := t.resize, t.placed, t.move, t.wheel, t.pwheel
 	t.resize, t.placed, t.move, t.wheel, t.pwheel = nil, nil, nil, nil, nil
+	if t.resetHover {
+		t.hovered, t.cursor, t.link, t.over = nil, "", "", ""
+		t.resetHover = false
+	}
 	if size != nil {
 		t.size = *size
 	}
@@ -934,11 +962,11 @@ func (t *Tab) mouseMoved(m *mouseMove) {
 		t.insp.InspectAt(m.x, m.y, false)
 		return
 	}
-	cursor, link, corner := t.over, t.link, ""
-	ok := t.do(func(c *browser.Context) {
+	hovered, cursor, link, corner := t.hovered, t.over, t.link, ""
+	if !t.do(func(c *browser.Context) {
 		n := c.HitTest(m.x, m.y)
-		if any(n) != t.hovered {
-			t.hovered = n
+		if any(n) != hovered {
+			hovered = n
 			cursor, link = "default", ""
 			if n != nil {
 				if v, err := c.CallFunction(hoverJS, c.Wrap(n)); err == nil {
@@ -948,12 +976,14 @@ func (t *Tab) mouseMoved(m *mouseMove) {
 		}
 		c.MouseEvent("mouseMoved", browser.MouseInit{X: m.x, Y: m.y, Buttons: m.buttons})
 		corner = c.PartCursor(n, m.x, m.y)
-	})
-	t.over = cursor
+	}) {
+		return // the page can still be finishing the mouse event
+	}
+	t.hovered, t.over = hovered, cursor
 	if corner != "" {
 		cursor = corner
 	}
-	if ok && (cursor != t.cursor || link != t.link) {
+	if cursor != t.cursor || link != t.link {
 		t.cursor, t.link = cursor, link
 		t.view.ShowHover(cursor, link)
 	}
@@ -1000,7 +1030,7 @@ func (t *Tab) onEvent(ev browser.Event) {
 		}
 	case browser.LifecycleEvent:
 		if ev.Name == "load" {
-			t.installCertificateButtons(t.page.LoopContext())
+			t.setupPage(t.page.LoopContext())
 		}
 	}
 	t.signal(t.repaint)
@@ -1031,19 +1061,33 @@ func (t *Tab) showError(failed browser.NavigationFailedEvent) {
 	t.page.OpenHere(browser.WindowOpenEvent{URL: u, Sandbox: failed.Sandbox}, func(string, error) {})
 }
 
-// Bind the action to the real warning document, including on history
-// traversal. No global binding or navigable URL can grant an exception.
-func (t *Tab) installCertificateButtons(c *browser.Context) {
+func (t *Tab) ownPage(c *browser.Context) (tabPage, bool) {
 	if c == nil || c.URL().Scheme != "data" {
-		return
+		return tabPage{}, false
 	}
 	raw := c.URL().String()
 	t.mu.Lock()
-	page := t.shown[raw]
+	page, ok := t.shown[raw]
 	t.mu.Unlock()
+	return page, ok
+}
+
+// Set up the tab's own documents, also on history traversal.
+func (t *Tab) setupPage(c *browser.Context) {
+	page, ok := t.ownPage(c)
+	if !ok {
+		return
+	}
+	if page.url == "" {
+		t.updateSearchForm(c)
+		return
+	}
 	if page.certificate.Host == "" {
 		return
 	}
+	// Bind the action to the real warning document. No global binding or
+	// navigable URL can grant an exception.
+	raw := c.URL().String()
 	accept := c.VM().NewFunction("", 0, func(*js.Call) (js.Value, error) {
 		if navigating, _, _ := c.LoadState(); navigating || c.Disposed() || c.URL().String() != raw || t.hidden.Load() {
 			return js.Bool(false), nil
@@ -1052,7 +1096,7 @@ func (t *Tab) installCertificateButtons(c *browser.Context) {
 		return js.Bool(true), nil
 	})
 	_, index := c.History()
-	_, _ = c.CallFunction(certificateButtonsJS, js.Undefined, accept.Value(), js.Str(page.url), js.Bool(index > 0), js.Str(startURL))
+	_, _ = c.CallFunction(certificateButtonsJS, js.Undefined, accept.Value(), js.Str(page.url), js.Bool(index > 0), js.Str(t.startPage()))
 }
 
 // dataURL returns a data: URL for an HTML page.
@@ -1196,6 +1240,9 @@ func (t *Tab) applyScroll(c *browser.Context) {
 		return
 	}
 	c.ScrollViewportTo(scroll.x, scroll.y+c.ScrollShift()-scroll.shift)
+	if scroll.seq == 0 {
+		return // (the new window isn't there: scrollState tells it)
+	}
 	x, y := c.ViewportScroll()
 	t.mu.Lock()
 	t.userSeq, t.expect, t.smooth = scroll.seq, [2]float64{x, y}, nil
@@ -1228,6 +1275,11 @@ func sameMetrics(a, b *browser.CompositorFrame) bool {
 func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.moved && f.Reset {
+		t.moved, t.smooth = false, nil
+		t.expect = [2]float64{math.NaN(), math.NaN()} // (so the next one on the loop tells it too)
+		s.PageScrolled = true
+	}
 	// (a frame rendered before the key scrolled leaves its scrolling to
 	// the frame that finds the page there, and so does one painted off the
 	// event loop, whose position is from before applyScroll. A window that
@@ -1396,18 +1448,19 @@ func (t *Tab) showLocation(loc Location) {
 
 // resolveInput turns what was typed into the address bar into a URL: URLs
 // stay as they are, host names get a scheme, anything else is searched for.
-func resolveInput(s string) string {
+func resolveInput(s string, provider search.Provider) string {
 	s = strings.TrimSpace(s)
 	if u := addressURL(s); u != "" || s == "" {
 		return u
 	}
-	return SearchURL(s)
+	return provider.URL(s)
 }
 
 // addressURL returns "" for search terms. The omnibar uses the same
 // decision as Navigate to label the action for the typed text.
 func addressURL(s string) string {
-	if strings.EqualFold(strings.TrimSuffix(s, "/"), HistoryURL) {
+	switch strings.ToLower(strings.TrimSuffix(s, "/")) {
+	case HistoryURL:
 		return historyURL
 	}
 	if strings.Contains(s, "://") || strings.HasPrefix(s, "about:") || strings.HasPrefix(s, "data:") {
@@ -1426,9 +1479,4 @@ func addressURL(s string) string {
 		}
 	}
 	return ""
-}
-
-// SearchURL is the address of a web search for text.
-func SearchURL(text string) string {
-	return "https://html.duckduckgo.com/html/?q=" + url.QueryEscape(text)
 }

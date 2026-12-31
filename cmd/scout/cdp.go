@@ -28,7 +28,7 @@ func runCDP(args []string) {
 	}
 	addr := fs.String("addr", "127.0.0.1:9222", "listen address (host:port)")
 	config := fs.String("config", "", configHelp)
-	ua := fs.String("user-agent", "", "user agent (default: scout.UserAgent, Chrome on macOS)")
+	ua := fs.String("user-agent", "", "user agent (default: Scout's own)")
 	tz := fs.String("timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
 	media := fs.Bool("media", false, "play audio and video, of the types Chrome plays: media load, and canPlayType and MediaSource answer as Chrome's (default: no media)")
 	viewport := fs.String("viewport", "1920x1080", "viewport size WxH")

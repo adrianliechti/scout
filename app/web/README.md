@@ -19,10 +19,12 @@ Open `http://localhost:8080/?url=go.dev` to start with a page. The page's
 address follows the tab's, so reloading it opens the same page.
 
 The address bar suggests recent pages and matches words in their titles
-and addresses. Use ↑ and ↓ to preview a page, Enter to open it and
-Escape to dismiss suggestions. The web app keeps the last 256 visits in
-memory until you reload or close it. Typing sends no queries to a search
-provider until you submit a search.
+and addresses. If an address starts with what you type, the rest appears
+dimmed after the cursor. Press →, Tab or End to accept it. Enter opens
+what you typed unless you accepted a completion or picked a suggestion
+with ↑ or ↓. Escape dismisses suggestions. The web app keeps the last
+256 visits in memory until you reload or close it. Typing sends no
+queries to a search provider until you submit a search.
 
 ## How it works
 

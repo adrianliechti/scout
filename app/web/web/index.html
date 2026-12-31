@@ -27,9 +27,12 @@
     </button>
     <form>
       <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
-      <input id="address" aria-label="Address" placeholder="Search DuckDuckGo or enter an address"
-             role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false"
-             autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div id="field">
+        <input id="address" aria-label="Address" placeholder="Search or enter an address"
+               role="combobox" aria-autocomplete="both" aria-controls="suggestions" aria-expanded="false"
+               autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div id="completion" aria-hidden="true" hidden><span></span><span></span></div>
+      </div>
       <button id="zoom" type="button" hidden title="Actual Size"></button>
     </form>
     <div id="suggestions" role="listbox" aria-label="Address suggestions" hidden></div>

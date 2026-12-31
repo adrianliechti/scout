@@ -62,7 +62,7 @@ func (c *Context) radioNodeList(l *listObject, key string) js.Value {
 func (c *Context) newFormControls(form *html.Node, compute func() []*html.Node) js.Value {
 	l := &listObject{c: c, compute: compute, live: true, named: true}
 	d := &formControlsDyn{listObject: l, form: form}
-	return c.newDynamic(dynKindList, d, c.classes()["HTMLFormControlsCollection"].proto).Value()
+	return c.dynamicList("HTMLFormControlsCollection", dynKindList, d)
 }
 
 // formNamed is inserted in a form wrapper's prototype chain: it exposes
@@ -200,7 +200,7 @@ func (d *optionsDyn) Set(key string, val js.Value) bool {
 
 func (c *Context) newOptionsCollection(sel *html.Node) js.Value {
 	l := &listObject{c: c, compute: func() []*html.Node { return c.selectOptions(sel) }, live: true, named: true, tree: true}
-	return c.newDynamic(dynKindOptions, &optionsDyn{listObject: l, sel: sel}, c.classes()["HTMLOptionsCollection"].proto).Value()
+	return c.dynamicList("HTMLOptionsCollection", dynKindOptions, &optionsDyn{listObject: l, sel: sel})
 }
 
 const maxSelectLength = 100000

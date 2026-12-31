@@ -18,13 +18,16 @@ import (
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
 	"github.com/adrianliechti/scout/internal/engine"
+	"github.com/adrianliechti/scout/internal/providers/search"
 	"github.com/adrianliechti/scout/layout"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
-// Each socket owns one tab. Switching tabs leaves the page, history and
-// inspector alive. Closing the tab or losing the window closes the socket.
+// Each socket shows one tab in a window. Switching tabs leaves the page,
+// history and inspector alive. Closing the tab or losing the window closes
+// the socket, and with it the page, unless the window let go of it for
+// another one (moving.go).
 // Its window (the window query parameter) has the browser its page is
 // in, and the renderer that paints it. The pages of private windows are
 // not recorded in the browsing history.
@@ -42,16 +45,34 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(2 << 20)
-	ctx, cancel := context.WithCancel(a.ctx)
-	defer cancel()
 
 	var open input
-	if wsjson.Read(ctx, conn, &open) != nil || open.Type != "open" || !open.validSize() {
+	if wsjson.Read(a.ctx, conn, &open) != nil || open.Type != "open" || !open.validSize() {
 		return
 	}
-	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1),
-		mediaHost: newMediaHost(renderer), app: a, private: private, window: window, hidden: open.Hidden}
-	defer v.mediaHost.close()
+	v, err := a.adopt(open.Tab, b)
+	if err != nil {
+		log.Printf("scout: move tab: %v", err)
+		return
+	}
+	moved := v != nil
+	if moved {
+		v.mediaHost.move(renderer)
+		v.tab.SetHidden(open.Hidden)
+		v.tab.SetPrefersDark(open.Dark)
+		resize := open
+		resize.Type = "resize"
+		resize.apply(v.tab)
+		v.tab.Moved()
+	} else if v = a.openTab(b, renderer, open, private); v == nil {
+		return
+	}
+	left := false
+	defer func() {
+		if !left {
+			v.close()
+		}
+	}()
 	var native *nativePage
 	if renderer != nil && open.validViewport() {
 		if surface, err := renderer.NewSurface(); err == nil {
@@ -61,6 +82,36 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 			log.Printf("Using canvas: %v", err)
 		}
 	}
+	show := &showing{view: v, conn: conn, window: window, hidden: open.Hidden, moved: moved,
+		stop: make(chan struct{}), stopped: make(chan struct{})}
+	hasSurface := native != nil
+	go func() {
+		defer close(show.stopped)
+		show.write(native)
+	}()
+	if !show.read(a, hasSurface) {
+		return
+	}
+	// The other window shows the page once this one is done with it.
+	close(show.stop)
+	<-show.stopped
+	if v.ctx.Err() != nil {
+		return
+	}
+	id := a.park(v)
+	left = true
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+	defer cancel()
+	if wsjson.Write(ctx, conn, event{"left", id}) == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+	}
+}
+
+// openTab opens a page for a window (nil: the app is shutting down).
+func (a *app) openTab(b *browser.Browser, renderer *shell.Renderer, open input, private bool) *view {
+	ctx, cancel := context.WithCancel(a.ctx)
+	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1),
+		mediaHost: newMediaHost(renderer), app: a, browser: b, private: private}
 	var shown engine.View = v
 	if !private && a.history != nil {
 		shown = recordingView{v, a.history}
@@ -70,26 +121,53 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		open.Text = g.StartPage(g.NewTabs)
 	}
 	if open.Text != "" && !a.prefs.waitForFilters(ctx) {
-		return
+		cancel()
+		return nil
 	}
-	tab := engine.NewTabFrom(b, shown, open.Window, open.Width, open.Height, open.Scale, open.Dark, open.Text, open.Origin, open.Sandbox)
-	defer tab.Close()
-	v.tab = tab // (before any input: the context menu acts on it)
-	hasSurface := native != nil
-	go v.write(conn, tab, native)
+	v.tab = engine.NewTabFrom(b, shown, open.Window, open.Width, open.Height, open.Scale, open.Dark,
+		browser.WindowOpenEvent{URL: open.Text, Origin: open.Origin, Sandbox: open.Sandbox, Background: open.Hidden})
+	return v
+}
+
+// close closes the page.
+func (v *view) close() {
+	v.cancel()
+	v.tab.Close()
+	v.mediaHost.close()
+}
+
+// showing is a tab in a window, as long as their socket lasts.
+type showing struct {
+	*view
+	conn    *websocket.Conn
+	window  string
+	hidden  bool          // initial visibility
+	moved   bool          // another window showed the tab before
+	stop    chan struct{} // closed to end write between two messages
+	stopped chan struct{} // write ended
+}
+
+// read passes on what the window sends, until its socket closes, or it lets
+// go of the tab for another window to show: it returns true for that.
+func (s *showing) read(a *app, hasSurface bool) bool {
+	v, tab, ctx := s.view, s.tab, s.ctx
 	for {
 		var in input
-		if wsjson.Read(ctx, conn, &in) != nil {
-			return
+		if wsjson.Read(ctx, s.conn, &in) != nil {
+			return false
 		}
-		if in.Type == "painted" {
+		switch in.Type {
+		case "painted":
 			select {
 			case v.painted <- struct{}{}:
 			default:
 			}
 			continue
-		}
-		switch in.Type {
+		case "leave":
+			tab.DevToolsDisconnect()
+			tab.FindDone()
+			tab.ExitFullscreen()
+			return true
 		case "home":
 			if a.prefs != nil {
 				if home := a.prefs.general().Homepage; home != "" {
@@ -97,15 +175,15 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case "suggest":
-			if !private && a.history != nil {
+			if !v.private && a.history != nil {
 				v.send("suggestions", a.history.suggest(in.Seq, in.Text))
 			} else {
 				v.send("suggestions", engine.Suggest(in.Seq, in.Text, nil))
 			}
 			continue
 		case "open-file":
-			if !private {
-				go a.pickDocument(ctx, window, shell.PickFiles)
+			if !v.private {
+				go a.pickDocument(ctx, s.window, shell.PickFiles)
 			}
 			continue
 		case "export":
@@ -120,17 +198,26 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		case "resize", "scroll", "hidden", "disconnect", "cover":
 			if (hasSurface || in.Type == "hidden") && (in.Type != "resize" || in.validViewport()) && (in.Type != "scroll" || in.validPinch()) {
 				select {
-				case v.events <- event{"viewport", in}:
+				case v.events <- event{"viewport", viewport{s.conn, in}}:
 				case <-ctx.Done():
-					return
+					return false
+				case <-s.stopped:
+					return false
 				}
 			}
 		}
 		if in.Type == "navigate" && !a.prefs.waitForFilters(ctx) {
-			return
+			return false
 		}
 		in.apply(tab)
 	}
+}
+
+// viewport is a change of the viewport that a window sent. Another window
+// that shows the tab by then has its own.
+type viewport struct {
+	from *websocket.Conn
+	input
 }
 
 // The viewport of a resize or open: Width and Height in CSS px of the
@@ -159,10 +246,12 @@ type input struct {
 	Seq                  uint64
 	Shift                float64
 	Hidden, Scroll, Dark bool
+	Modal                bool // cover the entire native surface for a dialog
 	NewTab               bool
 	WordStarts, Back     bool            // of a find, a find-next
 	Origin               string          // of the page that opens the tab (engine.NewTabFrom), or what it shows (open-here)
 	Sandbox              browser.Sandbox // from that page
+	Tab                  string          // the tab that another window let go of, to show (app.park)
 }
 
 // Limits of the viewport: at most maxScale device px per CSS px of the
@@ -229,6 +318,8 @@ func (in input) apply(t *engine.Tab) {
 		t.SetHidden(in.Hidden)
 	case "appearance":
 		t.SetPrefersDark(in.Dark)
+	case "search-provider":
+		t.SearchProviderChanged()
 	case "navigate":
 		t.Navigate(in.Text)
 	case "open-here":
@@ -291,9 +382,8 @@ type view struct {
 	frames  chan paintRequest
 	painted chan struct{}
 	*mediaHost
-	app       *app        // opens windows
-	window    string      // owning shell window
-	hidden    bool        // initial visibility
+	app       *app // opens windows
+	browser   *browser.Browser
 	tab       *engine.Tab // what the context menu acts on
 	private   bool        // the window is private
 	exporting atomic.Bool // an export of the page runs
@@ -309,6 +399,7 @@ type recordingView struct {
 var (
 	_ engine.Recorder = recordingView{}
 	_ engine.Finder   = recordingView{}
+	_ engine.Searcher = recordingView{}
 )
 
 type event struct {
@@ -327,17 +418,25 @@ type hover struct{ Cursor, Link string }
 // The writer orders viewport changes, overlays and paints. The painter
 // lends its pixels until we upload them or encode a canvas packet. Release
 // them before waiting on the socket.
-func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) {
-	defer v.cancel()
+func (s *showing) write(native *nativePage) {
+	v, conn, tab := s.view, s.conn, s.tab
+	left := false
+	defer func() {
+		if !left {
+			v.cancel()
+		}
+	}()
 	defer func() {
 		if v := recover(); v != nil {
 			log.Printf("scout: tab writer failed: %v\n%s", v, debug.Stack())
 		}
 	}()
-	if native != nil {
-		defer native.surface.Close()
-	}
-	hidden := v.hidden
+	defer func() {
+		if native != nil {
+			native.surface.Close()
+		}
+	}()
+	hidden := s.hidden
 	var leave func()
 	var notice <-chan time.Time
 	setFullscreen := func(on bool) {
@@ -345,7 +444,7 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 			return
 		}
 		if on {
-			leave = enterWindowFullscreen(v.window)
+			leave = enterWindowFullscreen(s.window)
 			notice = time.After(3 * time.Second)
 		} else {
 			leave()
@@ -359,7 +458,7 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 	defer setFullscreen(false)
 	frames := v.frames
 	firstFrame := true
-	waitReset := false
+	waitReset := s.moved // (what the tab painted for the window before is no use here)
 	fallback := func(err error) {
 		if err != shell.ErrSurfaceClosed {
 			log.Printf("Switching to canvas: %v", err)
@@ -375,6 +474,9 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 			return
 		case <-tab.Done():
 			return
+		case <-s.stop:
+			left = true
+			return
 		case <-v.painted:
 			frames = v.frames
 		case req := <-frames:
@@ -384,9 +486,15 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 			}
 			waitReset = false
 			setFullscreen(req.frame.Fullscreen && !hidden)
-			packet, err := req.encode(native)
+			// Native layers sit above the web view. Draw in the web view's
+			// canvases while a modal dialog covers the page.
+			target := native
+			if native != nil && native.modal {
+				target = nil
+			}
+			packet, err := req.encode(target)
 			if err != nil {
-				if native != nil {
+				if target != nil {
 					fallback(err)
 					continue
 				}
@@ -406,7 +514,7 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 			}
 			// Canvas packets are deltas. Wait for the web view to apply
 			// each one before accepting another pixel payload.
-			if native == nil {
+			if target == nil {
 				frames = nil
 			}
 		case <-notice:
@@ -418,10 +526,21 @@ func (v *view) write(conn *websocket.Conn, tab *engine.Tab, native *nativePage) 
 				}
 			}
 		case msg := <-v.events:
-			if in, ok := msg.Data.(input); msg.Type == "viewport" && ok && in.Type == "hidden" {
-				hidden = in.Hidden
-				if hidden {
-					setFullscreen(false)
+			if in, ok := msg.Data.(viewport); ok {
+				if in.from != conn {
+					continue
+				}
+				msg.Data = in.input
+				if native != nil && in.Type == "cover" && in.Modal != native.modal {
+					// A change of renderer needs a complete first frame.
+					waitReset = true
+					tab.Repaint()
+				}
+				if in.Type == "hidden" {
+					hidden = in.Hidden
+					if hidden {
+						setFullscreen(false)
+					}
 				}
 			}
 			if native != nil && native.event(msg) {
@@ -524,7 +643,7 @@ func (v *view) OpenTab(w browser.WindowOpenEvent) {
 	// (a window of its own can't take a sandbox: that stays in this one)
 	if w.NewWindow && w.Sandbox == (browser.Sandbox{}) {
 		go func() {
-			if err := v.app.openWindow(w.URL, w.Origin, v.private, nil); err != nil {
+			if err := v.app.openWindow(openWindow{url: w.URL, origin: w.Origin, private: v.private}); err != nil {
 				log.Printf("scout: new window: %v", err)
 			}
 		}()
@@ -547,6 +666,9 @@ func readClipboard() browser.ClipboardItem {
 	}
 	return browser.ClipboardItem(item)
 }
+
+// SearchProvider follows the user's setting (engine.Searcher).
+func (v *view) SearchProvider() search.Provider { return v.app.search() }
 
 func (v *view) ShowFind(f browser.FindEvent) { v.send("find", f) }
 

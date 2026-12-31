@@ -107,12 +107,13 @@ func svgURL(data []byte) string {
 	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(data)
 }
 
-var startURL = dataURL(strings.NewReplacer(
+// (its search form is for a provider, see Tab.startPage)
+var startPageHTML = strings.NewReplacer(
 	"{{mascot}}", svgURL(mascotSVG),
 	"{{standing}}", svgURL(standingSVG),
-).Replace(startPage))
+).Replace(startTemplate)
 
-const startPage = `<!doctype html>
+const startTemplate = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -149,8 +150,8 @@ const startPage = `<!doctype html>
 <body>
 <main>
   <img src="{{standing}}" alt="">
-  <form role="search" action="https://html.duckduckgo.com/html/">
-    <input name="q" aria-label="Search DuckDuckGo" placeholder="Search DuckDuckGo">
+  <form role="search" action="{{action}}">
+    <input name="q" aria-label="Search {{search}}" placeholder="Search {{search}}">
     <button type="submit" aria-label="Search">
       <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>

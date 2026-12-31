@@ -329,7 +329,89 @@ func (c *Context) newList(class string, live, named bool, compute func() []*html
 }
 
 func (c *Context) listOf(class string, l *listObject) js.Value {
-	return c.newDynamic(dynKindList, l, c.classes()[class].proto).Value()
+	return c.dynamicList(class, dynKindList, l)
+}
+
+// allCollection is document.all. Pages test for it to find the Internet
+// Explorer of long ago, so to them it is undefined (dynHTMLDDA).
+type allCollection struct {
+	listObject
+	document js.Value
+	// Names, unlike the list of elements, also change with attributes.
+	namesVersion int
+	names        map[string][]*html.Node
+	keys         []string
+}
+
+// indexNames collects ids and, for the elements HTML lists, names. The
+// order is tree order and a node with the same id and name counts once.
+func (l *allCollection) indexNames() {
+	if l.names != nil && l.namesVersion == l.c.mutationVersion {
+		return
+	}
+	l.namesVersion = l.c.mutationVersion
+	l.names = make(map[string][]*html.Node)
+	l.keys = nil
+	add := func(key string, n *html.Node) {
+		if l.names[key] == nil {
+			l.keys = append(l.keys, key)
+		}
+		l.names[key] = append(l.names[key], n)
+	}
+	for _, n := range l.items() {
+		id := attr(n, "id")
+		if id != "" {
+			add(id, n)
+		}
+		if name := attr(n, "name"); name != "" && name != id && isTag(n, "a", "button", "embed", "form", "frame", "frameset",
+			"iframe", "img", "input", "map", "meta", "object", "select", "textarea") {
+			add(name, n)
+		}
+	}
+}
+
+func (l *allCollection) Keys() []string {
+	l.indexNames()
+	return l.keys
+}
+
+func (l *allCollection) Get(key string) js.Value {
+	if _, ok := domIndex(key); ok {
+		return l.listObject.Get(key)
+	}
+	return l.namedItem(key)
+}
+
+func (l *allCollection) namedItem(key string) js.Value {
+	l.indexNames()
+	switch nodes := l.names[key]; len(nodes) {
+	case 0:
+		return js.Undefined
+	case 1:
+		return l.c.wrap(nodes[0])
+	}
+	return l.c.keptCollection(l.document, "all", key, func() js.Value {
+		return l.c.liveCollection(func() []*html.Node {
+			l.indexNames()
+			return l.names[key]
+		})
+	})
+}
+
+func (l *allCollection) Has(key string) bool { return !l.Get(key).IsUndefined() }
+
+// Only namedItem treats an index as a name and requires an argument.
+func (l *allCollection) item(call *js.Call, named bool) js.Value {
+	var v js.Value
+	if named {
+		v = l.namedItem(call.String(0))
+	} else {
+		v = l.Get(call.OptString(0, ""))
+	}
+	if v.IsUndefined() {
+		return js.Null
+	}
+	return v
 }
 
 // listItemer is the host data of a list of nodes.
@@ -662,7 +744,19 @@ func (c *Context) installDOMClasses() {
 		}
 		return js.Null, nil
 	})
-	c.defineClass("HTMLAllCollection", hc, nil)
+	all := c.defineClass("HTMLAllCollection", nil, nil)
+	allItem := func(named bool) js.Func {
+		return func(call *js.Call) (js.Value, error) {
+			if o := call.This().Object(); o != nil {
+				if a, ok := dynOf(o).(*allCollection); ok {
+					return a.item(call, named), nil
+				}
+			}
+			return js.Undefined, js.TypeError("Illegal invocation")
+		}
+	}
+	all.methodN("item", 0, allItem(false))
+	all.method("namedItem", allItem(true))
 	c.defineClass("HTMLFormControlsCollection", hc, nil)
 	opts := c.defineClass("HTMLOptionsCollection", hc, nil)
 	_ = opts
@@ -2336,9 +2430,9 @@ func (c *Context) installDocument(document *class) {
 		if v := c.docCollections.get(d)["all"]; !v.IsUndefined() {
 			return v, nil
 		}
-		v := c.listOf("HTMLAllCollection", &listObject{c: c, compute: func() []*html.Node {
+		v := c.dynamicList("HTMLAllCollection", dynKindAll, &allCollection{document: this, listObject: listObject{c: c, compute: func() []*html.Node {
 			return findAll(d, func(n *html.Node) bool { return n.Type == html.ElementNode })
-		}, live: true, named: true, tree: true})
+		}, live: true, tree: true}})
 		if c.docCollections.get(d) == nil {
 			c.docCollections.set(d, map[string]js.Value{})
 		}

@@ -3,6 +3,7 @@ package browser
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/adrianliechti/scout/html"
@@ -171,6 +172,70 @@ func TestSelectIndexedGrowth(t *testing.T) {
 	} {
 		if got := eval(t, p, tc[0]); got != tc[1] {
 			t.Errorf("%s = %v, want %s", tc[0], got, tc[1])
+		}
+	}
+}
+
+// TestDocumentAll checks that document.all looks undefined to a page that
+// tests for it, yet works for one that uses it (HTML's HTMLAllCollection,
+// ECMAScript's [[IsHTMLDDA]]).
+func TestDocumentAll(t *testing.T) {
+	_, p := newTestPage(t)
+	setContent(t, p, `<!DOCTYPE html><p id=one>1</p><p name=no>2</p><input name=two><a name=two></a>`)
+	eval(t, p, `window.a = document.all; ''`)
+	for _, c := range [][2]string{
+		{`typeof a`, "undefined"},
+		{`[!a, a == null, a == undefined, a === undefined, (a ?? 1) === a].join()`, "true,true,true,false,true"},
+		{`document.all ? 'IE' : 'standard'`, "standard"},
+		{`'all' in document && document.all === a && a instanceof HTMLAllCollection`, "true"},
+		{`Object.prototype.toString.call(a)`, "[object HTMLAllCollection]"},
+		{`a.length === document.getElementsByTagName('*').length && [...a].length === a.length`, "true"},
+		{`[a[0], a['0'], a(0), a.item(0), a.item('0')].map((e) => e.tagName).join()`, "HTML,HTML,HTML,HTML,HTML"},
+		{`[a.one, a('one'), a.item('one'), a.namedItem('one')].every((e) => e === one)`, "true"},
+		// Several of a name are a collection; a name counts only on the
+		// elements HTML lists.
+		{`a.two + a.two.length`, "[object HTMLCollection]2"},
+		{`[typeof a.no, a('no'), a(999), a(), a.namedItem('x')].join()`, "undefined,,,,"},
+	} {
+		if got := eval(t, p, c[0]); got != c[1] {
+			t.Errorf("%s = %s, want %s", c[0], got, c[1])
+		}
+	}
+	// The console shows what is in it, not a function.
+	if err := p.Do(func(c *Context) {
+		v, _ := c.Evaluate(`a`)
+		if got := c.FormatValue(v, 1); got == "undefined" || strings.HasPrefix(got, "ƒ") {
+			t.Errorf("the console shows %s", got)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A numeric ID is a name for namedItem, but an index for item and the
+// callable collection. Even a name hidden by a prototype property can be
+// looked up explicitly.
+func TestDocumentAllNames(t *testing.T) {
+	_, p := newTestPage(t)
+	setContent(t, p, `<!DOCTYPE html><p id="0"></p><p id="999"></p><p id="01"></p><p id="length"></p>
+		<p id="undefined"></p><input name="pair"><a name="pair"></a><p name="ignored"></p>`)
+	eval(t, p, `window.a = document.all; window.pairList = a.pair; ''`)
+	for _, tc := range [][2]string{
+		{`[a instanceof HTMLCollection, a.item.length, a.namedItem.length].join()`, "false,0,1"},
+		{`[a.namedItem('0').id, a('0').tagName, a.item('0').tagName].join()`, "0,HTML,HTML"},
+		{`a.namedItem('999').id === '999' && a('999') === null && a.item(999) === null`, "true"},
+		{`a('01').id`, "01"},
+		{`[typeof a.length, a('length').id, a.item('length').id, a.namedItem('length').id].join()`, "number,length,length,length"},
+		{`[a(undefined) === null, a.item(undefined) === null, a.namedItem(undefined)?.id].join()`, "true,true,undefined"},
+		{`(() => { try { return a.item() === null } catch { return false } })()`, "true"},
+		{`[a, a.item.bind(a), a.namedItem.bind(a)].every(f => { try { f(Symbol()); return false } catch(e) { return e instanceof TypeError } })`, "true"},
+		{`Object.getOwnPropertyNames(a).filter(k => k === 'pair' || k === 'ignored').join()`, "pair"},
+		{`Object.keys(a).length === a.length`, "true"},
+		{`pairList === a('pair') && pairList === a.namedItem('pair') && pairList === a.item('pair')`, "true"},
+		{`pairList[1].name = 'other'; pairList.length === 1 && a.pair === pairList[0]`, "true"},
+	} {
+		if got := eval(t, p, tc[0]); got != tc[1] {
+			t.Errorf("%s = %s, want %s", tc[0], got, tc[1])
 		}
 	}
 }

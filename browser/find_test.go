@@ -210,7 +210,14 @@ func TestFindChanges(t *testing.T) {
 		{`document.body.textContent = 'word'`, "1 of 1"},
 	} {
 		eval(t, p.Page, step[0]+`; 0`)
-		time.Sleep(findPause)
+		// A slow search (in particular under -race) can defer the next
+		// one for longer than the minimum pause.
+		var wait time.Duration
+		p.do(func(*Context) {
+			d := p.find.docs[0]
+			wait = max(findPause, findShare*d.took) - time.Since(d.when)
+		})
+		time.Sleep(wait)
 		p.frame(step[0])
 		if got := p.do(func(*Context) {}); got != step[1] {
 			t.Errorf("%s: %s, want %s", step[0], got, step[1])

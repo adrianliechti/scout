@@ -59,6 +59,13 @@ func TestDesktopUserAgent(t *testing.T) {
 				if got := p.Title(); got != tt.want {
 					t.Errorf("navigator.userAgent = %q, want %q", got, tt.want)
 				}
+				if err := p.Do(func(c *browser.Context) {
+					if v, err := c.Evaluate("navigator.webdriver"); err != nil || v.String() != "false" {
+						t.Errorf("navigator.webdriver = %v, %v: a person uses the app", v, err)
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
 				if tt.env == "" {
 					checkDesktopProfile(t, p)
 				}

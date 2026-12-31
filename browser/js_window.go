@@ -567,7 +567,7 @@ func (c *Context) installNavigator() *js.Object {
 		"userAgent": ua, "appVersion": appVersion, "appName": "Netscape", "appCodeName": "Mozilla",
 		"product": "Gecko", "productSub": "20030107", "vendor": prof.Vendor, "vendorSub": "",
 		"platform": prof.Platform, "language": prof.Languages[0], "cookieEnabled": true, "onLine": true,
-		"webdriver": false, "hardwareConcurrency": prof.HardwareConcurrency, "maxTouchPoints": prof.MaxTouchPoints,
+		"hardwareConcurrency": prof.HardwareConcurrency, "maxTouchPoints": prof.MaxTouchPoints,
 		"doNotTrack": nil, "deviceMemory": prof.DeviceMemory,
 	}
 	if prof.DeviceMemory == 0 { // Safari and Firefox have no navigator.deviceMemory
@@ -587,6 +587,7 @@ func (c *Context) installNavigator() *js.Object {
 			return toValue(vm, v), nil
 		})
 	}
+	cl.getter("webdriver", func(js.Value) (js.Value, error) { return js.Bool(c.page.b.automated.Load()), nil })
 	langList := make([]any, len(prof.Languages))
 	for i, l := range prof.Languages {
 		langList[i] = l
@@ -947,7 +948,7 @@ func (c *Context) FormatValue(v js.Value, depth int) string {
 		}
 		return nodeName(n)
 	}
-	if o.IsCallable() {
+	if o.IsFunction() {
 		if name, acc, ok := o.PeekOwn("name"); ok && !acc {
 			if s, ok := name.AsString(); ok && s != "" {
 				return "ƒ " + s + "()"

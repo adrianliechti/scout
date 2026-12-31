@@ -100,20 +100,30 @@ to the URL to jump to page three. See [PDFs](../../README.md#pdfs) and
 ## Settings
 
 Open **Scout › Settings…** on macOS (⌘,) or press **Ctrl+,** on Windows.
-You can also enter `scout://settings` in the address bar. On Windows the
-page background's context menu includes **Settings…**. Click **Save**
-to apply changes across regular and private windows. **Cancel** and
-Escape discard the draft.
+You can also enter `scout://settings` or `scout://preferences` in the address
+bar. On Windows the page background's context menu includes **Settings…**.
+Settings opens as a modal dialog over the current page. Press Escape,
+click the close button or click outside the dialog to return to the page.
+Each change is saved immediately and applies to regular and private windows.
+The arrow beside a changed setting restores its default.
+**Restore Defaults…** resets all settings, including the history limit.
 
 ### General
 
-Enter a web address for the Home button or choose **Set to Current Page**
-from a regular window. A bare hostname uses HTTPS. Leave the field empty
-for Scout's Start Page. New windows and tabs can each open the Start Page,
-your homepage or an empty page. An explicit address always wins.
+Enter a web address for the Home button. In a regular window, **Use
+Current Page** selects the web page behind the dialog. A bare hostname
+uses HTTPS. Leave the field empty
+for Scout's Start Page. New windows and tabs can each open the Start
+Page, your homepage or an empty page. An explicit address always wins.
+
+Choose DuckDuckGo (the default) or Google for searches from the address
+bar, the Start Page and selected text. Open Start Pages switch providers
+without losing what you've typed.
+Each provider has a file in
+[`internal/providers/search`](../../internal/providers/search).
 
 History expires after 90 days by default. Shortening the period removes
-older visits when you save. Choose **Manually** to keep visits until you
+older visits at once. Choose **Manually** to keep visits until you
 clear them. For downloads, Scout can ask for a destination each time
 (the default) or save to your Downloads folder.
 
@@ -128,9 +138,9 @@ Both calling options start off in regular and private windows.
   for local previews and audio recording with WebRTC off. When disabled,
   sites see an empty device list and cannot start capture.
 
-For a two-way video call, turn on both options, save, and reload the
-calling page. Turning either option off stops the corresponding active
-connections or capture streams as soon as you save.
+For a two-way video call, turn on both options and reload the calling
+page. Turning either option off stops the corresponding active
+connections or capture streams at once.
 
 All [content filters](../../README.md#content-blocking) and automatic
 cookie responses start off. Scout downloads only the selected lists.
@@ -257,7 +267,8 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
     "new_windows": "homepage",
     "new_tabs": "start",
     "history_days": 90,
-    "downloads": "ask"
+    "downloads": "ask",
+    "search": "duckduckgo"
   },
   "privacy": {
     "cookie_banners": true,
@@ -278,7 +289,8 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
 }
 ```
 
-`passwords.provider` is `proton`, or empty for none. `passwords.vaults`
+`general.search` is `duckduckgo` or `google`. `passwords.provider` is
+`proton`, or empty for none. `passwords.vaults`
 has the share IDs of the vaults to use (`pass-cli vault list`). Leave it
 empty for all of them, including new ones. `passwords.cards` and
 `passwords.addresses` say what to offer besides logins.
@@ -289,7 +301,8 @@ empty for all of them, including new ones. `passwords.cards` and
 with an embedded HTML interface. WKWebView on macOS and WebView2 on
 Windows display the tabs, toolbar and inspector. The tab strip reserves
 space for the native window buttons on either side. Drag a tab to reorder
-it, or drag the empty strip to move the window.
+it or to [move it to another window](#tabs-and-windows), or drag the empty
+strip to move the window.
 
 [`engine`](../../internal/engine) drives each tab: its page, its `browser.Compositor`
 and its web inspector. Input and the window's scroll position go to the
@@ -387,6 +400,36 @@ their own exceptions until the last private window closes. A different
 certificate goes through normal verification again. Scout never offers an
 exception for a site that requires strict transport security (HSTS).
 
+### Tabs and windows
+
+Drag a tab out of the window to open a new window where you drop it, or
+drop it among the tabs of another window. You can also right-click the
+tab to move, reload, duplicate or close it. Moving a tab keeps its
+scripts running and preserves form entries, history and playback.
+The original window closes if it has no tabs left. Private tabs can
+only move to other private windows.
+
+Each tab has a WebSocket between the window and its `engine.Tab`. To move
+one, the window lets go of the tab, and [`moving.go`](moving.go) keeps it
+until the other window's socket asks for it. If none does, the tab goes back
+to where it was. [`windows.go`](windows.go) passes the messages between the
+windows and shows the tab menu.
+
+### Full screen
+
+On macOS, press ⌃⌘F or click the green window button to enter full
+screen. Move the pointer to the top to reveal the tabs and toolbar.
+They also appear when you press ⌘L or open a new tab to type an address.
+[`titlebar_darwin.m`](titlebar_darwin.m) adds two web views to the title
+bar, and `scout.js` moves the tabs and toolbar into them.
+
+The following tests open Scout on a macOS desktop and briefly cover the
+screen.
+
+```sh
+go test -count=1 -tags scout_live -run TestLive .
+```
+
 ### Address bar
 
 Click the address bar or press ⌘L (Ctrl+L on Windows) to see up to six
@@ -395,7 +438,12 @@ prefixes rank first, followed by title prefixes, with frequent and recent
 visits breaking ties. Suggestions come from local History. Private
 windows show only the search or navigation action.
 
-Enter opens the address or searches DuckDuckGo for the text you typed.
+While you type an address, Scout shows the rest of the first matching
+address in dimmed text after the cursor. You can omit `https://` and
+`www.`. Press →, Tab or End to accept the completion, or keep typing.
+
+Enter opens the address or searches for the text you typed, with the
+[search provider](#general) you chose.
 Use ↑ and ↓ to preview a suggestion and Enter to open it, or click it.
 Middle-click or ⌘-click (Ctrl-click on Windows) opens a background tab.
 Escape dismisses suggestions and restores your typing. Press it again
@@ -552,7 +600,7 @@ clicked:
 - a link: open it in a new background tab or a new window, copy its address
 - an image: open it in a new background tab, copy its address
 - a text field: cut, copy, paste and select all
-- selected text: copy it, search DuckDuckGo for it in a new tab
+- selected text: copy it, search for it in a new tab
 - anywhere else: back, forward and reload; export as PDF or image
 
 Inspect, at the end of every menu, opens Scout's inspector on the element

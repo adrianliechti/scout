@@ -1,10 +1,23 @@
 nav { position: relative; z-index: 1; }
 form:has(#address:focus) { outline-width: 1.5px; }
+#field { position: relative; display: flex; flex: 1; min-width: 0; }
+/* The rest of an address, after the text it completes. */
+#completion {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+  color: var(--dim);
+  pointer-events: none;
+}
+#completion[hidden] { display: none; }
+#completion span:first-child { visibility: hidden; }
 #suggestions {
   position: absolute;
   top: calc(100% + 1px);
   inset-inline: 0;
-  max-height: 60vh;
+  max-height: var(--most, 60vh);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 3px var(--right, 9px) 4px var(--left, 9px);

@@ -51,7 +51,7 @@ func TestSandboxedPopup(t *testing.T) {
 			tab.OpenHere(w)
 		} else {
 			shown = newTestView()
-			pop = NewTabFrom(b, shown, browser.Window{}, 400, 300, 1, false, w.URL, w.Origin, w.Sandbox)
+			pop = NewTabFrom(b, shown, browser.Window{}, 400, 300, 1, false, w)
 			defer pop.Close()
 		}
 		shown.waitFor(t, "the error page", func() bool { return shown.loc.URL == w.URL && !shown.loc.Loading && shown.loc.Title != "" })

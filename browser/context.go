@@ -829,6 +829,12 @@ func (c *Context) forwardMember(d *Context, cl *class, call *js.Call, name strin
 // method defines a method. Every call is a [CEReactions] scope: custom
 // element reactions it enqueues run before it returns.
 func (cl *class) method(name string, fn js.Func) *class {
+	return cl.methodN(name, idlMethodLength[name], fn)
+}
+
+// methodN is for an interface whose method takes a different number of
+// required arguments than others of the same name.
+func (cl *class) methodN(name string, n int, fn js.Func) *class {
 	c := cl.c
 	var self *js.Object
 	wrapped := func(call *js.Call) (v js.Value, err error) {
@@ -842,7 +848,7 @@ func (cl *class) method(name string, fn js.Func) *class {
 		}
 		// WebIDL: too few arguments for every overload throws, after the
 		// receiver is checked
-		if n := idlMethodLength[name]; call.Len() < n {
+		if call.Len() < n {
 			plural := "s"
 			if n == 1 {
 				plural = ""
@@ -855,7 +861,7 @@ func (cl *class) method(name string, fn js.Func) *class {
 		defer c.cePop()
 		return fn(call)
 	}
-	self = cl.proto.DefineFunc(name, idlMethodLength[name], wrapped, js.FlagsDefault)
+	self = cl.proto.DefineFunc(name, n, wrapped, js.FlagsDefault)
 	cl.member(name).method = wrapped
 	return cl
 }

@@ -43,6 +43,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/adrianliechti/scout"
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/wire"
 	"github.com/adrianliechti/scout/webdriver"
@@ -261,6 +262,7 @@ func main() {
 	}
 
 	wd := webdriver.NewServer(webdriver.Options{Browser: browser.Options{
+		UserAgent:         scout.ChromeUserAgent, // (the tests of client hints need them)
 		NavigationTimeout: time.Duration(float64(65*time.Second) * *mult),
 		ScriptTimeout:     time.Duration(float64(60*time.Second) * *mult),
 		Transport:         transport,
@@ -481,6 +483,7 @@ func runOne(t testCase, rawURL string, timeout time.Duration, transport http.Rou
 		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	}
 	b := browser.New(browser.Options{
+		UserAgent: scout.ChromeUserAgent,
 		// Each test gets a fresh private cache, including its workers and
 		// frames. Cache modes and resource reuse need the HTTP cache.
 		Cache:             browser.MemoryCache(),

@@ -8,11 +8,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/devtools"
+	"github.com/adrianliechti/scout/internal/providers/search"
 	"github.com/adrianliechti/scout/layout"
 )
 
@@ -31,10 +33,56 @@ func TestResolveInput(t *testing.T) {
 		"golang":             "https://html.duckduckgo.com/html/?q=golang",
 		"":                   "",
 	} {
-		if got := resolveInput(in); got != want {
+		if got := resolveInput(in, search.DuckDuckGo); got != want {
 			t.Errorf("resolveInput(%q) = %q, want %q", in, got, want)
 		}
 	}
+	if got, want := resolveInput("giant panda", search.Google), "https://www.google.com/search?q=giant+panda"; got != want {
+		t.Errorf("searched with %q, want %q", got, want)
+	}
+}
+
+type searchView struct {
+	*testView
+	provider atomic.Pointer[search.Provider]
+}
+
+func (v *searchView) SearchProvider() search.Provider { return *v.provider.Load() }
+
+// A start page follows the current provider, including when revisited.
+func TestTabSearchProvider(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := &searchView{testView: newTestView()}
+	v.provider.Store(&search.Google)
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, "")
+	defer tab.Close()
+	form := func(want string) {
+		t.Helper()
+		var got string
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			tab.do(func(c *browser.Context) {
+				if v, err := c.Evaluate("document.forms.length ? document.forms[0].action + ' ' + document.forms[0].q.placeholder : ''"); err == nil {
+					got = v.String()
+				}
+			})
+			if got == want && tab.Location().URL == "" {
+				return
+			}
+		}
+		t.Fatalf("the start page's form is %q, want %q", got, want)
+	}
+	form("https://www.google.com/search Search Google")
+	v.provider.Store(&search.DuckDuckGo)
+	tab.Home()
+	form("https://html.duckduckgo.com/html/ Search DuckDuckGo")
+	v.waitFor(t, "the history", func() bool { return v.loc.CanGoBack })
+	if back := tab.SessionHistory(false); len(back) != 1 || back[0].Title != "Start Page" || back[0].URL != "" {
+		t.Errorf("back: %+v", back)
+	}
+	tab.Back()
+	v.waitFor(t, "back to the first start page", func() bool { return v.loc.CanGoForward && !v.loc.Loading })
+	form("https://html.duckduckgo.com/html/ Search DuckDuckGo")
 }
 
 // testView records what a Tab shows.
@@ -427,6 +475,84 @@ func TestTabScrollAnchoring(t *testing.T) {
 	}
 }
 
+type hoverView struct {
+	*testView
+	hover chan string
+}
+
+func (v *hoverView) ShowHover(cursor, link string) { v.hover <- cursor + " " + link }
+
+// The pointer can be over the same link in both windows. Each needs its
+// own cursor and link preview.
+func TestTabMovedHover(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := &hoverView{newTestView(), make(chan string, 2)}
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(
+		`<!doctype html><body style="margin:0"><a href="https://example.org/link" style="display:block;height:100px">Link</a>`))
+	defer tab.Close()
+	v.wait(t, "the page", func(s shown) bool { return s.f.Height > 0 })
+	for i := range 2 {
+		if i == 1 {
+			tab.Moved()
+		}
+		tab.MouseMove(20, 20, 0)
+		select {
+		case got := <-v.hover:
+			if got != "pointer https://example.org/link" {
+				t.Errorf("window %d got %q", i+1, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no hover in window %d", i+1)
+		}
+	}
+}
+
+// TestTabMoved shows a scrolled page in another window: it gets a whole
+// frame that places it where the page is, and scrolls it from there.
+func TestTabMoved(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := newTestView()
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(`<!doctype html><title>Tall</title><body style="margin:0">
+		<div id="ad"></div>`+strings.Repeat("<p style='height:40px;margin:0'>Line</p>", 100)))
+	defer tab.Close()
+	v.wait(t, "the page", func(s shown) bool { return s.f.Height == 4000 })
+	tab.ScrollTo(0, 500, 0, 6)
+	waitScrolled(t, tab, 500)
+	tab.do(func(c *browser.Context) { _, _ = c.Evaluate("ad.style.height = '100px'") })
+	v.wait(t, "the page to shift", func(s shown) bool { return s.s.Shift == 100 })
+	v.waitFor(t, "the location", func() bool { return v.loc.Title == "Tall" && !v.loc.Loading })
+
+	forget := func() {
+		v.mu.Lock()
+		v.loc = Location{}
+		v.mu.Unlock()
+	}
+	forget()
+	tab.Moved()
+	s := v.wait(t, "a whole frame", func(s shown) bool { return s.f.Reset })
+	if !s.s.PageScrolled || s.s.Smooth || s.s.Y != 600 || s.s.Shift != 100 || s.s.UserSeq != 0 {
+		t.Errorf("the first frame of the other window: %+v", s.s)
+	}
+	v.waitFor(t, "the location again", func() bool { return v.loc.Title == "Tall" })
+	tab.ScrollTo(0, 700, 100, 1)
+	waitScrolled(t, tab, 700)
+
+	// The window before scrolled the page, which doesn't know yet.
+	tab.do(func(*browser.Context) {
+		tab.ScrollTo(0, 900, 100, 2)
+		tab.Moved()
+	})
+	s = v.wait(t, "a whole frame again", func(s shown) bool { return s.f.Reset })
+	if s.s.Y != 900 {
+		s = v.wait(t, "where the page is", func(s shown) bool { return s.s.Y == 900 })
+	}
+	if !s.s.PageScrolled || s.s.UserSeq != 0 {
+		t.Errorf("moved as it scrolled: %+v", s.s)
+	}
+}
+
 // TestTabScrollBusy scrolls a page that keeps its event loop busy: frames
 // painted off the loop, which don't know yet that the page followed, don't
 // take the window back to where it was.
@@ -437,6 +563,15 @@ func TestTabScrollBusy(t *testing.T) {
 	}
 	if s := tab.scrollState(&browser.CompositorFrame{ScrollY: 500}); s.PageScrolled {
 		t.Errorf("the frame after it: %+v", s)
+	}
+	// Another window takes the page over: a frame off the loop places it,
+	// and so does the next one on the loop.
+	tab.moved = true
+	for i, want := range []bool{false, true, true, false} {
+		f := browser.CompositorFrame{ScrollY: 500, OffLoop: i < 2, Reset: i == 1}
+		if s := tab.scrollState(&f); s.PageScrolled != want {
+			t.Errorf("frame %d in another window: %+v", i, s)
+		}
 	}
 
 	b := browser.New(browser.Options{})

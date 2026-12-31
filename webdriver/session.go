@@ -693,7 +693,7 @@ func (s *Server) startSession(req map[string]any, host string, bidiOnly bool) (*
 		}
 		bo.Transport = tr
 	}
-	ss.b = browser.New(bo)
+	ss.b = newBrowser(bo)
 	ss.bopts = bo
 	if ss.bidi != nil {
 		ss.bidi.users["default"] = &userCtx{id: "default", b: ss.b}

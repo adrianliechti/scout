@@ -37,6 +37,7 @@ const (
 	dynOverride                       // [LegacyOverrideBuiltIns]: names shadow the prototype chain
 	dynEnumerable                     // named properties are enumerable
 	dynWritable                       // named properties are writable data properties without a named setter (a write lands on the receiver)
+	dynHTMLDDA                        // typeof is "undefined", and it is falsy and callable
 )
 
 // Kinds of the dynamic objects.
@@ -49,17 +50,27 @@ const (
 	dynKindMap     = dynSetNamed | dynOverride | dynEnumerable             // DOMStringMap
 	dynKindStorage = dynSetNamed | dynEnumerable                           // Storage
 	dynKindSetList = dynIndexed | dynSetItem                               // SVG lists (jsIndexed)
+	dynKindAll     = dynIndexed | dynHTMLDDA                               // document.all (allCollection)
 )
+
+// Several collections have the same property hooks but a different
+// interface. Keep the name for inspectors and WebDriver, which must not
+// ask the page's constructor or iterator which collection this is.
+type dynClassKey struct {
+	kind dynKind
+	name string
+}
 
 var dynClasses struct {
 	sync.Mutex
-	m map[dynKind]*js.Class
+	m map[dynClassKey]*js.Class
 }
 
-func dynClass(k dynKind) *js.Class {
+func dynClass(k dynKind, name string) *js.Class {
+	key := dynClassKey{k, name}
 	dynClasses.Lock()
 	defer dynClasses.Unlock()
-	if cl := dynClasses.m[k]; cl != nil {
+	if cl := dynClasses.m[key]; cl != nil {
 		return cl
 	}
 	x := &js.Exotic{
@@ -131,11 +142,18 @@ func dynClass(k dynKind) *js.Class {
 		// window even when an element is named foo.
 		x.SetNamed = func(*js.Object, string, js.Value) error { return js.NotHandled }
 	}
-	cl := js.NewClass(js.ClassSpec{Name: "DynamicObject", Exotic: x, NoToStringTag: true})
-	if dynClasses.m == nil {
-		dynClasses.m = map[dynKind]*js.Class{}
+	spec := js.ClassSpec{Name: name, Exotic: x, NoToStringTag: true}
+	if k&dynHTMLDDA != 0 {
+		spec.HTMLDDA = true
+		spec.CallInstance = func(call *js.Call) (js.Value, error) {
+			return dynOf(call.Callee()).(*allCollection).item(call, false), nil
+		}
 	}
-	dynClasses.m[k] = cl
+	cl := js.NewClass(spec)
+	if dynClasses.m == nil {
+		dynClasses.m = map[dynClassKey]*js.Class{}
+	}
+	dynClasses.m[key] = cl
 	return cl
 }
 
@@ -182,7 +200,15 @@ func (noDyn) Keys() []string            { return nil }
 
 // newDynamic creates the dynamic object d of kind k with prototype proto.
 func (c *Context) newDynamic(k dynKind, d dynamicObject, proto *js.Object) *js.Object {
-	o := c.realm().NewInstance(dynClass(k), d)
+	return c.newDynamicClass(dynClass(k, "DynamicObject"), d, proto)
+}
+
+func (c *Context) dynamicList(name string, k dynKind, d dynamicObject) js.Value {
+	return c.newDynamicClass(dynClass(k, name), d, c.classes()[name].proto).Value()
+}
+
+func (c *Context) newDynamicClass(cl *js.Class, d dynamicObject, proto *js.Object) *js.Object {
+	o := c.realm().NewInstance(cl, d)
 	_ = o.SetPrototype(proto)
 	return o
 }

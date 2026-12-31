@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -620,7 +621,12 @@ func TestPolicyErrors(t *testing.T) {
 // TestInheritedPolicy: a document from no server has the policy of the one
 // that made it, and keeps it when it is loaded again.
 func TestInheritedPolicy(t *testing.T) {
-	const try = `<script nonce=x>fetch('https://b.test/leak').then(() => parent.postMessage('LEAK', '*'), () => parent.postMessage('refused', '*'))</script><script>parent.postMessage('INLINE', '*')</script>`
+	// Report both checks in one message. An iframe can still be starting
+	// when a timer in the parent expires, especially under the race detector.
+	const try = `<script>window.ranInline = true</script><script nonce=x>
+		fetch('https://b.test/leak').then(() => parent.postMessage('LEAK', '*'),
+			() => parent.postMessage(window.ranInline ? 'INLINE' : 'refused', '*'))
+	</script>`
 	s := &policySite{pages: map[string]string{
 		"b.test/leak": "Access-Control-Allow-Origin: *\n\nx",
 		"a.test/none": "Content-Security-Policy: frame-src 'none'\n\n<iframe src='data:text/html,x'></iframe><script>window.v = []; addEventListener('securitypolicyviolation', e => v.push(e.blockedURI)); const f = document.createElement('iframe'); f.src = URL.createObjectURL(new Blob(['x'], {type: 'text/html'})); document.documentElement.append(f)</script>",
@@ -635,7 +641,13 @@ func TestInheritedPolicy(t *testing.T) {
 
 	p, _ = policyPage(t, s, Options{}, "https://a.test/in")
 	for _, set := range []string{"f.srcdoc = html", "f.src = 'data:text/html,' + encodeURIComponent(html)", "f.src = URL.createObjectURL(new Blob([html], {type: 'text/html'}))"} {
-		got := evalWait(t, p, "new Promise(r => { const html = `"+strings.ReplaceAll(try, "</", `<\/`)+"`; const f = document.createElement('iframe'); const got = []; onmessage = e => { got.push(e.data) }; setTimeout(() => { f.remove(); r(got.join()) }, 200); "+set+"; document.documentElement.append(f) })")
+		got := evalWait(t, p, `new Promise(r => {
+			const html = `+strconv.Quote(try)+`;
+			const f = document.createElement('iframe');
+			onmessage = e => { onmessage = null; f.remove(); r(e.data) };
+			`+set+`;
+			document.documentElement.append(f)
+		})`)
 		if got != "refused" {
 			t.Errorf("%s: %s", set, got)
 		}
@@ -644,9 +656,8 @@ func TestInheritedPolicy(t *testing.T) {
 	// a page at a blob: URL, left and shown again
 	policyLoad(t, p, "https://a.test/meta")
 	const leak = "fetch('https://b.test/leak').then(() => 'LEAK', () => 'refused')"
-	eval(t, p, "location = URL.createObjectURL(new Blob(['<p>made here'], {type: 'text/html'}))")
-	time.Sleep(100 * time.Millisecond)
-	made := p.URL()
+	made := eval(t, p, "location = URL.createObjectURL(new Blob(['<p>made here'], {type: 'text/html'}))")
+	waitURL(t, p, made)
 	if !strings.HasPrefix(made, "blob:https://a.test/") {
 		t.Fatal("at", made)
 	}

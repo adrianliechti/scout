@@ -8,6 +8,40 @@ import (
 	"github.com/adrianliechti/scout/internal/wire"
 )
 
+// A DOM collection serializes as its nodes, even if it can be called like
+// document.all. No page-supplied constructor or iterator is needed.
+func TestBiDiDOMCollections(t *testing.T) {
+	d := newDriver(t)
+	c := dialBiDi(t, strings.Replace(d.base, "http", "ws", 1)+"/session")
+	c.call("session.new", map[string]any{"capabilities": map[string]any{}})
+	id := str(c.call("browsingContext.create", map[string]any{"type": "tab"})["context"])
+	evalIn(c, id, `document.body.innerHTML = '<form><select><option>x</option></select></form>';
+		Object.defineProperty(HTMLAllCollection.prototype, 'constructor', { get() { throw Error('constructor read'); } });
+		HTMLAllCollection.prototype[Symbol.iterator] = () => { throw Error('iterated'); }; 0`)
+	for _, tc := range []struct {
+		expr, kind string
+		count      int
+	}{
+		{"document.all", "htmlcollection", 6},
+		{"document.forms", "htmlcollection", 1},
+		{"document.forms[0].elements", "htmlcollection", 1},
+		{"document.querySelector('select').options", "htmlcollection", 1},
+		{"document.querySelectorAll('option')", "nodelist", 1},
+		{"() => 1", "function", 0},
+	} {
+		kind, value := remote(evalIn(c, id, tc.expr)["result"])
+		nodes, _ := value.([]any)
+		if kind != tc.kind || len(nodes) != tc.count {
+			t.Errorf("%s: %s with %d items, want %s with %d", tc.expr, kind, len(nodes), tc.kind, tc.count)
+		}
+		for _, item := range nodes {
+			if typ, _ := remote(item); typ != "node" {
+				t.Errorf("%s item: %v", tc.expr, item)
+			}
+		}
+	}
+}
+
 // Serializing results and console arguments, and deserializing arguments,
 // must not run page script beyond the [[Get]]s the spec asks for: a page
 // that replaces built-ins or wraps values in Proxies cannot tell that a

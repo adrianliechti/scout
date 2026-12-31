@@ -63,6 +63,7 @@ async function start() {
     const { Type, Data } = JSON.parse(e.data);
     switch (Type) {
       case 'ready': {
+        bar.setSearchProvider(Data.Search);
         const Text = new URLSearchParams(location.search).get('url') ?? '';
         worker.postMessage(JSON.stringify({
           Type: 'open', Text, Proxy: proxy, Dark: darkMode.matches, Hidden: document.hidden, ...page.size(),

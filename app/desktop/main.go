@@ -40,7 +40,6 @@ func desktop(args []string) shell.Options {
 		renderer = new(shell.Renderer)
 	}
 	handler, shutdown := application(strings.Join(args, " "), renderer)
-	prepareSettingsMenu()
 	return shell.Options{
 		BackgroundColor: browserBackground(shell.DarkMode()),
 		Title:           "Scout",
@@ -48,6 +47,8 @@ func desktop(args []string) shell.Options {
 		Renderer:        renderer,
 		OnOpenURLs:      func(urls []string) { handler.openURLs("", urls) },
 		OnClose:         func() { handler.forget("") },
+		OnWindowCreated: windowCreated,
+		OnWindow:        handler.windowOpened,
 		OnShutdown:      shutdown,
 		Width:           1280, Height: 800, MinWidth: 480, MinHeight: 320,
 		// The page zooms, not the window's interface.
@@ -56,7 +57,8 @@ func desktop(args []string) shell.Options {
 		// (the tabs line up with them, scout.css); Windows' caption buttons
 		// fill its height.
 		TitleBar: shell.TitleBarOptions{Overlay: true, Height: 40},
-		FileMenu: []shell.MenuItem{
+		AppMenu:  addIcons([]shell.MenuItem{{Title: "Settings…", Command: "settings", Key: ","}}),
+		FileMenu: addIcons([]shell.MenuItem{
 			{Title: "New Tab", Command: "new", Key: "t"},
 			{Title: "New Window", Command: "window", Key: "n"},
 			{Title: "New Private Window", Command: "private-window", Key: "n", Shift: true},
@@ -77,9 +79,8 @@ func desktop(args []string) shell.Options {
 			{Separator: true},
 			{Title: "Export as PDF…", Command: "export-pdf", Key: "p"},
 			{Title: "Export as Image…", Command: "export-image", Key: "s", Shift: true},
-			{Title: "Settings…", Command: "settings", Key: ","},
 			{Separator: true},
-		},
+		}),
 	}
 }
 
@@ -121,6 +122,7 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 	regular := options(false)
 	a.browser = browser.New(regular)
 	a.prefs = prefs
+	prefs.changed = func() { a.messageAll(event{"settings", windowSettings{prefs.search().Name}}) }
 	a.newPrivate = func() *browser.Browser { return browser.New(options(true)) }
 	files, _ := fs.Sub(web, "web")
 	index := template.Must(template.ParseFS(files, "index.html"))
@@ -131,11 +133,12 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 		// A further window has its ID and what it opens in its address.
 		page := struct {
 			Start, Origin, Window string
+			Tab, Search           string
 			Private               bool
-		}{Start: start}
+		}{Start: start, Search: prefs.search().Name}
 		if q := r.URL.Query(); q.Get("window") != "" {
 			page.Start, page.Origin, page.Window = q.Get("open"), q.Get("origin"), q.Get("window")
-			page.Private = a.isPrivate(page.Window)
+			page.Private, page.Tab = a.isPrivate(page.Window), a.startTab(page.Window)
 		}
 		if first := a.firstURL(page.Window); first != "" {
 			page.Start, page.Origin = first, ""
@@ -148,16 +151,9 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = index.Execute(w, page)
 	})
-	mux.HandleFunc("POST /window", func(w http.ResponseWriter, r *http.Request) {
-		if err := a.newWindow("", r.URL.Query().Has("private")); err != nil {
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
+	a.windowRoutes(mux)
 	hist.handle(mux)
 	prefs.handle(mux)
-	a.settingsRoutes(mux)
 	mux.HandleFunc("GET /open-urls", a.serveOpenURLs)
 	mux.HandleFunc("GET /tab", func(w http.ResponseWriter, r *http.Request) {
 		serveTab(a, w, r)

@@ -61,3 +61,12 @@ func dialPage(t *testing.T) (*client, string) {
 	tid := c.call("", "Target.createTarget", map[string]any{"url": "about:blank"})["targetId"].(string)
 	return c, c.call("", "Target.attachToTarget", map[string]any{"targetId": tid, "flatten": true})["sessionId"].(string)
 }
+
+// Pages can tell that a client drives the browser.
+func TestAutomated(t *testing.T) {
+	c, sid := dialPage(t)
+	res := c.call(sid, "Runtime.evaluate", map[string]any{"expression": "navigator.webdriver", "returnByValue": true})
+	if v := res["result"].(map[string]any)["value"]; v != true {
+		t.Errorf("navigator.webdriver = %v", v)
+	}
+}

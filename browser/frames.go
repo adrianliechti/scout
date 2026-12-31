@@ -1413,6 +1413,9 @@ func (c *Context) namedFrame(name string) *frame {
 
 // postMessage queues a MessageEvent on c's window, from the calling realm.
 func (c *Context) postMessage(call *js.Call) {
+	if call.Len() == 0 { // (nothing is posted, not a message of undefined)
+		c.throwType("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.")
+	}
 	src := c.incumbent()
 	targetOrigin := "/"
 	if o, ok := asObj(call.Arg(1)); ok && !isNullish(o.Value()) {

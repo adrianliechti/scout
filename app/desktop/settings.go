@@ -14,6 +14,7 @@ import (
 
 	"github.com/adrianliechti/scout/browser"
 	"github.com/adrianliechti/scout/internal/passwords"
+	"github.com/adrianliechti/scout/internal/providers/search"
 	"github.com/adrianliechti/scout/internal/settings"
 )
 
@@ -31,6 +32,7 @@ type preferences struct {
 	mu        sync.Mutex    // serializes edits to current
 	updates   sync.Mutex    // only list changes and updates wait for downloads
 	next      time.Time     // protected by updates
+	changed   func()        // tells the windows of an edit (nil: there are none)
 	ready     chan struct{} // first enabled list snapshot is installed
 	done      chan struct{}
 }
@@ -71,6 +73,16 @@ func (p *preferences) apply(s settings.Settings) {
 }
 
 func (p *preferences) general() settings.General { return p.current.Load().General }
+
+// search is the provider of the user's web searches.
+func (p *preferences) search() search.Provider {
+	if p != nil {
+		if provider, ok := search.Find(p.general().Search); ok {
+			return provider
+		}
+	}
+	return search.Default()
+}
 
 // Check only the selected subscriptions, when their published lifetime
 // expires. A failed download leaves the installed filters in use.
@@ -157,7 +169,13 @@ func (p *preferences) handle(mux *http.ServeMux) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.MarshalWrite(w, p.current.Load())
+		// (the page marks what differs from the defaults)
+		_ = json.MarshalWrite(w, struct {
+			settingsState
+			Defaults settings.Settings `json:"defaults"`
+			Path     string            `json:"path,omitempty"`
+			Searches []search.Provider `json:"searches"` // to choose from
+		}{*p.current.Load(), settings.Default(), p.path, search.All})
 	})
 	mux.HandleFunc("GET /settings/vaults", serveVaults)
 	mux.HandleFunc("POST /settings", p.save)
@@ -196,7 +214,7 @@ func (p *preferences) save(w http.ResponseWriter, r *http.Request) {
 	}
 	initial := p.current.Load()
 	if p.readErr != nil || req.Revision != initial.Revision {
-		http.Error(w, "Settings changed. Close and reopen Settings.", http.StatusConflict)
+		http.Error(w, "The settings changed meanwhile. Try again.", http.StatusConflict)
 		return
 	}
 	update := r.URL.Path == "/settings/update"
@@ -232,7 +250,7 @@ func (p *preferences) save(w http.ResponseWriter, r *http.Request) {
 	defer p.mu.Unlock()
 	s := *p.current.Load()
 	if req.Revision != s.Revision {
-		http.Error(w, "Settings changed. Close and reopen Settings.", http.StatusConflict)
+		http.Error(w, "The settings changed meanwhile. Try again.", http.StatusConflict)
 		return
 	}
 	if p.path != "" {
@@ -251,5 +269,8 @@ func (p *preferences) save(w http.ResponseWriter, r *http.Request) {
 	s.Settings = req.Settings
 	s.Revision++
 	p.current.Store(&s)
+	if p.changed != nil {
+		p.changed()
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

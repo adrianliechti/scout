@@ -147,7 +147,7 @@ func (ec *execContext) remote(v js.Value, byValue bool, group string) (map[strin
 		ro["description"] = nodeDescription(n)
 		return ro, nil
 	}
-	if o.IsCallable() {
+	if o.IsFunction() {
 		ro["type"] = "function"
 		ro["className"] = "Function"
 		ro["description"] = ec.funcSource(o)

@@ -82,7 +82,9 @@ type Tab struct {
 }
 
 // New creates a session on b. It does not open a tab: the first Navigate does.
+// Pages learn that b is automated (Browser.SetAutomated).
 func New(b *browser.Browser, opts Options) *Session {
+	b.SetAutomated(true)
 	if opts.StateMax <= 0 {
 		opts.StateMax = 6000
 	}

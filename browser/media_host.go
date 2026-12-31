@@ -102,6 +102,18 @@ func (p *Page) SetMediaHost(h MediaHost) {
 	p.mediaMu.Unlock()
 }
 
+// ReopenPlayers closes the players of the page's media in their host and
+// opens them again, each at the position it plays. A host that moves to
+// another window needs it: a decoder's frames belong to the window it was
+// made for. The page doesn't notice.
+func (p *Page) ReopenPlayers() {
+	p.mediaMu.Lock()
+	defer p.mediaMu.Unlock()
+	for f := range p.feeds {
+		f.reopen()
+	}
+}
+
 func (p *Page) mediaHostOf() MediaHost {
 	p.mediaMu.Lock()
 	defer p.mediaMu.Unlock()
@@ -129,6 +141,11 @@ type mediaFeed struct {
 	audio  bool
 	done   <-chan struct{} // the page closed
 
+	// Playback comes from the page, even between players. Serialize it
+	// with opening and closing without holding mu across host callbacks.
+	playerMu sync.Mutex
+	open     bool
+
 	mu      sync.Mutex
 	wake    chan struct{}
 	gen     int      // the positions asked for: a start, then seeks
@@ -138,6 +155,7 @@ type mediaFeed struct {
 	since   time.Time
 	ahead   float64 // the samples given reach this far
 	hidden  bool    // offscreen video, if the host reports visibility
+	moved   bool    // the host player is to be opened anew (ReopenPlayers)
 	closed  bool
 }
 
@@ -145,6 +163,9 @@ type mediaFeed struct {
 type feedTrack interface {
 	kind() mp4.Kind
 	timescale() uint32
+	// info is the format to open a player with: next returns another one
+	// once it changed from that.
+	info() MediaTrack
 	// seek makes the next samples those from the sync sample at or
 	// before t.
 	seek(t float64)
@@ -170,6 +191,7 @@ type fileTrack struct {
 
 func (t *fileTrack) kind() mp4.Kind    { return t.t.Kind }
 func (t *fileTrack) timescale() uint32 { return t.t.Timescale }
+func (t *fileTrack) info() MediaTrack  { return mediaTrackOf(t.t) }
 
 func (t *fileTrack) seek(target float64) {
 	t.i = t.t.DecodeStart(t.t.Time(target))
@@ -208,6 +230,12 @@ type sourceTrack struct {
 
 func (t *sourceTrack) kind() mp4.Kind    { return t.tb.kind }
 func (t *sourceTrack) timescale() uint32 { return t.tb.timescale }
+
+func (t *sourceTrack) info() MediaTrack {
+	t.ms.mu.Lock()
+	defer t.ms.mu.Unlock()
+	return t.format.track
+}
 
 func (t *sourceTrack) seek(target float64) { t.target, t.sought = target, false }
 
@@ -266,7 +294,6 @@ func (t *sourceTrack) next(limit float64) (MediaSample, *MediaTrack, feedState) 
 // neither.
 func (c *Context) newMediaFeed(m *mediaState, host MediaHost, res *mediaResource, movie *mp4.Movie) *mediaFeed {
 	var tracks []feedTrack
-	var infos []MediaTrack
 	var hasVideo, hasAudio bool
 	for _, t := range movie.Tracks {
 		if len(t.Samples) == 0 || t.Kind == mp4.Video && hasVideo || t.Kind == mp4.Audio && hasAudio {
@@ -275,27 +302,23 @@ func (c *Context) newMediaFeed(m *mediaState, host MediaHost, res *mediaResource
 		hasVideo = hasVideo || t.Kind == mp4.Video
 		hasAudio = hasAudio || t.Kind == mp4.Audio
 		tracks = append(tracks, &fileTrack{t: t, res: res})
-		infos = append(infos, mediaTrackOf(t))
 	}
-	return c.openFeed(m, host, tracks, infos)
+	return c.openFeed(m, host, tracks)
 }
 
 // newSourceFeed opens a host player for an element's media source: its
 // track buffers.
 func (c *Context) newSourceFeed(m *mediaState, host MediaHost, tbs []*trackBuffer) *mediaFeed {
 	var tracks []feedTrack
-	var infos []MediaTrack
 	m.ms.mu.Lock()
 	for _, tb := range tbs {
 		tracks = append(tracks, &sourceTrack{ms: m.ms, tb: tb, format: tb.format})
-		info := tb.format.track
-		infos = append(infos, info)
 	}
 	m.ms.mu.Unlock()
-	return c.openFeed(m, host, tracks, infos)
+	return c.openFeed(m, host, tracks)
 }
 
-func (c *Context) openFeed(m *mediaState, host MediaHost, tracks []feedTrack, infos []MediaTrack) *mediaFeed {
+func (c *Context) openFeed(m *mediaState, host MediaHost, tracks []feedTrack) *mediaFeed {
 	if len(tracks) == 0 {
 		return nil
 	}
@@ -304,13 +327,65 @@ func (c *Context) openFeed(m *mediaState, host MediaHost, tracks []feedTrack, in
 		f.video = f.video || t.kind() == mp4.Video && isHTMLTag(m.n, "video")
 		f.audio = f.audio || t.kind() == mp4.Audio
 	}
-	host.OpenPlayer(f.id, infos)
-	if v, ok := host.(VideoVisibilityHost); ok && f.video {
-		f.clock.Volume, f.clock.Muted = m.volume, m.muted
+	f.clock.Volume, f.clock.Muted = m.volume, m.muted
+	// Register first. If the window changes while OpenPlayer prepares its
+	// decoder, the new window will need this feed reopened too.
+	p := c.page
+	p.mediaMu.Lock()
+	if p.feeds == nil {
+		p.feeds = map[*mediaFeed]struct{}{}
+	}
+	p.feeds[f] = struct{}{}
+	p.mediaMu.Unlock()
+	f.openPlayer()
+	go func() {
+		defer func() {
+			p.mediaMu.Lock()
+			delete(p.feeds, f)
+			p.mediaMu.Unlock()
+		}()
+		f.run()
+	}()
+	return f
+}
+
+func (f *mediaFeed) openPlayer() {
+	infos := make([]MediaTrack, len(f.tracks))
+	for i, t := range f.tracks {
+		infos[i] = t.info()
+	}
+	f.host.OpenPlayer(f.id, infos)
+	if v, ok := f.host.(VideoVisibilityHost); ok && f.video {
 		v.WatchVideo(f.id, f.setVisible)
 	}
-	go f.run()
-	return f
+	f.playerMu.Lock()
+	defer f.playerMu.Unlock()
+	f.open = true
+	f.mu.Lock()
+	p, since, closed := f.clock, f.since, f.closed
+	f.mu.Unlock()
+	if !closed && !since.IsZero() {
+		p.Time += p.Rate * time.Since(since).Seconds()
+		f.host.SetPlayback(f.id, p)
+	}
+}
+
+func (f *mediaFeed) closePlayer() {
+	f.playerMu.Lock()
+	f.open = false
+	f.playerMu.Unlock()
+	if v, ok := f.host.(VideoVisibilityHost); ok && f.video {
+		v.WatchVideo(f.id, nil)
+	}
+	f.host.ClosePlayer(f.id)
+}
+
+// reopen has the feed's goroutine close the host player and open it again.
+func (f *mediaFeed) reopen() {
+	f.mu.Lock()
+	f.moved = true
+	f.mu.Unlock()
+	f.signal()
 }
 
 // start starts giving samples from pos; primed (if not nil) is called
@@ -333,13 +408,15 @@ func (f *mediaFeed) seek(pos float64, primed func()) {
 
 // setPlayback sets the host player's clock and volume.
 func (f *mediaFeed) setPlayback(p MediaPlayback) {
+	f.playerMu.Lock()
 	f.mu.Lock()
 	f.clock, f.since = p, time.Now()
 	closed := f.closed
 	f.mu.Unlock()
-	if !closed {
+	if !closed && f.open {
 		f.host.SetPlayback(f.id, p)
 	}
+	f.playerMu.Unlock()
 	f.signal()
 }
 
@@ -385,10 +462,7 @@ func (f *mediaFeed) state() (gen int, now float64, closed bool) {
 // run gives the host the samples up to mediaLookahead ahead of the clock,
 // and starts again at each seek.
 func (f *mediaFeed) run() {
-	defer f.host.ClosePlayer(f.id)
-	if v, ok := f.host.(VideoVisibilityHost); ok && f.video {
-		defer v.WatchVideo(f.id, nil)
-	}
+	defer f.closePlayer()
 	gen := 0
 	var asleep bool
 	var target float64
@@ -398,6 +472,19 @@ func (f *mediaFeed) run() {
 		if f.closed {
 			f.mu.Unlock()
 			return
+		}
+		if f.moved {
+			f.moved = false
+			if f.gen != 0 && gen == f.gen {
+				// The samples given went with the player: give those
+				// around the clock again, as after a seek.
+				now := f.clock.Time + f.clock.Rate*time.Since(f.since).Seconds()
+				f.target, gen = math.Max(now, f.target), 0
+			}
+			f.mu.Unlock()
+			f.closePlayer()
+			f.openPlayer()
+			continue
 		}
 		// Prime explicit loads and seeks even out of view. Once primed,
 		// a silent, invisible movie can advance on the element's clock

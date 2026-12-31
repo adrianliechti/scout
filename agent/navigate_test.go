@@ -59,3 +59,18 @@ func TestNavigateFollowsReplacedDocument(t *testing.T) {
 		b.Close()
 	}
 }
+
+// Pages can tell that an agent drives the browser.
+func TestAutomated(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	s := New(b, Options{})
+	defer s.Close()
+	if err := b.NewPage().Do(func(c *browser.Context) {
+		if v, err := c.Evaluate("navigator.webdriver"); err != nil || v.String() != "true" {
+			t.Errorf("navigator.webdriver = %v, %v", v, err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

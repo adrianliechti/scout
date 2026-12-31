@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/adrianliechti/scout/internal/codec/mp4"
 	"github.com/adrianliechti/scout/js"
@@ -24,6 +25,7 @@ type rtcMediaSource struct {
 	kind      mp4.Kind
 	timescale uint32
 	format    MediaTrack
+	wantKey   atomic.Bool // a player started without a key frame to decode from
 	sinks     map[*rtcFeedTrack]struct{}
 	senders   map[*rtcWatcher]struct{}
 }
@@ -83,7 +85,7 @@ type rtcFeedTrack struct {
 	bytes   int
 	initial float64
 	offset  int64
-	info    MediaTrack
+	media   MediaTrack // the format of the last frame received
 	format  MediaTrack
 	size    uint32
 	typ     mp4.Kind
@@ -100,6 +102,12 @@ type rtcFeedFrame struct {
 func (t *rtcFeedTrack) kind() mp4.Kind    { return t.typ }
 func (t *rtcFeedTrack) timescale() uint32 { return t.size }
 
+func (t *rtcFeedTrack) info() MediaTrack {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.media
+}
+
 func sameRTCFormat(a, b MediaTrack) bool {
 	return a.Codec == b.Codec && a.Width == b.Width && a.Height == b.Height &&
 		a.Channels == b.Channels && bytes.Equal(a.Config, b.Config)
@@ -110,12 +118,12 @@ func (t *rtcFeedTrack) push(format MediaTrack, sample MediaSample) {
 		return
 	}
 	t.mu.Lock()
-	first := t.info.Codec == ""
-	changed := first || t.info.Width != format.Width || t.info.Height != format.Height
+	first := t.media.Codec == ""
+	changed := first || t.media.Width != format.Width || t.media.Height != format.Height
 	if first {
 		t.offset = int64((t.initial+0.15)*float64(t.size)) - sample.PTS
 	}
-	t.info = format
+	t.media = format
 	sample.PTS += t.offset
 	sample.DTS += t.offset
 	t.frames = append(t.frames, rtcFeedFrame{format, sample})
@@ -147,12 +155,22 @@ func (t *rtcFeedTrack) seek(seconds float64) {
 		t.typ == mp4.Video && !t.frames[0].sample.Sync) {
 		t.drop()
 	}
+	if t.typ == mp4.Video && len(t.frames) == 0 {
+		t.ref.source.wantKey.Store(true) // (what follows can't be decoded without)
+	}
 	t.format = MediaTrack{}
 }
 
 func (t *rtcFeedTrack) next(limit float64) (MediaSample, *MediaTrack, feedState) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// A new decoder needs a key frame. More dependent frames can arrive
+	// after seek emptied the queue, while the peer answers the request.
+	if t.typ == mp4.Video && t.format.Codec == "" {
+		for len(t.frames) > 0 && !t.frames[0].sample.Sync {
+			t.drop()
+		}
+	}
 	if len(t.frames) == 0 || float64(t.frames[0].sample.DTS)/float64(t.size) >= limit {
 		return MediaSample{}, nil, feedWait
 	}
@@ -275,17 +293,16 @@ func (c *Context) stopRTC(m *mediaState) {
 
 func (c *Context) rtcMediaReady(m *mediaState) {
 	var tracks []feedTrack
-	var formats []MediaTrack
 	newTrack := false
 	for _, input := range m.rtcPlayback {
 		track := input.track
 		track.mu.Lock()
-		format := track.info
+		format := track.media
 		track.mu.Unlock()
 		if format.Codec == "" || format.Kind == "video" && !isHTMLTag(m.n, "video") {
 			continue
 		}
-		tracks, formats = append(tracks, track), append(formats, format)
+		tracks = append(tracks, track)
 		newTrack = newTrack || !track.opened
 		track.opened = true
 		if format.Kind == "video" && (m.videoW != format.Width || m.videoH != format.Height) {
@@ -302,7 +319,7 @@ func (c *Context) rtcMediaReady(m *mediaState) {
 			m.feed = nil
 		}
 		if host := c.page.mediaHostOf(); host != nil {
-			m.feed = c.openFeed(m, host, tracks, formats)
+			m.feed = c.openFeed(m, host, tracks)
 			for _, input := range m.rtcPlayback {
 				input.track.mu.Lock()
 				input.track.wake = m.feed.signal

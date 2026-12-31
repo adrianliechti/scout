@@ -398,6 +398,8 @@ func TestBiDiOnlySession(t *testing.T) {
 	evalIn(c, a, "document.cookie = 'k=v; path=/'")
 	_, v = remote(evalIn(c, b, "document.cookie")["result"])
 	eq(t, "cookie in other user context", v, "")
+	_, v = remote(evalIn(c, b, "navigator.webdriver")["result"])
+	eq(t, "webdriver-active flag in other user context", v, true)
 	c.call("browser.removeUserContext", map[string]any{"userContext": uc})
 	c.event("browsingContext.contextDestroyed", func(p map[string]any) bool { return p["context"] == b })
 

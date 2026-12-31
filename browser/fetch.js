@@ -113,7 +113,7 @@
     }
     constructing.add(form);
     try {
-      form.dispatchEvent(new FormDataEvent('formdata', { bubbles: true, cancelable: false, formData: fd }));
+      N.dispatchTrusted(form, new FormDataEvent('formdata', { bubbles: true, cancelable: false, formData: fd }));
     } finally {
       constructing.delete(form);
     }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/providers/search"
 )
 
 // The first frame is visible, even when the next one arrives immediately.
@@ -88,7 +89,7 @@ func TestStartPageSearch(t *testing.T) {
 	tab.Key(false, k)
 	select {
 	case r := <-requests:
-		if r.Method != "GET" || r.URL.String() != resolveInput(query) || len(r.Header.Values("Referer")) != 0 {
+		if r.Method != "GET" || r.URL.String() != search.DuckDuckGo.URL(query) || len(r.Header.Values("Referer")) != 0 {
 			t.Fatalf("search sent %s %s with %d referrer bytes", r.Method, r.URL, len(r.Referer()))
 		}
 	case <-time.After(5 * time.Second):

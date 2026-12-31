@@ -89,6 +89,14 @@ func NewServer(opts Options) *Server {
 	return &Server{opts: opts, log: opts.Logger, sessions: map[string]*Session{}}
 }
 
+// newBrowser creates a browser whose pages learn that it is automated: the
+// standard's webdriver-active flag.
+func newBrowser(opts browser.Options) *browser.Browser {
+	b := browser.New(opts)
+	b.SetAutomated(true)
+	return b
+}
+
 // ListenAndServe serves WebDriver on addr (for example 127.0.0.1:4444)
 // until ctx is done.
 func (s *Server) ListenAndServe(ctx context.Context, addr string) error {

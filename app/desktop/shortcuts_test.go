@@ -107,7 +107,7 @@ func TestShortcuts(t *testing.T) {
 		})
 	}
 	typed := func(path string) {
-		eval(`(() => { const a = document.getElementById('address'); a.focus(); a.value = '` + site.URL + path + `'; return 0 })()`)
+		eval(`(() => { const a = document.getElementById('address'); a.focus(); a.value = '` + site.URL + path + `'; a.dispatchEvent(new InputEvent('input')); return 0 })()`)
 	}
 	visit := func(path string) {
 		t.Helper()
@@ -122,6 +122,21 @@ func TestShortcuts(t *testing.T) {
 	key("t", command)
 	visit("/c")
 	wait("tabs", titles, "/a /b [/c]")
+
+	// Settings does not create or close a tab. The close shortcut and
+	// Escape both dismiss it.
+	for _, k := range []string{"Escape", "w"} {
+		key(",", command)
+		wait("settings open", settingsDoc+`?.getElementById('search') != null`, "true")
+		wait("unchanged tabs", titles, "/a /b [/c]")
+		if k == "Escape" {
+			key(k, 0)
+		} else {
+			key(k, command)
+		}
+		wait("settings dismissed", `document.getElementById('settings').open`, "false")
+		wait("same tab selected", titles, "/a /b [/c]")
+	}
 
 	// from tab to tab
 	key("Tab", ctrl)

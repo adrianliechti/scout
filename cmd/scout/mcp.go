@@ -39,7 +39,7 @@ func runMCP(args []string) {
 	port := fs.Int("port", 0, "serve streamable HTTP at http://HOST:PORT/mcp instead of stdio")
 	host := fs.String("host", "127.0.0.1", "address to bind with -port")
 	config := fs.String("config", "", configHelp)
-	ua := fs.String("user-agent", "", "user agent (default: scout.UserAgent, Chrome on macOS)")
+	ua := fs.String("user-agent", "", "user agent (default: Scout's own)")
 	tz := fs.String("timezone", "", "time zone, an IANA name such as Europe/Zurich (default: the system's)")
 	media := fs.Bool("media", false, "play audio and video, of the types Chrome plays: media load, and canPlayType and MediaSource answer as Chrome's (default: no media)")
 	viewport := fs.String("viewport", "1440x900", "viewport size WxH")

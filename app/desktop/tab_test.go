@@ -119,13 +119,18 @@ func TestTabSocket(t *testing.T) {
 	defer cancel()
 	b := browser.New(browser.Options{})
 	defer b.Close()
+	a := newApp(ctx, b, nil, nil)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveTab(&app{ctx: ctx, browser: b}, w, r)
+		serveTab(a, w, r)
 	}))
 	defer server.Close()
 	_, resp, err := websocket.Dial(ctx, server.URL, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://other.example"}}})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-origin handshake: response %v, error %v; want HTTP 403", resp, err)
+	}
+	_, resp, err = websocket.Dial(ctx, server.URL+"/?window=gone", nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusGone {
+		t.Fatalf("closed window: response %v, error %v; want HTTP 410", resp, err)
 	}
 
 	send := func(c *websocket.Conn, in input) {
@@ -215,6 +220,25 @@ func TestTabSocket(t *testing.T) {
 	}
 }
 
+// A background tab starts hidden even before the window switches tabs.
+// The first script must get the same visibility as later ones.
+func TestOpenBackgroundTab(t *testing.T) {
+	a, shutdown := application("", nil)
+	defer shutdown()
+	v := a.openTab(a.browser, nil, input{
+		Width: 400, Height: 260, Scale: 1, Hidden: true,
+		Text: "data:text/html,<script>window.initial = document.visibilityState</script><title>Ready</title>",
+	}, false)
+	defer v.close()
+	p := windowPage{t, a.browser.Pages()[0]}
+	p.wait("the background page", "document.title", "Ready")
+	if got := p.eval(`[window.initial, document.visibilityState].join()`); got != "hidden,hidden" {
+		t.Errorf("visibility at script time and after load: %s", got)
+	}
+	input{Type: "hidden", Hidden: false}.apply(v.tab)
+	p.wait("the selected tab", "document.visibilityState", "visible")
+}
+
 // The same query in a private tab can offer a web search but must never
 // return a page from the profile's history.
 func TestTabSuggestions(t *testing.T) {
@@ -223,8 +247,12 @@ func TestTabSuggestions(t *testing.T) {
 	h := openHistory("")
 	h.Visit("https://example.org/", "Example")
 	a := newApp(ctx, browser.New(browser.Options{}), h, nil)
-	a.private["1"], a.incognito = true, a.newPrivate()
 	defer a.close()
+	var opened windowLog
+	a.open = opened.open
+	if err := a.newWindow("", true); err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveTab(a, w, r)
 	}))

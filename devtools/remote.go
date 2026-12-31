@@ -135,12 +135,12 @@ func (in *Inspector) describeObject(c *browser.Context, o *js.Object, full bool)
 		if target != nil {
 			ro.Description = "Proxy(" + target.ConstructorName() + ")"
 		}
-		if o.IsCallable() {
+		if o.IsFunction() {
 			ro.Type = "function"
 		}
 		return ro
 	}
-	if o.IsCallable() {
+	if o.IsFunction() {
 		ro.Type, ro.ClassName = "function", "Function"
 		ro.Description = in.functionDescription(c, o, full)
 		return ro

@@ -61,7 +61,7 @@ func derivePlatformFiles(t *testing.T) string {
 	flags := map[def]string{}
 	valued := map[string]bool{} // the globals that scripts can replace, no accessors
 	for _, url := range []string{"https://page.test/frame", "http://page.test/frame"} {
-		p := platformPage(t, Options{}, func(p *Page) {
+		p := platformPage(t, Options{UserAgent: chromeMacUA}, func(p *Page) { // (which has the most to define)
 			p.filesTest = &filesTest{all: true, after: func(c *Context, file string) {
 				if c.fr.frame.parent != nil || c.url.Host != "page.test" {
 					return

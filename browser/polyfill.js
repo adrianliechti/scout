@@ -238,10 +238,11 @@
   };
   listIter(NodeList.prototype);
   listIter(HTMLCollection.prototype, false);
+  listIter(HTMLAllCollection.prototype, false);
   listIter(DOMTokenList.prototype);
   listIter(NamedNodeMap.prototype, false);
   listIter(CSSStyleDeclaration.prototype, false);
-  for (const p of [NodeList.prototype, HTMLCollection.prototype, DOMTokenList.prototype, NamedNodeMap.prototype, CSSStyleDeclaration.prototype]) {
+  for (const p of [NodeList.prototype, HTMLCollection.prototype, HTMLAllCollection.prototype, DOMTokenList.prototype, NamedNodeMap.prototype, CSSStyleDeclaration.prototype]) {
     Object.defineProperty(p, 'length', {
       get() {
         const l = N.listLength ? N.listLength(this) : -1;
@@ -732,7 +733,7 @@
     get error() { return frOf(this).error; }
     #fire(type, loaded, total) {
       if (N.realmGone()) return; // its realm is gone: nothing to fire in
-      this.dispatchEvent(new ProgressEvent(type, { lengthComputable: true, loaded, total }));
+      N.dispatchTrusted(this, new ProgressEvent(type, { lengthComputable: true, loaded, total }));
     }
     // The read operation: loadstart, progress, then load (or error) and
     // loadend, each in its own task.
@@ -987,11 +988,18 @@
   const portRecs = new WeakMap();
   const portToken = Symbol('port');
   const portRec = (p) => { const r = portRecs.get(p); if (!r) throw new TypeError('Illegal invocation'); return r; };
+  // The browser fires these events. An explicit undefined is a message,
+  // even though the MessageEvent constructor would default it to null.
+  const MessageEvent_ = G.MessageEvent;
+  const fireMessage = (target, init) => {
+    const ev = new MessageEvent_('message', init);
+    if (init.data === undefined) N.setMessageData(ev, undefined);
+    N.dispatchTrusted(target, ev);
+  };
   const deliverOne = (rec) => {
     if (!rec.enabled || !rec.owner || !rec.queue.length) return;
     const msg = rec.queue.shift();
-    const ev = new MessageEvent('message', { data: msg.value, ports: Object.freeze(msg.ports.slice()) });
-    rec.owner.dispatchEvent(ev);
+    fireMessage(rec.owner, { data: msg.value, ports: Object.freeze(msg.ports.slice()) });
   };
   const schedulePort = (rec, n) => { for (let i = 0; i < n; i++) setTimeout(() => deliverOne(rec)); };
   class MessagePort extends EventTarget {
@@ -999,8 +1007,9 @@
       if (token !== portToken) throw new TypeError('Illegal constructor');
       super();
     }
-    postMessage(message, transfer) {
+    postMessage(message, transfer = undefined) {
       const r = portRec(this);
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.");
       const list = transferArg(transfer);
       if (list.includes(this)) throw new DOMException("Failed to execute 'postMessage' on 'MessagePort': Port at index 0 contains the source port.", 'DataCloneError');
       const { value, transferred } = serializeWithTransfer(message, list);
@@ -1070,6 +1079,7 @@
     postMessage(message) {
       const st = bcState.get(this);
       if (!st) throw new TypeError('Illegal invocation');
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'BroadcastChannel': 1 argument required, but only 0 present.");
       if (st.closed) throw new DOMException("Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed", 'InvalidStateError');
       if (N.realmGone()) return; // the channel went away with its realm
       const value = serializeWithTransfer(message, []).value;
@@ -1078,7 +1088,7 @@
       for (const d of dests) {
         setTimeout(() => {
           if (bcState.get(d).closed) return;
-          d.dispatchEvent(new MessageEvent('message', { data: structuredClone(value), origin }));
+          fireMessage(d, { data: structuredClone(value), origin });
         });
       }
       if (N.bcPost) N.bcPost(st.name, value, origin); // other realms of the page (frames.go)
@@ -1095,7 +1105,7 @@
     for (const d of Array.from(channels.get(name) || [])) {
       setTimeout(() => {
         if (bcState.get(d).closed) return;
-        d.dispatchEvent(new MessageEvent('message', { data: structuredClone(value), origin }));
+        fireMessage(d, { data: structuredClone(value), origin });
       });
     }
   };

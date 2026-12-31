@@ -35,7 +35,7 @@ func TestOpenURLsAtLaunchAndWhileRunning(t *testing.T) {
 		return w.Body.String()
 	}
 	if body := get("/settings.html"); !strings.Contains(body, `src="settings.js"`) {
-		t.Fatal("the Settings window did not get its own page")
+		t.Fatal("the Settings page is missing")
 	}
 	if body := get("/"); !strings.Contains(body, `data-start="`+html.EscapeString(first)+`"`) || strings.Contains(body, home) {
 		t.Fatalf("first link did not replace homepage: %s", body)
@@ -72,6 +72,34 @@ func TestOpenURLsAtLaunchAndWhileRunning(t *testing.T) {
 	check(first, second)
 	if body := get("/"); !strings.Contains(body, `data-start="`+home+`"`) {
 		t.Fatal("a consumed URL was replayed")
+	}
+}
+
+// The first tab is already spoken for when a tab gets a window of its
+// own. Links from other apps must reach the window in additional tabs.
+func TestOpenURLsDuringMove(t *testing.T) {
+	a, shutdown := application("", nil)
+	defer shutdown()
+	var opened windowLog
+	a.open = opened.open
+	const tab = `{"Location":{"URL":"https://example.org/moved"}}`
+	if err := a.openWindow(openWindow{tab: tab}); err != nil {
+		t.Fatal(err)
+	}
+	o := opened[0]
+	id := o.Params["window"]
+	const link = "https://example.org/external"
+	o.OnOpenURLs([]string{link})
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, httptest.NewRequest("GET", "/?window="+id, nil))
+	if !strings.Contains(html.UnescapeString(w.Body.String()), tab) {
+		t.Error("the first page did not get the moved tab")
+	}
+	if got := a.links[id].take(); !slices.Equal(got, []string{link}) {
+		t.Errorf("queued links = %q, want [%s]", got, link)
+	}
+	if a.startTab(id) != "" {
+		t.Error("the window would replay a previously moved tab")
 	}
 }
 
