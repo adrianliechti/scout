@@ -281,6 +281,9 @@ func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, hei
 	if h, ok := view.(browser.MediaHost); ok {
 		t.page.SetMediaHost(h) // (the window plays the media)
 	}
+	if provider, ok := view.(browser.PasskeyProvider); ok {
+		t.page.SetPasskeyProvider(provider)
+	}
 	t.insp = devtools.New(t.page, devtools.Options{Highlight: view.ShowHighlight, InspectMode: view.ShowInspectMode})
 	t.page.Subscribe(t.onEvent)
 	// A frame goes ahead of queued page tasks. Start painting at commit

@@ -1,11 +1,8 @@
 (function (N) {
   'use strict';
-  // Credential Management, WebAuthn and FedCM as Chrome has them on a
-  // machine with no authenticator: no platform authenticator and no
-  // security key, so a modal create() or get() of a public key credential
-  // fails once its timeout runs out (a conditional get() waits), password
-  // and federated credentials are made but none is saved, and identity
-  // providers cannot be reached. [SecureContext] interfaces only.
+  // Credential Management, WebAuthn and FedCM. A window can supply a
+  // passkey provider (passkey.go). Without one a modal WebAuthn request
+  // times out and a conditional one waits. [SecureContext] interfaces only.
   const G = globalThis;
   if (typeof Navigator !== 'function' || !G.navigator || !G.isSecureContext || typeof G.document !== 'object') return;
   const define = (obj, name, value) =>
@@ -90,22 +87,39 @@
   // One WebAuthn request at a time.
   let pending = null;
   const pendingError = () => domError('A request is already pending.', 'OperationError');
-  // authenticate runs a request no authenticator answers: it fails when
-  // its timeout runs out (clamped to [10 s, 10 min] as Chrome's), or never
-  // for a conditional one; an abort signal ends it.
-  const authenticate = (timeout, signal, conditional, rpId) => new Promise((resolve, reject) => {
+  const authenticate = (options, signal, mediation) => new Promise((resolve, reject) => {
+    const { timeout, rpId, request } = options;
     if (signal && signal.aborted) { reject(signal.reason); return; }
     if (isIP(host())) { reject(INVALID_DOMAIN()); return; }
     if (pending) { reject(pendingError()); return; }
-    if (!rpOK(rpId)) { later(() => reject(BAD_RP()), 300); return; }
+    if ((!N.passkey || !request) && !rpOK(rpId)) { later(() => reject(BAD_RP()), 300); return; }
+    if (N.passkey && !request) {
+      reject(domError('This authenticator only supports saved passkeys.', 'NotSupportedError'));
+      return;
+    }
+    if (N.passkey && (mediation === 'conditional' || mediation === 'silent')) {
+      reject(domError('This authenticator requires a prompt.', 'NotSupportedError'));
+      return;
+    }
+    const ms = timeout === undefined ? 600000 : Math.max(10000, Math.min(600000, timeout));
+    const input = N.passkey && JSON.stringify(request);
     const req = {};
     pending = req;
-    const done = (fn) => { if (pending !== req) return; pending = null; if (req.timer !== undefined) apply(clearTimeout_, G, [req.timer]); fn(); };
-    if (!conditional) {
-      const ms = timeout === undefined ? 600000 : Math.max(10000, Math.min(600000, timeout));
+    const done = (fn) => {
+      if (pending !== req) return;
+      pending = null;
+      if (req.timer !== undefined) apply(clearTimeout_, G, [req.timer]);
+      if (signal) signal.removeEventListener('abort', abort);
+      fn();
+    };
+    const abort = () => done(() => { N.cancelPasskey?.(); reject(signal.reason); });
+    if (signal) signal.addEventListener('abort', abort, { once: true });
+    if (N.passkey) {
+      N.passkey(input, ms).then(data => makeCredential(JSON.parse(data)))
+        .then(value => done(() => resolve(value)), error => done(() => reject(error)));
+    } else if (mediation !== 'conditional') {
       req.timer = later(() => done(() => reject(NOT_ALLOWED())), ms);
     }
-    if (signal) signal.addEventListener('abort', () => done(() => reject(signal.reason)), { once: true });
   });
 
   // ---------------------------------------------------------------- Credential
@@ -186,20 +200,34 @@
   iface(FederatedCredential, 'FederatedCredential');
 
   // ---------------------------------------------------------------- WebAuthn
-  // No instance is ever made: there is no authenticator.
-  const NONE = new WeakMap();
+  const assertions = new WeakMap(), publicKeys = new WeakMap();
   class AuthenticatorResponse { constructor() { illegal(); } }
-  getters(AuthenticatorResponse, NONE, ['clientDataJSON']);
+  getters(AuthenticatorResponse, assertions, ['clientDataJSON']);
   iface(AuthenticatorResponse, 'AuthenticatorResponse');
   class AuthenticatorAttestationResponse extends AuthenticatorResponse { constructor() { illegal(); super(); } }
-  getters(AuthenticatorAttestationResponse, NONE, ['attestationObject']);
+  getters(AuthenticatorAttestationResponse, new WeakMap(), ['attestationObject']);
   members(AuthenticatorAttestationResponse.prototype, {
     getAuthenticatorData() { invalid(); }, getPublicKey() { invalid(); }, getPublicKeyAlgorithm() { invalid(); }, getTransports() { invalid(); },
   });
   iface(AuthenticatorAttestationResponse, 'AuthenticatorAttestationResponse');
   class AuthenticatorAssertionResponse extends AuthenticatorResponse { constructor() { illegal(); super(); } }
-  getters(AuthenticatorAssertionResponse, NONE, ['authenticatorData', 'signature', 'userHandle']);
+  getters(AuthenticatorAssertionResponse, assertions, ['authenticatorData', 'signature', 'userHandle']);
   iface(AuthenticatorAssertionResponse, 'AuthenticatorAssertionResponse');
+
+  const base64url = buf => new Uint8Array(buf).toBase64({ alphabet: 'base64url', omitPadding: true });
+  const decoded = text => Uint8Array.fromBase64(text).buffer;
+  // Keep the response and its ArrayBuffers stable across reads.
+  function makeCredential(data) {
+    const response = Object.create(AuthenticatorAssertionResponse.prototype);
+    assertions.set(response, {
+      clientDataJSON: decoded(data.ClientDataJSON), authenticatorData: decoded(data.AuthenticatorData),
+      signature: decoded(data.Signature), userHandle: data.UserHandle ? decoded(data.UserHandle) : null,
+    });
+    const rawId = decoded(data.ID), key = Object.create(PublicKeyCredential.prototype);
+    CREDS.set(key, { id: base64url(rawId), type: 'public-key' });
+    publicKeys.set(key, { rawId, response, authenticatorAttachment: data.Attachment || null });
+    return key;
+  }
 
   const CAPABILITIES = {
     conditionalCreate: true, conditionalGet: true, 'extension:appid': true, 'extension:appidExclude': true, 'extension:cmtgKey': false,
@@ -290,12 +318,30 @@
     return undefined;
   });
   class PublicKeyCredential extends Credential { constructor() { illegal(); super(KEY); } }
-  getters(PublicKeyCredential, NONE, ['rawId', 'response', 'authenticatorAttachment']);
-  members(PublicKeyCredential.prototype, { getClientExtensionResults() { invalid(); }, toJSON() { invalid(); } });
+  getters(PublicKeyCredential, publicKeys, ['rawId', 'response', 'authenticatorAttachment']);
+  const keyState = self => publicKeys.get(self) || invalid();
+  members(PublicKeyCredential.prototype, {
+    getClientExtensionResults() { keyState(this); return {}; },
+    toJSON() {
+      const k = keyState(this), r = assertions.get(k.response);
+      const response = { clientDataJSON: base64url(r.clientDataJSON), authenticatorData: base64url(r.authenticatorData),
+        signature: base64url(r.signature) };
+      if (r.userHandle) response.userHandle = base64url(r.userHandle);
+      return { ...CREDS.get(this), rawId: base64url(k.rawId), response, authenticatorAttachment: k.authenticatorAttachment,
+        clientExtensionResults: {} };
+    },
+  });
   statics(PublicKeyCredential, {
-    getClientCapabilities() { return Promise.resolve(Object.assign({}, CAPABILITIES)); },
-    isConditionalMediationAvailable() { return Promise.resolve(true); },
-    isUserVerifyingPlatformAuthenticatorAvailable() { return Promise.resolve(false); },
+    getClientCapabilities() {
+      const caps = { ...CAPABILITIES };
+      if (N.passkey) {
+        for (const key of Object.keys(caps)) caps[key] = false;
+        caps.passkeyPlatformAuthenticator = caps.userVerifyingPlatformAuthenticator = N.passkeysAvailable();
+      }
+      return Promise.resolve(caps);
+    },
+    isConditionalMediationAvailable() { return Promise.resolve(!N.passkey); },
+    isUserVerifyingPlatformAuthenticatorAvailable() { return Promise.resolve(N.passkeysAvailable?.() ?? false); },
     parseCreationOptionsFromJSON(options) { need(arguments, 1, execMsg('parseCreationOptionsFromJSON', 'PublicKeyCredential', '')); return parseCreation(options); },
     parseRequestOptionsFromJSON(options) { need(arguments, 1, execMsg('parseRequestOptionsFromJSON', 'PublicKeyCredential', '')); return parseRequest(options); },
     signalAllAcceptedCredentials(options) {
@@ -367,6 +413,15 @@
 
   // ---------------------------------------------------------------- CredentialsContainer
   const PK_CREATE = 'PublicKeyCredentialCreationOptions';
+  const credentialIDs = (list, prefix) => Array.from(list === undefined ? [] : list, item => {
+    const type = 'PublicKeyCredentialDescriptor';
+    const d = dict(item, type, prefix);
+    const id = bufferMember(d, 'id', type, prefix, true);
+    if (String(requiredMember(d, 'type', type, prefix)) !== 'public-key')
+      throw domError('Unsupported credential type.', 'NotSupportedError');
+    return bytesOf(id).toBase64();
+  });
+  const verification = value => value === 'required' || value === 'discouraged' ? value : 'preferred';
   // creationOptions checks a public key creation as Chrome's bindings do
   // (required members in IDL order).
   const creationOptions = (pk, prefix) => {
@@ -390,8 +445,12 @@
   const requestOptions = (pk, prefix) => {
     const p = prefix + readPrefix('CredentialRequestOptions', 'publicKey');
     const o = dict(pk, 'PublicKeyCredentialRequestOptions', p);
-    bufferMember(o, 'challenge', 'PublicKeyCredentialRequestOptions', p, true);
-    return { timeout: o.timeout === undefined ? undefined : Number(o.timeout) >>> 0, rpId: o.rpId };
+    const challenge = bufferMember(o, 'challenge', 'PublicKeyCredentialRequestOptions', p, true);
+    const rpId = o.rpId === undefined ? host() : String(o.rpId);
+    return { timeout: o.timeout === undefined ? undefined : Number(o.timeout) >>> 0, rpId, request: N.passkey && {
+      RPID: rpId, Challenge: bytesOf(challenge).toBase64(), IDs: credentialIDs(o.allowCredentials, p),
+      Verification: verification(o.userVerification),
+    } };
   };
   const signalOf = (o, prefix, dictName) => {
     if (o.signal === undefined) return null;
@@ -416,8 +475,7 @@
         if (sig && sig.aborted) throw sig.reason;
         if (kinds[0] === 'password') return new PasswordCredential(o.password);
         if (kinds[0] === 'federated') return new FederatedCredential(o.federated);
-        const { timeout, rpId } = creationOptions(o.publicKey, prefix);
-        return authenticate(timeout, sig, false, rpId);
+        return authenticate(creationOptions(o.publicKey, prefix), sig);
       });
     },
     get(options = undefined) {
@@ -429,9 +487,7 @@
         if (!MEDIATION.includes(mediation)) throw new TypeError(`${prefix}${readPrefix('CredentialRequestOptions', 'mediation')}The provided value '${mediation}' is not a valid enum value of type CredentialMediationRequirement.`);
         const sig = signalOf(o, prefix, 'CredentialRequestOptions');
         if (o.publicKey !== undefined) {
-          const { timeout, rpId } = requestOptions(o.publicKey, prefix);
-          if (sig && sig.aborted) throw sig.reason;
-          return authenticate(timeout, sig, mediation === 'conditional', rpId);
+          return authenticate(requestOptions(o.publicKey, prefix), sig, mediation);
         }
         if (o.identity !== undefined) {
           if (sig && sig.aborted) throw sig.reason;

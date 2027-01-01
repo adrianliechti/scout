@@ -256,8 +256,12 @@ func TestMoveTabPrivate(t *testing.T) {
 		}
 	}
 	// Not even who knows its ID gets one.
-	v := a.openTab(a.incognito, nil, input{Width: 200, Height: 100, Scale: 1}, true)
+	v := a.openTab("1", a.incognito, nil, input{Width: 200, Height: 100, Scale: 1}, true)
+	owner := v.owner.Load()
 	id := a.park(v)
+	if owner.ctx.Err() == nil || v.owner.Load() != nil || v.ctx.Err() != nil {
+		t.Error("parking a tab should end its window prompts and keep its page alive")
+	}
 	if got, err := a.adopt(id, a.browser); got != nil || err != errOtherBrowser {
 		t.Errorf("adopted %v, %v", got, err)
 	}

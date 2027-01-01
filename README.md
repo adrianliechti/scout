@@ -161,8 +161,9 @@ the system's decoders and opens PDFs.
 
 - **Password manager.** Scout fills in logins, one-time codes, credit cards
   and addresses from [Proton Pass](https://proton.me/pass), through its
-  command-line tool. A page learns nothing until you pick an item, and Scout
-  writes none of them to disk. It is off until you
+  command-line tool. On macOS you can also sign in with
+  [passkeys saved in Proton Pass](app/desktop/README.md#passkeys).
+  Scout keeps the list in memory. The password manager is off until you
   [turn it on](app/desktop/README.md#passwords).
 - **Developer tools.** Press ⌥⌘I, or Ctrl+Shift+I on Windows, to inspect the
   DOM and edit styles live, use the console, follow network requests and look

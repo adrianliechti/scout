@@ -76,7 +76,7 @@ func (s *secretSet) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 }
 
 // protonItem is what the index takes of an item. The rest of the output,
-// with the notes and the passkeys, is skipped as it is read.
+// with the notes and passkey material, is skipped as it is read.
 type protonItem struct {
 	ID      string                      `json:"id"`
 	ShareID string                      `json:"share_id"`
@@ -107,11 +107,12 @@ type protonListed struct { // nil: of another kind
 }
 
 type protonLogin struct {
-	Email        string    `json:"email"`
-	Username     string    `json:"username"`
-	Password     secretSet `json:"password"`
-	TOTP         secretSet `json:"totp_uri"`
-	URLs         []string  `json:"urls"`
+	Email        string          `json:"email"`
+	Username     string          `json:"username"`
+	Password     secretSet       `json:"password"`
+	TOTP         secretSet       `json:"totp_uri"`
+	Passkeys     []protonPasskey `json:"passkeys"`
+	URLs         []string        `json:"urls"`
 	AutofillURLs []struct {
 		URL  string `json:"url"`
 		Mode string `json:"mode"`
@@ -221,6 +222,13 @@ func (p *proton) Logins(ctx context.Context, only []string) ([]Login, error) {
 		if l.Username == "" {
 			l.Username = l.Email
 		}
+		for _, key := range in.Passkeys {
+			if k, ok := key.listed(); ok {
+				k.Username = cmp.Or(k.Username, l.Username, l.Title)
+				k.Vault, k.login = vault, l.ID
+				l.Passkeys = append(l.Passkeys, k)
+			}
+		}
 		ruled := map[string]bool{}
 		for _, u := range in.AutofillURLs {
 			// (a mode this does not know could mean fewer pages)
@@ -296,7 +304,7 @@ func protonList[T any](ctx context.Context, p *proton, only []string, kind strin
 			}
 			for j := range out.Items {
 				it := &out.Items[j]
-				if !protonID.MatchString(it.ID) || !protonID.MatchString(it.ShareID) {
+				if !protonID.MatchString(it.ID) || it.ShareID != v.ID {
 					continue
 				}
 				if x, ok := take(it, v.Name); ok {

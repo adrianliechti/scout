@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/ugorji/go/codec v1.3.2
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0

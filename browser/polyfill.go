@@ -153,6 +153,7 @@ func (c *Context) runPolyfill() {
 	c.installEventParents()
 	c.installWebAPIHelpers(c.native())
 	c.installClipboardNatives(c.native())
+	c.installPasskeyNatives(c.native())
 	c.installWorkerNatives(c.native())
 	c.installStorageNatives(c.native())       // storage_natives.go
 	c.installServiceWorkerNatives(c.native()) // serviceworker_natives.go

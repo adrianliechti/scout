@@ -29,6 +29,7 @@ var (
 
 // park keeps a tab that no window shows, and returns its ID.
 func (a *app) park(v *view) string {
+	v.detachWindow()
 	id := rand.Text()
 	p := &parkedTab{view: v, taken: make(chan struct{})}
 	a.mu.Lock()

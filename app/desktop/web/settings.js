@@ -299,6 +299,8 @@ function passwordsPage() {
   const status = h('span'), list = h('div');
   const allRow = row('all_vaults', 'All vaults', status, retry, all.element);
   const more = h('div', {},
+    data.can_use_passkeys && setting('passwords.passkeys', toggle, 'Use Proton Pass passkeys',
+      'Sign in with a saved passkey from the selected vaults. Sites that require verification will also ask for Touch ID or your Mac password'),
     section('Also fill in'),
     setting('passwords.cards', toggle, 'Credit cards', ''),
     setting('passwords.addresses', toggle, 'Addresses', ''),
@@ -333,7 +335,7 @@ function passwordsPage() {
   });
   return [
     setting('passwords.provider', segments([['', 'Off'], ['proton', 'Proton Pass']]), 'Fill in logins from',
-      'Click a username or password field to choose a login. Scout uses Proton’s command-line tool, pass-cli: sign in to it in a terminal first', {
+      'Click a username or password field to choose a login. Sign in to Proton’s command-line tool, pass-cli, in a terminal first', {
         edit: s => { s.passwords.vaults = []; },
       }),
     more,

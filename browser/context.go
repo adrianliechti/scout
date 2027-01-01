@@ -44,7 +44,8 @@ type Context struct {
 	imports           *importMap
 	// onDispose hooks run once when the document is discarded (perf.go).
 	onDispose []func()
-	loadCtx   context.Context // subresource downloads of the main world (resourceContext)
+	passkey   *passkeyOperation // one outstanding WebAuthn prompt
+	loadCtx   context.Context   // subresource downloads of the main world (resourceContext)
 	// worker is set in a dedicated worker's realm (worker.go).
 	worker           *workerState
 	swController     *swVersion  // the service worker controlling the document (serviceworker.go): under sw.mu once a client

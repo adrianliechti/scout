@@ -68,6 +68,7 @@ type Page struct {
 	subSeq int
 
 	// Everything below is owned by the loop goroutine.
+	passkeys       PasskeyProvider // of the window showing this page
 	ctx            *Context
 	js             scriptSwitch // SetScriptsEnabled (scripting.go)
 	pendingNav     *navRequest

@@ -226,11 +226,11 @@ French and Italian.
 - A page learns nothing before you pick an item. The list is a popup that
   its scripts cannot see.
 - pass-cli can list website addresses or card numbers only together with
-  the rest of an item. Scout drops the secrets, notes and passkeys as it
+  the rest of an item. Scout skips passwords, notes and private keys as it
   reads the list. In memory it keeps titles, usernames, email addresses
-  and website rules of logins, the brand, last four digits and expiry date
-  of cards, and the name, street and city of addresses. It writes none of
-  them to disk.
+  and website rules of logins, the site, account name and ID of saved
+  passkeys, the brand, last four digits and expiry date of cards, and the
+  name, street and city of addresses. It writes none of them to disk.
 - Resting on an item in the list fetches the rest of it, so that it is
   there when you pick it. Scout forgets it if you don't. On Proton's
   Business plans, listing and fetching items count as reading them.
@@ -239,10 +239,36 @@ French and Italian.
   Scout reads a list again when you visit a field and the list is more than
   five minutes old, or has no login for the site.
 
-Private windows offer the items too. Scout doesn't save new items, use
-passkeys or fill custom fields, PINs, or passport and social security
+Private windows offer the items too. Scout doesn't save new items or
+fill custom fields, PINs, or passport and social security
 numbers. Items shared with you one by one, outside of a vault, are not
 listed.
+
+#### Passkeys
+
+On macOS, choose **Proton Pass** in **Settings → Passwords** and leave
+**Use Proton Pass passkeys** on. On a site such as Pocket ID, click
+**Sign in with a passkey**. Check the site address in Scout’s prompt,
+choose an account from your selected vaults and confirm. When the site
+requires user verification, macOS asks for Touch ID or your Mac password.
+The vault’s own lock still applies. If it is locked, run
+`pass-cli session unlock` in Terminal and try again.
+
+Scout matches the exact WebAuthn relying party ID and any credential IDs
+the site requests. This works on the top-level page over verified HTTPS
+and on localhost for development. Website matching rules for filling in
+passwords do not apply.
+
+The Proton CLI can read saved passkeys but has no command to sign a
+challenge. After you confirm, Scout reads the chosen item again and uses
+its private key in memory to sign the challenge for that site. The site
+receives the WebAuthn response. Scout never sends the private key to the
+site or saves it in your profile.
+
+Scout supports signing in with existing P-256 and Ed25519 passkeys from
+Proton Pass. To create a passkey, use the
+[Proton Pass extension](https://proton.me/support/pass-use-passkeys) in a
+supported browser. Scout does not use Apple Passwords.
 
 ### Developer
 
@@ -284,6 +310,7 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
   "passwords": {
     "provider": "proton",
     "vaults": [],
+    "passkeys": true,
     "cards": true,
     "addresses": true
   },
@@ -297,8 +324,8 @@ With `SCOUT_PROFILE=off`, changes last until Scout quits.
 `general.search` is `duckduckgo` or `google`. `passwords.provider` is
 `proton`, or empty for none. `passwords.vaults`
 has the share IDs of the vaults to use (`pass-cli vault list`). Leave it
-empty for all of them, including new ones. `passwords.cards` and
-`passwords.addresses` say what to offer besides logins.
+empty for all of them, including new ones. `passwords.passkeys` (macOS),
+`passwords.cards` and `passwords.addresses` say what to offer besides logins.
 
 ## How it works
 
@@ -567,6 +594,12 @@ the fields of each kind ([`login.go`](../../browser/login.go),
 uses. It keeps the lists, matches logins with pages and talks to the
 password manager through a small `Provider` interface, which Proton Pass
 implements.
+
+For WebAuthn sign-in, [`passkey.go`](../../browser/passkey.go) checks the
+origin and relying party ID before asking the tab’s `browser.PasskeyProvider`.
+The [account chooser](passkey_darwin.m) belongs to the native window.
+[`internal/passwords`](../../internal/passwords/proton_passkey.go) reads
+the selected credential and signs only after approval.
 
 ### Downloads
 

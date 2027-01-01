@@ -65,8 +65,8 @@ func TestProtonLogins(t *testing.T) {
 	got, err := p.Logins(t.Context(), nil)
 	want := []Login{
 		{browser.Login{ID: "-s1==/i1", Title: "Example", Username: "ada@example.com", Email: "ada@example.com", Vault: "Personal", Password: true, Code: true},
-			[]Rule{{"https://example.com", SameHost}, {"https://example.com/no", Never}, {"https://old.example.com", SameSite}}},
-		{browser.Login{ID: "-s1==/i2", Title: "Bare", Username: "ada", Vault: "Personal"}, nil},
+			[]Rule{{"https://example.com", SameHost}, {"https://example.com/no", Never}, {"https://old.example.com", SameSite}}, nil},
+		{browser.Login{ID: "-s1==/i2", Title: "Bare", Username: "ada", Vault: "Personal"}, nil, nil},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v\nwant %+v", got, err, want)
