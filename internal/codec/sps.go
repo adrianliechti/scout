@@ -69,6 +69,15 @@ func (r *bits) se() int32 {
 var maxDpbMbs = map[uint32]int{9: 396, 10: 396, 11: 900, 12: 2376, 13: 2376, 20: 2376, 21: 4752, 22: 8100, 30: 8100,
 	31: 18000, 32: 20480, 40: 32768, 41: 32768, 42: 34816, 50: 110400, 51: 184320, 52: 184320, 60: 696320, 61: 696320, 62: 696320}
 
+// maxFrameMbs is the largest picture of each H.264 level, in macroblocks
+// (Table A-1).
+var maxFrameMbs = map[int]int{9: 99, 10: 99, 11: 396, 12: 396, 13: 396, 20: 396, 21: 792, 22: 1620, 30: 1620,
+	31: 3600, 32: 5120, 40: 8192, 41: 8192, 42: 8704, 50: 22080, 51: 36864, 52: 36864, 60: 139264, 61: 139264, 62: 139264}
+
+// AVCMaxFrame returns the largest picture of an H.264 level (level_idc),
+// in macroblocks; 0 for an unknown level.
+func AVCMaxFrame(level int) int { return maxFrameMbs[level] }
+
 // AVCReorder returns how many decoded pictures an H.264 stream may hold
 // back before the next to display is decoded, from its SPS (a NAL unit,
 // header included): 0 when they come in display order.
@@ -80,8 +89,43 @@ func AVCReorder(sps []byte) int {
 // AVCInfo returns the cropped picture size and reordering depth from an
 // SPS. Transport streams have no container header giving the picture size.
 func AVCInfo(sps []byte) (width, height, depth int) {
+	s := AVCStream(sps)
+	return s.Width, s.Height, s.Reorder
+}
+
+// Stream is what a video stream's headers say of it.
+type Stream struct {
+	Width, Height int // cropped; 0 when they can't be read
+	// Reorder is how many decoded pictures may be held back before the
+	// next to display is decoded. Unless ReorderKnown, the stream doesn't
+	// say, and it is the most its level allows, which few streams use.
+	Reorder      int
+	ReorderKnown bool
+	Color        Color
+}
+
+// Color is a stream's color space, as ITU-T H.273 numbers it; 0 and 2 are
+// unknown, except that Matrix 0 is RGB when Known.
+type Color struct {
+	Known                       bool // the stream describes it
+	Primaries, Transfer, Matrix int
+	Full                        bool // full range; also without Known
+}
+
+// signal reads a VUI's video_signal_type, the same in H.264 and HEVC.
+func (c *Color) signal(r *bits) {
+	r.u(3) // video_format
+	c.Full = r.flag()
+	if r.flag() { // colour_description_present_flag
+		c.Known = true
+		c.Primaries, c.Transfer, c.Matrix = int(r.u(8)), int(r.u(8)), int(r.u(8))
+	}
+}
+
+// AVCStream reads an H.264 SPS (a NAL unit, header included).
+func AVCStream(sps []byte) (s Stream) {
 	if len(sps) < 4 {
-		return 0, 0, 0
+		return Stream{}
 	}
 	r := &bits{b: rbsp(sps[1:])}
 	profile := r.u(8)
@@ -94,7 +138,7 @@ func AVCInfo(sps []byte) (width, height, depth int) {
 	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:
 		chroma = r.ue()
 		if chroma > 3 {
-			return 0, 0, 0
+			return Stream{}
 		}
 		if chroma == 3 {
 			r.u(1)
@@ -146,7 +190,7 @@ func AVCInfo(sps []byte) (width, height, depth int) {
 	w := r.ue() + 1
 	h := r.ue() + 1
 	if w == 0 || h == 0 || w > 4096 || h > 4096 {
-		return 0, 0, 0
+		return Stream{}
 	}
 	cropX, cropY := 1, 1
 	if chroma == 1 || chroma == 2 {
@@ -162,27 +206,31 @@ func AVCInfo(sps []byte) (width, height, depth int) {
 		cropY *= 2
 	}
 	r.u(1) // direct_8x8_inference_flag
-	width, height = int(w)*16, int(h)*16
+	width, height := int(w)*16, int(h)*16
 	if r.flag() {
 		left, right, top, bottom := r.ue(), r.ue(), r.ue(), r.ue()
 		if max(left, right, top, bottom) > 131072 {
-			return 0, 0, 0
+			return Stream{}
 		}
 		width -= int(left+right) * cropX
 		height -= int(top+bottom) * cropY
 	}
 	if r.bad || width <= 0 || height <= 0 {
-		return 0, 0, 0
+		return Stream{}
 	}
 	if noReorder || pocType == 2 {
-		return width, height, 0 // output order is decoding order
+		s.ReorderKnown = true // output order is decoding order
 	}
+	s.Width, s.Height = width, height
 	dpb := 16
 	if mbs, ok := maxDpbMbs[level]; ok && w*h > 0 {
 		dpb = min(mbs/int(w*h), 16)
 	}
+	if !s.ReorderKnown {
+		s.Reorder = dpb
+	}
 	if !r.flag() { // vui_parameters_present_flag
-		return width, height, dpb
+		return s
 	}
 	if r.flag() { // aspect_ratio_info_present_flag
 		if r.u(8) == 255 {
@@ -194,10 +242,7 @@ func AVCInfo(sps []byte) (width, height, depth int) {
 		r.u(1)
 	}
 	if r.flag() { // video_signal_type_present_flag
-		r.u(4)
-		if r.flag() {
-			r.u(24)
-		}
+		s.Color.signal(r)
 	}
 	if r.flag() { // chroma_loc_info_present_flag
 		r.ue()
@@ -230,7 +275,7 @@ func AVCInfo(sps []byte) (width, height, depth int) {
 	}
 	r.u(1)                  // pic_struct_present_flag
 	if !r.flag() || r.bad { // bitstream_restriction_flag
-		return width, height, dpb
+		return s
 	}
 	r.u(1)
 	r.ue()
@@ -238,24 +283,49 @@ func AVCInfo(sps []byte) (width, height, depth int) {
 	r.ue()
 	r.ue()
 	reorder := r.ue()
-	if r.bad || reorder > 16 {
-		return width, height, dpb
+	if !r.bad && reorder <= 16 && !s.ReorderKnown {
+		s.Reorder, s.ReorderKnown = int(reorder), true
 	}
-	return width, height, int(reorder)
+	return s
 }
 
 // HEVCReorder returns how many decoded pictures an HEVC stream may hold
 // back, from the SPS of its hvcC (sps_max_num_reorder_pics of its
 // highest sub-layer); 0 without one.
-func HEVCReorder(hvcC []byte) int {
-	sps := hevcSPS(hvcC)
-	if len(sps) < 3 {
-		return 0
+func HEVCReorder(hvcC []byte) int { return HEVCStream(hvcC).Reorder }
+
+// HEVCStream reads the SPS of an hvcC.
+func HEVCStream(hvcC []byte) Stream {
+	for i, units := range HEVCParameterSets(hvcC) {
+		if i == 1 && len(units) > 0 {
+			return readHEVC(units[0]).Stream
+		}
 	}
-	r := &bits{b: rbsp(sps[2:])}
+	return Stream{}
+}
+
+// hevcInfo is what an HEVC SPS says of its stream.
+type hevcInfo struct {
+	Stream
+	layers        int // temporal sub-layers
+	nested        bool
+	profile       []byte // general profile space to level: 12 bytes
+	chroma        int
+	luma8, color8 int // the samples' bits beyond 8
+}
+
+func readHEVC(sps []byte) (s hevcInfo) {
+	if len(sps) < 3 {
+		return s
+	}
+	b := rbsp(sps[2:])
+	r := &bits{b: b}
 	r.u(4)
 	maxSub := int(r.u(3))
-	r.u(1)
+	s.layers, s.nested = maxSub+1, r.flag()
+	if len(b) >= 13 {
+		s.profile = b[1:13]
+	}
 	// profile_tier_level(1, maxSub)
 	r.u(8 + 32 + 48)
 	r.u(8) // general_level_idc
@@ -277,20 +347,29 @@ func HEVCReorder(hvcC []byte) int {
 		}
 	}
 	r.ue() // sps_seq_parameter_set_id
-	if r.ue() == 3 {
+	s.chroma = int(r.ue() & 3)
+	cropX, cropY := 1, 1
+	switch s.chroma {
+	case 1:
+		cropX, cropY = 2, 2
+	case 2:
+		cropX = 2
+	case 3:
 		r.u(1)
 	}
-	r.ue()
-	r.ue()
-	if r.flag() { // conformance_window_flag
-		r.ue()
-		r.ue()
-		r.ue()
-		r.ue()
+	w, h := r.ue(), r.ue()
+	if w <= 16384 && h <= 16384 {
+		s.Width, s.Height = int(w), int(h)
 	}
-	r.ue()
-	r.ue()
-	r.ue() // log2_max_pic_order_cnt_lsb_minus4
+	if r.flag() { // conformance_window_flag
+		left, right, top, bottom := r.ue(), r.ue(), r.ue(), r.ue()
+		if max(left, right, top, bottom) <= 16384 {
+			s.Width -= int(left+right) * cropX
+			s.Height -= int(top+bottom) * cropY
+		}
+	}
+	s.luma8, s.color8 = int(r.ue()&7), int(r.ue()&7)
+	pocBits := int(r.ue()) + 4
 	first := maxSub
 	if r.flag() { // sps_sub_layer_ordering_info_present_flag
 		first = 0
@@ -301,32 +380,153 @@ func HEVCReorder(hvcC []byte) int {
 		reorder = r.ue()
 		r.ue()
 	}
-	if r.bad || reorder > 16 {
-		return 16
+	if r.bad || s.Width <= 0 || s.Height <= 0 {
+		s.Width, s.Height = 0, 0
 	}
-	return int(reorder)
+	if r.bad || reorder > 16 {
+		reorder = 16
+	}
+	s.Reorder, s.ReorderKnown = int(reorder), true
+	var c Color
+	if c.hevc(r, s.chroma, pocBits); !r.bad {
+		s.Color = c
+	}
+	return s
 }
 
-// hevcSPS returns the first SPS NAL unit of an hvcC.
-func hevcSPS(hvcC []byte) []byte {
-	if len(hvcC) < 23 {
+// hevc reads the color space of an SPS's VUI, past what comes before it.
+func (c *Color) hevc(r *bits, chroma, pocBits int) {
+	for range 6 { // block sizes and transform depths
+		r.ue()
+	}
+	if r.flag() && r.flag() { // scaling lists
+		for size := range 4 {
+			step := 1
+			if size == 3 {
+				step = 3
+			}
+			for m := 0; m < 6; m += step {
+				if !r.flag() {
+					r.ue()
+					continue
+				}
+				if size > 1 {
+					r.se()
+				}
+				for range min(64, 1<<(4+size*2)) {
+					r.se()
+				}
+			}
+		}
+	}
+	r.u(2)
+	if r.flag() { // pcm_enabled_flag
+		r.u(8)
+		r.ue()
+		r.ue()
+		r.u(1)
+	}
+	// Short-term reference picture sets: a set may be told from the one
+	// before, whose size it then needs.
+	sets := int(r.ue())
+	if sets > 64 {
+		r.bad = true
+		return
+	}
+	last := 0 // pictures in the set before
+	for i := range sets {
+		if i > 0 && r.flag() { // inter_ref_pic_set_prediction_flag
+			r.u(1)
+			r.ue()
+			n := 0
+			for range last + 1 {
+				if used := r.flag(); used || r.flag() {
+					n++
+				}
+			}
+			last = n
+			continue
+		}
+		n := int(r.ue()) + int(r.ue())
+		if n > 16 {
+			r.bad = true
+			return
+		}
+		for range n {
+			r.ue()
+			r.u(1)
+		}
+		last = n
+	}
+	if r.flag() { // long_term_ref_pics_present_flag
+		n := int(r.ue())
+		for i := 0; i < n && !r.bad; i++ {
+			r.u(pocBits + 1)
+		}
+	}
+	r.u(2)
+	if !r.flag() { // vui_parameters_present_flag
+		return
+	}
+	if r.flag() && r.u(8) == 255 { // aspect_ratio_info_present_flag
+		r.u(32)
+	}
+	if r.flag() { // overscan_info_present_flag
+		r.u(1)
+	}
+	if r.flag() { // video_signal_type_present_flag
+		c.signal(r)
+	}
+}
+
+// HEVCConfig builds an HEVCDecoderConfigurationRecord (hvcC) from VPS, SPS
+// and PPS NAL units; nil without all three.
+func HEVCConfig(vps, sps, pps [][]byte) []byte {
+	if len(vps) == 0 || len(sps) == 0 || len(pps) == 0 {
 		return nil
+	}
+	s := readHEVC(sps[0])
+	if s.profile == nil || s.Width == 0 {
+		return nil
+	}
+	nested := byte(0)
+	if s.nested {
+		nested = 1
+	}
+	out := append([]byte{1}, s.profile...)
+	out = append(out, 0xF0, 0, 0xFC, 0xFC|byte(s.chroma), 0xF8|byte(s.luma8), 0xF8|byte(s.color8), 0, 0,
+		byte(s.layers)<<3|nested<<2|3, 3)
+	for i, units := range [][][]byte{vps, sps, pps} {
+		out = append(out, 0x80|byte(32+i))
+		out = binary.BigEndian.AppendUint16(out, uint16(len(units)))
+		for _, u := range units {
+			out = binary.BigEndian.AppendUint16(out, uint16(len(u)))
+			out = append(out, u...)
+		}
+	}
+	return out
+}
+
+// HEVCParameterSets returns the VPS, SPS and PPS NAL units of an hvcC.
+func HEVCParameterSets(hvcC []byte) (sets [3][][]byte) {
+	if len(hvcC) < 23 {
+		return sets
 	}
 	b := hvcC[23:]
 	for n := int(hvcC[22]); n > 0 && len(b) >= 3; n-- {
-		typ := b[0] & 0x3F
+		typ := int(b[0]&0x3F) - 32
 		count := int(binary.BigEndian.Uint16(b[1:]))
 		b = b[3:]
 		for i := 0; i < count && len(b) >= 2; i++ {
 			l := int(binary.BigEndian.Uint16(b))
 			if len(b) < 2+l {
-				return nil
+				return sets
 			}
-			if typ == 33 {
-				return b[2 : 2+l]
+			if typ >= 0 && typ < 3 {
+				sets[typ] = append(sets[typ], b[2:2+l])
 			}
 			b = b[2+l:]
 		}
 	}
-	return nil
+	return sets
 }

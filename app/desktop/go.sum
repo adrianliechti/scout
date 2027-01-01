@@ -1,5 +1,7 @@
 github.com/adrianliechti/go-shell v0.1.13-0.20261231135209-5fe5b85c0f0d h1:j4z58zeKxsMtV/pO79TwuD3V+A4sWC4YgCAvhu1Juec=
 github.com/adrianliechti/go-shell v0.1.13-0.20261231135209-5fe5b85c0f0d/go.mod h1:S3kSSQpozLZJR+dsS8ceVEgr4vXWTLG1+5PXPrUz8YU=
+github.com/adrianliechti/go-shell v0.1.13-0.20270101234401-5d081a029fcb h1:xX9rC0m9EkuQ36fOGIEVma491yG3j1883xMBRqoFb10=
+github.com/adrianliechti/go-shell v0.1.13-0.20270101234401-5d081a029fcb/go.mod h1:S3kSSQpozLZJR+dsS8ceVEgr4vXWTLG1+5PXPrUz8YU=
 github.com/coder/websocket v1.8.16 h1:3u7G2/C4IF5ncN2CgWFzJDxi6r2YcAkrH4iuhW9Ufwo=
 github.com/coder/websocket v1.8.16/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
 golang.org/x/image v0.49.0 h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=

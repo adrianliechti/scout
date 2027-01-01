@@ -10,7 +10,7 @@ import (
 const maxFramePixels = 4096 * 2304
 
 // Limit native decoder allocations even for configurations supplied by JS.
-// H.264 can supply its dimensions in-band with its first key frame.
+// The page reads the dimensions of H.264, HEVC and AV1 from their streams.
 func canDecode(t browser.MediaTrack, vp9, av1 bool) bool {
 	switch t.Kind {
 	case "video":
@@ -18,14 +18,12 @@ func canDecode(t browser.MediaTrack, vp9, av1 bool) bool {
 		if w < 0 || h < 0 || w > 8192 || h > 8192 || w*h > maxFramePixels {
 			return false
 		}
-		if strings.HasPrefix(t.Codec, "avc1.") || strings.HasPrefix(t.Codec, "avc3.") {
-			return true
+		for _, p := range []string{"avc1.", "avc3.", "hvc1.", "hev1."} {
+			if strings.HasPrefix(t.Codec, p) {
+				return true
+			}
 		}
-		if w == 0 || h == 0 {
-			return false
-		}
-		return strings.HasPrefix(t.Codec, "hvc1.") || strings.HasPrefix(t.Codec, "hev1.") ||
-			vp9 && strings.HasPrefix(t.Codec, "vp09.") || av1 && strings.HasPrefix(t.Codec, "av01.")
+		return av1 && strings.HasPrefix(t.Codec, "av01.") || vp9 && strings.HasPrefix(t.Codec, "vp09.") && w > 0 && h > 0
 	case "audio":
 		if t.Channels < 1 || t.Channels > 8 || t.SampleRate < 8000 || t.SampleRate > 192000 {
 			return false

@@ -93,9 +93,10 @@
   // EncodedAudioChunk/EncodedVideoChunk and the AudioDecoder, VideoDecoder,
   // AudioEncoder and VideoEncoder state machines (configure, control message
   // queue, flush, reset, close), VideoFrame and AudioData. Decoders decode
-  // through webcodecs.go (the page's CodecHost, or PCM itself); encoders
-  // report every configuration unsupported, so a configured encoder closes
-  // with NotSupportedError once its configure message runs.
+  // through webcodecs.go (the page's CodecHost, or PCM itself), video
+  // encoders encode through webcodecs_encoder.go (its EncoderHost). Audio
+  // encoders report every configuration unsupported, so a configured one
+  // closes with NotSupportedError once its configure message runs.
   if (typeof EventTarget === 'function' && !('AudioDecoder' in G)) {
     const KEY = {};
     const setTimeoutRef = setTimeout;
@@ -275,7 +276,7 @@
       if (!isObject(c)) throw new TypeError("The provided value is not of type 'VideoEncoderConfig'.");
       const d = {};
       d.alpha = enumOf(c.alpha, ['keep', 'discard'], 'discard');
-      d.avc = subDict(c.avc, [['format', String]]);
+      d.avc = subDict(c.avc, [['format', (v) => enumOf(v, ['annexb', 'avc'])]]);
       d.bitrate = opt(c, 'bitrate', (v) => enforceInt(v, 0, Number.MAX_SAFE_INTEGER, 'bitrate'));
       d.bitrateMode = enumOf(c.bitrateMode, ['constant', 'variable', 'quantizer'], 'variable');
       d.codec = String(required(c, 'codec', 'VideoEncoderConfig'));
@@ -348,11 +349,31 @@
     };
     const abortError = (what) => new DOMException(`Aborted due to ${what}.`, 'AbortError');
 
-    // What a decoder's codec (webcodecs.go) says: frames and audio for the
+    // An encoder's chunk and its metadata: with a decoder configuration
+    // when that is new.
+    const encodedOutput = (s, [buf, key, timestamp, duration, config]) => {
+      const chunk = Object.create(EncodedVideoChunk.prototype);
+      CHUNKS.set(chunk, { type: key ? 'key' : 'delta', timestamp, duration, bytes: new Uint8Array(buf) });
+      const metadata = {};
+      if (config) {
+        const c = s.config;
+        const d = metadata.decoderConfig = { codec: c.codec, codedWidth: c.width, codedHeight: c.height, colorSpace: config.colorSpace };
+        if (c.displayWidth !== undefined) { d.displayAspectWidth = c.displayWidth; d.displayAspectHeight = c.displayHeight; }
+        if (config.description) d.description = config.description;
+        if (s.orientation) [d.rotation, d.flip] = s.orientation;
+      }
+      return [chunk, metadata];
+    };
+
+    // What a codec (webcodecs.go) says: frames, audio and chunks for the
     // output callback, flushes done, no longer saturated, failed.
-    const decoderSink = (codec, s, handle) => (type, ...a) => {
+    const codecSink = (codec, s, handle) => (type, ...a) => {
       if (s.handle !== handle || s.state !== 'configured') return;
       switch (type) {
+        case 'chunk': {
+          try { s.output.apply(undefined, encodedOutput(s, a)); } catch (e) { if (typeof reportError === 'function') reportError(e); }
+          break;
+        }
         case 'frame': case 'audio': {
           const out = type === 'frame'
             ? N.makeVideoFrame(a[0], a[1], a[2], a[3], { x: a[4][0], y: a[4][1], width: a[4][2], height: a[4][3] }, a[5], a[6], a[7], a[8], a[9], a[10])
@@ -369,9 +390,11 @@
         case 'error': closeCodec(codec, s, new DOMException(String(a[0]), 'EncodingError')); break;
       }
     };
-    const makeCodecClass = (iface, isDecoder, checkConfig, isInput, queueName) => {
+    const makeCodecClass = (iface, isDecoder, checkConfig, isInput, queueName, isOpen) => {
       const op = isDecoder ? 'decode' : 'encode';
-      const kind = iface.startsWith('Video') ? 'video' : 'audio';
+      const video = iface.startsWith('Video');
+      const kind = (video ? 'video' : 'audio') + (isDecoder ? '' : '-encoder');
+      const works = isDecoder || video;
       // Another realm's codec, with a method of ours borrowed onto it: the
       // call happens in that realm.
       const foreign = (o) => !CODECS.has(o) && typeof N.foreignBrand === 'function' && N.foreignBrand(o) === iface;
@@ -403,17 +426,22 @@
             s.state = 'configured';
             s.keyRequired = true;
             const cfg = cloneConfig(d);
+            if (!isDecoder) s.orientation = null;
             s.messages.push(() => {
+              // An encoder's frames come out with the configuration they
+              // were given with.
+              if (!isDecoder && s.handle && !N.codecDrained(s.handle)) return 'not processed';
               // The configuration check runs "in parallel"; the queue waits.
               s.blocked = true;
               const gen = s.generation;
               let ok = false;
-              if (isDecoder && s.handle) ok = N.codecConfigure(s.handle, cfg);
-              else if (isDecoder) {
+              if (s.handle) ok = N.codecConfigure(s.handle, cfg);
+              else if (works) {
                 const handle = N.codecOpen(kind, cfg, (...a) => sink(...a));
-                const sink = decoderSink(this, s, handle);
+                const sink = codecSink(this, s, handle);
                 if (handle) { s.handle = handle; ok = true; }
               }
+              s.config = cfg;
               queueTask(() => {
                 if (s.generation !== gen || s.state === 'closed') return;
                 if (!ok) { closeCodec(this, s, notSupported()); return; }
@@ -429,17 +457,28 @@
             const s = codecSlot(this);
             if (arguments.length < 1) throw new TypeError(`Failed to execute '${op}' on '${iface}': 1 argument required, but only 0 present.`);
             if (!isInput(input)) throw new TypeError(`Failed to execute '${op}' on '${iface}': parameter 1 is not of the expected type.`);
+            const source = isDecoder ? null : isOpen(input);
+            if (!isDecoder && !source) throw new TypeError(`Failed to execute '${op}' on '${iface}': Cannot encode closed ${video ? 'frame' : 'data'}.`);
+            const key = !isDecoder && video && isObject(options) && !!options.keyFrame;
             if (s.state !== 'configured') throw new DOMException(`Failed to execute '${op}' on '${iface}': Cannot call '${op}' on ${s.state === 'closed' ? 'a closed' : 'an unconfigured'} codec.`, 'InvalidStateError');
             if (isDecoder && s.keyRequired) {
               if (CHUNKS.get(input).type !== 'key') throw new DOMException(`Failed to execute 'decode' on '${iface}': A key frame is required after configure() or flush().`, 'DataError');
               s.keyRequired = false;
+            }
+            let frame = null;
+            if (!isDecoder && video) {
+              // The frame's state now: closing it after changes nothing.
+              const { res, visible: v, colorSpace, timestamp, duration, rotation, flip } = source;
+              if (s.orientation && (s.orientation[0] !== rotation || s.orientation[1] !== flip)) throw new DOMException(`Failed to execute 'encode' on '${iface}': The orientation of the frame differs from the first one's.`, 'DataError');
+              s.orientation = [rotation, flip];
+              frame = [res.handle, [v.x, v.y, v.width, v.height], colorSpace.toJSON(), timestamp, duration, key];
             }
             s.queueSize++;
             const chunk = isDecoder ? CHUNKS.get(input) : null;
             s.messages.push(() => {
               if (s.handle) {
                 if (N.codecBusy(s.handle)) return 'not processed';
-                const err = N.codecDecode(s.handle, chunk.bytes, chunk.type === 'key', chunk.timestamp, chunk.duration);
+                const err = frame ? N.codecEncode(s.handle, ...frame) : N.codecDecode(s.handle, chunk.bytes, chunk.type === 'key', chunk.timestamp, chunk.duration);
                 if (err) { // the codec fails: nothing after runs
                   s.blocked = true;
                   const gen = s.generation;
@@ -493,7 +532,7 @@
               const { d, valid } = checkConfig(config);
               if (!valid) throw new TypeError(`Failed to execute 'isConfigSupported' on '${iface}': Invalid config.`);
               const cfg = cloneConfig(d);
-              return Promise.resolve({ supported: isDecoder && N.codecSupported(kind, cfg), config: cfg });
+              return Promise.resolve({ supported: works && N.codecSupported(kind, cfg), config: cfg });
             } catch (e) {
               return Promise.reject(e);
             }
@@ -512,8 +551,8 @@
     const isA = (name) => (v) => typeof G[name] === 'function' && v instanceof G[name];
     const AudioDecoder = makeCodecClass('AudioDecoder', true, audioDecoderConfig, isChunk(EncodedAudioChunk), 'decodeQueueSize');
     const VideoDecoder = makeCodecClass('VideoDecoder', true, videoDecoderConfig, isChunk(EncodedVideoChunk), 'decodeQueueSize');
-    const AudioEncoder = makeCodecClass('AudioEncoder', false, audioEncoderConfig, isA('AudioData'), 'encodeQueueSize');
-    const VideoEncoder = makeCodecClass('VideoEncoder', false, videoEncoderConfig, isA('VideoFrame'), 'encodeQueueSize');
+    const AudioEncoder = makeCodecClass('AudioEncoder', false, audioEncoderConfig, isA('AudioData'), 'encodeQueueSize', (v) => { const a = AUDIO.get(v); return a && a.res ? a : null; });
+    const VideoEncoder = makeCodecClass('VideoEncoder', false, videoEncoderConfig, isA('VideoFrame'), 'encodeQueueSize', (v) => { const f = FRAMES.get(v); return f && f.res ? f : null; });
 
     // ---- AudioData
     const SAMPLE = {

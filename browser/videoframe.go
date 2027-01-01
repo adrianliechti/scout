@@ -353,22 +353,24 @@ func vfHost(v js.Value) *vfFrame {
 	return fr
 }
 
+// ints reads an array of integers.
+func ints(v js.Value) []int {
+	o, ok := asObj(v)
+	if !ok {
+		return nil
+	}
+	n := int(toInt(jsGet(o, "length")))
+	out := make([]int, n)
+	for i := range out {
+		out[i] = int(toInt(jsGet(o, itoa(i))))
+	}
+	return out
+}
+
 func (c *Context) installVideoFrame(n *js.Object) {
 	vm := c.realm()
 	def := func(name string, f func(call *js.Call) js.Value) {
 		_ = n.Set(name, newFn(vm, name, func(call *js.Call) (js.Value, error) { return f(call), nil }))
-	}
-	ints := func(v js.Value) []int {
-		o, ok := asObj(v)
-		if !ok {
-			return nil
-		}
-		n := int(toInt(jsGet(o, "length")))
-		out := make([]int, n)
-		for i := range out {
-			out[i] = int(toInt(jsGet(o, itoa(i))))
-		}
-		return out
 	}
 	// vfFormat(name): its planes' [sampleWidth, sampleHeight, sampleBytes],
 	// and whether it has alpha and its opaque format; null for an unknown

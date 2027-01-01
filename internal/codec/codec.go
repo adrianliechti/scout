@@ -59,6 +59,40 @@ func LengthPrefixed(nalus [][]byte) []byte {
 	return out
 }
 
+// SplitLengths returns the NAL units of a sample that gives each its
+// length, in size bytes, before it; a unit cut short ends it.
+func SplitLengths(b []byte, size int) [][]byte {
+	var out [][]byte
+	for size > 0 && len(b) >= size {
+		n := 0
+		for _, c := range b[:size] {
+			n = n<<8 | int(c)
+		}
+		b = b[size:]
+		if n > len(b) {
+			return out
+		}
+		if n > 0 {
+			out = append(out, b[:n])
+		}
+		b = b[n:]
+	}
+	return out
+}
+
+// AnnexB returns NAL units as a byte stream, with 4-byte start codes.
+func AnnexB(nalus [][]byte) []byte {
+	n := 0
+	for _, u := range nalus {
+		n += 4 + len(u)
+	}
+	out := make([]byte, 0, n)
+	for _, u := range nalus {
+		out = append(append(out, 0, 0, 0, 1), u...)
+	}
+	return out
+}
+
 // AVCConfig builds an AVCDecoderConfigurationRecord (avcC) from SPS and
 // PPS NAL units; nil without either.
 func AVCConfig(sps, pps [][]byte) []byte {

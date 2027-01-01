@@ -66,6 +66,13 @@ type MediaTrack struct {
 	// Width and Height are a video's display size, CodedWidth and
 	// CodedHeight its pictures'.
 	Width, Height, CodedWidth, CodedHeight int
+	// Reordered (a WebCodecs decoder's): the video may have pictures that
+	// are decoded before others shown first. LowLatency: the page wants
+	// each picture as soon as it is decoded.
+	Reordered, LowLatency bool
+	// FullRange: the video's samples use all of their range.
+	FullRange bool
+	color     wcColorSpace // what its parameter sets say, for WebCodecs
 	// SampleRate and Channels are an audio track's.
 	SampleRate float64
 	Channels   int

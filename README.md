@@ -897,11 +897,13 @@ rendering, compute and a compute pass feeding a draw.
   the samples. `controls` show Chrome's bar (play, time, timeline,
   mute), in screenshots too. WebCodecs' `VideoDecoder` and
   `AudioDecoder` decode through a `browser.CodecHost` (H.264, HEVC, VP9,
-  AV1, AAC, MP3, Opus, as the host does; H.264 Annex B and ADTS AAC are
-  converted first), their frames in presentation order; without one,
-  only PCM audio decodes. `VideoFrame` and `AudioData` work in full
-  (copyTo, canvas `drawImage`, `createImageBitmap`). No encoders, and
-  Web Audio is silent.
+  AV1, AAC, MP3, Opus, as the host does; H.264 and HEVC in Annex B, AV1's
+  in-band sequence headers and ADTS AAC are converted first), their
+  frames in presentation order; without one, only PCM audio decodes.
+  `VideoEncoder` encodes H.264 through a `browser.EncoderHost`. The
+  desktop app is both, the iOS app decodes. `VideoFrame` and `AudioData`
+  work in full (copyTo, canvas `drawImage`, `createImageBitmap`). No
+  `AudioEncoder`, and Web Audio is silent.
 
 ## License
 

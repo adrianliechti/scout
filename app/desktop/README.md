@@ -58,6 +58,12 @@ remain subject to the [developer settings](#developer).
 WebRTC and device access are separate, opt-in [Privacy settings](#privacy).
 Ordinary audio and video playback works with both turned off.
 
+WebCodecs decodes H.264, AAC, MP3 and Opus with the system's codecs, and
+encodes H.264. HEVC decodes on macOS. On Windows, HEVC, VP9 and AV1 need
+their extensions from the Microsoft Store; on macOS, VP9 and AV1 need a
+Mac that decodes them in hardware. `VideoDecoder.isConfigSupported` says
+what there is.
+
 Scout plays supported files and camera or microphone preview streams
 through `<audio>` and `<video>`. Capture uses AVFoundation on macOS and
 Media Foundation on Windows. Scout asks for camera and microphone access

@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/adrianliechti/go-shell"
+	"github.com/adrianliechti/scout/app/desktop/codecs"
 	"github.com/adrianliechti/scout/browser"
 )
 
@@ -60,8 +61,9 @@ func mediaPlayers() (*browser.VideoPlayer, *browser.AudioPlayer) {
 // mediaHost plays a tab's media (browser.MediaHost) in go-shell videos,
 // whose frames its native page shows where the page's video layers are.
 // Without a renderer, or where go-shell plays no video, the media play
-// silently.
+// silently. Its codecs.Host decodes and encodes for WebCodecs.
 type mediaHost struct {
+	codecs.Host
 	mu       sync.Mutex
 	renderer *shell.Renderer
 	players  map[int]*shell.Video
@@ -156,7 +158,10 @@ func (h *mediaHost) ClosePlayer(id int) {
 }
 
 // close closes the players still open (the tab closed).
-func (h *mediaHost) close() { h.move(nil) }
+func (h *mediaHost) close() {
+	h.move(nil)
+	h.Host.Close()
+}
 
 // move plays the media in another window from now on. A video belongs to
 // the renderer of one window: the page opens its players again

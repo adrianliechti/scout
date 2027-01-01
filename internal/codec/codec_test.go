@@ -95,3 +95,23 @@ func TestConfigs(t *testing.T) {
 		t.Errorf("OpusHead = % x", got)
 	}
 }
+
+// An hvcC rebuilt from its parameter sets is the one a muxer wrote, but for
+// what it may leave open (the segmentation and the frame rate).
+func TestHEVCConfig(t *testing.T) {
+	want := track(t, "hevc.mp4")
+	sets := HEVCParameterSets(want.Config)
+	got := HEVCConfig(sets[0], sets[1], sets[2])
+	if len(got) < 23 || !bytes.Equal(got[:13], want.Config[:13]) || !bytes.Equal(got[16:19], want.Config[16:19]) || got[21] != want.Config[21] {
+		t.Fatalf("HEVCConfig = % x\nwant % x", got, want.Config)
+	}
+	if again := HEVCParameterSets(got); !bytes.Equal(LengthPrefixed(again[1]), LengthPrefixed(sets[1])) || len(again[0]) != 1 || len(again[2]) != 1 {
+		t.Errorf("parameter sets = % x", again)
+	}
+	if s := HEVCStream(got); s.Width != want.Width || s.Height != want.Height || !s.ReorderKnown {
+		t.Errorf("HEVCStream = %+v, want %d×%d", s, want.Width, want.Height)
+	}
+	if HEVCConfig(nil, sets[1], sets[2]) != nil {
+		t.Error("HEVCConfig without a VPS")
+	}
+}

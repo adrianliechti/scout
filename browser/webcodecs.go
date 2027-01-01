@@ -3,9 +3,10 @@ package browser
 // WebCodecs decoding: media.js's VideoDecoder and AudioDecoder hand their
 // chunks to a decoder here, which gives them to the page's CodecHost (or
 // decodes PCM itself) and hands back VideoFrames and AudioData, the
-// frames in presentation order.
+// frames in presentation order. webcodecs_encoder.go encodes.
 
 import (
+	"bytes"
 	"encoding/binary"
 	"image"
 	"math"
@@ -29,8 +30,9 @@ import (
 // OpenDecoder first, CloseDecoder last. The methods must not block.
 type CodecHost interface {
 	// Decodes reports whether the host decodes a track's samples. Its
-	// Config may be missing: an H.264 stream whose parameter sets come
-	// with its key frames gets its avcC when the first one does.
+	// Config and size may be missing: a stream whose parameter sets come
+	// with its key frames (H.264 and H.265 in Annex B, AV1) gets them when
+	// the first one does.
 	Decodes(t MediaTrack) bool
 	// OpenDecoder opens a decoder for a track's samples, which reports
 	// to out.
@@ -57,6 +59,9 @@ type DecoderOutput interface {
 	Audio(a DecodedAudio)
 	// Skipped: a sample decoded to nothing to show or hear.
 	Skipped()
+	// Held: the decoder took a sample whose picture or audio comes later,
+	// and then doesn't count as another sample's.
+	Held()
 	// Flushed: the samples given before FlushDecoder are reported.
 	Flushed()
 	// Failed: the decoder can't go on (a decoding error).
@@ -68,6 +73,9 @@ type DecoderOutput interface {
 type DecodedPicture struct {
 	// Timestamp is its sample's PTS.
 	Timestamp int64
+	// Ordered: the decoder reports its pictures in presentation order, so
+	// the page holds none back.
+	Ordered bool
 	// Format is its pixels' VideoPixelFormat: NV12, I420, I420P10, BGRA...
 	Format string
 	// Width and Height are its coded size; Visible, unless empty, the
@@ -80,7 +88,8 @@ type DecodedPicture struct {
 	Planes  [][]byte
 	Strides []int
 	// Matrix, Primaries, Transfer and FullRange are its color space, as
-	// VideoColorSpace names them ("bt709", "smpte170m"...; "" unknown).
+	// VideoColorSpace names them ("bt709", "smpte170m"...). Without a
+	// Matrix, the page takes the range of the track.
 	Matrix, Primaries, Transfer string
 	FullRange                   bool
 }
@@ -103,32 +112,27 @@ const (
 	decodeAheadAudio = 16
 )
 
-var decoderSeq atomic.Int64
+var codecSeq atomic.Int64
 
 // How a decoder's chunks are converted for its host.
 const (
 	convNone   = iota
-	convAnnexB // H.264 Annex B: length-prefixed, the parameter sets as the avcC
+	convAnnexB // H.264 or H.265 in Annex B: length-prefixed, the parameter sets as the avcC or hvcC
+	convAV1    // the sequence header as the av1C
 	convADTS   // AAC in ADTS: raw, the header as the ES_Descriptor
 )
 
-// wcDecoder is a VideoDecoder's or AudioDecoder's decoder.
-type wcDecoder struct {
-	c       *Context
-	sink    *js.Object // media.js's: (type, ...args)
-	host    CodecHost
-	id      int
-	video   bool
-	track   MediaTrack
-	conv    int
-	open    bool // the host has the decoder open
-	reorder int  // pictures held back for presentation order
-	cfg     wcConfig
+// wcCodec is what a decoder and an encoder share: what they were given and
+// haven't reported, and what they say to media.js from the event loop.
+type wcCodec struct {
+	c     *Context
+	sink  *js.Object // media.js's: (type, ...args)
+	id    int
+	limit int // the inputs given ahead of what is reported
 
 	durations map[int64]int64
-	inflight  int  // samples given, not reported
+	inflight  int  // inputs given, not reported
 	busy      bool // saturated, as media.js knows
-	held      []heldPicture
 	flushes   []js.Value
 	closed    bool
 
@@ -136,6 +140,22 @@ type wcDecoder struct {
 	events []func()
 	posted bool
 	gone   bool
+}
+
+// wcDecoder is a VideoDecoder's or AudioDecoder's decoder.
+type wcDecoder struct {
+	wcCodec
+	host    CodecHost
+	video   bool
+	track   MediaTrack
+	conv    int
+	open    bool // the host has the decoder open
+	reorder int  // pictures held back for presentation order
+	guessed bool // reorder is a guess, to raise when a picture comes late
+	last    int64
+	late    int // samples held: what they decode to comes later
+	cfg     wcConfig
+	held    []heldPicture
 }
 
 type heldPicture struct {
@@ -165,6 +185,9 @@ func decoderTrack(video bool, cfg *js.Object) (t MediaTrack, conv int, reorder i
 		desc = append([]byte(nil), bytesOf(d)...)
 	}
 	t = MediaTrack{Codec: name, Timescale: 1_000_000}
+	// Without a description, or one that says how the stream reorders its
+	// pictures, a page that asks for low latency gets each at once.
+	t.LowLatency = jsGet(cfg, "optimizeForLatency").Truthy()
 	if video {
 		t.Kind = "video"
 		t.Width, t.Height = int(toInt(jsGet(cfg, "codedWidth"))), int(toInt(jsGet(cfg, "codedHeight")))
@@ -179,21 +202,27 @@ func decoderTrack(video bool, cfg *js.Object) (t MediaTrack, conv int, reorder i
 				return t, convAnnexB, 0, true
 			}
 			t.Config = desc
-			if sps, _ := codec.AVCParameterSets(desc); len(sps) > 0 {
-				reorder = codec.AVCReorder(sps[0])
-			}
+			reorder = t.parameters(false)
 			return t, convNone, reorder, true
 		case strings.HasPrefix(name, "hvc1.") || strings.HasPrefix(name, "hev1."):
-			if len(desc) < 23 {
-				return t, 0, 0, false // (Annex B HEVC: not yet)
+			t.Format, t.ConfigBox = "hvc1", "hvcC"
+			if len(desc) == 0 {
+				return t, convAnnexB, 0, true
 			}
-			t.Format, t.ConfigBox, t.Config = "hvc1", "hvcC", desc
-			return t, convNone, codec.HEVCReorder(desc), true
+			if len(desc) < 23 {
+				return t, 0, 0, false
+			}
+			t.Config = desc
+			reorder = t.parameters(false)
+			return t, convNone, reorder, true
 		case strings.HasPrefix(name, "vp09."):
 			if t.Config = codec.VPCC(name); t.Config == nil {
 				return t, 0, 0, false
 			}
 			t.Format, t.ConfigBox = "vp09", "vpcC"
+			c := t.Config
+			t.stream(codec.Stream{ReorderKnown: true, Color: codec.Color{Known: true,
+				Primaries: int(c[7]), Transfer: int(c[8]), Matrix: int(c[9]), Full: c[6]&1 != 0}}, false)
 			return t, convNone, 0, true
 		case name == "vp8":
 			t.Format = "vp08"
@@ -207,7 +236,7 @@ func decoderTrack(video bool, cfg *js.Object) (t MediaTrack, conv int, reorder i
 				c = desc
 			}
 			t.Format, t.ConfigBox, t.Config = "av01", "av1C", c
-			return t, convNone, 0, true
+			return t, convAV1, 0, true
 		}
 		return t, 0, 0, false
 	}
@@ -262,6 +291,48 @@ func decoderTrack(video bool, cfg *js.Object) (t MediaTrack, conv int, reorder i
 	return t, 0, 0, false
 }
 
+// parameters reads the parameter sets of a track's Config: it sets the
+// track's color space, and its size unless that is known and stays. It
+// returns how many pictures to hold back for presentation order.
+func (t *MediaTrack) parameters(resize bool) (reorder int) {
+	var st codec.Stream
+	switch t.Format {
+	case "avc1":
+		if sps, _ := codec.AVCParameterSets(t.Config); len(sps) > 0 {
+			st = codec.AVCStream(sps[0])
+		}
+	case "hvc1":
+		st = codec.HEVCStream(t.Config)
+	}
+	return t.stream(st, resize)
+}
+
+func (t *MediaTrack) stream(st codec.Stream, resize bool) (reorder int) {
+	if st.Width > 0 && st.Height > 0 && (resize || t.CodedWidth == 0) {
+		t.Width, t.Height, t.CodedWidth, t.CodedHeight = st.Width, st.Height, st.Width, st.Height
+	}
+	t.color = streamColor(st.Color)
+	t.FullRange = st.Color.Full
+	reorder = st.Reorder
+	if t.LowLatency && !st.ReorderKnown {
+		reorder = 0
+	}
+	t.Reordered = reorder > 0
+	return reorder
+}
+
+// streamColor names a stream's color space as VideoColorSpace does.
+func streamColor(c codec.Color) wcColorSpace {
+	out := wcColorSpace{full: c.Full}
+	if !c.Known {
+		return out
+	}
+	out.primaries = map[int]string{1: "bt709", 5: "bt470bg", 6: "smpte170m", 9: "bt2020", 12: "smpte432"}[c.Primaries]
+	out.transfer = map[int]string{1: "bt709", 6: "smpte170m", 8: "linear", 13: "iec61966-2-1", 16: "pq", 18: "hlg"}[c.Transfer]
+	out.matrix = map[int]string{0: "rgb", 1: "bt709", 5: "bt470bg", 6: "smpte170m", 9: "bt2020-ncl"}[c.Matrix]
+	return out
+}
+
 func hexCodec(s string, n int) bool {
 	if len(s) != n {
 		return false
@@ -287,6 +358,11 @@ func (c *Context) decoderHost(t MediaTrack) CodecHost {
 		return h
 	}
 	return nil
+}
+
+// reorders sets how many pictures the decoder holds back.
+func (d *wcDecoder) reorders(n int) {
+	d.reorder, d.guessed, d.last = n, n == 0 && d.video, math.MinInt64
 }
 
 func readConfig(cfg *js.Object) wcConfig {
@@ -323,21 +399,39 @@ func (c *Context) installWebCodecs(n *js.Object) {
 		}
 		return d
 	}
-	// codecSupported(kind, config): whether a decoder configuration is.
+	encoderOf := func(v js.Value) *wcEncoder {
+		e, _ := cvHost(v).(*wcEncoder)
+		if e == nil || e.closed {
+			return nil
+		}
+		return e
+	}
+	// codecSupported(kind, config): whether a configuration is, of a
+	// decoder (kind "video" or "audio") or an encoder ("video-encoder").
 	def("codecSupported", func(call *js.Call) js.Value {
 		cfg, ok := asObj(call.Arg(1))
 		if !ok {
 			return js.False
 		}
+		if call.String(0) == "video-encoder" {
+			ec, ok := encoderConfig(cfg)
+			return js.Bool(ok && c.encoderHost(ec.EncoderConfig) != nil)
+		}
 		t, _, _, ok := decoderTrack(call.String(0) == "video", cfg)
 		return js.Bool(ok && c.decoderHost(t) != nil)
 	})
-	// codecOpen(kind, config, sink): a decoder, or null for a
-	// configuration nobody decodes.
+	// codecOpen(kind, config, sink): a decoder or an encoder, or null for a
+	// configuration nobody decodes or encodes.
 	def("codecOpen", func(call *js.Call) js.Value {
 		cfg, ok1 := asObj(call.Arg(1))
 		sink, ok2 := asObj(call.Arg(2))
 		if !ok1 || !ok2 {
+			return js.Null
+		}
+		if call.String(0) == "video-encoder" {
+			if e := c.openEncoder(cfg, sink); e != nil {
+				return c.cvHandle(e)
+			}
 			return js.Null
 		}
 		video := call.String(0) == "video"
@@ -346,19 +440,26 @@ func (c *Context) installWebCodecs(n *js.Object) {
 		if !ok || host == nil {
 			return js.Null
 		}
-		d := &wcDecoder{c: c, sink: sink, host: host, id: int(decoderSeq.Add(1)), video: video, track: t, conv: conv,
-			reorder: reorder, cfg: readConfig(cfg), durations: map[int64]int64{}}
+		limit := decodeAheadAudio
+		if video {
+			limit = decodeAheadVideo
+		}
+		d := &wcDecoder{wcCodec: wcCodec{c: c, sink: sink, id: int(codecSeq.Add(1)), limit: limit, durations: map[int64]int64{}},
+			host: host, video: video, track: t, conv: conv, cfg: readConfig(cfg)}
+		d.reorders(reorder)
 		if conv == convNone { // (the others with their first key frame)
-			d.open = true
-			host.OpenDecoder(d.id, t, wcOutput{d})
+			d.reopen()
 		}
 		return c.cvHandle(d)
 	})
-	// codecConfigure(decoder, config): configures a configured decoder
-	// anew; false when nobody decodes the configuration.
+	// codecConfigure(codec, config): configures a configured decoder or
+	// encoder anew; false when nobody takes the configuration.
 	def("codecConfigure", func(call *js.Call) js.Value {
-		d := decoderOf(call.Arg(0))
 		cfg, ok := asObj(call.Arg(1))
+		if e := encoderOf(call.Arg(0)); e != nil {
+			return js.Bool(ok && e.configure(cfg))
+		}
+		d := decoderOf(call.Arg(0))
 		if d == nil || !ok {
 			return js.False
 		}
@@ -373,14 +474,12 @@ func (c *Context) installWebCodecs(n *js.Object) {
 			}
 			d.host, d.open = host, false
 		}
-		d.track, d.conv, d.reorder, d.cfg = t, conv, reorder, readConfig(cfg)
-		switch {
-		case conv != convNone: // (with the next key frame's configuration)
-		case d.open:
-			d.host.ReformatDecoder(d.id, t)
-		default:
-			d.open = true
-			d.host.OpenDecoder(d.id, t, wcOutput{d})
+		d.track, d.conv, d.cfg = t, conv, readConfig(cfg)
+		d.reorders(reorder)
+		if conv != convNone {
+			d.track.Config = nil // (the next key frame has it)
+		} else {
+			d.reopen()
 		}
 		return js.True
 	})
@@ -401,21 +500,47 @@ func (c *Context) installWebCodecs(n *js.Object) {
 		if msg := d.prepare(&s); msg != "" {
 			return js.Str(msg)
 		}
-		d.inflight++
-		if d.inflight >= d.ahead() {
-			d.busy = true
-		}
+		d.given()
 		d.host.Decode(d.id, s)
 		return js.Undefined
 	})
-	// codecBusy(decoder): saturated (it says "ready" when it no longer is).
+	// codecEncode(encoder, frame, visible, display space, timestamp,
+	// duration, key): gives it a frame's visible rectangle [x, y, w, h].
+	def("codecEncode", func(call *js.Call) js.Value {
+		e, fr := encoderOf(call.Arg(0)), vfHost(call.Arg(1))
+		cs, ok := asObj(call.Arg(3))
+		if e == nil || fr == nil || !ok {
+			return js.Undefined
+		}
+		v := ints(call.Arg(2))
+		if len(v) != 4 {
+			return js.Undefined
+		}
+		e.encode(fr, image.Rect(v[0], v[1], v[0]+v[2], v[1]+v[3]), cs, toInt(call.Arg(4)), call.Arg(5), call.Bool(6))
+		return js.Undefined
+	})
+	// codecDrained(encoder): whether what it was given is out. Otherwise it
+	// flushes, and says "ready" once it is.
+	def("codecDrained", func(call *js.Call) js.Value {
+		e := encoderOf(call.Arg(0))
+		return js.Bool(e == nil || e.drain())
+	})
+	// codecBusy(codec): saturated (it says "ready" when it no longer is).
 	def("codecBusy", func(call *js.Call) js.Value {
+		if e := encoderOf(call.Arg(0)); e != nil {
+			return js.Bool(e.busy)
+		}
 		d := decoderOf(call.Arg(0))
 		return js.Bool(d != nil && d.busy)
 	})
-	// codecFlush(decoder, token): it says "flushed" with token once what
+	// codecFlush(codec, token): it says "flushed" with token once what
 	// it was given is out.
 	def("codecFlush", func(call *js.Call) js.Value {
+		if e := encoderOf(call.Arg(0)); e != nil {
+			e.flushes = append(e.flushes, call.Arg(1))
+			e.host.FlushEncoder(e.id)
+			return js.Undefined
+		}
 		d := decoderOf(call.Arg(0))
 		if d == nil {
 			return js.Undefined
@@ -428,20 +553,16 @@ func (c *Context) installWebCodecs(n *js.Object) {
 		}
 		return js.Undefined
 	})
-	// codecClose(decoder): closes it; it says nothing more.
+	// codecClose(codec): closes it; it says nothing more.
 	def("codecClose", func(call *js.Call) js.Value {
+		if e := encoderOf(call.Arg(0)); e != nil {
+			e.close()
+		}
 		if d := decoderOf(call.Arg(0)); d != nil {
 			d.close()
 		}
 		return js.Undefined
 	})
-}
-
-func (d *wcDecoder) ahead() int {
-	if d.video {
-		return decodeAheadVideo
-	}
-	return decodeAheadAudio
 }
 
 // prepare converts a sample for the host, opening the decoder or
@@ -451,36 +572,52 @@ func (d *wcDecoder) prepare(s *MediaSample) string {
 	case convAnnexB:
 		if !codec.IsAnnexB(s.Data) {
 			if !d.open {
-				return "A key frame is required to have SPS and PPS."
+				return d.needsSets()
 			}
 			return ""
 		}
-		var sps, pps, rest [][]byte
+		var vps, sps, pps, rest [][]byte
+		hevc := d.track.Format == "hvc1"
 		for _, u := range codec.SplitAnnexB(s.Data) {
-			switch u[0] & 0x1F {
-			case 7:
+			typ := int(u[0] & 0x1F)
+			if hevc {
+				typ = int(u[0] >> 1 & 0x3F)
+			}
+			switch {
+			case hevc && typ == 32:
+				vps = append(vps, u)
+			case hevc && typ == 33 || !hevc && typ == 7:
 				sps = append(sps, u)
-			case 8:
+			case hevc && typ == 34 || !hevc && typ == 8:
 				pps = append(pps, u)
-			case 9: // access unit delimiter
+			case hevc && typ == 35 || !hevc && typ == 9: // access unit delimiter
 			default:
 				rest = append(rest, u)
 			}
 		}
-		if cfg := codec.AVCConfig(sps, pps); cfg != nil && string(cfg) != string(d.track.Config) {
+		cfg := codec.AVCConfig(sps, pps)
+		if hevc {
+			cfg = codec.HEVCConfig(vps, sps, pps)
+		}
+		if cfg != nil && !bytes.Equal(cfg, d.track.Config) {
 			d.track.Config = cfg
-			d.reorder = codec.AVCReorder(sps[0])
-			if d.open {
-				d.host.ReformatDecoder(d.id, d.track)
-			} else {
-				d.open = true
-				d.host.OpenDecoder(d.id, d.track, wcOutput{d})
-			}
+			d.reorders(d.track.parameters(true))
+			d.reopen()
 		}
 		if !d.open {
-			return "A key frame is required to have SPS and PPS."
+			return d.needsSets()
 		}
 		s.Data = codec.LengthPrefixed(rest)
+	case convAV1:
+		cfg, data, stream := codec.AV1Sample(s.Data)
+		if s.Sync && (cfg != nil && !bytes.Equal(cfg, d.track.Config) || !d.open) {
+			if cfg != nil {
+				d.track.Config = cfg
+				d.track.stream(stream, true)
+			}
+			d.reopen()
+		}
+		s.Data = data
 	case convADTS:
 		asc, payload, ok := codec.ADTS(s.Data)
 		if !ok {
@@ -489,34 +626,60 @@ func (d *wcDecoder) prepare(s *MediaSample) string {
 			}
 			return ""
 		}
-		if cfg := codec.ESDescriptor(asc); string(cfg) != string(d.track.Config) {
+		if cfg := codec.ESDescriptor(asc); !bytes.Equal(cfg, d.track.Config) {
 			d.track.Config = cfg
-			if d.open {
-				d.host.ReformatDecoder(d.id, d.track)
-			} else {
-				d.open = true
-				d.host.OpenDecoder(d.id, d.track, wcOutput{d})
-			}
+			d.reopen()
 		}
 		s.Data = payload
 	}
 	return ""
 }
 
+func (d *wcDecoder) needsSets() string {
+	if d.track.Format == "hvc1" {
+		return "A key frame is required to have VPS, SPS and PPS."
+	}
+	return "A key frame is required to have SPS and PPS."
+}
+
+// reopen has the host take the track's new configuration, opening the
+// decoder with the first.
+func (d *wcDecoder) reopen() {
+	if d.open {
+		d.host.ReformatDecoder(d.id, d.track)
+		return
+	}
+	d.open = true
+	d.host.OpenDecoder(d.id, d.track, wcOutput{d})
+}
+
 func (d *wcDecoder) close() {
-	d.closed = true
-	d.mu.Lock()
-	d.gone, d.events = true, nil
-	d.mu.Unlock()
+	d.end()
 	if d.open {
 		d.open = false
 		d.host.CloseDecoder(d.id)
 	}
-	d.held, d.flushes = nil, nil
+	d.held = nil
+}
+
+// end stops a codec from saying anything more.
+func (d *wcCodec) end() {
+	d.closed, d.flushes = true, nil
+	d.mu.Lock()
+	d.gone, d.events = true, nil
+	d.mu.Unlock()
+}
+
+// given counts an input given to the host.
+func (d *wcCodec) given() {
+	d.inflight++
+	if d.inflight >= d.limit {
+		d.busy = true
+	}
 }
 
 // post runs fn on the event loop, after what was posted before.
-func (d *wcDecoder) post(fn func()) {
+func (d *wcCodec) post(fn func()) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.gone {
@@ -525,11 +688,11 @@ func (d *wcDecoder) post(fn func()) {
 	d.events = append(d.events, fn)
 	if !d.posted {
 		d.posted = true
-		d.c.post(d.drain)
+		d.c.post(d.deliver)
 	}
 }
 
-func (d *wcDecoder) drain() {
+func (d *wcCodec) deliver() {
 	d.mu.Lock()
 	events := d.events
 	d.events, d.posted = nil, false
@@ -542,7 +705,7 @@ func (d *wcDecoder) drain() {
 	}
 }
 
-func (d *wcDecoder) say(typ string, args ...js.Value) {
+func (d *wcCodec) say(typ string, args ...js.Value) {
 	if d.closed || d.c.disposed {
 		return
 	}
@@ -551,23 +714,67 @@ func (d *wcDecoder) say(typ string, args ...js.Value) {
 	}
 }
 
-// reported counts a sample reported, and says when the decoder is no
-// longer saturated.
-func (d *wcDecoder) reported() {
+// reported counts an input reported, and says when the codec is no longer
+// saturated.
+func (d *wcCodec) reported() {
 	if d.inflight > 0 {
 		d.inflight--
 	}
-	if d.busy && d.inflight < d.ahead() {
+	if d.busy && d.inflight < d.limit {
 		d.busy = false
 		d.say("ready")
 	}
 }
 
-func (d *wcDecoder) picture(p DecodedPicture) {
+// colors completes a picture's color space: what the page configured goes
+// before what the host says, and that before the stream's headers.
+func (d *wcDecoder) colors(p *DecodedPicture) {
+	if f := vfFormats[p.Format]; f != nil && f.rgb {
+		p.FullRange = true
+		return
+	}
+	first := func(names ...string) string {
+		for _, n := range names {
+			if n != "" {
+				return n
+			}
+		}
+		return ""
+	}
+	if p.Matrix == "" {
+		p.FullRange = d.track.FullRange
+	}
+	if d.cfg.fullRange != nil {
+		p.FullRange = *d.cfg.fullRange
+	}
+	p.Matrix = first(d.cfg.matrix, p.Matrix, d.track.color.matrix)
+	p.Primaries = first(d.cfg.primaries, p.Primaries, d.track.color.primaries)
+	p.Transfer = first(d.cfg.transfer, p.Transfer, d.track.color.transfer)
+}
+
+// arrived counts a picture or audio that came: a held sample's, or that of
+// the sample given last.
+func (d *wcDecoder) arrived() {
+	if d.late > 0 {
+		d.late--
+		return
+	}
 	d.reported()
+}
+
+func (d *wcDecoder) picture(p DecodedPicture) {
+	d.arrived()
+	d.colors(&p)
 	fr := pictureFrame(p)
 	if fr == nil {
 		return
+	}
+	if p.Ordered {
+		d.emit(heldPicture{fr, p})
+		return
+	}
+	if d.guessed && p.Timestamp < d.last && d.reorder < 16 {
+		d.reorder++ // the stream does reorder its pictures
 	}
 	i := sort.Search(len(d.held), func(i int) bool { return d.held[i].p.Timestamp > p.Timestamp })
 	d.held = append(d.held, heldPicture{})
@@ -581,11 +788,17 @@ func (d *wcDecoder) picture(p DecodedPicture) {
 }
 
 func (d *wcDecoder) flushed() {
+	d.late, d.last = 0, math.MinInt64
 	for len(d.held) > 0 && !d.closed {
 		h := d.held[0]
 		d.held = d.held[1:]
 		d.emit(h)
 	}
+	d.flushDone()
+}
+
+// flushDone says that the first flush asked for is done.
+func (d *wcCodec) flushDone() {
 	if len(d.flushes) > 0 {
 		tok := d.flushes[0]
 		d.flushes = d.flushes[1:]
@@ -596,6 +809,7 @@ func (d *wcDecoder) flushed() {
 // emit gives media.js a picture as a VideoFrame's arguments.
 func (d *wcDecoder) emit(h heldPicture) {
 	p, fr := h.p, h.fr
+	d.last = max(d.last, p.Timestamp)
 	vis := p.Visible
 	if vis.Empty() {
 		vis = image.Rect(0, 0, fr.w, fr.h)
@@ -632,26 +846,14 @@ func (d *wcDecoder) emit(h heldPicture) {
 		}
 		return js.Null
 	}
-	rgb := vfFormats[p.Format].rgb
-	def := wcConfig{matrix: "bt709", primaries: "bt709", transfer: "bt709"}
-	if rgb {
-		def = wcConfig{matrix: "rgb", primaries: "bt709", transfer: "iec61966-2-1"}
+	def := wcColorSpace{matrix: "bt709", primaries: "bt709", transfer: "bt709"}
+	if vfFormats[p.Format].rgb {
+		def = wcColorSpace{matrix: "rgb", primaries: "bt709", transfer: "iec61966-2-1"}
 	}
-	cfg := d.cfg
-	first := func(a, b string) string {
-		if a != "" {
-			return a
-		}
-		return b
-	}
-	_ = cs.Set("matrix", pick(first(p.Matrix, cfg.matrix), def.matrix, enumsMatrix))
-	_ = cs.Set("primaries", pick(first(p.Primaries, cfg.primaries), def.primaries, enumsPrimaries))
-	_ = cs.Set("transfer", pick(first(p.Transfer, cfg.transfer), def.transfer, enumsTransfer))
-	full := p.FullRange || rgb
-	if p.Matrix == "" && cfg.fullRange != nil {
-		full = *cfg.fullRange
-	}
-	_ = cs.Set("fullRange", js.Bool(full))
+	_ = cs.Set("matrix", pick(p.Matrix, def.matrix, enumsMatrix))
+	_ = cs.Set("primaries", pick(p.Primaries, def.primaries, enumsPrimaries))
+	_ = cs.Set("transfer", pick(p.Transfer, def.transfer, enumsTransfer))
+	_ = cs.Set("fullRange", js.Bool(p.FullRange))
 	ints := func(v ...int) js.Value {
 		vals := make([]js.Value, len(v))
 		for i, x := range v {
@@ -701,7 +903,7 @@ func pictureFrame(p DecodedPicture) *vfFrame {
 }
 
 func (d *wcDecoder) audio(a DecodedAudio) {
-	d.reported()
+	d.arrived()
 	if a.Channels <= 0 || len(a.Data) < a.Channels || a.SampleRate <= 0 {
 		return
 	}
@@ -720,7 +922,13 @@ type wcOutput struct{ d *wcDecoder }
 func (o wcOutput) Picture(p DecodedPicture) { o.d.post(func() { o.d.picture(p) }) }
 func (o wcOutput) Audio(a DecodedAudio)     { o.d.post(func() { o.d.audio(a) }) }
 func (o wcOutput) Skipped()                 { o.d.post(o.d.reported) }
-func (o wcOutput) Flushed()                 { o.d.post(o.d.flushed) }
+func (o wcOutput) Held() {
+	o.d.post(func() {
+		o.d.late++
+		o.d.reported()
+	})
+}
+func (o wcOutput) Flushed() { o.d.post(o.d.flushed) }
 func (o wcOutput) Failed(reason string) {
 	o.d.post(func() {
 		if reason == "" {
