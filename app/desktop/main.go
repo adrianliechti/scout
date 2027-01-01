@@ -62,7 +62,7 @@ func desktop(args []string) shell.Options {
 			{Title: "New Tab", Command: "new", Key: "t"},
 			{Title: "New Window", Command: "window", Key: "n"},
 			{Title: "New Private Window", Command: "private-window", Key: "n", Shift: true},
-			{Title: "Close Tab", Command: "close", Key: "w", Disabled: true},
+			{Title: "Close Tab", Command: "close", Key: "w"},
 			{Title: "Reopen Closed Tab", Command: "reopen", Key: "t", Shift: true, Disabled: true},
 			{Separator: true},
 			{Title: "Open Location…", Command: "address", Key: "l"},

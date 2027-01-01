@@ -321,8 +321,8 @@ authenticated loopback server. Tabs share cookies and storage through
 one `browser.Browser`, with separate history, scroll positions and
 inspectors. Tabs in private windows use a separate browser. A hidden tab
 stops painting. Closing its socket releases the page. Closing the last
-web page opens the start page. When the only tab is blank or on the
-start page, its close button disappears and Close Tab is disabled.
+web page opens the Start Page. If the only tab shows the Start Page or
+a blank page, closing it closes the window.
 
 [`main.go`](main.go) gives the `browser.Browser` an HTTP cache on disk
 (`browser.DirCache`) in `Scout/http` under the user's cache directory, so

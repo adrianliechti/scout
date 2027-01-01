@@ -334,7 +334,6 @@ func (a *app) otherWindows(window string) []otherWindow {
 // (from 0) of Tabs.
 type tabMenu struct {
 	At, Tabs int
-	Closable bool // (the only tab, on the start page, isn't)
 }
 
 // postTabMenu shows the context menu of a tab, and answers with the command
@@ -367,7 +366,7 @@ func tabMenuItems(m tabMenu, others []otherWindow, windows bool) []shell.MenuIte
 	}
 	return addIcons(append(menu,
 		shell.MenuItem{Separator: true},
-		shell.MenuItem{Title: label("Close Tab", "Close tab"), Command: "close", Disabled: !m.Closable},
+		shell.MenuItem{Title: label("Close Tab", "Close tab"), Command: "close"},
 		shell.MenuItem{Title: label("Close Other Tabs", "Close other tabs"), Command: "close-others", Disabled: m.Tabs < 2},
 		shell.MenuItem{Title: label("Close Tabs to the Right", "Close tabs to the right"), Command: "close-right", Disabled: m.At >= m.Tabs-1},
 	))

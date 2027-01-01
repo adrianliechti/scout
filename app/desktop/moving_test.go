@@ -322,9 +322,9 @@ func TestTabMenuItems(t *testing.T) {
 		others []otherWindow
 		want   string
 	}{
-		{tabMenu{At: 0, Tabs: 1}, nil, "new-right reload duplicate - (move-new) - (close) (close-others) (close-right)"},
-		{tabMenu{At: 0, Tabs: 3, Closable: true}, others, "new-right reload duplicate - move-new move: move:2 - close close-others close-right"},
-		{tabMenu{At: 2, Tabs: 3, Closable: true}, nil, "new-right reload duplicate - move-new - close close-others (close-right)"},
+		{tabMenu{At: 0, Tabs: 1}, nil, "new-right reload duplicate - (move-new) - close (close-others) (close-right)"},
+		{tabMenu{At: 0, Tabs: 3}, others, "new-right reload duplicate - move-new move: move:2 - close close-others close-right"},
+		{tabMenu{At: 2, Tabs: 3}, nil, "new-right reload duplicate - move-new - close close-others (close-right)"},
 	} {
 		if got := list(tabMenuItems(tc.menu, tc.others, false)); got != tc.want {
 			t.Errorf("%+v: %s, want %s", tc.menu, got, tc.want)

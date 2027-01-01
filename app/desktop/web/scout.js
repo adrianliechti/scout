@@ -44,8 +44,7 @@ class Tab {
     this.button.setAttribute('aria-selected', 'false');
     this.button.tabIndex = -1;
     this.button.onclick = () => activate(this);
-    this.closeButton = this.item.querySelector('.close');
-    this.closeButton.onclick = () => closeTab(this);
+    this.item.querySelector('.close').onclick = () => closeTab(this);
     this.item.onauxclick = e => { if (e.button === 1) closeTab(this); };
     this.button.onkeydown = e => {
       let i = tabs.indexOf(this);
@@ -336,10 +335,7 @@ function newTab(text, { background = false, opener = null, origin = '', sandbox 
   tabs.splice(i, 0, tab);
   document.querySelector('main').append(tab.panel);
   if (moved?.Inspector) tab.toggleInspector();
-  if (background) {
-    updateCloseButtons();
-    return tab;
-  }
+  if (background) return tab;
   activate(tab);
   if (!text) bar.focus(false);
   return tab;
@@ -415,7 +411,6 @@ function openSettings() {
   header.inert = nav.inert = true;
   if (titleBar.length) nativeBar.postMessage('focus');
   active.send('cover', { Modal: true });
-  updateCloseButtons();
   settingsFrame.contentWindow.focusSettings?.();
 }
 
@@ -427,7 +422,6 @@ function closeSettings() {
   header.inert = nav.inert = false;
   settings.close();
   active.send('cover', { Modal: false });
-  updateCloseButtons();
   // close() normally restores focus, for example to an open Find field.
   if (document.activeElement === document.body || document.activeElement === settingsFrame) active.focus();
 }
@@ -467,20 +461,15 @@ function zoom(tab, step) {
   toolbar();
 }
 
-// Closing the only start page would just replace it with another one.
-// The engine shows an empty address for both it and about:blank.
-function canClose(tab) {
-  return tabs.length > 1 || !!tab.loc.URL;
-}
-
-function updateCloseButtons() {
-  for (const tab of tabs) tab.closeButton.hidden = !canClose(tab);
-  dispatchEvent(new CustomEvent('shell:command-state', { detail: { command: 'close', enabled: settings.open || canClose(active) } }));
+function closeWindow() {
+  return fetch('/window' + here, { method: 'DELETE' }).then(r => r.ok, () => false);
 }
 
 function closeTab(tab) {
   const i = tabs.indexOf(tab);
-  if (i < 0 || !canClose(tab)) return;
+  if (i < 0) return;
+  // The Start Page and about:blank both have an empty address.
+  if (tabs.length === 1 && !tab.loc.URL) return closeWindow();
   if (tab.loc.URL && !privateWindow) {
     closed.push({ url: tab.loc.URL, sandbox: tab.sandbox, at: i });
     if (closed.length > 25) closed.shift();
@@ -498,7 +487,7 @@ function remove(tab) {
   tab.socket.close();
   tab.item.remove();
   tab.panel.remove();
-  if (active !== tab) return updateCloseButtons();
+  if (active !== tab) return;
   if (tabs.length) activate(tabs[i] ?? tabs[i - 1]);
   else newTab('');
 }
@@ -630,8 +619,7 @@ async function move(tab, to) {
   // The user can open or close tabs while the other window takes this one.
   if (!last || !tabs.includes(tab)) return;
   if (tabs.length > 1) return remove(tab);
-  const closed = await fetch('/window' + here, { method: 'DELETE' }).catch(() => null);
-  if (!closed?.ok) remove(tab);
+  if (!await closeWindow()) remove(tab);
 }
 
 // detach gives a tab a window of its own, at a place on the screen if there
@@ -648,7 +636,7 @@ function take(state, at) {
 }
 
 async function tabMenu(tab) {
-  const state = JSON.stringify({ At: tabs.indexOf(tab), Tabs: tabs.length, Closable: canClose(tab) });
+  const state = JSON.stringify({ At: tabs.indexOf(tab), Tabs: tabs.length });
   const command = await request('/tab-menu' + here, state).then(r => r.text(), () => '');
   const i = tabs.indexOf(tab);
   if (i < 0) return;
@@ -666,7 +654,6 @@ async function tabMenu(tab) {
 
 function toolbar() {
   const loc = active.loc;
-  updateCloseButtons();
   const app = privateWindow ? 'Scout Private' : 'Scout';
   document.title = active.title === 'Scout' ? app : active.title + ' – ' + app;
   tell?.({ Title: active.title });
