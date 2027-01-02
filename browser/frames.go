@@ -269,6 +269,7 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 	}
 	if !f.creating {
 		f.page.emit(FrameEvent{Kind: FrameCommitted, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID, Context: nc})
+		nc.showNotes(res.notes)
 	}
 	return nc
 }

@@ -58,6 +58,7 @@ type httpCache struct {
 	size         int64
 	inflight     map[string]cacheFlight // the requests that fetch an entry
 	revalidating map[string]bool        // the entries revalidated in the background
+	forgotten    map[string]time.Time   // when forget was called, by cacheWhere
 
 	ctx    context.Context // canceled when the browser closes (close)
 	cancel context.CancelFunc
@@ -70,8 +71,9 @@ type cacheFlight struct {
 }
 
 type cacheIndexEntry struct {
-	size int64
-	used time.Time
+	size  int64
+	used  time.Time
+	where string // cacheWhere, "" for a file of an earlier run until forget needs it
 }
 
 // defaultCacheSize is the size of the HTTP cache unless
@@ -137,10 +139,13 @@ func cachePartition(r resourceRequest) string {
 	}
 	site := u.Scheme + "://" + registrable(u.Hostname())
 	if r.noCookie {
-		site += " _cn" // (credentialless)
+		site += credentialless
 	}
 	return site
 }
+
+// credentialless ends the partition of responses to requests without cookies.
+const credentialless = " _cn"
 
 var errCacheMiss = errors.New("only-if-cached: not in the cache")
 
@@ -278,11 +283,11 @@ func (c *httpCache) roundTrip(req *http.Request, cr cacheRequest, next http.Roun
 		_, noCache := reqCC["no-cache"]
 		fresh := !noCache && cr.mode != "no-cache" && stored.fresh(now, reqCC)
 		if fresh || cr.mode == "force-cache" || cr.mode == "only-if-cached" {
-			c.remember(name, stored.fileSize)
+			c.remember(name, stored, stored.fileSize)
 			return stored.response(req), nil
 		}
 		if cr.prefetch == nil && cr.mode == "" && len(reqCC) == 0 && stored.staleWhileRevalidate(now) {
-			c.remember(name, stored.fileSize)
+			c.remember(name, stored, stored.fileSize)
 			res := stored.response(req)
 			c.revalidate(req, name, key, stored, next)
 			return res, nil
@@ -607,21 +612,119 @@ func storable(res *http.Response) bool {
 func (c *httpCache) store(name string, s *storedResponse) {
 	size, err := s.write(c.fsys, name)
 	if err == nil {
-		c.remember(name, size)
+		c.remember(name, s, size)
 	}
 }
 
 // remember accounts for a hit or replacement. Both paths know the file
 // size, even if the directory scan has yet to reach this entry.
-func (c *httpCache) remember(name string, size int64) {
+func (c *httpCache) remember(name string, s *storedResponse, size int64) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.loadIndex()
-	c.size += size - c.index[name].size
-	c.index[name] = cacheIndexEntry{size: size, used: time.Now()}
+	e := c.index[name]
+	if e.where == "" {
+		e.where = cacheWhere(s.Key)
+	}
+	if at, ok := c.forgotten[e.where]; ok && !s.RequestTime.After(at) {
+		c.mu.Unlock()
+		c.remove(name) // (asked for before)
+		return
+	}
+	defer c.mu.Unlock()
+	c.size += size - e.size
+	e.size, e.used = size, time.Now()
+	c.index[name] = e
 	if c.scanning == nil {
 		c.evict(name)
 	}
+}
+
+// cacheWhere is the partition and origin of the entry with a key, with or
+// without cookies.
+func cacheWhere(key string) string {
+	if i := strings.LastIndexByte(key, ' '); i >= 0 {
+		if u, err := url.Parse(key[i+1:]); err == nil {
+			return strings.TrimSuffix(key[:i], credentialless) + " " + urlOrigin(u)
+		}
+	}
+	return "-"
+}
+
+// forget removes an origin's entries in the partitions. A response to a
+// request that is on its way is not stored (Clear-Site-Data).
+func (c *httpCache) forget(origin string, partitions ...string) {
+	where := make([]string, 0, len(partitions))
+	for _, p := range partitions {
+		where = append(where, strings.TrimSuffix(p, credentialless)+" "+origin)
+	}
+	c.mu.Lock()
+	if c.forgotten == nil {
+		c.forgotten = map[string]time.Time{}
+	}
+	now := time.Now()
+	for _, w := range where {
+		c.forgotten[w] = now
+	}
+	c.loadIndex()
+	for c.scanning != nil {
+		done := c.scanning
+		c.mu.Unlock()
+		<-done
+		c.mu.Lock()
+	}
+	var old []string
+	for name, e := range c.index {
+		if e.where == "" {
+			old = append(old, name)
+		}
+	}
+	c.mu.Unlock()
+	found := make([]string, len(old))
+	for i, name := range old {
+		found[i] = cacheWhere(c.readKey(name))
+	}
+	c.mu.Lock()
+	for i, name := range old {
+		if e, ok := c.index[name]; ok {
+			e.where = found[i]
+			c.index[name] = e
+		}
+	}
+	var gone []string
+	for name, e := range c.index {
+		if slices.Contains(where, e.where) {
+			gone = append(gone, name)
+		}
+	}
+	c.mu.Unlock()
+	for _, name := range gone {
+		c.remove(name)
+	}
+}
+
+// readKey is the key of the entry in a file ("" if it has none), read without
+// the body.
+func (c *httpCache) readKey(name string) string {
+	f, err := c.fsys.Open(name)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	head := make([]byte, len(cacheMagic)+4)
+	if _, err := io.ReadFull(f, head); err != nil || string(head[:len(cacheMagic)]) != cacheMagic {
+		return ""
+	}
+	n := binary.BigEndian.Uint32(head[len(cacheMagic):])
+	if n > 1<<20 {
+		return ""
+	}
+	meta := make([]byte, n)
+	if _, err := io.ReadFull(f, meta); err != nil {
+		return ""
+	}
+	var s struct{ Key string }
+	_ = json.Unmarshal(meta, &s)
+	return s.Key
 }
 
 func (c *httpCache) evict(name string) {

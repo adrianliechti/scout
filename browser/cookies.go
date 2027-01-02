@@ -596,6 +596,20 @@ func (j *CookieJar) Clear() {
 	j.edits++
 }
 
+// clearSite removes the cookies of the site that host belongs to: its
+// registrable domain, or the host itself if it has none.
+func (j *CookieJar) clearSite(host string) {
+	site := registrable(strings.ToLower(host))
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for k, r := range j.recs {
+		if registrable(r.Domain) == site {
+			delete(j.recs, k)
+			j.edits++
+		}
+	}
+}
+
 // persistent returns the cookies a profile keeps across runs, those with
 // an expiry that has not passed, in creation order, and the count of
 // edits they reflect.
@@ -678,15 +692,21 @@ type cookieRequest struct {
 	omit bool
 	own  string
 	site *cookieSite // samesite.go
+	// notes gets what the console should know of the response. Without it,
+	// the response can't clear data (clear_site_data.go).
+	notes *consoleNotes
 }
 
 type cookieRequestKey struct{}
 
 // cookies returns ctx for r and its redirects.
 func (r *resourceRequest) cookies(ctx context.Context) context.Context {
-	c := &cookieRequest{omit: r.noCookie, own: r.ownCookies, site: r.site}
+	c := &cookieRequest{omit: r.noCookie, own: r.ownCookies, site: r.site, notes: &consoleNotes{}}
 	if c.site == nil && r.client != nil {
 		c.site = &r.client.cookies
+	}
+	if r.mode != "navigate" {
+		c.notes.client = cmp.Or(r.client, r.owner)
 	}
 	return context.WithValue(ctx, cookieRequestKey{}, c)
 }

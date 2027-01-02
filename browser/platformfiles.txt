@@ -12,7 +12,7 @@ N.realmDecoders CryptoKey:wec
 lazy idb.js
 reads Array ArrayBuffer Blob DOMException Date ErrorEvent Event EventTarget File JSON Map Math Number Object Promise Set String Symbol TypeError Uint8Array WeakMap setTimeout structuredClone
 window IDBFactory:wc IDBRequest:wc IDBOpenDBRequest:wc IDBDatabase:wc IDBTransaction:wc IDBObjectStore:wc IDBIndex:wc IDBCursor:wc IDBCursorWithValue:wc IDBKeyRange:wc IDBVersionChangeEvent:wc IDBRecord:wc DOMStringList:wc indexedDB:aec
-N stringList:wec
+N stringList:wec idbCleared:wec
 lazy urlpattern.js
 reads Array Object RegExp String Symbol TypeError
 window URLPattern:wc

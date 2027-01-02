@@ -902,7 +902,7 @@ func TestDiskCachePendingIndex(t *testing.T) {
 			t.Errorf("cache hit: %+v", stored)
 			return
 		}
-		c.remember(hit, stored.fileSize)
+		c.remember(hit, stored, stored.fileSize)
 		<-blocked.started
 		c.remove(removed)
 		c.store(changed, &storedResponse{Key: "k", body: []byte("replacement"), BodySize: 11})

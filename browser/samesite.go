@@ -3,6 +3,7 @@ package browser
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -25,6 +26,26 @@ type cookieSite struct {
 	// top is set for a navigation of a page itself, whose site for cookies
 	// is that of the URL it goes to, through every redirect.
 	top bool
+	// above is the site of the page in the address bar, whatever is in
+	// between ("" for a navigation of the page itself).
+	above string
+}
+
+// topSite is the site of the page that a request to u is for.
+func (s *cookieSite) topSite(u *url.URL) string {
+	if s == nil || s.top || s.above == "" {
+		return siteOf(u)
+	}
+	return s.above
+}
+
+// storageKey is the storage key that u's origin has there (Context.storageKey).
+func (s *cookieSite) storageKey(u *url.URL) string {
+	site := siteOf(u)
+	if s == nil || s.top || s.party == site && s.topSite(u) == site {
+		return urlOrigin(u)
+	}
+	return urlOrigin(u) + " ^" + s.topSite(u)
 }
 
 // siteUse is how close to its site a request is.
@@ -119,6 +140,14 @@ func (c *Context) joinSite(f *frame, owner *cookieSite) {
 	if site == "null" || owner != nil && owner.party != site {
 		s.party = ""
 	}
+	s.above = site
+	if owner != nil {
+		s.above = owner.above
+	} else if c.worker != nil && c.worker.service != nil {
+		if _, top, ok := strings.Cut(c.storageKey(), " ^"); ok {
+			s.above = top
+		}
+	}
 	c.cookies = s
 	c.joinStorage()
 }
@@ -145,7 +174,7 @@ func (req *navRequest) asked(src, in, shown *Context) {
 	}
 	req.cookies = cookieSite{top: in == nil}
 	if in != nil {
-		req.cookies.party = in.cookies.party
+		req.cookies.party, req.cookies.above = in.cookies.party, in.cookies.above
 	}
 	if req.askedBy != "" {
 		req.cookies.asker = cookieOrigin(req.askedBy)

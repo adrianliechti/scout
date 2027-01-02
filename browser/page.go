@@ -1260,6 +1260,7 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	p.emit(ContextCreatedEvent{Context: c})
 	c.createConfiguredWorlds() // world.go
 	p.emit(FrameEvent{Kind: FrameCommitted, Frame: Frame{p.pf().top}, URL: res.url.String(), LoaderID: loaderID, Context: c})
+	c.showNotes(res.notes)
 	p.completeNavigation(req, loaderID, nil)
 
 	c.setRefresh(res.refresh)

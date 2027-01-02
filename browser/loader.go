@@ -126,6 +126,7 @@ type resourceResponse struct {
 	workerType string     // the type of a response a service worker gave
 	opaqueFile bool       // local image available for display only
 	decoded    bool       // body is past its Content-Encoding (the header stays, as in Chrome)
+	notes      []consoleNote
 }
 
 var requestSeq atomic.Int64
@@ -617,6 +618,9 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		headers:    resp.Header,
 		redirected: redirected,
 		urlList:    redirectChain(resp),
+	}
+	if asked, ok := ctx.Value(cookieRequestKey{}).(*cookieRequest); ok {
+		res.notes = asked.notes.all()
 	}
 	if r.download != nil && !r.noWorker {
 		res.download = r.download.file(res.url, res.status, res.headers, resp.ContentLength, resp.Body)

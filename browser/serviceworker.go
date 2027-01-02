@@ -117,6 +117,11 @@ func (c *Context) swJoin() bool {
 	}
 	cl := c.swClientOf()
 	b.sw.mu.Lock()
+	if v := c.swController; v != nil && v.state == "redundant" {
+		// replaced or removed while the document was on its way
+		c.swController = v.reg.active
+		c.swControllerSeen = c.swController
+	}
 	b.sw.clients[c] = cl
 	b.sw.mu.Unlock()
 	c.onDispose = append(c.onDispose, func() { b.swClientGone(c) })
@@ -262,7 +267,7 @@ func (c *Context) swPost(kind string, args ...any) {
 	})
 }
 
-// swControllerChange tells c's scripts that v now controls it: in a task,
+// swControllerChange tells c's scripts that v (nil: none) now controls it: in a task,
 // in order with the registry's other messages, controller changes and
 // controllerchange fires (Chrome's SetController message). Until then the
 // page sees the old controller, though its requests already go to v.
@@ -276,7 +281,7 @@ func (c *Context) swControllerChange(v *swVersion) {
 			return
 		}
 		if fn, ok := assertFunction(jsGet(c.native(), "swEvent")); ok {
-			_, _ = c.Call(fn, js.Undefined, js.Str("controllerchange"), js.Number(float64(v.id)))
+			_, _ = c.Call(fn, js.Undefined, js.Str("controllerchange"))
 		}
 	})
 }
@@ -359,7 +364,12 @@ func (b *Browser) newHostPage() *Page {
 // swStart runs the version's script in a new realm on a host page: true if
 // it evaluated without an uncaught exception.
 func (b *Browser) swStart(v *swVersion) bool {
-	if v.host = b.newHostPage(); v.host == nil {
+	host := b.newHostPage()
+	b.sw.mu.Lock()
+	v.host = host
+	gone := host == nil || v.state == "redundant" // (swAbort)
+	b.sw.mu.Unlock()
+	if gone {
 		return false
 	}
 	v.host.requestFilter.Store(v.filter)
@@ -388,8 +398,18 @@ func (b *Browser) swStart(v *swVersion) bool {
 	select {
 	case r := <-ok:
 		return r
+	case <-v.settled: // swAbort
+		return false
 	case <-time.After(30 * time.Second):
 		return false
+	}
+}
+
+// halt interrupts the script that a version runs, which may never end.
+func (v *swVersion) halt() {
+	if v.host != nil {
+		v.host.js.frozen.Store(true)
+		v.host.interruptScript(interruptDisposed)
 	}
 }
 
@@ -485,6 +505,12 @@ type swJob struct {
 	uvc    string // updateViaCache
 	run    func(*swJob)
 
+	// set once it is in the scope's list. An aborted job ends soon, and
+	// changes nothing more (swAbort).
+	ctx     context.Context
+	cancel  context.CancelFunc
+	version *swVersion // the one it starts
+
 	// the callers, more than one if they ask for the same, and what they get:
 	// a registration's snapshot, or whether there was one to unregister
 	answers []swAnswer
@@ -531,7 +557,7 @@ func (b *Browser) swSchedule(at swScope, job *swJob) {
 	defer b.sw.mu.Unlock()
 	b.swInit()
 	list := b.sw.jobs[at]
-	if n := len(list); n > 0 && list[n-1].same(job) {
+	if n := len(list); n > 0 && list[n-1].ctx.Err() == nil && list[n-1].same(job) {
 		last := list[n-1]
 		if !last.settled {
 			last.answers = append(last.answers, job.answers...)
@@ -542,6 +568,7 @@ func (b *Browser) swSchedule(at swScope, job *swJob) {
 		}
 		return
 	}
+	job.ctx, job.cancel = context.WithCancel(context.Background())
 	b.sw.jobs[at] = append(list, job)
 	if len(list) == 0 {
 		go b.swRunJobs(at, job)
@@ -551,6 +578,7 @@ func (b *Browser) swSchedule(at swScope, job *swJob) {
 func (b *Browser) swRunJobs(at swScope, job *swJob) {
 	for job != nil {
 		job.run(job)
+		job.cancel()
 		b.sw.mu.Lock()
 		if list := b.sw.jobs[at][1:]; len(list) > 0 && !b.sw.closed {
 			b.sw.jobs[at], job = list, list[0]
@@ -559,6 +587,20 @@ func (b *Browser) swRunJobs(at swScope, job *swJob) {
 			job = nil
 		}
 		b.sw.mu.Unlock()
+	}
+}
+
+// swAbort ends a job, which runs or waits. (sw.mu is held.)
+func (b *Browser) swAbort(at swScope, job *swJob) {
+	what := "Failed to " + job.kind + " a ServiceWorker for scope ('" + at.scope + "')"
+	if job.kind == "register" {
+		what += " with script ('" + job.script + "')"
+	}
+	job.settle(nil, &swError{"AbortError", what + ": Operation has been aborted"})
+	job.cancel()
+	if v := job.version; v != nil && v.state == "parsed" {
+		b.swSetState(v, "redundant")
+		v.halt()
 	}
 }
 
@@ -594,7 +636,7 @@ func (b *Browser) swNewVersion(job *swJob, client *Context, key, referrer string
 	failure := func(name, what string) error {
 		return &swError{name, "Failed to register a ServiceWorker for scope ('" + scope.String() + "') with script ('" + script.String() + "'): " + what}
 	}
-	res, err := client.page.doRequest(context.Background(), resourceRequest{url: script, typ: "Script", loaderID: client.loaderID,
+	res, err := client.page.doRequest(job.ctx, resourceRequest{url: script, typ: "Script", loaderID: client.loaderID,
 		referrer: referrer, dest: "serviceworker", mode: "same-origin", redirect: "error", initiator: client.url, site: &client.cookies, cache: "no-cache", owner: client,
 		headers: http.Header{"Accept": {"*/*"}, "Service-Worker": {"script"}}})
 	if err != nil {
@@ -620,7 +662,10 @@ func (b *Browser) swNewVersion(job *swJob, client *Context, key, referrer string
 	}
 
 	b.sw.mu.Lock()
-	b.swInit()
+	if job.ctx.Err() != nil {
+		b.sw.mu.Unlock()
+		return nil, nil
+	}
 	reg := b.swRegAt(swScope{key, scope.String()})
 	if reg != nil {
 		reg.updateViaCache = uvc
@@ -635,10 +680,11 @@ func (b *Browser) swNewVersion(job *swJob, client *Context, key, referrer string
 	}
 	v := &swVersion{id: b.sw.next(), reg: reg, scriptURL: script.String(), script: res.body, module: module, state: "parsed", settled: make(chan struct{}),
 		policy: parseResponsePolicy(script, res.headers), filter: client.page.tab().requestFilter.Load()}
-	b.sw.versions[v.id] = v
+	b.sw.versions[v.id], job.version = v, v
 	b.sw.mu.Unlock()
 
 	if !b.swStart(v) {
+		v.halt()
 		b.swTerminate(v)
 		b.sw.mu.Lock()
 		if reg.newest() == nil {
@@ -648,6 +694,11 @@ func (b *Browser) swNewVersion(job *swJob, client *Context, key, referrer string
 		return nil, failure("TypeError", "ServiceWorker script evaluation failed")
 	}
 	b.sw.mu.Lock()
+	if job.ctx.Err() != nil {
+		b.sw.mu.Unlock()
+		b.swTerminate(v)
+		return nil, nil
+	}
 	reg.installing = v
 	b.swSlots(reg)
 	b.swSetState(v, "installing")
@@ -761,10 +812,15 @@ func (b *Browser) swUnregister(job *swJob, at swScope) {
 // swClear removes an unregistered registration nobody uses any more.
 func (b *Browser) swClear(reg *swRegistration) {
 	b.sw.mu.Lock()
+	defer b.sw.mu.Unlock()
 	if !reg.unregistered || (reg.active != nil && len(b.swClientsOf(reg.key, reg.active)) > 0) {
-		b.sw.mu.Unlock()
 		return
 	}
+	b.swDrop(reg)
+}
+
+// swDrop removes a registration and ends its versions. (sw.mu is held.)
+func (b *Browser) swDrop(reg *swRegistration) {
 	b.swRemove(reg)
 	var gone []*swVersion
 	for _, v := range []*swVersion{reg.installing, reg.waiting, reg.active} {
@@ -775,9 +831,40 @@ func (b *Browser) swClear(reg *swRegistration) {
 	}
 	reg.installing, reg.waiting, reg.active = nil, nil, nil
 	b.swSlots(reg)
-	b.sw.mu.Unlock()
 	for _, v := range gone {
+		for _, cl := range b.swClientsOf(reg.key, v) {
+			cl.ctx.swController = nil
+			cl.ctx.swControllerChange(nil)
+		}
 		b.swTerminate(v)
+	}
+}
+
+// swPurge removes the registrations of a storage key at once, whoever uses them
+// (Clear-Site-Data): jobs are aborted, documents lose their controller, and
+// what a worker has not answered fails.
+func (b *Browser) swPurge(key string) {
+	b.sw.mu.Lock()
+	defer b.sw.mu.Unlock()
+	for at, list := range b.sw.jobs {
+		if at.key != key {
+			continue
+		}
+		for _, job := range list {
+			b.swAbort(at, job)
+		}
+		b.sw.jobs[at] = list[:1:1] // the one that runs
+	}
+	for _, reg := range slices.Clone(b.sw.regs) {
+		if reg.key != key {
+			continue
+		}
+		for _, v := range []*swVersion{reg.installing, reg.waiting, reg.active} {
+			if v != nil {
+				v.halt()
+			}
+		}
+		b.swDrop(reg)
 	}
 }
 
@@ -894,6 +981,16 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 		credentials, r.cache, r.navigationType == "reload", r.navigationType == "back_forward", clientID, resultingClientID, pre, asker)
 	ev := b.swDispatch(v, "fetch", req, b.opts.NavigationTimeout)
 	if !ev.ok {
+		if mode == "navigate" {
+			// A worker that was removed meanwhile, perhaps by the response
+			// that it fetched for this, doesn't keep the page from loading.
+			b.sw.mu.Lock()
+			gone := v.state == "redundant"
+			b.sw.mu.Unlock()
+			if gone {
+				return nil, false, nil
+			}
+		}
 		return nil, true, &swError{"TypeError", "Failed to fetch"}
 	}
 	if ev.resp == nil {

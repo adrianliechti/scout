@@ -80,6 +80,29 @@ frames all run on it. Each of its workers has one of its own
   the last job share its answer. Activation is not part of a job.
 - A document that a worker controls is a client from its start (`swJoin`), with
   scripts or without: a new version waits until it is gone.
+- Messages between documents and service workers are those of other workers
+  (`exportNeutral`, ports.go), with ports and transferred buffers. Shared
+  memory does not reach a service worker, which has an agent cluster of its
+  own.
+- `swPurge` removes the registrations of a storage key at once, which
+  `unregister` never does. It aborts the jobs, interrupts the scripts
+  (`halt`), and takes the worker from its documents, whose pending requests
+  fail. Only a navigation goes on, from the network.
+
+## Clearing site data
+
+- `siteDataTransport` does what a `Clear-Site-Data` header asks for
+  (clear_site_data.go). It is the only place that sees all responses of the
+  network, redirects too, and no others: below the HTTP cache and the service
+  workers, above the cookies. The response waits for it there.
+- It works on a goroutine of the request, not on a loop. What belongs to a
+  page's loop, such as `sessionStorage` and open databases, is posted to it.
+  That comes before the response, and before what the page does then.
+- A request knows its place from its `cookieSite`: `storageKey` is the
+  partition that it may clear. A request without credentials clears nothing.
+- The HTTP cache has no index by origin. `forget` reads the heads of the files
+  of earlier runs once, and notes when it was called: a response to an
+  earlier request, such as the one with the header, is not stored after that.
 
 ## Styles
 

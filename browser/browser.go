@@ -263,6 +263,8 @@ func New(opts Options) *Browser {
 		jar = newCookieJar()
 		client.Transport = &cookieTransport{next: &hstsTransport{next: client.Transport, store: hsts}, jar: jar}
 	}
+	siteData := &siteDataTransport{next: client.Transport}
+	client.Transport = siteData
 	var cache *httpCache
 	if opts.Cache != nil {
 		// above the cookies: a response from the cache sets none
@@ -290,9 +292,10 @@ func New(opts Options) *Browser {
 		contexts:      map[string]bool{},
 		hsts:          hsts,
 	}
+	siteData.b = b
 	if transport != nil {
 		b.transport = &tlsTransport{
-			base: transport, next: client.Transport, hsts: hsts, jar: jar,
+			base: transport, next: client.Transport, hsts: hsts, jar: jar, b: b,
 			allowed: make(map[string]*http.Transport),
 		}
 		for _, exception := range opts.TLS.Exceptions {

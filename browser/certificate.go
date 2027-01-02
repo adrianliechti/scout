@@ -67,6 +67,7 @@ type tlsTransport struct {
 	next http.RoundTripper
 	jar  *CookieJar
 	hsts *hstsStore
+	b    *Browser
 
 	mu      sync.RWMutex
 	allowed map[string]*http.Transport // nil after Close
@@ -88,7 +89,7 @@ func (t *tlsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		// Keep cookies and content decoding, but neither cache an
 		// unverified response across runs nor learn HSTS from it.
 		cr, _ := req.Context().Value(cacheCtxKey{}).(cacheRequest)
-		res, err := cr.bypass(req, &cookieTransport{next: codingTransport{tr}, jar: t.jar})
+		res, err := cr.bypass(req, &siteDataTransport{&cookieTransport{next: codingTransport{tr}, jar: t.jar}, t.b})
 		if !errors.Is(err, errCertificateChanged) {
 			return res, err
 		}

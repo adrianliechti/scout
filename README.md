@@ -630,7 +630,8 @@ With `browser.Options{Storage: ...}` the browser keeps what pages store
 across runs, as a browser's profile does: the cookies that have an expiry,
 and each origin's localStorage, IndexedDB databases, Cache API caches and
 origin private file system. Session cookies, sessionStorage and service
-worker registrations end with the browser. `Storage` is a `CacheFS` too:
+worker registrations end with the browser. A server's `Clear-Site-Data`
+header clears what its origin has in both. `Storage` is a `CacheFS` too:
 use a directory of its own, apart from the HTTP cache's. An origin's
 storage is read when a page first uses it; what changed is written within
 a second and when `Browser.Close` returns.

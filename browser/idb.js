@@ -782,6 +782,18 @@
     const waiters = conn.db.waiters.splice(0);
     for (const w of waiters) w();
   }
+  // The origin's databases are gone (Clear-Site-Data). Connections close,
+  // whether or not their transactions have finished.
+  N.idbCleared = () => {
+    for (const db of [...databases.values()]) {
+      for (const conn of [...db.connections]) {
+        const open = !conn.closePending;
+        conn.closePending = true;
+        for (const tx of [...conn.txs]) abortTransaction(tx, err('AbortError', 'The connection was closed.'));
+        task(() => { checkClosed(conn); if (open) fire(conn.obj, new Event('close')); });
+      }
+    }
+  };
   // Fires versionchange at the other connections, blocked at req if they
   // stay open, then runs cont once they are all closed.
   function waitForOthers(db, conn, req, newVersion, cont) {

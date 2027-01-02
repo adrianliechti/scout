@@ -119,10 +119,11 @@ type documentHeaders struct {
 	policy        *responsePolicy
 	permissions   permissionsPolicy
 	unverifiedTLS bool
+	notes         []consoleNote // clear_site_data.go
 }
 
 func readDocumentHeaders(res *resourceResponse) *documentHeaders {
-	d := &documentHeaders{permissions: parsePermissionsPolicy(res.headers, urlOrigin(res.url))}
+	d := &documentHeaders{permissions: parsePermissionsPolicy(res.headers, urlOrigin(res.url)), notes: res.notes}
 	d.policy = parseResponsePolicy(res.url, res.headers)
 	d.policy.fullscreen = d.permissions["fullscreen"]
 	d.policy.capture = d.permissions
@@ -174,7 +175,7 @@ func (p *Page) postResponseLinks(id string, u *url.URL, d *documentHeaders, batc
 			c.setNavigationPolicy(f.req, d.policy, nil)
 			c.hintDoc = &hintDocument{origin: urlOrigin(u), policy: d.permissions}
 			site := cookieOrigin(c.origin())
-			c.cookies = cookieSite{party: site, asker: site}
+			c.cookies = cookieSite{party: site, asker: site, above: site}
 			f.links = d.links
 			f.links.provisional = c
 			f.links.requests.page = p

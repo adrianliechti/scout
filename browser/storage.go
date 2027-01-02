@@ -67,6 +67,36 @@ func (b *Browser) originStorage(origin string) *originStorage {
 	return s
 }
 
+// clear empties the storage. Files that are open close.
+func (s *originStorage) clear() {
+	if len(s.local.list()) > 0 {
+		s.local.clear()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.idb) > 0 {
+		clear(s.idb)
+		s.edits[partIDB]++
+	}
+	if len(s.caches) > 0 {
+		s.caches = nil
+		s.edits[partCaches]++
+	}
+	for id, w := range s.writes {
+		s.discardWritable(id, w)
+	}
+	clear(s.syncs)
+	clear(s.syncIDs)
+	if s.opfs != nil && len(s.opfs.kids) > 0 {
+		s.edits[partOPFS]++
+		for len(s.opfs.kids) > 0 {
+			n := s.opfs.kids[0]
+			n.detach()
+			s.files.remove(n, s.edits[partOPFS])
+		}
+	}
+}
+
 // storage returns the origin storage of c (its storage key), or nil for
 // an opaque origin, whose IndexedDB and file system then live and die
 // with its realm.
@@ -275,13 +305,17 @@ func (s *originStorage) idbCommit(name string, p any) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	db := s.idb[name]
+	schema, upgrade := nget(p, "schema").([]any)
 	if db == nil {
+		if !upgrade {
+			return -1 // deleted while the transaction ran
+		}
 		db = &idbDatabase{stores: map[int64]*idbStore{}}
 		s.idb[name] = db
 	}
 	db.version = nget(p, "version")
 	db.nextSid = nget(p, "nextSid")
-	if schema, ok := nget(p, "schema").([]any); ok {
+	if upgrade {
 		keep := map[int64]bool{}
 		for _, spec := range schema {
 			sid := int64(nnum(nget(spec, "sid")))

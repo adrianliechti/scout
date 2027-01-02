@@ -24,7 +24,7 @@ func TestProfileConsecutiveIDBSnapshots(t *testing.T) {
 	p := profile{fsys: fsys, b: b, saved: map[string][storeParts]int64{}}
 	write := func(key, name string) {
 		s := b.originStorage(key)
-		s.idbCommit(name, nobj([]string{"version"}, 1.0))
+		s.idbCommit(name, nobj([]string{"version", "schema"}, 1.0, []any{}))
 		p.flush()
 	}
 	const a, z = "https://a.test", "https://z.test"
