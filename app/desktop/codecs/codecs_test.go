@@ -118,6 +118,41 @@ func TestDecodable(t *testing.T) {
 	}
 }
 
+// A decoder opens for the sizes Decodes says, around the smallest that
+// Apple's hardware takes.
+func TestSmallest(t *testing.T) {
+	var h Host
+	track := func(w, hh int) browser.MediaTrack {
+		return browser.MediaTrack{Kind: "video", Codec: "vp09.00.10.08", Format: "vp09", Config: codec.VPCC("vp09.00.10.08"),
+			Timescale: 1_000_000, CodedWidth: w, CodedHeight: hh}
+	}
+	if !h.Decodes(track(640, 480)) {
+		t.Skip("no VP9 decoder here")
+	}
+	for _, size := range [][2]int{{62, 480}, {640, 62}, {64, 64}, {66, 50}, {640, 480}} {
+		tr := track(size[0], size[1])
+		d, err := newDecoder(tr)
+		if err == nil {
+			d.Close()
+		}
+		if got := h.Decodes(tr); got != (err == nil) {
+			t.Errorf("Decodes(%d×%d) = %v, but opening it: %v", size[0], size[1], got, err)
+		}
+	}
+	for _, c := range []struct {
+		codec string
+		w, h  int
+		want  bool
+	}{
+		{"av01.0.00M.08", 62, 480, true}, {"av01.0.00M.08", 64, 64, false}, {"av01.0.00M.08", 0, 0, false},
+		{"avc1.42e01e", 32, 32, false}, {"hvc1.1.6.L30.90", 32, 32, false},
+	} {
+		if got := tooSmall(browser.MediaTrack{Codec: c.codec, CodedWidth: c.w, CodedHeight: c.h}); got != c.want {
+			t.Errorf("tooSmall(%s, %d×%d) = %v", c.codec, c.w, c.h, got)
+		}
+	}
+}
+
 // Ten-bit pictures come as P010: two samples of 3×1 luma, and its chroma.
 func TestPictureP010(t *testing.T) {
 	f := shell.MediaFrame{PTS: 7, Width: 3, Height: 1, Stride: 8, Depth: 10, Pix: []byte{

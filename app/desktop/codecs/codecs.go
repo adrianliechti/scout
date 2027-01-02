@@ -8,6 +8,7 @@ package codecs
 import (
 	"bytes"
 	"encoding/binary"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -55,7 +56,18 @@ func inBand(codec string) bool {
 }
 
 // Decodes reports whether the platform decodes a track.
-func (h *Host) Decodes(t browser.MediaTrack) bool { return decodable(t) && shell.CanDecode(t.Codec) }
+func (h *Host) Decodes(t browser.MediaTrack) bool {
+	return decodable(t) && !(runtime.GOOS == "darwin" && tooSmall(t)) && shell.CanDecode(t.Codec)
+}
+
+// tooSmall reports whether a track is known to be smaller than what Apple's
+// hardware decodes of VP9 and AV1, for which macOS has no other decoder.
+func tooSmall(t browser.MediaTrack) bool {
+	const side = 64
+	w, h := t.CodedWidth, t.CodedHeight
+	return (strings.HasPrefix(t.Codec, "vp09.") || strings.HasPrefix(t.Codec, "av01.")) &&
+		(w > 0 && w < side || h > 0 && h < side)
+}
 
 // Encodes reports whether the platform encodes a configuration.
 func (h *Host) Encodes(c browser.EncoderConfig) bool {
