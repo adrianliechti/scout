@@ -219,7 +219,8 @@ task -d app/web run   # then open http://localhost:8080/?url=go.dev
 ## Command line
 
 ```sh
-scout <command> [flags] <url|file|-> [args]
+scout <command> [flags] PAGE
+scout eval [flags] PAGE EXPRESSION
 scout <server> [flags]
 ```
 
@@ -232,10 +233,15 @@ scout <server> [flags]
 | `eval` | the value of a JavaScript expression evaluated in the page |
 | `screenshot` | a PNG or JPEG of the page |
 
-The page is a URL (`https://` is added when the scheme is missing), a
-local HTML, PDF or Office file, or `-` for one of these on stdin. Only a local path
-or an explicit `file:` URL enables file access for that run. Use trusted
-files only.
+`PAGE` is a URL (Scout adds `https://` if the scheme is missing), a local
+HTML, PDF or Office file, or `-` to read from stdin. Only a local path or an
+explicit `file:` URL enables file access for that run. Use trusted files only.
+
+Run `scout` for the command list and `scout help screenshot` or
+`scout screenshot --help` for a command's flags. Flags can follow the page.
+The global flags `--config`, `--timezone` and `--user-agent` can also go
+before the command. Use `--` to end flag parsing, as in
+`scout eval example.com -- '-document.links.length'`.
 
 Markdown and text follow the layout, not just the tags: what is displayed
 as a block gets a line of its own, pieces of text rendered apart are kept
@@ -247,45 +253,48 @@ scroller or carousel, or that `content-visibility: auto` skips while it is
 off screen. Tables that lay out the page become rows of text;
 tables of data become Markdown tables. The page's Markdown starts with its
 metadata (title, site, author, publication date, language, description)
-as YAML front matter; `-meta=false` leaves it out.
+as YAML front matter. Use `--meta=false` to leave it out.
 
 ```sh
 scout md example.com
-scout md -selector main -images https://go.dev/doc/
-scout state -wait-for '#results' 'https://duckduckgo.com/html/?q=scout'
+scout md --selector main --images https://go.dev/doc/
+scout state --wait-for '#results' 'https://duckduckgo.com/html/?q=scout'
 scout eval https://example.com 'document.querySelectorAll("a").length'
-scout screenshot -full -scale 2 -o go.png https://go.dev
+scout screenshot --full --scale 2 -o go.png https://go.dev
 curl -s https://example.com | scout text -
 ```
 
 Reading commands take their snapshot shortly after `DOMContentLoaded` and
-then stop the page's scripts. For pages that render late, use `-until load`,
-`-until idle`, `-wait 2s` or `-wait-for SELECTOR`. `-no-js` skips
-JavaScript entirely, which is fastest for server-rendered pages. Run
-`scout help` for the commands, and `scout help <command>` for the flags of
-a command or server.
+then stop the page's scripts. Screenshots wait for `load` by default.
+For pages that render late, use `--until load`, `--until idle`, `--wait 2s`
+or `--wait-for SELECTOR`. Use `--no-js` to skip JavaScript on server-rendered
+pages. To pipe a screenshot to another program, use `--output -`.
+
+For shell completion, run `eval "$(scout completion bash)"` in Bash or
+`eval "$(scout completion zsh)"` in Zsh after `compinit`.
 
 The default user agent identifies Scout. Pages driven by the CLI, CDP,
 WebDriver or an `agent.Session` see `navigator.webdriver` set to `true`.
 In the desktop app it defaults to `false`. You can choose a different
-user agent with `-user-agent`. A Chrome user agent also enables Chrome's
+user agent with `--user-agent`. A Chrome user agent also enables Chrome's
 client hints and `navigator.userAgentData`. This leaves the automation
 flag unchanged.
 
-When a site's bot check rejects scout, `-trace-probes FILE` writes what the
+When a site's bot check rejects scout, `--trace-probes FILE` writes what the
 page's scripts looked at: every native call, and every computed property
 read or `in` test on a browser object, with the values scout returned.
 Compare them with what Chrome returns for the same expressions.
 
 ```sh
-scout eval -trace-probes probes.txt https://example.com 'document.title'
+scout eval --trace-probes probes.txt https://example.com 'document.title'
 ```
 
 | Server | Protocol |
 |---|---|
 | `mcp` | Model Context Protocol tools for AI agents |
 | `cdp` | Chrome DevTools Protocol, on 127.0.0.1:9222 |
-| `driver` | WebDriver classic and BiDi, on 127.0.0.1:4444 |
+| `driver`, `webdriver` | WebDriver classic and BiDi, on 127.0.0.1:4444 |
+| `proxy` | HTTP proxy that [isolates a browser](#isolating-proxy) from the web, on 127.0.0.1:3128 |
 
 ### PDFs
 
@@ -297,8 +306,8 @@ to jump to page two. Each sheet is a `section` with a one-based
 
 ```sh
 scout text report.pdf
-scout md -selector '[data-page="2"]' report.pdf
-scout screenshot -selector '[data-page="1"]' -scale 2 -o cover.png report.pdf
+scout md --selector '[data-page="2"]' report.pdf
+scout screenshot --selector '[data-page="1"]' --scale 2 -o cover.png report.pdf
 scout text - < report.pdf
 ```
 
@@ -330,8 +339,8 @@ desktop app, the CLI and stdin:
 
 ```sh
 scout md report.docx
-scout screenshot -selector '[data-page="3"]' -scale 2 -o slide.png talk.pptx
-scout md -selector '[data-page="1"]' prices.xlsx
+scout screenshot --selector '[data-page="3"]' --scale 2 -o slide.png talk.pptx
+scout md --selector '[data-page="1"]' prices.xlsx
 ```
 
 The [reader](internal/office) turns the file into elements that Scout's
@@ -360,7 +369,7 @@ aren't installed. Known limits:
 
 ### Content blocking
 
-Filtering is off by default. Pass `-config settings.json` to a page
+Filtering is off by default. Pass `--config settings.json` to a page
 command or a server to opt in. You can use the [desktop settings
 file](app/desktop/README.md#settings) or a JSON file containing just the
 filters you want.
@@ -375,8 +384,8 @@ filters you want.
 ```
 
 ```sh
-scout text -config settings.json https://example.com
-scout cdp -config settings.json
+scout text --config settings.json https://example.com
+scout cdp --config settings.json
 ```
 
 Other list switches are `ads`, `social` and `annoyances`.
@@ -410,11 +419,11 @@ speaks MCP over stdin and stdout:
 }
 ```
 
-With `-port` it serves streamable HTTP instead, and each client session
+With `--port` it serves streamable HTTP instead, and each client session
 gets its own tabs:
 
 ```sh
-scout mcp -port 8931
+scout mcp --port 8931
 ```
 
 ```json
@@ -431,12 +440,12 @@ Tools: `browser_navigate`, `browser_state`, `browser_click`, `browser_type`,
 `browser_eval`, `browser_screenshot`, `browser_tabs`, `browser_switch_tab`
 and `browser_close_tab`.
 
-To restrict the agent to some sites, use `-allow-domain` and
-`-block-domain`. They cover subdomains, and everything the pages request:
+To restrict the agent to some sites, use `--allow-domain` and
+`--block-domain`. They cover subdomains, and everything the pages request:
 links, redirects, forms and popups as well as scripts, style sheets, images,
 frames, `fetch` and WebSockets. A page that needs files of other sites, such
 as a CDN, works in full only when those are allowed too.
-`-no-eval` removes the JavaScript tool.
+`--no-eval` removes the JavaScript tool.
 
 ## CDP server
 
@@ -444,7 +453,7 @@ as a CDN, works in full only when those are allowed too.
 scripts can drive scout:
 
 ```sh
-scout cdp -addr 127.0.0.1:9222
+scout cdp --addr 127.0.0.1:9222
 ```
 
 ```js
@@ -466,7 +475,7 @@ port with no extra flag: a classic session that asks for
 BiDi `sharedId`s, so one session can mix both protocols.
 
 ```sh
-scout driver -addr 127.0.0.1:4444
+scout driver --addr 127.0.0.1:4444
 ```
 
 ```python
@@ -487,6 +496,112 @@ history, the context tree, `locateNodes`, screenshots, viewports, prompts),
 scripts (evaluation, preload scripts, channels, realms), logs, network
 events and data collectors, cookies, and input. Network interception and
 printing are not supported.
+
+## Isolating proxy
+
+`scout proxy` keeps the web out of an everyday browser. Set it as the HTTP
+proxy of Chrome, say, and every page loads and runs in scout, on the proxy's
+computer. Chrome gets a page of the proxy's own in its place, which shows the
+pixels that scout paints and sends back what the user does:
+
+```sh
+scout proxy
+# scout proxy on http://127.0.0.1:3128
+# CA to trust: ~/.config/Scout/Proxy/ca.pem
+# SHA-256: 17 80 88 1A …
+```
+
+The proxy answers for every site, so the browser has to trust its root CA.
+Scout creates it on the first run and keeps the private key in the proxy's
+directory (`--dir`). Use the `ca.pem` path printed by Scout. If you download
+the certificate through the proxy at <http://scout.internal/ca.crt>, check
+its SHA-256 fingerprint against the one Scout printed before trusting it.
+
+### Chrome Dev on macOS
+
+Leave `scout proxy` running. In another terminal, run this once for the
+default proxy directory and approve the macOS prompt. Apps that use your
+login keychain will trust Scout's CA for TLS.
+
+```sh
+security add-trusted-cert -r trustRoot -p ssl \
+  -k "$HOME/Library/Keychains/login.keychain-db" \
+  "$HOME/Library/Application Support/Scout/Proxy/ca.pem"
+```
+
+Launch [Google Chrome Dev](https://www.google.com/chrome/dev/) with a
+separate profile. If you installed it in `/Applications`, drop `$HOME`
+from the app path only.
+
+```sh
+open -na "$HOME/Applications/Google Chrome Dev.app" --args \
+  --no-first-run --no-default-browser-check \
+  --user-data-dir="$HOME/.scout-chrome" \
+  --proxy-server=http://127.0.0.1:3128 \
+  https://scout.internal/
+```
+
+The page should say **This browser’s pages run in Scout** without a
+certificate warning. Use the same `open` command each time to reuse the
+profile and proxy. Your system proxy settings stay unchanged.
+
+### Windows and Linux
+
+```sh
+# Windows
+certutil -user -addstore Root ca.pem
+# Linux (Chrome; libnss3-tools)
+certutil -d sql:$HOME/.pki/nssdb -A -t C,, -n "Scout Proxy" -i ca.pem
+
+# A Chrome profile of its own, without service workers of earlier visits
+google-chrome --user-data-dir=$HOME/.scout-chrome --proxy-server=http://127.0.0.1:3128
+```
+
+### Browsing through Scout
+
+**For the user** it is the browser they know. The address bar, tabs, the Back
+and Forward buttons, reloading, bookmarks, links in new tabs, keyboard
+shortcuts, input methods, dialogs and finding text work on the page that
+scout runs. A browser has a profile on the proxy, tied to it by a cookie with
+a signed token for each site, so logins last as long as the sites let them:
+across tabs, and restarts of the browser and the proxy. Another Chrome profile
+or a private window is another user. Session cookies end 24 hours after the
+last tab closed (`--idle`) or when the proxy stops, and a profile nobody used
+for 30 days is removed (`--expire`).
+
+**What reaches the browser** is pixels, and the text of titles, addresses,
+dialogs and file names. No HTML, script, style sheet, font, picture or video
+of a site does, and requests for them are refused. What pages can't do:
+
+| | |
+|---|---|
+| Camera, microphone, location, USB and the like | pages see none |
+| Clipboard | what users copy stays in their profile, to paste in other pages; `--allow-copy` and `--allow-paste` open it to their computer, for text, and only when they copy or paste |
+| Downloads, uploads | refused, with a notice |
+| The proxy's own computer | pages can't connect to loopback and link-local addresses, such as a cloud's metadata service, without `--allow-local`, nor read files |
+| The user's computer | pages can't open `localhost` addresses in the browser, which would load them without the proxy |
+
+What to know before relying on it:
+
+- It moves the risk to the proxy. All users' pages share one scout process,
+  which has [no sandbox of its own](#memory-safe-by-design): run it in a
+  container or VM with nothing else in it, and without its compilers
+  (`SCOUT_JS_COMPILE=never`, `SCOUT_WASM_INTERPRET=1`) where that matters more
+  than speed.
+- It has no user accounts: who can reach the port can browse from there. Keep
+  it on loopback or a private network, and there give browsers the address as
+  `https://proxy.example:3128`, which the same port serves. Over plain `http://`,
+  someone on the network can read the session token of an `http://` site, and
+  take over that user's profile with it.
+- Who has the proxy's directory can impersonate any site to the browsers that
+  trust its CA. Don't trust one CA on computers that don't share a proxy.
+- Pages can still deceive: phishing looks the same in pixels.
+- No sound or video yet. Password managers and extensions of the browser don't
+  see the page's fields, and screen readers don't see the page.
+- The browser's own requests, such as for updates and Safe Browsing, are
+  refused, too, if it makes them through the proxy.
+
+[`proxy`](proxy) is the package behind it.
 
 ## Go library
 
@@ -525,6 +640,13 @@ b := browser.New(browser.Options{Hooks: browser.Hooks{
 	Request: func(r browser.RequestInfo) error {
 		if !strings.HasSuffix(r.URL.Hostname(), ".example.com") {
 			return errors.New("not a company site")
+		}
+		return nil
+	},
+	// every address a page connects to, whatever its name is
+	Connect: func(addr netip.AddrPort) error {
+		if addr.Addr().IsLoopback() {
+			return errors.New("not this computer")
 		}
 		return nil
 	},
@@ -705,6 +827,7 @@ http.ListenAndServe("127.0.0.1:9230", devtools.Handler(insp))
 | [`cdp`](cdp) | Chrome DevTools Protocol server |
 | [`devtools`](devtools) | web inspector: console, network, DOM and styles, storage ([README](devtools/README.md)) |
 | [`webdriver`](webdriver) | WebDriver server, classic and BiDi |
+| [`proxy`](proxy) | HTTP proxy that isolates a browser: the pages run in scout, and it shows their pixels |
 | [`markdown`](markdown) | page content as Markdown |
 | [`app`](app) | the desktop, iOS and web apps ([README](app/README.md)) |
 | [`cmd`](cmd) | the `scout` and `sjs` commands |
@@ -718,8 +841,10 @@ scout needs Go 1.27.5 or newer.
 go build -o bin/ ./cmd/...
 ```
 
-This builds `bin/scout` (the command line and the `mcp`, `cdp` and `driver`
-servers) and `bin/sjs` (a JavaScript shell).
+This builds `bin/scout` (page commands and the `mcp`, `cdp`, `driver` and
+`proxy` servers) and `bin/sjs` (a JavaScript shell). Run `sjs` for an
+interactive prompt or `sjs FILE` to run a script. Use `-m` or `--module`
+for ES modules and `-d` or `--disassemble` to print bytecode.
 
 WebGPU and WebGL use the built-in [software driver](gpu/soft) by default.
 On Apple silicon Macs, `go build -tags metal -o bin/scout ./cmd/scout`
@@ -890,7 +1015,7 @@ rendering, compute and a compute pass feeding a draw.
   match only Arial, Times New Roman and Courier New (the embedded fonts
   stand in for them). Characters no font has get approximate widths.
 - No audio or video decoding for `<audio>` and `<video>`. A browser plays the media types its
-  `Options.Video` and `Options.Audio` list, none by default (`-media`, or
+  `Options.Video` and `Options.Audio` list, none by default (`--media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what
   `canPlayType` and `MediaSource.isTypeSupported` say. `<audio>` and
   `<video>` read MP4, WebM and MP3 files. They can also play clear
@@ -908,7 +1033,7 @@ rendering, compute and a compute pass feeding a draw.
   one, Scout decodes itself if it is PCM audio or H.264 video
   (`internal/codec/h264`: Baseline to High 10 in 4:2:0; not interlaced
   video, 4:2:2, 4:4:4 and slice groups). All of it takes the browser's
-  `Options.Video` or `Options.Audio` (`-media`).
+  `Options.Video` or `Options.Audio` (`--media`).
   `VideoEncoder` encodes H.264 through a `browser.EncoderHost`. The
   desktop app is both, the iOS app decodes. `VideoFrame` and `AudioData`
   work in full (copyTo, canvas `drawImage`, `createImageBitmap`). No

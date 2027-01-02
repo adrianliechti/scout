@@ -159,6 +159,12 @@ func (p *profile) limit(opts *browser.Options) {
 			return nil
 		}
 	}
+	opts.Hooks.Request = func(r browser.RequestInfo) error {
+		if r.URL.Scheme == "file" {
+			return errors.New("pages can't read the proxy's own files")
+		}
+		return nil
+	}
 	// The browser would ignore a download. Take it, to tell the user.
 	refused := errors.New("downloads are turned off")
 	opts.Download = func(context.Context, browser.Download) error { return refused }

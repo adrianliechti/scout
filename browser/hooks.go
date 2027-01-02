@@ -18,10 +18,10 @@ import (
 // from happening. Copy, Paste and Upload may also change what goes through.
 // A nil function allows everything.
 //
-// Request and Connect are called from network goroutines, several at a time; Download
-// from the goroutine of the download; the others on the page's event loop.
-// The page waits meanwhile, so they should return soon and must not call
-// methods of a Page.
+// Request and Connect are called from network goroutines, several at a time;
+// Download from the goroutine of the download; the others on the page's event
+// loop. The page waits meanwhile, so they should return soon and must not
+// call methods of a Page.
 type Hooks struct {
 	// Request is asked about every request over the network or for a local
 	// file, whatever makes it: a navigation, a link, a form, a frame, a
