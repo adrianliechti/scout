@@ -204,8 +204,9 @@ func TestWebCodecsSupport(t *testing.T) {
 		cls, config              string
 		headless, host, disabled string
 	}{
-		{"VideoDecoder", `{ codec: 'avc1.64001f' }`, "false", "true", "false"},
-		{"VideoDecoder", `{ codec: 'avc1.64001f', description: avcC }`, "false", "true", "false"},
+		{"VideoDecoder", `{ codec: 'avc1.64001f' }`, "true", "true", "false"},
+		{"VideoDecoder", `{ codec: 'avc1.64001f', description: avcC }`, "true", "true", "false"},
+		{"VideoDecoder", `{ codec: 'avc1.7a001f' }`, "false", "true", "false"}, // (4:2:2)
 		{"VideoDecoder", `{ codec: 'avc1.6400' }`, "false", "false", "false"},
 		{"VideoDecoder", `{ codec: 'vp09.00.10.08' }`, "false", "true", "false"},
 		{"VideoDecoder", `{ codec: 'vp9' }`, "false", "false", "false"},
@@ -232,7 +233,7 @@ func TestWebCodecsSupport(t *testing.T) {
 	}
 	// A configuration nobody decodes closes the decoder.
 	eval(t, headless, decoderLog)
-	eval(t, headless, `decode(VideoDecoder, { codec: 'avc1.64001f' }, []); 0`)
+	eval(t, headless, `decode(VideoDecoder, { codec: 'vp8' }, []); 0`)
 	waitFor(t, headless, `log.join()`, "error NotSupportedError: Unsupported configuration.,flush NotSupportedError")
 }
 

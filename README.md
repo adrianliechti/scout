@@ -884,7 +884,7 @@ rendering, compute and a compute pass feeding a draw.
   widths and show as boxes. Without `SystemFonts`, `local()` font sources
   match only Arial, Times New Roman and Courier New (the embedded fonts
   stand in for them). Characters no font has get approximate widths.
-- No audio or video decoding. A browser plays the media types its
+- No audio or video decoding for `<audio>` and `<video>`. A browser plays the media types its
   `Options.Video` and `Options.Audio` list, none by default (`-media`, or
   `browser.ChromeVideo` and `ChromeAudio`, take Chrome's); they are what
   `canPlayType` and `MediaSource.isTypeSupported` say. `<audio>` and
@@ -899,7 +899,10 @@ rendering, compute and a compute pass feeding a draw.
   `AudioDecoder` decode through a `browser.CodecHost` (H.264, HEVC, VP9,
   AV1, AAC, MP3, Opus, as the host does; H.264 and HEVC in Annex B, AV1's
   in-band sequence headers and ADTS AAC are converted first), their
-  frames in presentation order; without one, only PCM audio decodes.
+  frames in presentation order. What the host doesn't decode, or without
+  one, Scout decodes itself if it is PCM audio or H.264 video
+  (`internal/codec/h264`: Baseline to High 10 in 4:2:0; not interlaced
+  video, 4:2:2, 4:4:4 and slice groups).
   `VideoEncoder` encodes H.264 through a `browser.EncoderHost`. The
   desktop app is both, the iOS app decodes. `VideoFrame` and `AudioData`
   work in full (copyTo, canvas `drawImage`, `createImageBitmap`). No

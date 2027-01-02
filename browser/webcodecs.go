@@ -2,7 +2,7 @@ package browser
 
 // WebCodecs decoding: media.js's VideoDecoder and AudioDecoder hand their
 // chunks to a decoder here, which gives them to the page's CodecHost (or
-// decodes PCM itself) and hands back VideoFrames and AudioData, the
+// decodes PCM and H.264 itself) and hands back VideoFrames and AudioData, the
 // frames in presentation order. webcodecs_encoder.go encodes.
 
 import (
@@ -21,8 +21,9 @@ import (
 )
 
 // A CodecHost decodes for a page's WebCodecs decoders (VideoDecoder,
-// AudioDecoder). A MediaHost that is one too decodes them; without one,
-// a page decodes PCM audio only, and reports other codecs unsupported.
+// AudioDecoder). A MediaHost that is one too decodes them. What it doesn't
+// decode, or without one, a page decodes itself if it is PCM audio or
+// progressive H.264 video; it reports other codecs unsupported.
 // Decoding needs the browser to play the kind of media (Options.Video,
 // Options.Audio).
 //
@@ -355,6 +356,9 @@ func (c *Context) decoderHost(t MediaTrack) CodecHost {
 		return pcmDecoder{}
 	}
 	if h, ok := c.page.mediaHostOf().(CodecHost); ok && h.Decodes(t) {
+		return h
+	}
+	if h := (h264Host{}); h.Decodes(t) {
 		return h
 	}
 	return nil
