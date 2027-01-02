@@ -186,6 +186,36 @@ func TestFlexColumnAspectRatio(t *testing.T) {
 	d.eq("explicit height caps minimum", d.find("capped").H, 80)
 }
 
+// A ratio transfers a preferred height from the column's width. For the
+// automatic minimum, percentage heights must not hide taller contents.
+func TestFlexRatioContentMinimum(t *testing.T) {
+	for _, tt := range []struct {
+		style  string
+		height float64
+	}{
+		{"", 450},
+		{"flex:1", 450},
+		{"min-height:0", 200},
+		{"overflow:hidden", 200},
+		{"max-height:300px", 300},
+		{"height:100px", 100},
+		{"flex-basis:0", 450},
+		{"display:flex", 450},
+		{"display:grid", 450},
+	} {
+		t.Run(tt.style, func(t *testing.T) {
+			d := lay(t, sans+`<style>
+				.col{display:flex;flex-direction:column;width:300px}
+				#media{aspect-ratio:3/2;overflow:clip;flex:none}
+				.wrap,#inner{width:100%;height:100%}
+				#inner{aspect-ratio:2/3}
+			</style><div class=col><div id=media style="`+tt.style+`"><div class=wrap><div id=inner></div></div></div></div>`)
+			d.eq("media height", d.find("media").H, tt.height)
+			d.eq("percentage child", d.find("inner").H, tt.height)
+		})
+	}
+}
+
 func TestFlexMaxFitContent(t *testing.T) {
 	d := lay(t, sans+`<style>
 		.row{display:flex;width:300px}

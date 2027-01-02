@@ -759,7 +759,13 @@ func (lc *lctx) flexContentHeight(it *flexItem, cw, ch float64) float64 {
 		w = math.Max(0, cw-it.c0-it.c1)
 		w = lc.clampContentW(ib, w, cw, w)
 	}
-	return lc.measure(ib, cons{cbW: cw, cbH: -1, w: w, h: -1, shrink: w < 0, availW: math.Max(0, cw), ignoreH: true}).h
+	// A ratio gives the item a preferred height, but resolving its
+	// children's percentages against it here can hide taller intrinsic
+	// content from the automatic minimum. Resolve them after flexing.
+	return lc.measure(ib, cons{
+		cbW: cw, cbH: -1, w: w, h: -1, shrink: w < 0, availW: math.Max(0, cw),
+		ignoreH: true, indefiniteH: ib.Style.AspectRatio > 0,
+	}).h
 }
 
 // resolveFlexible distributes free space on a line (css-flexbox-1 §9.7).
