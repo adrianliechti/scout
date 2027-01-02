@@ -29,7 +29,7 @@ func TestDatesAsChrome(t *testing.T) { playAsChrome(t, "testdata/dates/") }
 
 // dateFields fills in the segments of date and time fields (§id) as
 // chrome.mjs does: [the one with the focus], and * for the picker's button.
-func dateFields(p *Page, s string) string {
+func dateFields(p *Page, s string, currentYear bool) string {
 	_ = p.Do(func(c *Context) {
 		for _, n := range findAll(c.doc, isDateInput) {
 			var sb strings.Builder
@@ -47,7 +47,12 @@ func dateFields(p *Page, s string) string {
 			s = strings.ReplaceAll(s, "§"+attr(n, "id")+" ", sb.String()+" ")
 		}
 	})
-	return strings.ReplaceAll(s, strconv.Itoa(time.Now().Year()), "YYYY")
+	// Only a year filled in by the clock is variable. A year reached
+	// by stepping an existing value can happen to equal it too.
+	if currentYear {
+		return strings.ReplaceAll(s, strconv.Itoa(time.Now().Year()), "YYYY")
+	}
+	return s
 }
 
 func playAsChrome(t *testing.T, dir string) {
@@ -61,6 +66,7 @@ func playAsChrome(t *testing.T, dir string) {
 	var cases []struct {
 		Kind, Name, HTML, Setup string
 		Keys                    []string
+		CurrentYear             bool
 	}
 	if err := json.Unmarshal([]byte(read(dir+"cases.json")), &cases); err != nil {
 		t.Fatal(err)
@@ -115,7 +121,7 @@ func playAsChrome(t *testing.T, dir string) {
 					var sb strings.Builder
 					state := func() string {
 						if s := eval(t, p, "S()"); tc.Kind == "date" {
-							return dateFields(p, s)
+							return dateFields(p, s, tc.CurrentYear)
 						} else {
 							return s
 						}

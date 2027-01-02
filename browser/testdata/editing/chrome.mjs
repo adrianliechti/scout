@@ -9,8 +9,8 @@ const cases = JSON.parse(fs.readFileSync(dir + 'cases.json')).filter((c) => c.na
 const script = fs.readFileSync(here + 'page.js', 'utf8'), head = fs.readFileSync(here + 'page.html', 'utf8');
 const b = await chromium.launch(), out = [];
 // fields fills in the segments of date and time fields: [the focused one],
-// and * for a focused picker button. This year is YYYY.
-const fields = async (cdp, s) => {
+// and * for a focused picker button. Only a year filled in from the clock is YYYY.
+const fields = async (cdp, s, currentYear) => {
   const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
   const shadows = {}, walk = (n) => {
     const a = n.attributes || [];
@@ -28,7 +28,7 @@ const fields = async (cdp, s) => {
     }` });
     s = s.replace('§' + id + ' ', result.value + ' ');
   }
-  return s.replaceAll(new Date().getFullYear(), 'YYYY');
+  return currentYear ? s.replaceAll(new Date().getFullYear(), 'YYYY') : s;
 };
 const run = async (c) => {
   const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } }), p = await ctx.newPage();
@@ -40,7 +40,7 @@ const run = async (c) => {
   const cdp = c.kind === 'date' ? await ctx.newCDPSession(p) : null;
   const state = async () => {
     const s = await p.evaluate('S()');
-    return cdp ? fields(cdp, s) : s;
+    return cdp ? fields(cdp, s, c.currentYear) : s;
   };
   let s = '## ' + c.name + '\n';
   if (c.kind === 'rich' || cdp) s += '· ' + await state() + '\n';
