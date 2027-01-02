@@ -166,6 +166,20 @@ func TestCSSHorizontalScrollAnimation(t *testing.T) {
 	}
 }
 
+func TestCSSScrollAnimationZeroDuration(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+@keyframes fade {from {opacity:0} to {opacity:1}}
+div {height:100px;overflow:auto;animation:fade linear both;animation-timeline:scroll(self)}
+div::before {content:"";display:block;height:200px}
+#zero {animation-duration:0s}
+</style><div id=auto></div><div id=zero></div>`)
+	for _, tc := range [][2]string{{"0", "0,1"}, {"50", "0.5,1"}, {"100", "1,1"}, {"0", "0,1"}} {
+		eval(t, p, "auto.scrollTop=zero.scrollTop="+tc[0])
+		expect(t, p, `[getComputedStyle(auto).opacity,getComputedStyle(zero).opacity].join()`, tc[1])
+	}
+}
+
 // A local mask must leave row styles cached. An explicit inherit or a
 // variable used to set inherited text size does affect the rows.
 func TestCSSScrollAnimationInvalidation(t *testing.T) {

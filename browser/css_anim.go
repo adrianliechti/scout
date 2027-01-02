@@ -1180,7 +1180,7 @@ func (c *Context) cssAnimElement(k cssStyleKey, root *html.Node) {
 		ease := cssEaseText(pick(easings, i))
 		defEase, _ := cssParseEasing(ease)
 		paused := pick(states, i) == "paused"
-		if onScroll && tm.duration == 0 {
+		if onScroll && pick(durations, i) == "auto" {
 			// An auto duration fills the scroll range. Use a unit interval
 			// for the effect clock, held at the sampled progress.
 			tm.delay, tm.duration = 0, 1
