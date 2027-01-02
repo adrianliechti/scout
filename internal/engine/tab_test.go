@@ -385,6 +385,51 @@ func TestTabScrolling(t *testing.T) {
 	}
 }
 
+// TestTabGlide scrolls a page with keys while the window still animates the
+// scrolling of the one before: each goes on from where that ends.
+func TestTabGlide(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := newTestView()
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL("<!doctype html><body style='margin:0;height:4000px'>"))
+	defer tab.Close()
+	v.wait(t, "the page", func(s shown) bool { return s.f.Height >= 4000 })
+	const step = 262 // (of Page Down)
+	key := func(name string, want float64, seq uint64) {
+		t.Helper()
+		k := browser.KeyInit{Key: name, Code: name}
+		v.mu.Lock()
+		v.frames = v.frames[:0]
+		v.mu.Unlock()
+		tab.Key(true, k)
+		tab.Key(false, k)
+		s := v.wait(t, name, func(s shown) bool { return s.s.PageScrolled })
+		if s.s.Y != want || !s.s.Smooth || s.s.UserSeq != seq {
+			t.Errorf("%s: %+v, want the page at %v, smoothly, after %d", name, s.s, want, seq)
+		}
+	}
+	key("PageDown", step, 0)
+	tab.Glide(0, 30, 0)
+	waitScrolled(t, tab, 30)
+	key("PageDown", 2*step, 0)
+	tab.Glide(0, 100, 0)
+	waitScrolled(t, tab, 100)
+	key("PageUp", step, 0)
+	tab.Glide(0, 120, 0)
+	waitScrolled(t, tab, 120)
+	key("Home", 0, 0)
+	tab.Glide(0, 50, 0)
+	tab.Glide(0, 0, 0)
+	waitScrolled(t, tab, 0)
+	key("End", 3700, 0)
+	tab.Glide(0, 200, 0)
+	waitScrolled(t, tab, 200)
+	// The user scrolls: the next key goes on from there.
+	tab.ScrollTo(0, 500, 0, 1)
+	waitScrolled(t, tab, 500)
+	key("PageDown", 500+step, 1)
+}
+
 // TestTabZoom zooms a page to 200%, as the window does: its resize
 // listeners find the viewport halved and devicePixelRatio doubled.
 func TestTabZoom(t *testing.T) {

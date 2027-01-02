@@ -194,6 +194,7 @@ type Tab struct {
 	userSeq    uint64
 	expect     [2]float64
 	smooth     *[2]float64 // where a key scrolled the page, till a frame finds it there
+	goal       *[2]float64 // where the window scrolls to since (Glide), till it is there
 	canceled   bool        // a wheel listener canceled a wheel event
 	moved      bool        // another window shows the page, till it got a whole frame (Moved)
 	resetHover bool        // the new window needs a hover even over the same link
@@ -255,6 +256,7 @@ type viewport struct{ width, height, scale float64 }
 type scrollTo struct {
 	x, y, shift float64
 	seq         uint64 // (0: of a window that no longer shows the page)
+	glide       bool   // not the user's (Glide)
 }
 
 // NewTab opens a page in b and shows it in view: input, or the start page
@@ -357,7 +359,7 @@ func (t *Tab) Repaint() {
 // window counts its scrolling (ScrollTo) from the start.
 func (t *Tab) Moved() {
 	t.mu.Lock()
-	t.moved, t.userSeq, t.visual = true, 0, layout.Rect{}
+	t.moved, t.userSeq, t.visual, t.goal = true, 0, layout.Rect{}, nil
 	t.move, t.resetHover = nil, true
 	if t.scroll != nil {
 		t.scroll.seq = 0
@@ -645,7 +647,19 @@ func (t *Tab) SetVisualViewport(part layout.Rect) {
 // frame applies the latest.
 func (t *Tab) ScrollTo(x, y, shift float64, seq uint64) {
 	t.mu.Lock()
-	t.scroll = &scrollTo{x, y, shift, seq}
+	t.scroll = &scrollTo{x: x, y: y, shift: shift, seq: seq}
+	t.mu.Unlock()
+	t.signal(t.repaint)
+}
+
+// Glide follows the window on its way to where a key scrolled the page
+// (ScrollState.Smooth): it is at x, y. That is no scrolling of the user's,
+// so the next key may scroll the page meanwhile.
+func (t *Tab) Glide(x, y, shift float64) {
+	t.mu.Lock()
+	if t.goal != nil {
+		t.scroll = &scrollTo{x: x, y: y, shift: shift, glide: true}
+	}
 	t.mu.Unlock()
 	t.signal(t.repaint)
 }
@@ -770,6 +784,13 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 				c.KeyUp(k)
 				return
 			}
+			t.mu.Lock()
+			goal := t.goal
+			if t.smooth != nil {
+				goal = nil // (another key scrolled the page since, and it is there)
+			}
+			t.mu.Unlock()
+			c.SetScrollGoal(goal)
 			ok := c.KeyDown(k)
 			if c.KeyScrolled() && !c.Disposed() {
 				x, y := c.ViewportScroll()
@@ -1268,18 +1289,26 @@ func (t *Tab) applyScroll(c *browser.Context) {
 	t.mu.Lock()
 	scroll := t.scroll
 	t.scroll = nil
+	if scroll != nil && scroll.glide && (t.smooth != nil || t.goal == nil) {
+		scroll = nil // (the page moved on since)
+	}
 	t.mu.Unlock()
 	if scroll == nil {
 		return
 	}
 	c.ScrollViewportTo(scroll.x, scroll.y+c.ScrollShift()-scroll.shift)
-	if scroll.seq == 0 {
+	if scroll.seq == 0 && !scroll.glide {
 		return // (the new window isn't there: scrollState tells it)
 	}
 	x, y := c.ViewportScroll()
 	t.mu.Lock()
-	t.userSeq, t.expect, t.smooth = scroll.seq, [2]float64{x, y}, nil
-	t.mu.Unlock()
+	defer t.mu.Unlock()
+	t.expect = [2]float64{x, y}
+	if !scroll.glide {
+		t.userSeq, t.smooth, t.goal = scroll.seq, nil, nil
+	} else if g := t.goal; g != nil && math.Abs(x-g[0])+math.Abs(y-g[1]) < 1 {
+		t.goal = nil
+	}
 }
 
 // window returns where the window scrolled the page last, if the page has
@@ -1313,14 +1342,21 @@ func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 		t.expect = [2]float64{math.NaN(), math.NaN()} // (so the next one on the loop tells it too)
 		s.PageScrolled = true
 	}
+	if f.Reset {
+		t.goal = nil
+	}
 	// (a frame rendered before the key scrolled leaves its scrolling to
 	// the frame that finds the page there, and so does one painted off the
 	// event loop, whose position is from before applyScroll. A window that
 	// scrolled before it knew of the shift isn't where applyScroll scrolled
-	// the page.)
-	if p := [2]float64{f.ScrollX, f.ScrollY}; !f.OffLoop && (p != t.expect || f.ScrollShift != t.shift) {
-		s.PageScrolled, s.Smooth = true, t.smooth != nil && *t.smooth == p
-		t.expect, t.smooth = p, nil
+	// the page. One on its way somewhere isn't where it told last.)
+	p := [2]float64{f.ScrollX, f.ScrollY}
+	if smooth := t.smooth != nil && *t.smooth == p; !f.OffLoop && (smooth || p != t.expect || f.ScrollShift != t.shift) {
+		s.PageScrolled, s.Smooth = true, smooth
+		t.expect, t.smooth, t.goal = p, nil, nil
+		if s.Smooth {
+			t.goal = &p
+		}
 	}
 	s.X, s.Y, s.UserSeq = f.ScrollX, f.ScrollY, t.userSeq
 	s.Shift, t.shift = f.ScrollShift, f.ScrollShift

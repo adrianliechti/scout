@@ -31,6 +31,7 @@ type nativePage struct {
 	modal              bool    // the window paints the page behind a dialog
 	x, y, shift        float64 // the page's scroll position, and the last frame's Shift
 	seq                uint64
+	glide              bool // the window scrolls on by itself (engine.Tab.Glide)
 	// a pinch magnifies the viewport pinch times, showing it from vx, vy
 	// (CSS px of the page's viewport)
 	pinch, vx, vy float64
@@ -70,7 +71,7 @@ func (n *nativePage) viewport(in input) {
 		n.modal = in.Modal
 	case "scroll":
 		// A header can shrink while the window scrolls back to the top.
-		n.x, n.y, n.seq = in.Mouse.X, max(0, in.Mouse.Y+n.shift-in.Shift), in.Seq
+		n.x, n.y, n.seq, n.glide = in.Mouse.X, max(0, in.Mouse.Y+n.shift-in.Shift), in.Seq, in.Glide
 		n.pinch, n.vx, n.vy = max(1, in.Pinch), in.Visual.X, in.Visual.Y
 		if n.pinch == 1 {
 			n.vx, n.vy = 0, 0
@@ -93,8 +94,8 @@ func (n *nativePage) device(css float64) int {
 
 func (n *nativePage) apply(f browser.CompositorFrame, s engine.ScrollState) {
 	n.scale = f.Scale
-	if s.UserSeq != n.seq {
-		n.y = max(0, n.y+s.Shift-n.shift) // (the page moved under a newer scroll)
+	if s.UserSeq != n.seq || n.glide && s.Shift != n.shift && !s.Smooth {
+		n.y = max(0, n.y+s.Shift-n.shift) // (the page moved under a newer scroll, or one under way)
 	} else if s.PageScrolled && !s.Smooth {
 		n.x, n.y = s.X, s.Y
 	}

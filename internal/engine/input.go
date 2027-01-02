@@ -18,7 +18,8 @@ var PageJS string
 // in CSS px, Scale device px per CSS px, Render the scale to render a pinched
 // page at, Window where the window is, and a scroll scrolls the page to
 // Mouse.X, Y and shows the Visual part of the viewport, which a pinch
-// magnifies Pinch times.
+// magnifies Pinch times. Glide: it is on its way to where a key scrolled the
+// page (Tab.Glide).
 type Input struct {
 	Type, Text           string
 	Width, Height, Scale float64
@@ -30,6 +31,7 @@ type Input struct {
 	Seq                  uint64
 	Shift                float64
 	Hidden, Scroll, Dark bool
+	Glide                bool
 }
 
 // Limits of the viewport: at most maxScale device px per CSS px, maxPixels
@@ -109,7 +111,11 @@ func (in Input) Apply(t *Tab) {
 	case "wheel":
 		t.Wheel(m.X, m.Y, m.DeltaX, m.DeltaY, in.Scroll)
 	case "scroll":
-		t.ScrollTo(m.X, m.Y, in.Shift, in.Seq)
+		if in.Glide {
+			t.Glide(m.X, m.Y, in.Shift)
+		} else {
+			t.ScrollTo(m.X, m.Y, in.Shift, in.Seq)
+		}
 		t.SetVisualViewport(in.visual())
 	case "keydown", "keyup":
 		t.Key(in.Type == "keydown", in.Key)

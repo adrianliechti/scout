@@ -267,6 +267,7 @@ type input struct {
 	Key                  browser.KeyInit
 	Seq                  uint64
 	Shift                float64
+	Glide                bool // a scroll that isn't the user's (engine.Tab.Glide)
 	Hidden, Scroll, Dark bool
 	Modal                bool // cover the entire native surface for a dialog
 	NewTab               bool
@@ -367,7 +368,11 @@ func (in input) apply(t *engine.Tab) {
 	case "wheel":
 		t.Wheel(m.X, m.Y, m.DeltaX, m.DeltaY, in.Scroll)
 	case "scroll":
-		t.ScrollTo(m.X, m.Y, in.Shift, in.Seq)
+		if in.Glide {
+			t.Glide(m.X, m.Y, in.Shift)
+		} else {
+			t.ScrollTo(m.X, m.Y, in.Shift, in.Seq)
+		}
 		t.SetVisualViewport(in.visual())
 	case "keydown", "keyup":
 		t.Key(in.Type == "keydown", in.Key)
