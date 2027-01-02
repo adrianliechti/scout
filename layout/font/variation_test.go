@@ -272,6 +272,23 @@ func TestFractionalVariableAdvance(t *testing.T) {
 	}
 }
 
+// Some installed fonts put identity anchors outside the actual
+// endpoint mappings. Those extra anchors must not change the end weight.
+func TestAvarEndpointAnchors(t *testing.T) {
+	seg := []byte{
+		0xc0, 0, 0xc0, 0, // -1 to -1
+		0xc0, 0, 0xe0, 0, // -1 to -0.5
+		0, 0, 0, 0,
+		0x40, 0, 0x10, 0, // 1 to 0.25
+		0x40, 0, 0x40, 0, // 1 to 1
+	}
+	for x, want := range map[float64]float64{-1: -.5, -.5: -.25, 0: 0, .5: .125, 1: .25} {
+		if got := avarMap(seg, x); got != want {
+			t.Errorf("avar(%v) = %v, want %v", x, got, want)
+		}
+	}
+}
+
 func TestInstantiateCoords(t *testing.T) {
 	data := readVarFont(t, "Roboto-subset.ttf")
 	same := [][2]map[string]float64{

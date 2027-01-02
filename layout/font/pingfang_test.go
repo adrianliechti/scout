@@ -51,7 +51,7 @@ func TestSubstituteMetrics(t *testing.T) {
 			0, 14, 0, 0, 0, 20,
 		},
 	}
-	f := src.withPingFangMetrics(tables)
+	f := src.withPingFangMetrics(tables, "PingFangSC-Regular", 400)
 	if f.glyph('A').g != orig.g || f.glyph('A').adv != uint16(f.upem/2) || f.glyph('B').adv != uint16(f.upem*3/4) {
 		t.Fatalf("substitute widths or indices: A=%+v B=%+v", f.glyph('A'), f.glyph('B'))
 	}
@@ -63,9 +63,30 @@ func TestSubstituteMetrics(t *testing.T) {
 	}
 	for name, b := range tables {
 		tables[name] = b[:len(b)-1]
-		if src.withPingFangMetrics(tables) != src {
+		if src.withPingFangMetrics(tables, "PingFangSC-Regular", 400) != src {
 			t.Errorf("accepted truncated %s", name)
 		}
 		tables[name] = b
 	}
+	// One weight axis, one region with positive deltas of +50 and
+	// +100 for the original font's glyphs 1 and 2. The glyph numbers
+	// in the substitute font are unrelated.
+	tables["fvar"] = []byte{
+		0, 1, 0, 0, 0, 16, 0, 2, 0, 1, 0, 20, 0, 0, 0, 8,
+		'w', 'g', 'h', 't', 0, 100, 0, 0, 1, 144, 0, 0, 2, 88, 0, 0, 0, 0, 1, 0,
+	}
+	tables["HVAR"] = []byte{
+		0, 1, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 1, 0, 0, 0, 12, 0, 1, 0, 0, 0, 22,
+		0, 1, 0, 1, 0, 0, 64, 0, 64, 0,
+		0, 3, 0, 0, 0, 1, 0, 0, 0, 50, 100,
+	}
+	for _, weight := range []int{400, 500, 600} {
+		face := src.withPingFangMetrics(tables, "var", weight)
+		a, b := face.glyph('A'), face.glyph('B')
+		if a.g != orig.g || a.adv != uint16((500+float64(weight-400)/4)*face.upem/1000+0.5) || b.adv != uint16((750+float64(weight-400)/2)*face.upem/1000+0.5) {
+			t.Errorf("weight %d: A=%+v B=%+v", weight, a, b)
+		}
+	}
+
 }

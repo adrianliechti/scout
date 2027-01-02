@@ -66,23 +66,47 @@ func indexPingFang() {
 		if !slices.Contains(families, "pingfang sc") {
 			continue
 		}
-		face := &InstalledFace{
-			Weight: outlines.Weight, Stretch: outlines.Stretch, path: outlines.path, base: outlines.base,
-			load: func() *Font { return loadPingFang(path, base, outlines.Font()) },
+		// The installed collection's default weight is Medium. Match
+		// its named weights before looking up the variable advances.
+		var faces []*InstalledFace
+		weights := []string{"Ultralight", "Thin", "Light", "Regular", "Medium", "Semibold"}
+		for i, suffix := range weights {
+			outline := outlines
+			weight := (i + 1) * 100
+			if b := installed.names["hiraginosansgb-w6"]; weight >= 600 && b != nil {
+				outline = b
+			}
+			name := "PingFangSC-" + suffix
+			face := &InstalledFace{
+				Weight: [2]int{weight, weight}, Stretch: outline.Stretch, path: outline.path, base: outline.base,
+				load: func() *Font { return loadPingFang(path, base, outline.Font(), name, weight) },
+			}
+			faces = append(faces, face)
+			if key := strings.ToLower(name); installed.names[key] == nil {
+				installed.names[key] = face
+			}
+		}
+		// macOS also accepts PostScript names for font-family. Keep
+		// the named weight for normal text and select Semibold for bold.
+		for i, suffix := range weights {
+			key := "pingfangsc-" + strings.ToLower(suffix)
+			if len(installed.families[key]) == 0 {
+				installed.families[key] = []*InstalledFace{faces[i]}
+				if i < len(faces)-1 {
+					installed.families[key] = append(installed.families[key], faces[len(faces)-1])
+				}
+			}
 		}
 		for _, name := range families {
 			if name != "" && name[0] != '.' && len(installed.families[name]) == 0 {
-				installed.families[name] = []*InstalledFace{face}
+				installed.families[name] = faces
 			}
-		}
-		if installed.names["pingfangsc-regular"] == nil {
-			installed.names["pingfangsc-regular"] = face
 		}
 		return
 	}
 }
 
-func loadPingFang(path string, base int64, outlines *Font) *Font {
+func loadPingFang(path string, base int64, outlines *Font, name string, weight int) *Font {
 	if outlines == nil {
 		return nil
 	}
@@ -95,19 +119,19 @@ func loadPingFang(path string, base int64, outlines *Font) *Font {
 	tabs := map[string][]byte{}
 	for _, t := range f.tables(base) {
 		switch t.tag {
-		case "head", "hhea", "trak", "hmtx", "cmap":
+		case "head", "hhea", "trak", "hmtx", "cmap", "fvar", "avar", "HVAR":
 			if t.n <= 1<<20 {
 				tabs[t.tag] = f.read(t.off, int(t.n))
 			}
 		}
 	}
-	return outlines.withPingFangMetrics(tabs)
+	return outlines.withPingFangMetrics(tabs, name, weight)
 }
 
 // withPingFangMetrics keeps the outlines, taking the metrics from another face.
 // Both faces have full-width ideographs. The proportional characters in
 // the dense table (including Latin text and digits) have different widths.
-func (f *Font) withPingFangMetrics(tabs map[string][]byte) *Font {
+func (f *Font) withPingFangMetrics(tabs map[string][]byte, name string, weight int) *Font {
 	head, hhea, hmtx := tabs["head"], tabs["hhea"], tabs["hmtx"]
 	if len(head) < 20 || len(hhea) < 36 || u16(head, 18) == 0 {
 		return f
@@ -123,7 +147,7 @@ func (f *Font) withPingFangMetrics(tabs map[string][]byte) *Font {
 		return f
 	}
 	g := f.derive()
-	g.file = "PingFangSC-Regular"
+	g.file = name
 	scale := f.upem / float64(u16(head, 18))
 	for i := range trak {
 		trak[i].spacing *= scale
@@ -132,6 +156,10 @@ func (f *Font) withPingFangMetrics(tabs map[string][]byte) *Font {
 	g.ascent = float64(i16(hhea, 4)) * scale
 	g.descent = -float64(i16(hhea, 6)) * scale
 	g.lineGap = float64(i16(hhea, 8)) * scale
+	var delta func(int) float64
+	if axes := parseFvar(tabs["fvar"]); len(axes) > 0 {
+		delta = newInstancer(tabs, axes, map[string]float64{"wght": float64(weight)}).advanceVariation()
+	}
 	g.dense = slices.Clone(f.dense)
 	for i := range groups {
 		b := m[16+12*i:]
@@ -141,8 +169,12 @@ func (f *Font) withPingFangMetrics(tabs map[string][]byte) *Font {
 		}
 		for r := lo; r <= hi && r < uint32(len(g.dense)) && id < uint32(n); r, id = r+1, id+1 {
 			if g.dense[r].g != 0 && id > 0 {
-				w := float64(u16(hmtx, 4*int(id))) * scale
-				if w < 65535.5 {
+				w := float64(u16(hmtx, 4*int(id)))
+				if delta != nil {
+					w += delta(int(id))
+				}
+				w *= scale
+				if w >= 0 && w < 65535.5 {
 					g.dense[r].adv = uint16(w + 0.5)
 				}
 			}

@@ -132,6 +132,16 @@ func avarMap(seg []byte, v float64) float64 {
 	if n == 0 {
 		return v
 	}
+	// A system font may add an identity anchor after the last
+	// real mapping at +1 or before the first at -1. Ignore that
+	// duplicate so the end weight is continuous with its neighbors.
+	if n > 2 && f2dot14(seg, 4*(n-1)) == 1 && f2dot14(seg, 4*(n-1)+2) == 1 && f2dot14(seg, 4*(n-2)) == 1 {
+		n--
+	}
+	if n > 2 && f2dot14(seg, 0) == -1 && f2dot14(seg, 2) == -1 && f2dot14(seg, 4) == -1 {
+		seg = seg[4:]
+		n--
+	}
 	inf := math.Inf(1)
 	lo, hi := inf, -inf // smallest and largest from-coordinates
 	a, b := -inf, inf   // the from-coordinates around v
@@ -222,6 +232,12 @@ func instantiateWithMetrics(data []byte, coords map[string]float64) ([]byte, []f
 	if t["glyf"] == nil || t["loca"] == nil {
 		return nil, nil, errUnsupportedVariations
 	}
+	in := newInstancer(t, axes, coords)
+	b, err := in.run(u32(data, 0))
+	return b, in.advanceDeltas, err
+}
+
+func newInstancer(t map[string][]byte, axes []Axis, coords map[string]float64) *instancer {
 	in := &instancer{t: t, axes: axes, norm: normalizeCoords(axes, t["avar"], coords)}
 	in.order = make([]int, len(axes))
 	for i := range in.order {
@@ -230,8 +246,27 @@ func instantiateWithMetrics(data []byte, coords map[string]float64) ([]byte, []f
 	slices.SortStableFunc(in.order, func(a, b int) int { return strings.Compare(axes[a].Tag, axes[b].Tag) })
 	n := len(axes)
 	in.peak, in.start, in.end = make([]float64, n), make([]float64, n), make([]float64, n)
-	b, err := in.run(u32(data, 0))
-	return b, in.advanceDeltas, err
+	return in
+}
+
+// advanceVariation evaluates HVAR independently of the outline format.
+// With no advance mapping, glyph IDs are direct indices into the store.
+func (in *instancer) advanceVariation() func(int) float64 {
+	h := in.t["HVAR"]
+	if len(h) < 20 || u16(h, 0) != 1 {
+		return nil
+	}
+	store := in.itemStore(h, int(u32(h, 4)))
+	if store == nil {
+		return nil
+	}
+	m := parseDeltaSetMap(h, int(u32(h, 8)))
+	return func(gid int) float64 {
+		if m.ok {
+			return store.delta(m.get(gid))
+		}
+		return store.delta(0, gid)
+	}
 }
 
 func (in *instancer) run(version uint32) ([]byte, error) {
@@ -266,12 +301,7 @@ func (in *instancer) run(version uint32) ([]byte, error) {
 
 	// advances from HVAR, else the phantom points; left side bearings from
 	// the new bounds
-	var hvar *itemStore
-	var advMap deltaSetMap
-	if h := in.t["HVAR"]; len(h) >= 20 && u16(h, 0) == 1 {
-		hvar = in.itemStore(h, int(u32(h, 4)))
-		advMap = parseDeltaSetMap(h, int(u32(h, 8)))
-	}
+	hvar := in.advanceVariation()
 	hm := make([]byte, 4*in.numGlyphs)
 	advMax, minLSB, minRSB, maxExtent, haveOutlines := 0, math.MaxInt, math.MaxInt, math.MinInt, false
 	var bbox [4]int
@@ -279,13 +309,9 @@ func (in *instancer) run(version uint32) ([]byte, error) {
 		g := &in.glyphs[gid]
 		var adv int
 		if hvar != nil {
-			outer, inner := 0, gid
-			if advMap.ok {
-				outer, inner = advMap.get(gid)
-			}
 			// hmtx only stores integers. Keep the interpolated width for
 			// layout and painting, where rounding each glyph can change a line break.
-			width := min(65535, max(0, float64(in.adv[gid])+hvar.delta(outer, inner)))
+			width := min(65535, max(0, float64(in.adv[gid])+hvar(gid)))
 			adv = int(roundHalfUp(width))
 			if width != float64(adv) {
 				if in.advanceDeltas == nil {
