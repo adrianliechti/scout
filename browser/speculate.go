@@ -487,7 +487,9 @@ func (c *Context) imgRequest(u *url.URL, n *html.Node) resourceRequest {
 		dest: "image", mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"}}, client: c}
 	// The video's crossorigin attribute applies to the media resource.
 	// Poster images always use no-cors with credentials.
-	if n != nil && !isTag(n, "video") {
+	if isObjectElement(n) {
+		r.dest = n.Data
+	} else if n != nil && !isTag(n, "video") {
 		if v, ok := getAttr(n, "crossorigin"); ok {
 			c.corsRequest(&r, v)
 		}
@@ -519,6 +521,10 @@ func (c *Context) corsRequest(r *resourceRequest, crossorigin string) {
 // is a CORS request, and with cookies, which a later request must match to
 // adopt it.
 func preloadKey(u *url.URL, n *html.Node) string {
+	if isObjectElement(n) {
+		// Object requests have a different fetch destination and policy.
+		return u.String() + "\x00" + n.Data
+	}
 	if n != nil && !isTag(n, "video") {
 		if v, ok := getAttr(n, "crossorigin"); ok {
 			if withCredentials(v) {

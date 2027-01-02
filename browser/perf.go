@@ -127,6 +127,8 @@ func (c *Context) recordResources() {
 					return
 				}
 				in = e.frameDest
+			} else if e.Type == "Image" && e.frameDest != "" {
+				in = e.frameDest
 			}
 			if in == "" {
 				return

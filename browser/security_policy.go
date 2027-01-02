@@ -259,6 +259,9 @@ func (r *resourceRequest) cspDirective() string {
 	case "Stylesheet":
 		return "style-src-elem"
 	case "Image":
+		if r.dest == "object" || r.dest == "embed" {
+			return "object-src"
+		}
 		return "img-src"
 	case "Font":
 		return "font-src"

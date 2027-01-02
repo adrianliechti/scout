@@ -1449,11 +1449,14 @@ func (s *lyStyler) replacedData(st *layout.Style, n *html.Node) {
 			w, h := float64(m.videoW), float64(m.videoH)
 			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, w, h, w/h
 		}
-	case "img":
+	case "img", "object", "embed":
 		is := c.hstate().img.get(n)
 		if is != nil && !is.broken && is.natural.w > 0 && is.natural.h > 0 {
 			nat := &is.natural
 			st.HasNatural, st.NaturalW, st.NaturalH, st.NaturalRatio = true, nat.layoutW, nat.layoutH, nat.ratio
+			return
+		}
+		if n.Data != "img" {
 			return
 		}
 		if ly := c.ly; ly != nil && is != nil && is.url != "" {

@@ -100,8 +100,12 @@ func (c *Context) imageLoadOf(u *url.URL, n *html.Node) *imageLoad {
 		return l
 	}
 	l := c.imgLoads[k].Value()
-	if l != nil && (!l.matches(u, c.cspList()) || l.settled && !l.ok) {
-		return nil
+	if l != nil {
+		policies := c.cspList()
+		// The img-src shortcut in matches doesn't cover object-src.
+		if l.settled && !l.ok || isObjectElement(n) && l.policies != len(policies) || !l.matches(u, policies) {
+			return nil
+		}
 	}
 	return l
 }

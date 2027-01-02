@@ -86,7 +86,8 @@ type RequestEvent struct {
 	Type     string // Document, Script, XHR, Fetch, Other
 	Time     time.Time
 
-	// Resource Timing attributes a frame navigation to its container.
+	// Resource Timing attributes a frame navigation or an embedded
+	// image to its container.
 	// Keep just the document ID, never a reference to the page.
 	frameOwnerID, frameDest string
 }

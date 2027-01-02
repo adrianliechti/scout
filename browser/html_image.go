@@ -97,6 +97,53 @@ func isHTMLTag(n *html.Node, name string) bool {
 	return n != nil && n.Type == html.ElementNode && n.Namespace == "" && n.Data == name
 }
 
+func isObjectElement(n *html.Node) bool {
+	return isHTMLTag(n, "object") || isHTMLTag(n, "embed")
+}
+
+// PDF plug-ins have their own browsing context. Other object and embed
+// sources use the image loader, including its load delay and cancellation,
+// so their requests are observable even before the document is painted.
+func objectImageSource(n *html.Node) string {
+	if pdfSource(n) != "" {
+		return ""
+	}
+	if n.Data == "object" {
+		return strings.TrimSpace(attr(n, "data"))
+	}
+	return strings.TrimSpace(attr(n, "src"))
+}
+
+func (c *Context) updateObjectImage(n *html.Node, changed bool) {
+	if c.page == nil || !c.page.b.opts.LoadImages || !c.isConnected(n) {
+		return
+	}
+	if objectImageSource(n) == "" {
+		c.dropObjectImage(n)
+		return
+	}
+	hs := c.hstate()
+	if hs.objectImages == nil {
+		hs.objectImages = make(map[*html.Node]bool)
+	}
+	hs.objectImages[n] = true
+	c.updateImage(n, changed)
+}
+
+// Unlike img, a detached object no longer delays its document's load.
+func (c *Context) dropObjectImage(n *html.Node) {
+	hs := c.hstate()
+	delete(hs.objectImages, n)
+	if st := hs.img.get(n); st != nil {
+		c.imgSupersede(st)
+		// Keep the generation across removal and reinsertion. A queued
+		// completion of the old request must not settle the new one.
+		*st = imgState{gen: st.gen}
+		c.dropKeptImage(n)
+		c.lyImageChanged(n)
+	}
+}
+
 // imgUsesSrcset reports whether an img "uses srcset or picture".
 func imgUsesSrcset(n *html.Node) bool {
 	return hasAttr(n, "srcset") || isHTMLTag(n.Parent, "picture")
@@ -416,6 +463,10 @@ func pickCandidate(set []imgCandidate, box imageSourceSize, dpr float64, loaded 
 // imgSelectSource implements "select an image source" for an img: the URL
 // of its image, and how many of its pixels make a CSS pixel.
 func (c *Context) imgSelectSource(n *html.Node) (u string, density float64, ok bool) {
+	if isObjectElement(n) {
+		u = objectImageSource(n)
+		return u, 1, u != ""
+	}
 	if n.Namespace == "svg" && n.Data == "image" {
 		href := svgHrefOf(n)
 		return href, 1, href != "" && href[0] != '#'
@@ -589,7 +640,7 @@ func (c *Context) updateImage(n *html.Node, attrChanged bool) {
 // imgWaits reports whether n's image is one to download only when the
 // viewport comes near.
 func (c *Context) imgWaits(n *html.Node, st *imgState) bool {
-	return !st.near && imgIsLazy(n) && c.page != nil && c.page.b.opts.LoadImages && !c.page.scriptsOff() && !c.sandboxed(sandboxScripts)
+	return !st.near && imgIsLazy(n) && !isObjectElement(n) && c.page != nil && c.page.b.opts.LoadImages && !c.page.scriptsOff() && !c.sandboxed(sandboxScripts)
 }
 
 // imgSetDensity updates the size of n's image for another density.
@@ -1085,6 +1136,10 @@ func (c *Context) imgMutation(rec *mutationRecord) {
 			if rec.attrName == "src" || rec.attrName == "type" {
 				c.updateInputImage(t)
 			}
+		case "object", "embed":
+			if rec.attrName == "type" || t.Data == "object" && rec.attrName == "data" || t.Data == "embed" && rec.attrName == "src" {
+				c.updateObjectImage(t, true)
+			}
 		case "source":
 			switch rec.attrName {
 			case "srcset", "sizes", "media", "type", "width", "height":
@@ -1095,6 +1150,13 @@ func (c *Context) imgMutation(rec *mutationRecord) {
 		}
 	case "childList":
 		t := rec.target
+		if len(rec.removed) > 0 && c.hs != nil {
+			for n := range c.hs.objectImages {
+				if !c.isConnected(n) {
+					c.dropObjectImage(n)
+				}
+			}
+		}
 		if isHTMLTag(t, "picture") {
 			for _, l := range [][]*html.Node{rec.added, rec.removed} {
 				for _, m := range l {
@@ -1154,7 +1216,7 @@ func (c *Context) imgInserted(parent *html.Node, added []*html.Node) {
 	for _, m := range added {
 		// The parser inserts elements before their children: a childless
 		// element other than an img needs no walk.
-		if m.Type == html.ElementNode && (m.FirstChild != nil || isHTMLTag(m, "img") || isImageInput(m) ||
+		if m.Type == html.ElementNode && (m.FirstChild != nil || isHTMLTag(m, "img") || isImageInput(m) || isObjectElement(m) ||
 			m.Namespace == "svg" && m.Data == "image" || isHTMLTag(m, "video") && hasAttr(m, "poster")) {
 			need = true
 			break
@@ -1182,6 +1244,8 @@ func (c *Context) imgInserted(parent *html.Node, added []*html.Node) {
 			c.updateImage(n, false)
 		} else if isHTMLTag(n, "video") && hasAttr(n, "poster") {
 			c.updatePoster(n)
+		} else if isObjectElement(n) {
+			c.updateObjectImage(n, false)
 		} else if isImageInput(n) {
 			if hs.img.get(n) != nil {
 				c.updateImage(n, false)

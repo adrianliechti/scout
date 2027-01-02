@@ -456,8 +456,7 @@ type imageUse struct {
 	dist float64
 	// lazy: only img elements with loading=lazy show it
 	lazy bool
-	// node is an img element that shows it, whose crossorigin attribute
-	// makes the request
+	// node determines the request's destination and crossorigin mode.
 	node *html.Node
 }
 
@@ -559,6 +558,9 @@ func (c *Context) missingImages(fn func(u string, use imageUse)) {
 					return true // (the element's request decides)
 				}
 			}
+			if isObjectElement(b.Node) {
+				node = b.Node
+			}
 			add(c.replacedURL(b.Node), !img, img)
 			node = nil
 			if shotDebug {
@@ -647,14 +649,13 @@ func (c *Context) replacedURL(n *html.Node) string {
 			}
 		}
 	case "object", "embed":
-		if pdfSource(n) != "" {
-			return ""
+		if st := c.hstate().img.get(n); st != nil {
+			if st.pending || st.broken {
+				return ""
+			}
+			return st.url
 		}
-		k := "data"
-		if n.Data == "embed" {
-			k = "src"
-		}
-		if v := attr(n, k); v != "" {
+		if v := objectImageSource(n); v != "" {
 			if u := c.parseURLW(v); u != nil {
 				return u.String()
 			}

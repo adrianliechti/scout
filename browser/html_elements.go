@@ -37,8 +37,9 @@ type htmlState struct {
 	dialogFocus    nodeMap[*html.Node] // previously focused element of open dialogs
 	dialogWatchers nodeMap[*closeWatcher]
 	detailsToggles nodeMap[*toggleTask]
-	img            nodeMap[*imgState] // image requests (html_image.go)
-	imgs           nodeList           // the elements that have one
+	img            nodeMap[*imgState]  // image requests (html_image.go)
+	imgs           nodeList            // the elements that have one
+	objectImages   map[*html.Node]bool // connected object and embed elements with image requests
 	posters        nodeMap[*posterLoad]
 	media          nodeMap[*mediaState]
 	medias         nodeList

@@ -92,6 +92,9 @@ func (b *ContentBlocker) blocks(r *resourceRequest, target *url.URL) bool {
 		kind = adblock.Script
 	case "Image":
 		kind = adblock.Image
+		if r.dest == "object" || r.dest == "embed" {
+			kind = adblock.Object
+		}
 	case "Stylesheet":
 		kind = adblock.Stylesheet
 	case "Font":

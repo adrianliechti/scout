@@ -349,6 +349,8 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	event := RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, PostData: string(r.body), Type: r.typ, Time: time.Now()}
 	if r.fromElement && r.nav != nil && r.nav.embedder != nil {
 		event.frameOwnerID, event.frameDest = r.nav.embedder.loaderID, r.dest
+	} else if r.typ == "Image" && (r.dest == "object" || r.dest == "embed") {
+		event.frameDest = r.dest
 	}
 	p.emit(event)
 
