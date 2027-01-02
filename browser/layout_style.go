@@ -3128,11 +3128,11 @@ func (s *lyStyler) shapeRadii(es *cssElemStyle, vals []cssValue, fs float64) ([4
 	return out, true
 }
 
-// lyIsIconFont reports whether a font family is an icon web font (whose
-// ligatures and private-use glyphs scout cannot draw).
+// lyIsIconFont identifies families that use words as icon ligatures.
+// "Glyph" is also a text typeface. Glyphicons still matches "icon".
 func lyIsIconFont(f string) bool {
 	f = strings.ToLower(f)
-	for _, k := range []string{"icon", "material symbols", "awesome", "glyph", "fontello", "icomoon", "feather", "ionicons", "bootstrap-icons", "remixicon", "codicon", "dashicons"} {
+	for _, k := range []string{"icon", "material symbols", "awesome", "fontello", "feather"} {
 		if strings.Contains(f, k) {
 			return true
 		}

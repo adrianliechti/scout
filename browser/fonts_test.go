@@ -390,6 +390,29 @@ func TestWebFontsCompositor(t *testing.T) {
 	}
 }
 
+func TestGlyphTextFont(t *testing.T) {
+	site := newFontSite(t, `<!doctype html><style>
+		@font-face {font-family:Glyph;src:url(mono.ttf)}
+		body {margin:0; background:white}
+		span {font:20px/1 Glyph,sans-serif; color:black}
+	</style><span id=text>iiiiiiiiii</span>`)
+	p := fontNavigate(t, Options{}, site)
+	img, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, p, "text.getBoundingClientRect().width", "120.03125")
+	// A missing ligature would leave the entire word blank.
+	for y := 0; y < 20; y++ {
+		for x := 80; x < 120; x++ {
+			if img.RGBAAt(x, y).R < 128 {
+				return
+			}
+		}
+	}
+	t.Fatal("text missing from the end of the word")
+}
+
 // TestIconFonts paints icon fonts: a ligature (Material Icons' "home")
 // and a private-use character, once the font has loaded.
 func TestIconFonts(t *testing.T) {
