@@ -32,9 +32,9 @@ press Escape on a hardware keyboard. Fullscreen fills the app window,
 including when you use Scout alongside another app on iPad.
 
 WebCodecs can decode video frames and audio buffers for custom players.
-VP9 and AV1 require device hardware support. `AudioDecoder` takes AAC, MP3
-and PCM, not yet Opus. Audio from media elements
-plays through AVFoundation. Web Audio graphs are still silent.
+VP9 and AV1 require device hardware support. `AudioDecoder` takes PCM, and
+AAC, MP3 and Opus in mono or stereo. Audio from media elements plays through
+AVFoundation. Web Audio graphs are still silent.
 
 Run commands from `app/ios` on an Apple silicon Mac with Go, [Task](https://taskfile.dev/)
 and Xcode 27 with the iOS platform. You can also open `Scout.xcodeproj` and

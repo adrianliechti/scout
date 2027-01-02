@@ -90,7 +90,12 @@ func TestWebCodecs(t *testing.T) {
 		{browser.MediaTrack{Kind: "video", Codec: "vp09.00.10.08"}, false, true},
 		{browser.MediaTrack{Kind: "video", Codec: "vp8", CodedWidth: 640, CodedHeight: 360}, false, false},
 		{browser.MediaTrack{Kind: "audio", Codec: "mp4a.40.2", Channels: 2, SampleRate: 48000}, true, true},
-		{browser.MediaTrack{Kind: "audio", Codec: "mp4a.40.2", Channels: 32, SampleRate: 48000}, false, false},
+		{browser.MediaTrack{Kind: "audio", Codec: "mp4a.40.2", Channels: 6, SampleRate: 48000}, false, false},
+		{browser.MediaTrack{Kind: "audio", Codec: "mp3", Channels: 2, SampleRate: 44100}, true, true},
+		{browser.MediaTrack{Kind: "audio", Codec: "mp3", Channels: 3, SampleRate: 44100}, false, false},
+		{browser.MediaTrack{Kind: "audio", Codec: "opus", Channels: 1, SampleRate: 48000}, true, true},
+		{browser.MediaTrack{Kind: "audio", Codec: "opus", Channels: 2, SampleRate: 48000}, true, true},
+		{browser.MediaTrack{Kind: "audio", Codec: "opus", Channels: 6, SampleRate: 48000}, false, false},
 		{browser.MediaTrack{Kind: "audio", Codec: "flac", Channels: 1, SampleRate: 48000}, false, false},
 	} {
 		if canDecode(tc.track, false, false) != tc.always || canDecode(tc.track, true, true) != tc.hardware {

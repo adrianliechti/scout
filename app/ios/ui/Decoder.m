@@ -33,11 +33,25 @@
 - (BOOL)configureAudio:(ScoutTrack)track codec:(NSString *)codec config:(NSData *)config {
     id desc = audioDescription(track, codec, config);
     if (!desc) return NO;
-    AVAudioFormat *from = [[AVAudioFormat alloc] initWithCMAudioFormatDescription:(__bridge CMAudioFormatDescriptionRef)desc];
+    CMAudioFormatDescriptionRef format = (__bridge CMAudioFormatDescriptionRef)desc;
+    AVAudioFormat *from;
+    BOOL opus = [codec isEqualToString:@"opus"];
+    if (opus) {
+        // Packets last 2.5 to 120 ms, and a stream can mix them. Without a
+        // fixed length, one converter decodes them all and keeps its state.
+        AudioStreamBasicDescription packets = *CMAudioFormatDescriptionGetStreamBasicDescription(format);
+        packets.mFramesPerPacket = 0;
+        from = [[AVAudioFormat alloc] initWithStreamDescription:&packets];
+    } else {
+        from = [[AVAudioFormat alloc] initWithCMAudioFormatDescription:format];
+    }
     AVAudioFormat *to = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:track.sampleRate channels:track.channels];
     if (!from || !to) return NO;
     self.audio = [[AVAudioConverter alloc] initFromFormat:from toFormat:to];
     if (config.length) self.audio.magicCookie = config;
+    // Each chunk becomes audio of its length. The converter would otherwise
+    // drop the first 2.5 ms.
+    if (opus) self.audio.primeInfo = (AVAudioConverterPrimeInfo){0, 0};
     return self.audio != nil;
 }
 
@@ -84,7 +98,8 @@
 - (void)decodeAudio:(NSData *)packet sample:(ScoutSample)s {
     AVAudioCompressedBuffer *input = [[AVAudioCompressedBuffer alloc] initWithFormat:self.audio.inputFormat
         packetCapacity:1 maximumPacketSize:packet.length];
-    AVAudioPCMBuffer *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:self.audio.outputFormat frameCapacity:4096];
+    // The longest packet is 120 ms of Opus at 48 kHz.
+    AVAudioPCMBuffer *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:self.audio.outputFormat frameCapacity:5760];
     if (!input || !pcm || input.byteCapacity < packet.length) {
         ScoutDecoderFailed(_output, "Could not allocate the audio packet");
         return;

@@ -25,11 +25,12 @@ func canDecode(t browser.MediaTrack, vp9, av1 bool) bool {
 		}
 		return av1 && strings.HasPrefix(t.Codec, "av01.") || vp9 && strings.HasPrefix(t.Codec, "vp09.")
 	case "audio":
-		if t.Channels < 1 || t.Channels > 8 || t.SampleRate < 8000 || t.SampleRate > 192000 {
+		// AVAudioConverter opens these codecs only in mono and stereo.
+		if t.Channels < 1 || t.Channels > 2 || t.SampleRate < 8000 || t.SampleRate > 192000 {
 			return false
 		}
 		switch t.Codec {
-		case "mp4a.40.2", "mp3":
+		case "mp4a.40.2", "mp3", "opus":
 			return true
 		}
 	}
