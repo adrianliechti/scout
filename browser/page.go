@@ -1192,16 +1192,8 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 		res.from = req.makerPolicy(maker, nil, p.ctx)
 	}
 
-	// Commit: discard the old document. A reload keeps its scroll
-	// position unless the page opted out or the request redirected.
-	var reloadScroll *[2]float64
+	// Discarding the old document records its scroll position in history.
 	if old := p.ctx; old != nil {
-		if req.reload && old.scrollRestoration == "auto" && old.url.String() == res.url.String() {
-			x, y := old.windowScroll()
-			if x != 0 || y != 0 || old.url.Fragment != "" {
-				reloadScroll = &[2]float64{x, y}
-			}
-		}
 		old.beforeUnload()
 		old.dispose()
 		p.emit(ContextDestroyedEvent{Context: old})
@@ -1233,7 +1225,6 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	if res.url.Scheme == "file" && req.content == nil && req.userNav() && req.initiatorURL == nil {
 		c.openFileImages()
 	}
-	c.reloadScroll = reloadScroll
 	if res.pdf != nil {
 		c.showPDF(res.pdf)
 	}

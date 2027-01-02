@@ -162,7 +162,7 @@
       if (s.interception === 'none') throw domErr('intercept() must be called before scroll()', 'InvalidStateError');
       if (s.interception === 'intercepted') throw domErr('scroll() may only be called once the navigation has committed', 'InvalidStateError');
       if (s.interception === 'scrolled' || s.interception === 'finished') throw domErr('The navigation already finished scrolling.', 'InvalidStateError');
-      processScroll(this, s);
+      processScroll(s);
     }
   }
   function sharedChecks(ev, s, what) {
@@ -214,22 +214,17 @@
   }
   tag(NavigationPrecommitController, 'NavigationPrecommitController');
 
-  // "process scroll behavior": scroll to the fragment, or to the top.
-  function processScroll(ev, s) {
+  // Restore the destination's scroll position or follow its fragment.
+  function processScroll(s) {
     s.interception = 'scrolled';
-    if (s.navigationType === 'traverse' || s.navigationType === 'reload') return;
-    const url = s.destination.url;
-    const hash = url.indexOf('#');
-    const id = hash >= 0 ? decodeURIComponent(url.slice(hash + 1)) : '';
-    const el = id && (G.document.getElementById(id) || G.document.getElementsByName(id)[0]);
-    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView();
-    else if (!id && typeof G.scrollTo === 'function') G.scrollTo(0, 0);
+    s.processScroll();
   }
   // "potentially process scroll behavior" and "finish" a NavigateEvent.
   function finishEvent(ev, didFulfill) {
     const s = evState.get(ev);
     if (s.interception === 'intercepted' || s.interception === 'none') return;
-    if (s.interception === 'committed' && didFulfill && s.scroll !== 'manual') processScroll(ev, s);
+    if (s.interception === 'committed' && didFulfill && s.scroll !== 'manual') processScroll(s);
+    s.processScroll = null;
     s.interception = 'finished';
   }
   tag(NavigateEvent, 'NavigateEvent');
@@ -492,6 +487,7 @@
     function commit() {
       if (!active()) return;
       s.interception = 'committed';
+      s.processScroll = p.scroll;
       // History notifies us after currententrychange, before popstate.
       s.afterCommit = afterCommit;
       const dest = destOf(destination);

@@ -17,7 +17,10 @@ import (
 // scroll event, one per frame whatever the number of moves ("run the scroll
 // steps"), and a scrollend event.
 
-type scrollState struct{ x, y float64 }
+type scrollState struct {
+	x, y       float64
+	generation uint64 // user or script moved the viewport
+}
 
 // scrollState returns c's viewport scroll state.
 func (c *Context) scrollState() *scrollState {
@@ -126,6 +129,7 @@ func (c *Context) scrollViewport(x, y float64, by scrollKind) {
 		return
 	}
 	s.x, s.y = x, y
+	s.generation++
 	if c.ly != nil {
 		delete(c.ly.anchors, nil)
 	}

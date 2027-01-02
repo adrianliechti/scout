@@ -286,7 +286,7 @@ type docState struct {
 	spaceTarget        *html.Node  // the control Space went down on
 	target             *html.Node
 	scrollRestoration  string
-	reloadScroll       *[2]float64 // viewport to restore once the reloaded document has layout
+	reloadScroll       *[2]float64 // viewport to restore on reload or traversal once the document has layout
 	storages           js.ObjectMap[*storageMap]
 	sel                selectorState // selector.go
 	fullscreen         fullscreenState

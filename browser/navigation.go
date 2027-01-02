@@ -35,13 +35,15 @@ var navigationSource string
 
 // historyEntry is a session history entry.
 type historyEntry struct {
-	url       *url.URL
-	emptyFrag bool       // the URL ends with an empty fragment ("#")
-	state     entryState // classic history API state, undefined: null
-	navState  entryState // navigation API state
-	key, id   string
-	step      uint64 // order of pushes across the frame tree
-	automatic bool   // an unactivated iframe pushed state while loading
+	url          *url.URL
+	emptyFrag    bool       // the URL ends with an empty fragment ("#")
+	state        entryState // classic history API state, undefined: null
+	navState     entryState // navigation API state
+	key, id      string
+	step         uint64      // order of pushes across the frame tree
+	automatic    bool        // an unactivated iframe pushed state while loading
+	scroll       *[2]float64 // viewport position on leaving the entry, including (0, 0)
+	manualScroll bool        // history.scrollRestoration was manual for this entry
 	// doc is the entry's document. It is held weakly: entries outlive their
 	// document (a later traversal loads it anew), and a discarded document
 	// must not stay in memory for them. docOrigin keeps its origin.
@@ -124,12 +126,24 @@ func (s *entryState) release(c *Context) {
 	s.v, s.realm = js.Undefined, nil
 }
 
+// saveScroll snapshots the outgoing entry. A same-document navigation
+// inherits the mode, but changing it later affects only the new entry.
+func (e *historyEntry) saveScroll(c *Context) {
+	if e == nil || e.ctx() != c {
+		return
+	}
+	x, y := c.windowScroll()
+	e.scroll = &[2]float64{x, y}
+	e.manualScroll = c.scrollRestoration == "manual"
+}
+
 // releaseDocument drops the references the page's session histories hold
 // to document c, which is being discarded: its entries keep its origin,
 // and states stored by it are copied out of its realm.
 func (p *Page) releaseDocument(c *Context) {
 	var release func(*sessionHistory)
 	release = func(h *sessionHistory) {
+		h.current().saveScroll(c)
 		for _, e := range h.entries {
 			if e.ctx() == c {
 				e.docOrigin = c.origin()
@@ -246,6 +260,7 @@ const maxHistoryEntries = 50
 // and those over the cap (returned).
 func (h *sessionHistory) push(e *historyEntry) (dropped []*historyEntry) {
 	if c := e.ctx(); c != nil {
+		h.current().saveScroll(c)
 		c.page.historySeq++
 		e.step = c.page.historySeq
 		if f := c.bctx(); f != nil && f.parent != nil && !c.completelyLoaded() {
@@ -410,7 +425,15 @@ func (h *sessionHistory) commitHistory(req *navRequest, c *Context, u *url.URL) 
 				}
 			}
 			if t.docOrigin != c.origin() || c.origin() == "null" {
-				t.nested = nil
+				t.nested, t.scroll, t.manualScroll = nil, nil, false
+			}
+			// Wait for the restored document to lay out. Even a manual
+			// entry suppresses a second jump to its fragment.
+			if t.scroll != nil {
+				c.reloadScroll = new(*t.scroll)
+			}
+			if t.manualScroll {
+				c.scrollRestoration = "manual"
 			}
 			h.adopt(t.doc, c)
 			t.setCtx(c)
@@ -421,6 +444,12 @@ func (h *sessionHistory) commitHistory(req *navRequest, c *Context, u *url.URL) 
 	}
 	cur := h.current()
 	if req.reload && cur != nil {
+		// Reloads in frames, popups and the top document keep the
+		// viewport unless the page opted out or the request redirected.
+		if pos := cur.scroll; pos != nil && !cur.manualScroll && cur.url.String() == u.String() &&
+			(*pos != [2]float64{} || u.Fragment != "") {
+			c.reloadScroll = new(*pos)
+		}
 		cur.setCtx(c)
 		cur.nested = nil
 		cur.url = u
@@ -750,6 +779,23 @@ func (c *Context) fireNavigate(f navFire) bool {
 		_ = o.Set("commit", newFn(vm, "commit", func(call *js.Call) (js.Value, error) {
 			return js.Bool(c.commitIntercepted(f, call)), nil
 		}))
+		// Intercepted traversals defer restoration to NavigateEvent.scroll()
+		// or successful completion of the transition. Let an intervening
+		// scroll take precedence, including a scroll away and back again.
+		var generation uint64
+		if f.typ == "traverse" {
+			generation = c.scrollState().generation
+		}
+		_ = o.Set("scroll", newFn(vm, "scroll", func(*js.Call) (js.Value, error) {
+			if c.fullyActive() {
+				if f.typ != "traverse" {
+					c.scrollToIndicatedPart(true)
+				} else if pos := f.dest.scroll; pos != nil && c.scrollState().generation == generation {
+					c.scrollTo(documentElement(c.doc), pos[0], pos[1], "auto")
+				}
+			}
+			return js.Undefined, nil
+		}))
 	}
 	v, err := fn(js.Undefined, o.Value())
 	if err != nil {
@@ -773,7 +819,7 @@ func (c *Context) commitIntercepted(f navFire, call *js.Call) bool {
 		if i < 0 || f.dest.ctx() != c || h.idx == i {
 			return false
 		}
-		c.applyTraversal(h, i)
+		c.applyTraversal(h, i, true)
 	case "reload":
 		c.navEntriesChanged("reload", c.histFor().current(), nil)
 	default:
@@ -1077,10 +1123,13 @@ func (c *Context) navigateFragment(req *navRequest) {
 		c.page.emit(NavigatedEvent{URL: c.href(), LoaderID: c.loaderID, Context: c, SameDocument: true})
 	}
 	c.emitFrame(FrameFragment)
-	c.scrollToFragment()
+	c.updateTarget()
 	c.navEntriesChanged(typ, cur, disposed)
 	newFrag, newHas := fragmentOf(c.url, empty)
 	c.fireHistoryEvents(js.Null, oldHref, c.href(), oldFrag != newFrag || oldHas != newHas)
+	if !c.disposed && h.current() == e {
+		c.scrollToFragment()
+	}
 }
 
 // updateTarget makes the element the URL's fragment names the document's
@@ -1166,6 +1215,12 @@ func (c *Context) revealAncestors(target *html.Node) {
 // the top of the document scrolls the viewport to its start. A URL
 // without a fragment changes nothing.
 func (c *Context) scrollToFragment() {
+	c.scrollToIndicatedPart(false)
+}
+
+// The Navigation API also returns to the beginning of the document if
+// no element matches the new URL.
+func (c *Context) scrollToIndicatedPart(defaultTop bool) {
 	el, top := c.indicatedPart()
 	c.target = el
 	switch {
@@ -1186,7 +1241,7 @@ func (c *Context) scrollToFragment() {
 		if !c.disposed {
 			c.scrollIntoViewIn(el, "start", "nearest", "auto", reachSameOrigin)
 		}
-	case top:
+	case top || defaultTop:
 		c.scrollTo(documentElement(c.doc), 0, 0, "auto")
 	}
 }
@@ -1471,7 +1526,7 @@ func (c *Context) traverseTo(h *sessionHistory, e *historyEntry, browserUI bool)
 		return
 	}
 	if sameDoc {
-		c.applyTraversal(h, i)
+		c.applyTraversal(h, i, false)
 		return
 	}
 	req := &navRequest{url: e.url, method: http.MethodGet, histEntry: e, histIndex: i, browserUI: true, userActivated: browserUI}
@@ -1486,7 +1541,7 @@ func (c *Context) traverseTo(h *sessionHistory, e *historyEntry, browserUI bool)
 
 // applyTraversal makes entry i, an entry of c's own document, current
 // ("update document for history step application").
-func (c *Context) applyTraversal(h *sessionHistory, i int) {
+func (c *Context) applyTraversal(h *sessionHistory, i int, intercepted bool) {
 	if c.page.ctx == c {
 		c.page.abortFetch()
 	} else if f := c.bctx(); f != nil && f.cancelNav != nil {
@@ -1494,7 +1549,16 @@ func (c *Context) applyTraversal(h *sessionHistory, i int) {
 		f.stopDelay()
 	}
 	from := h.current()
+	from.saveScroll(c)
 	e := h.entries[i]
+	// The restoration choice belongs to this traversal. A popstate
+	// handler can change the mode or even replace the current entry.
+	pos := e.scroll
+	c.scrollRestoration = "auto"
+	if e.manualScroll {
+		c.scrollRestoration = "manual"
+		pos = nil
+	}
 	oldHref := c.href()
 	oldFrag, oldHas := fragmentOf(c.url, c.emptyFragment)
 	h.idx = i
@@ -1511,6 +1575,10 @@ func (c *Context) applyTraversal(h *sessionHistory, i int) {
 	c.navEntriesChanged("traverse", from, nil)
 	newFrag, newHas := fragmentOf(c.url, c.emptyFragment)
 	c.fireHistoryEvents(c.historyState, oldHref, c.href(), oldFrag != newFrag || oldHas != newHas)
+	// popstate observes the old offset, the queued hashchange the restored one.
+	if !intercepted && pos != nil && c.fullyActive() {
+		c.scrollTo(documentElement(c.doc), pos[0], pos[1], "auto")
+	}
 }
 
 // pushOrReplaceState is history.pushState/replaceState ("shared history
