@@ -161,8 +161,9 @@ the system's decoders and opens PDFs.
 
 - **Password manager.** Scout fills in logins, one-time codes, credit cards
   and addresses from [Proton Pass](https://proton.me/pass), through its
-  command-line tool. A page learns nothing until you pick an item, and Scout
-  writes none of them to disk. It is off until you
+  command-line tool. On macOS you can also sign in with
+  [passkeys saved in Proton Pass](app/desktop/README.md#passkeys).
+  Scout keeps the list in memory. The password manager is off until you
   [turn it on](app/desktop/README.md#passwords).
 - **Developer tools.** Press ⌥⌘I, or Ctrl+Shift+I on Windows, to inspect the
   DOM and edit styles live, use the console, follow network requests and look
@@ -655,8 +656,12 @@ eviction leaves those files alone. OPFS allows 1 GiB per storage key,
 including pending writes. Memory-only sessions also limit each file to
 64 MiB.
 
-By default, the browser blocks `file:` navigations and subresources. For
-trusted local content, set `browser.Options{AllowFileURLs: true}`. If you
+By default, the browser blocks `file:` navigations and subresources.
+`Options.AllowFileDocument` can grant individual files for top-level
+user navigation. With `Options.AllowFileDocumentImages` enabled too,
+an approved HTML or XHTML page can display images from its directory
+and subdirectories. For trusted local content that needs unrestricted
+file access, set `browser.Options{AllowFileURLs: true}`. If you
 use an agent session, also set `agent.Options{AllowFileURLs: true}` to
 allow the agent to navigate to files. File reads bypass `HTTPClient`.
 

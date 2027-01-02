@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/adrianliechti/go-shell"
@@ -29,7 +30,8 @@ var errLargeSelection = errors.New("Select up to 10,000 files totaling at most 1
 // cannot supply a file URL to grant. Use the same per-document permission
 // and regular-window queue as an open event from the operating system.
 func (a *app) pickDocument(ctx context.Context, window string, choose func(shell.FilePickerOptions) ([]string, error)) {
-	paths, err := choose(shell.FilePickerOptions{Title: "Open File", Extensions: browser.DocumentExtensions()})
+	extensions := append(browser.DocumentExtensions(), "htm", "html", "xht", "xhtml")
+	paths, err := choose(shell.FilePickerOptions{Title: "Open File", Extensions: extensions})
 	if ctx.Err() != nil {
 		return
 	}
@@ -37,7 +39,11 @@ func (a *app) pickDocument(ctx context.Context, window string, choose func(shell
 		_ = shell.ShowMessage("Open File", "Scout could not open the file picker.")
 		return
 	}
-	if len(paths) != 1 || !filepath.IsAbs(paths[0]) || !browser.IsDocumentFile(paths[0]) {
+	if len(paths) != 1 || !filepath.IsAbs(paths[0]) {
+		return
+	}
+	ext := strings.TrimPrefix(filepath.Ext(paths[0]), ".")
+	if !slices.Contains(extensions, strings.ToLower(ext)) {
 		return
 	}
 	path := filepath.ToSlash(paths[0])

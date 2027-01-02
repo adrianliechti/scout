@@ -40,7 +40,7 @@ window Notification:wc Plugin:wc MimeType:wc PluginArray:wc MimeTypeArray:wc chr
 N stateOfPermission:wec
 Navigator.prototype globalPrivacyControl:aec plugins:aec mimeTypes:aec pdfViewerEnabled:aec getBattery:wec! webkitTemporaryStorage:aec webkitPersistentStorage:aec sendBeacon:wec permissions:aec storage:aec geolocation:aec connection:aec userActivation:aec mediaDevices:aec! cpuPerformance:aec scheduling:aec mediaSession:aec mediaCapabilities:aec getUserMedia:wec! webkitGetUserMedia:wec! clearAppBadge:wec! setAppBadge:wec! getInstalledRelatedApps:wec! install:wec! requestMIDIAccess:wec! requestMediaKeySystemAccess:wec! unregisterProtocolHandler:wec! devicePosture:aec! gpu:aec! hid:aec! serial:aec! usb:aec! ink:aec! keyboard:aec! login:aec! managed:aec! presentation:aec! virtualKeyboard:aec! wakeLock:aec! windowControlsOverlay:aec! xr:aec!
 lazy credentials.js
-reads AbortSignal Array ArrayBuffer DOMException HTMLFormElement Math Navigator Number Object Promise Reflect String Symbol TypeError URL Uint8Array WeakMap WeakSet atob clearTimeout setTimeout
+reads AbortSignal Array ArrayBuffer DOMException HTMLFormElement JSON Math Navigator Number Object Promise Reflect String Symbol TypeError URL Uint8Array WeakMap WeakSet atob clearTimeout setTimeout
 window Credential:wc! PasswordCredential:wc! FederatedCredential:wc! AuthenticatorResponse:wc! AuthenticatorAttestationResponse:wc! AuthenticatorAssertionResponse:wc! PublicKeyCredential:wc! IdentityCredentialError:wc! IdentityCredential:wc! IdentityProvider:wc! CredentialsContainer:wc!
 Navigator.prototype credentials:aec!
 lazy cache.js

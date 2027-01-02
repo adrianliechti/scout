@@ -225,7 +225,7 @@ func TestTabSocket(t *testing.T) {
 func TestOpenBackgroundTab(t *testing.T) {
 	a, shutdown := application("", nil)
 	defer shutdown()
-	v := a.openTab(a.browser, nil, input{
+	v := a.openTab("", a.browser, nil, input{
 		Width: 400, Height: 260, Scale: 1, Hidden: true,
 		Text: "data:text/html,<script>window.initial = document.visibilityState</script><title>Ready</title>",
 	}, false)

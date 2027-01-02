@@ -421,9 +421,12 @@ After the polyfills run, `Context.install` finishes setting up the interfaces.
   private windows. Enabling takes effect in new documents. Disabling
   cancels the selected feature in open documents, including live streams
   or connections. Neither setting controls ordinary media playback.
+- `Page.SetPasskeyProvider` enables modal WebAuthn sign-in
+  (credentials.js, passkey.go). The browser checks the top-level origin,
+  relying party ID and assertion. The window handles account selection
+  and verification. With no provider the page has no authenticator.
 - For unavailable hardware or services, Scout models how Chrome behaves
-  without them. Examples include WebAuthn with no authenticator
-  (credentials.js), push, sync and background fetch with no push service
+  without them. Examples include push, sync and background fetch with no push service
   or installed app (swservices.js), no gamepad, no report, no paint timing.
 - The time zone (timezone.go) is per page: `Options.TimeZone`,
   `Page.SetTimeZone`, CDP `Emulation.setTimezoneOverride`, BiDi

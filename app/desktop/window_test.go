@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/browser"
@@ -29,6 +30,58 @@ func TestWindowBackground(t *testing.T) {
 	want := "background: light-dark(" + browserBackground(false) + ", " + browserBackground(true) + ")"
 	if !strings.Contains(string(data), want) {
 		t.Errorf("window colors do not match scout.css, expected %q", want)
+	}
+}
+
+// Closing the last web page leaves a Start Page. Closing that tab, or a
+// lone blank page, closes the window.
+func TestCloseLastTab(t *testing.T) {
+	t.Setenv("SCOUT_PROFILE", t.TempDir())
+	a, shutdown := application("data:text/html,<title>Page</title>", nil)
+	defer shutdown()
+	first := closableWindow{make(chan struct{})}
+	a.windows[""].native = first
+	second := closableWindow{make(chan struct{})}
+	a.open = func(shell.WindowOptions) (appWindow, error) { return second, nil }
+	if err := a.newWindow("about:blank", true); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(a)
+	defer server.Close()
+	b := browser.New(browser.Options{})
+	defer b.Close()
+
+	w := openWindowPage(t, b, server.URL)
+	w.wait("the web page", windowTabs, "[Page]")
+	const clickClose = `document.querySelector('[aria-selected=true] + .close').click(); 0`
+	w.eval(`document.getElementById('new').click(); 0`)
+	w.wait("another tab", windowTabs, "Page [Scout]")
+	w.eval(clickClose)
+	w.wait("the remaining tab", windowTabs, "[Page]")
+	w.eval(clickClose)
+	w.wait("the Start Page", windowTabs, "[Scout]")
+	if w.eval(`document.querySelector('.tab .close').hidden`) != "false" {
+		t.Fatal("the Start Page has no close button")
+	}
+
+	blank := openWindowPage(t, b, server.URL+"/?window=1&open=about:blank")
+	blank.wait("the blank page", windowTabs, "[New Tab]")
+	blank.eval(`dispatchEvent(new CustomEvent('shell:command', { detail: 'close' })); 0`)
+	select {
+	case <-second.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the blank window stayed open")
+	}
+	select {
+	case <-first.closed:
+		t.Fatal("the first window closed too soon")
+	default:
+	}
+	w.eval(clickClose)
+	select {
+	case <-first.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the window stayed open after closing the Start Page")
 	}
 }
 

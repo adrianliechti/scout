@@ -228,6 +228,9 @@ func (p *Page) setHidden(hidden bool) {
 			continue
 		}
 		if hidden { // (the user left the tab)
+			if c.passkey != nil {
+				c.passkey.cancel()
+			}
 			c.fireWindow("blur", false, false)
 		}
 		if fn := c.helper("visibilityChanged"); fn != nil { // perf.js

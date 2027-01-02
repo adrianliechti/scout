@@ -120,7 +120,6 @@ header {
   animation: spin 850ms linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-.tab:has(.close[hidden]) [role=tab] { padding-right: 12px; }
 .close {
   position: absolute;
   right: 6px;

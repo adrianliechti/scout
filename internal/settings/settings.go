@@ -39,6 +39,7 @@ type General struct {
 type Passwords struct {
 	Provider  string   `json:"provider"` // "" for none, or proton
 	Vaults    []string `json:"vaults"`   // the IDs of those to use, none for all
+	Passkeys  bool     `json:"passkeys"`
 	Cards     bool     `json:"cards"`
 	Addresses bool     `json:"addresses"`
 }
@@ -64,7 +65,7 @@ type Privacy struct {
 
 func Default() Settings {
 	return Settings{General: General{NewWindows: "start", NewTabs: "start", HistoryDays: 90, Downloads: "ask", Search: search.Default().ID},
-		Passwords: Passwords{Cards: true, Addresses: true}}
+		Passwords: Passwords{Passkeys: true, Cards: true, Addresses: true}}
 }
 
 // StartPage resolves a new window or tab preference. The empty string

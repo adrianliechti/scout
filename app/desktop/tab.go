@@ -57,6 +57,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 	}
 	moved := v != nil
 	if moved {
+		v.attachWindow(window)
 		v.mediaHost.move(renderer)
 		v.tab.SetHidden(open.Hidden)
 		v.tab.SetPrefersDark(open.Dark)
@@ -64,7 +65,7 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 		resize.Type = "resize"
 		resize.apply(v.tab)
 		v.tab.Moved()
-	} else if v = a.openTab(b, renderer, open, private); v == nil {
+	} else if v = a.openTab(window, b, renderer, open, private); v == nil {
 		return
 	}
 	left := false
@@ -108,10 +109,11 @@ func serveTab(a *app, w http.ResponseWriter, r *http.Request) {
 }
 
 // openTab opens a page for a window (nil: the app is shutting down).
-func (a *app) openTab(b *browser.Browser, renderer *shell.Renderer, open input, private bool) *view {
+func (a *app) openTab(window string, b *browser.Browser, renderer *shell.Renderer, open input, private bool) *view {
 	ctx, cancel := context.WithCancel(a.ctx)
 	v := &view{ctx: ctx, cancel: cancel, events: make(chan event, 64), frames: make(chan paintRequest), painted: make(chan struct{}, 1),
 		mediaHost: newMediaHost(renderer), app: a, browser: b, private: private}
+	v.attachWindow(window)
 	var shown engine.View = v
 	if !private && a.history != nil {
 		shown = recordingView{v, a.history}
@@ -127,6 +129,26 @@ func (a *app) openTab(b *browser.Browser, renderer *shell.Renderer, open input, 
 	v.tab = engine.NewTabFrom(b, shown, open.Window, open.Width, open.Height, open.Scale, open.Dark,
 		browser.WindowOpenEvent{URL: open.Text, Origin: open.Origin, Sandbox: open.Sandbox, Background: open.Hidden})
 	return v
+}
+
+// Native prompts belong to the current window. A move ends them without
+// hiding or unloading the document. The window may still be opening when
+// the tab starts, so look up the native handle only when needed.
+type tabWindow struct {
+	id     string
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func (v *view) attachWindow(id string) {
+	ctx, cancel := context.WithCancel(v.ctx)
+	v.owner.Store(&tabWindow{id, ctx, cancel})
+}
+
+func (v *view) detachWindow() {
+	if w := v.owner.Swap(nil); w != nil {
+		w.cancel()
+	}
 }
 
 // close closes the page.
@@ -383,6 +405,7 @@ type view struct {
 	painted chan struct{}
 	*mediaHost
 	app       *app // opens windows
+	owner     atomic.Pointer[tabWindow]
 	browser   *browser.Browser
 	tab       *engine.Tab // what the context menu acts on
 	private   bool        // the window is private

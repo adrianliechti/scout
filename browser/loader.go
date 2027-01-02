@@ -120,6 +120,7 @@ type resourceResponse struct {
 	urlList    []string   // the redirect chain, first to last (netreq.go)
 	controller *swVersion // the service worker that handled a navigation
 	workerType string     // the type of a response a service worker gave
+	opaqueFile bool       // local image available for display only
 	decoded    bool       // body is past its Content-Encoding (the header stays, as in Chrome)
 }
 
@@ -440,7 +441,7 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		return &resourceResponse{url: r.url, status: 200, statusText: "OK", headers: http.Header{"Content-Type": {"text/html"}}}, nil
 	case "file":
 		if !p.b.localFileAllowed(&r) {
-			return nil, errors.New("file URLs are disabled")
+			return r.fileImage()
 		}
 		path, ok := localFilePath(r.url)
 		if !ok {

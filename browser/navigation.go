@@ -160,6 +160,21 @@ func newHistoryEntry(u *url.URL, c *Context) *historyEntry {
 	return e
 }
 
+// A fragment or history update normally records who asked for it. For a
+// local file keep who opened the document, so a user reload or traversal
+// still checks the original document grant (developer.go).
+func sameDocumentEntry(u *url.URL, c, initiator *Context) *historyEntry {
+	e := newHistoryEntry(u, c)
+	if u.Scheme == "file" {
+		return e
+	}
+	e.askedBy = ""
+	if initiator != nil {
+		e.askedBy = initiator.origin()
+	}
+	return e
+}
+
 func (e *historyEntry) href() string { return hrefOf(e.url, e.emptyFrag) }
 
 func (e *historyEntry) origin() string {
@@ -985,10 +1000,7 @@ func (c *Context) navigateFragment(req *navRequest) {
 	cur = h.current()
 	oldHref := c.href()
 	oldFrag, oldHas := fragmentOf(c.url, c.emptyFragment)
-	e := newHistoryEntry(&u, c)
-	if e.askedBy = ""; req.initiator != nil {
-		e.askedBy = req.initiator.origin()
-	}
+	e := sameDocumentEntry(&u, c, req.initiator)
 	e.emptyFrag = empty
 	e.navState = newEntryState(navState, navRealm)
 	var disposed []*historyEntry
@@ -1128,8 +1140,7 @@ func (c *Context) scrollToFragment() {
 func (c *Context) urlAndHistoryUpdate(u *url.URL, emptyFrag bool, state *js.Value, replace bool, navState js.Value, navRealm *Context) {
 	h := c.histFor()
 	cur := h.current()
-	e := newHistoryEntry(u, c)
-	e.askedBy = c.origin()
+	e := sameDocumentEntry(u, c, c)
 	e.emptyFrag = emptyFrag
 	e.navState = newEntryState(navState, navRealm)
 	if state != nil {

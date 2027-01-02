@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,8 @@ import (
 	"github.com/adrianliechti/scout/internal/providers/search"
 	"github.com/adrianliechti/scout/internal/settings"
 )
+
+const canUsePasskeys = runtime.GOOS == "darwin"
 
 // All windows, including private ones, share the user's preferences and
 // the compiled filters. A download must not delay Home or opening a tab.
@@ -69,7 +72,7 @@ func (p *preferences) apply(s settings.Settings) {
 	p.developer.AllowLocalFiles.Store(s.Developer.DisableLocalFileRestrictions)
 	p.developer.DisableCORS.Store(s.Developer.DisableCORS)
 	p.passwords.Use(passwords.Settings{Provider: s.Passwords.Provider, Vaults: s.Passwords.Vaults,
-		Cards: s.Passwords.Cards, Addresses: s.Passwords.Addresses})
+		Passkeys: canUsePasskeys && s.Passwords.Passkeys, Cards: s.Passwords.Cards, Addresses: s.Passwords.Addresses})
 }
 
 func (p *preferences) general() settings.General { return p.current.Load().General }
@@ -172,10 +175,11 @@ func (p *preferences) handle(mux *http.ServeMux) {
 		// (the page marks what differs from the defaults)
 		_ = json.MarshalWrite(w, struct {
 			settingsState
-			Defaults settings.Settings `json:"defaults"`
-			Path     string            `json:"path,omitempty"`
-			Searches []search.Provider `json:"searches"` // to choose from
-		}{*p.current.Load(), settings.Default(), p.path, search.All})
+			Defaults       settings.Settings `json:"defaults"`
+			Path           string            `json:"path,omitempty"`
+			Searches       []search.Provider `json:"searches"` // to choose from
+			CanUsePasskeys bool              `json:"can_use_passkeys"`
+		}{*p.current.Load(), settings.Default(), p.path, search.All, canUsePasskeys})
 	})
 	mux.HandleFunc("GET /settings/vaults", serveVaults)
 	mux.HandleFunc("POST /settings", p.save)

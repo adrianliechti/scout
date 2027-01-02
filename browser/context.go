@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -43,7 +44,8 @@ type Context struct {
 	imports           *importMap
 	// onDispose hooks run once when the document is discarded (perf.go).
 	onDispose []func()
-	loadCtx   context.Context // subresource downloads of the main world (resourceContext)
+	passkey   *passkeyOperation // one outstanding WebAuthn prompt
+	loadCtx   context.Context   // subresource downloads of the main world (resourceContext)
 	// worker is set in a dedicated worker's realm (worker.go).
 	worker           *workerState
 	swController     *swVersion  // the service worker controlling the document (serviceworker.go): under sw.mu once a client
@@ -135,6 +137,7 @@ type docState struct {
 	cqEval         *cssCQEval    // the container a container query reads (css_container.go)
 	loaderID       string
 	mimeType       string
+	fileImages     *os.Root // images of an explicitly opened local page (developer.go)
 	unverifiedTLS  bool
 	askedBy        string     // the origin that navigated here, "" for the user (samesite.go)
 	cookies        cookieSite // which cookies its requests and scripts have

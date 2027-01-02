@@ -1,8 +1,6 @@
-// Package passwords offers what the user's password manager has in the forms
-// of pages: logins, payment cards and addresses. It asks the password
-// manager's own command-line tool, and keeps only what it takes to list them:
-// a password, a one-time code, a card's number or an address is fetched when
-// the user goes for it.
+// Package passwords offers logins, passkeys, payment cards and addresses
+// from the user's password manager. It asks the manager's command-line
+// tool and keeps only what it takes to list the items.
 package passwords
 
 import (
@@ -28,7 +26,8 @@ type Vault struct {
 // Login is a login as the index has it. Its Site is filled in from the rules.
 type Login struct {
 	browser.Login
-	Rules []Rule
+	Rules    []Rule
+	Passkeys []Passkey
 }
 
 // Provider is a password manager. Its errors are for the user to read. The
@@ -84,9 +83,9 @@ const (
 
 // Settings says what a Manager offers.
 type Settings struct {
-	Provider         string   // the password manager's name, "" for none
-	Vaults           []string // the IDs of those to use, none for all
-	Cards, Addresses bool     // besides logins
+	Provider                   string   // the password manager's name, "" for none
+	Vaults                     []string // the IDs of those to use, none for all
+	Passkeys, Cards, Addresses bool     // besides logins
 }
 
 // Manager is the AutofillProvider of all windows. It has the items of the
@@ -146,10 +145,7 @@ var _ browser.AutofillProvider = (*Manager)(nil)
 // NewManager returns a manager that is off. It ends with ctx.
 func NewManager(ctx context.Context) *Manager {
 	return &Manager{ctx: ctx, open: Open,
-		logins: shelf[entry]{name: "logins", read: func(ctx context.Context, p Provider, vaults []string) ([]entry, error) {
-			logins, err := p.Logins(ctx, vaults)
-			return index(logins), err
-		}},
+		logins: shelf[entry]{name: "logins"},
 		cards: shelf[browser.Card]{name: "cards", read: func(ctx context.Context, p Provider, vaults []string) ([]browser.Card, error) {
 			cards, err := p.Cards(ctx, vaults)
 			sortByTitle(cards, func(x browser.Card) (string, string) { return x.Title, x.Last4 })
@@ -185,7 +181,7 @@ func (m *Manager) Use(set Settings) {
 	old := m.set
 	set.Vaults = slices.Clone(set.Vaults)
 	m.set = set
-	if set.Provider != old.Provider || !slices.Equal(set.Vaults, old.Vaults) {
+	if set.Provider != old.Provider || set.Passkeys != old.Passkeys || !slices.Equal(set.Vaults, old.Vaults) {
 		if m.provider != nil {
 			m.provider.stop()
 			m.provider = nil
@@ -194,6 +190,10 @@ func (m *Manager) Use(set Settings) {
 		m.cards.clear("")
 		m.addresses.clear("")
 		if set.Provider != "" {
+			m.logins.read = func(ctx context.Context, p Provider, vaults []string) ([]entry, error) {
+				logins, err := p.Logins(ctx, vaults)
+				return index(logins, set.Passkeys), err
+			}
 			ctx, stop := context.WithCancel(m.ctx)
 			open, name := m.open, set.Provider
 			m.provider = &source{ctx: ctx, stop: stop, open: sync.OnceValues(func() (Provider, error) { return open(name) })}
@@ -315,9 +315,12 @@ func sortByTitle[T any](items []T, key func(T) (title, rest string)) {
 	})
 }
 
-func index(logins []Login) []entry {
+func index(logins []Login, passkeys bool) []entry {
 	out := make([]entry, 0, len(logins))
 	for _, l := range logins {
+		if !passkeys {
+			l.Passkeys = nil
+		}
 		e := entry{Login: l, match: matchers(l.Rules)}
 		for i := range e.match {
 			if u := e.match[i].url; u != nil && e.match[i].mode != Never {
