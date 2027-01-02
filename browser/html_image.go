@@ -567,7 +567,7 @@ func (c *Context) updateImage(n *html.Node, attrChanged bool) {
 	if !force && us == st.url && (st.pending || !st.broken) {
 		c.imgSetDensity(n, st, density)
 		if st.deferred {
-			c.watchLazyImage(n)
+			c.watchLazyLoad(n)
 		}
 		return
 	}
@@ -638,7 +638,7 @@ func (c *Context) imgFetch(n *html.Node, st *imgState, u *url.URL, attrChanged b
 	if l == nil || !l.settled || !l.ok {
 		if lazy {
 			st.deferred = true
-			c.watchLazyImage(n)
+			c.watchLazyLoad(n)
 			return
 		}
 		// A script can set loading immediately after src or srcset.

@@ -23,13 +23,13 @@ type observing struct {
 	frames    bool         // there are cross-origin documents to tell their size (sizeFrames)
 	fresh     bool         // there are new targets: look at the layout even if it is the same
 	queued    bool         // the intersection observer notification task is pending
-	lazy      []*html.Node // the imgs that wait for the viewport to come near (html_image_lazy.go)
+	lazy      []*html.Node // images and iframes waiting for the viewport (html_image_lazy.go)
 	lazyFresh bool         // there are new ones
 	// gen is layoutGen when the observers last looked, seen the layouts
 	// they looked at
 	gen  int
 	seen layoutSeen
-	// lazySeen is the one the lazy images were looked for in
+	// lazySeen is the one the deferred elements were looked for in
 	lazySeen layoutSeen
 	next     time.Time     // when they may look again: they leave a slow page time in between
 	took     time.Duration // by the last look
@@ -205,7 +205,7 @@ func (c *Context) observeLayout() {
 	seen := c.layoutSeen()
 	if len(o.lazy) > 0 && (o.lazyFresh || seen != o.lazySeen) {
 		o.lazySeen = seen
-		c.loadNearImages()
+		c.loadNearElements()
 	}
 	if o.on && (o.fresh || seen != o.seen) {
 		o.fresh, o.seen = false, seen

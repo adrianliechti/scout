@@ -204,6 +204,7 @@ type navRequest struct {
 	cookies       cookieSite       // which cookies it has
 	nested        bool             // a child frame's navigation (Sec-Fetch-Dest: iframe)
 	fromElement   bool             // a src or data attribute initiated the request (Resource Timing)
+	lazyFrame     bool             // a deferred iframe never delays the owner document's load
 	frameDest     string           // a frame, object or embed element's navigation (Sec-Fetch-Dest)
 	source        *html.Node       // the link or form submitter that started it
 	formEntries   []formEntry      // a form submission's entries

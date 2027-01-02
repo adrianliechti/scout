@@ -994,6 +994,7 @@ func (c *Context) submitForm(form, submitter *html.Node) {
 	relNoOpener(form, navTarget, req) // (frames.go)
 	if method == "get" {
 		target.RawQuery = formURLEncoded(entries, charset)
+		target.ForceQuery = target.RawQuery == ""
 		req.url = target
 	} else {
 		req.method = http.MethodPost

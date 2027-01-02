@@ -29,27 +29,29 @@ import (
 // forward to the frame's current Window.
 
 type frame struct {
-	page       *Page
-	ctx        *Context   // current document
-	parent     *frame     // nil for top-level browsing contexts
-	owner      *Context   // document holding element
-	element    *html.Node // iframe/frame element (child frames)
-	name       string
-	opener     *frame
-	popup      bool
-	window     int  // a popup's WindowOpenEvent.Window
-	discarding bool // unload handlers still see the window, but cannot navigate it
-	discarded  bool
-	traversal  *uint64 // last step queued by History.go in this frame tree (on the root)
-	navSeq     int
-	delaying   *Context           // document whose load event this frame delays
-	creating   bool               // building the initial about:blank document
-	group      int                // browsing context group of a top-level frame (noopener popups get their own)
-	cancelNav  context.CancelFunc // an uncommitted navigation, including about:blank and srcdoc
-	remote     *Context           // the document shown, when its viewport is the size below (frameViewport)
-	size       [2]float64         // of a cross-origin document's viewport, kept by sizeFrames
-	drag       *dragState         // the drag of pointer input entering this browsing context (dnd.go)
-	sandbox    sandboxFlags       // that a popup has from the document that opened it (sandbox.go)
+	page        *Page
+	ctx         *Context   // current document
+	parent      *frame     // nil for top-level browsing contexts
+	owner       *Context   // document holding element
+	element     *html.Node // iframe/frame element (child frames)
+	name        string
+	opener      *frame
+	popup       bool
+	window      int  // a popup's WindowOpenEvent.Window
+	discarding  bool // unload handlers still see the window, but cannot navigate it
+	discarded   bool
+	traversal   *uint64 // last step queued by History.go in this frame tree (on the root)
+	navSeq      int
+	delaying    *Context           // document whose load event this frame delays
+	creating    bool               // building the initial about:blank document
+	initialLoad bool               // the frame element still awaits its first load
+	group       int                // browsing context group of a top-level frame (noopener popups get their own)
+	cancelNav   context.CancelFunc // an uncommitted navigation, including about:blank and srcdoc
+	lazy        *navRequest        // resolved iframe source waiting for the viewport
+	remote      *Context           // the document shown, when its viewport is the size below (frameViewport)
+	size        [2]float64         // of a cross-origin document's viewport, kept by sizeFrames
+	drag        *dragState         // the drag of pointer input entering this browsing context (dnd.go)
+	sandbox     sandboxFlags       // that a popup has from the document that opened it (sandbox.go)
 
 	// proxies has the WindowProxy objects of the frame, by the realm that
 	// uses it (its winFrames has the frame, until that is discarded).
@@ -361,6 +363,9 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		return
 	}
 	p := f.page
+	if !req.reload {
+		f.lazy = nil // a new navigation supersedes any deferred source
+	}
 	u := req.url
 	cur := f.ctx
 	if u.Scheme == "javascript" {
@@ -369,21 +374,29 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		}
 		if cur != nil && !cur.disposed {
 			src := percentDecode(strings.TrimPrefix(u.String(), "javascript:"))
-			// A navigation that starts before the task runs cancels it.
-			seq := f.navSeq
+			// A new navigation or document.open() before the task
+			// runs cancels it, including a write to the initial blank.
+			seq, gen := f.navSeq, cur.parseGen
+			delay := f.initialLoad && !req.lazyFrame && f.owner != nil && f.owner.delayLoad()
 			p.post(func() {
-				if cur.disposed || f.navSeq != seq || !cur.javascriptURLAllowed(src, initiator) {
+				if delay {
+					defer f.owner.undelayLoad()
+				}
+				// A non-string result leaves the initial document in
+				// place. Report its load only after the script has run.
+				defer f.finishInitialBlank(cur, seq, gen)
+				if cur.disposed || f.navSeq != seq || cur.parseGen != gen || !cur.javascriptURLAllowed(src, initiator) {
 					return
 				}
 				v, err := cur.runScriptSource(src, "javascript:")
 				// A string result becomes the frame's new document, at
 				// the URL of the one it replaces, unless the script
 				// started another navigation.
-				if s, ok := stringOf(v); ok && err == nil && f.ctx == cur && !f.discarded && f.navSeq == seq {
+				if s, ok := stringOf(v); ok && err == nil && f.ctx == cur && !f.discarded && f.navSeq == seq && cur.parseGen == gen {
 					cu := *cur.url
 					res := literalHTML(s)
 					res.javascriptURL = true
-					f.navigate(&navRequest{url: &cu, content: res, replace: true, histIndex: -1}, cur)
+					f.navigate(&navRequest{url: &cu, content: res, replace: true, histIndex: -1, lazyFrame: req.lazyFrame}, cur)
 				}
 			})
 		}
@@ -394,14 +407,27 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	}
 	req.bindBlob(p.b, cur, initiator)
 	// navigation.go: fragment navigations (synchronous) and the navigate event.
-	if req.content == nil && cur != nil && !cur.disposed && !cur.beginNavigation(req, initiator) {
-		return
+	if req.content == nil && cur != nil && !cur.disposed {
+		before := cur.url
+		if !cur.beginNavigation(req, initiator) {
+			// A same-document navigation can settle on the initial
+			// blank document before a deferred source ever started.
+			if f.initialLoad && cur.url != before && isAboutBlank(cur.url) {
+				seq, gen := f.navSeq, cur.parseGen
+				cur.queueTask(0, func() { f.finishInitialBlank(cur, seq, gen) })
+			}
+			return
+		}
 	}
 	f.cancelNavigation()
 	seq := f.navSeq
 	ctx, cancel := context.WithCancel(p.lifetime)
 	f.cancelNav = cancel
-	f.delayOwnerLoad()
+	if req.lazyFrame {
+		f.stopDelay()
+	} else {
+		f.delayOwnerLoad()
+	}
 	loaderID := newLoaderID()
 	p.emit(FrameEvent{Kind: FrameNavigating, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID})
 	// superseded reports (and drops) a navigation a later one replaced.
@@ -851,11 +877,19 @@ func (c *Context) finishLoad(gen int) {
 	}
 }
 
+func (f *frame) finishInitialBlank(c *Context, seq, gen int) {
+	if f.initialLoad && f.ctx == c && !c.disposed && c.fr != nil && c.fr.initialBlank &&
+		f.navSeq == seq && c.parseGen == gen && f.cancelNav == nil && f.lazy == nil {
+		f.fireElementLoad()
+	}
+}
+
 func (f *frame) fireElementLoad() {
 	o := f.owner
 	if f.discarded || o == nil || o.disposed || f.element == nil {
 		return
 	}
+	f.initialLoad = false
 	if f.ctx != nil {
 		f.ctx.iframeLoadInProgress = true // document.open() now mutes the load
 		defer func(c *Context) { c.iframeLoadInProgress = false }(f.ctx)
@@ -956,7 +990,7 @@ nextFrame:
 
 func (c *Context) createChildFrame(el *html.Node) {
 	r := c.fx()
-	f := &frame{page: c.page, parent: c.bctx(), owner: c, element: el, name: attr(el, "name")}
+	f := &frame{page: c.page, parent: c.bctx(), owner: c, element: el, name: attr(el, "name"), initialLoad: true}
 	r.children[el] = f
 	r.listVersion = -1
 	f.loadInitialBlank(c)
@@ -976,9 +1010,10 @@ func (f *frame) processAttributes(initial bool) {
 	if f.discarded || f.discarding || c == nil || c.disposed {
 		return
 	}
+	f.lazy = nil
 	if sd, ok := getAttr(el, "srcdoc"); ok && el.Data == "iframe" {
 		replace := f.ctx != nil && (!f.ctx.completelyLoaded() || f.ctx.href() == "about:srcdoc")
-		f.navigate(&navRequest{url: aboutSrcdocURL, content: literalHTML(sd), replace: replace, histIndex: -1}, c)
+		f.navigateSource(&navRequest{url: aboutSrcdocURL, content: literalHTML(sd), replace: replace, histIndex: -1})
 		return
 	}
 	var u *url.URL
@@ -993,7 +1028,7 @@ func (f *frame) processAttributes(initial bool) {
 	}
 	if u == nil || isAboutBlank(u) {
 		if initial {
-			f.fireElementLoad()
+			f.navigateSource(&navRequest{url: aboutBlankURL, initialBlank: true})
 			return
 		}
 		u = aboutBlankURL
@@ -1001,7 +1036,31 @@ func (f *frame) processAttributes(initial bool) {
 		return
 	}
 	replace := f.ctx != nil && !f.ctx.completelyLoaded()
-	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(el), fromElement: true, histIndex: -1, replace: replace}, c)
+	f.navigateSource(&navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(el), fromElement: true, histIndex: -1, replace: replace})
+}
+
+// Resolve the URL at attribute processing time, even if a later change
+// to the base URL precedes the first intersection. A lazy frame keeps
+// its initial about:blank document and never delays its owner's load.
+func (f *frame) navigateSource(req *navRequest) {
+	c := f.owner
+	if f.element.Data == "iframe" && strings.EqualFold(attr(f.element, "loading"), "lazy") &&
+		!c.page.scriptsOff() && !c.sandboxed(sandboxScripts) {
+		req.lazyFrame = true
+		f.lazy = req
+		c.watchLazyLoad(f.element)
+		return
+	}
+	f.loadSource(req)
+}
+
+func (f *frame) loadSource(req *navRequest) {
+	f.lazy = nil
+	if req.initialBlank {
+		f.fireElementLoad()
+		return
+	}
+	f.navigate(req, f.owner)
 }
 
 func usableURL(u *url.URL) bool {
@@ -1017,6 +1076,12 @@ func usableURL(u *url.URL) bool {
 // frameAttrChanged re-navigates a frame whose source changed. A plug-in
 // can also switch between an ordinary image and a PDF.
 func (c *Context) frameAttrChanged(n *html.Node, name string) {
+	if name == "loading" && isHTMLTag(n, "iframe") {
+		if f := c.frameOf(n); f != nil && f.lazy != nil && !strings.EqualFold(attr(n, "loading"), "lazy") {
+			f.loadSource(f.lazy)
+		}
+		return
+	}
 	if isHTMLTag(n, "embed") && (name == "src" || name == "type") ||
 		isHTMLTag(n, "object") && (name == "data" || name == "type") {
 		f := c.frameOf(n)
@@ -1091,6 +1156,7 @@ func (f *frame) discard() {
 	// and unload. The callbacks may move or even reattach the element,
 	// in which case the new frame owns its slot by the time we return.
 	f.discarding = true
+	f.lazy = nil
 	f.cancelNavigation()
 	f.stopDelay()
 	if f.ctx != nil {

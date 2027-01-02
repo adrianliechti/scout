@@ -121,6 +121,7 @@ func TestFrameCancelPendingNavigation(t *testing.T) {
 	for _, tc := range []struct{ name, source, action, want string }{
 		{"open", "f.src='/other'", "write()", "/home,parent,written"},
 		{"srcdoc", "f.srcdoc='replaced'", "write()", "/home,parent,written"},
+		{"javascript", "f.src=\"javascript:'replaced'\"", "write()", "/home,parent,written"},
 		{"stop", "f.src='/other'", "f.contentWindow.stop()", "parent,"},
 		{"remove", "f.src='/other'", "f.remove()", "parent,"},
 	} {

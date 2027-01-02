@@ -15,6 +15,9 @@ import (
 // fast connection (lazyLoadingImageMarginPx4G).
 const lazyImageMargin = 1250
 
+// Chrome starts deferred subframes farther ahead of the viewport.
+const lazyFrameMargin = 4000
+
 // imageInLastViewport tests the last painted geometry with the current
 // scroll offset, without forcing layout for an attribute mutation.
 func (c *Context) imageInLastViewport(n *html.Node) bool {
@@ -26,35 +29,49 @@ func (c *Context) imageInLastViewport(n *html.Node) bool {
 	return b != nil && c.imageDistance(b, last.vw, last.vh) == 0
 }
 
-// watchLazyImage waits for the viewport to come near img n, by the frames'
-// look at the layout (observe.go).
-func (c *Context) watchLazyImage(n *html.Node) {
+// watchLazyLoad uses the rendering steps' look at the layout (observe.go)
+// to wait for the viewport to come near an image or iframe.
+func (c *Context) watchLazyLoad(n *html.Node) {
 	o := &c.rendering.observing
-	if slices.Contains(o.lazy, n) {
-		return
+	if !slices.Contains(o.lazy, n) {
+		c.observingStarts()
+		o.lazy = append(o.lazy, n)
 	}
-	c.observingStarts()
-	o.lazy = append(o.lazy, n)
 	o.lazyFresh = true
 	c.queueFrame(o.next)
 }
 
-// loadNearImages starts the downloads of the lazy images that the viewport
-// is near to, after a layout.
-func (c *Context) loadNearImages() {
+func lazyRoot(distance float64) *observerRoot {
+	m := observerLen{v: distance}
+	margin := [4]observerLen{m, m, m, m}
+	return &observerRoot{margin: margin, scroll: margin, scrolls: true}
+}
+
+// loadNearElements resumes lazy loads after a layout.
+func (c *Context) loadNearElements() {
 	o := &c.rendering.observing
 	o.lazyFresh = false
-	m := observerLen{v: lazyImageMargin}
-	margin := [4]observerLen{m, m, m, m}
-	root := &observerRoot{margin: margin, scroll: margin, scrolls: true}
+	images, frames := lazyRoot(lazyImageMargin), lazyRoot(lazyFrameMargin)
 	watched := o.lazy
 	o.lazy = nil
 	for _, n := range watched {
+		if n.Data == "iframe" {
+			f := c.frameOf(n)
+			if f == nil || f.lazy == nil {
+				continue
+			}
+			if !c.intersect(frames, n).hit {
+				o.lazy = append(o.lazy, n)
+				continue
+			}
+			f.loadSource(f.lazy)
+			continue
+		}
 		st := c.hstate().img.get(n)
 		if st == nil || !st.deferred || !c.isConnected(n) {
 			continue // (it is watched again when it is inserted)
 		}
-		if !c.intersect(root, n).hit {
+		if !c.intersect(images, n).hit {
 			o.lazy = append(o.lazy, n)
 			continue
 		}
