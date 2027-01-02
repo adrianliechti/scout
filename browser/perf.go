@@ -172,16 +172,7 @@ func (c *Context) installPerfNatives(n *js.Object) {
 	c.recordResources()
 	rt := c.resources
 
-	rel := func(t time.Time) float64 {
-		if t.IsZero() {
-			return 0
-		}
-		d := float64(t.Sub(c.timeOrigin).Microseconds()/100) / 10 // coarsened like now()
-		if d < 0 {
-			return 0
-		}
-		return d
-	}
+	rel := c.relativeTime
 	_ = n.Set("takeResourceTimings", newFn(vm, "takeResourceTimings", func(*js.Call) (js.Value, error) {
 		rt.mu.Lock()
 		list := rt.done

@@ -810,12 +810,30 @@ func (c *Context) deriveMouseCoords(es *eventState) {
 	}
 }
 
+const performanceTick = 100 * time.Microsecond
+
 // now is the current high resolution time (performance.now(), event and
 // frame timestamps), in ms since the time origin. As HR-Time's "coarsen
 // time" asks of documents that are not cross-origin isolated, it is
 // clamped to 100 µs, Chrome's resolution there.
 func (c *Context) now() float64 {
-	return float64(time.Since(c.timeOrigin).Microseconds()/100) / 10
+	return c.elapsedTime(time.Since(c.timeOrigin))
+}
+
+// elapsedTime measures from the coarsened time origin to a coarsened
+// instant. Rounding the difference instead gives each iframe a separate
+// clock grid and can reverse the order of events across documents.
+// Use the monotonic duration so wall-clock adjustments cannot move it.
+func (c *Context) elapsedTime(d time.Duration) float64 {
+	phase := time.Duration(c.timeOrigin.Nanosecond()) % performanceTick
+	return float64((d+phase)/performanceTick) / 10
+}
+
+func (c *Context) relativeTime(t time.Time) float64 {
+	if t.IsZero() || t.Before(c.timeOrigin) {
+		return 0
+	}
+	return c.elapsedTime(t.Sub(c.timeOrigin))
 }
 
 // newEventObject creates a trusted event instance of the given class.

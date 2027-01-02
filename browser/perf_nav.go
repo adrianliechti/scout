@@ -40,16 +40,7 @@ func (c *Context) installNavTimingNatives(n *js.Object) {
 		if t == nil {
 			return js.Null, nil
 		}
-		rel := func(x time.Time) float64 {
-			if x.IsZero() {
-				return 0
-			}
-			d := float64(x.Sub(c.timeOrigin).Microseconds()) / 1000
-			if d < 0 {
-				return 0
-			}
-			return d
-		}
+		rel := c.relativeTime
 		o := c.realm().NewObject()
 		fetchStart := 0.0
 		if t.redirects > 0 {

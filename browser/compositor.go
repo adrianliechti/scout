@@ -844,7 +844,7 @@ func (cp *Compositor) timePaint(c *Context, tree *layout.Tree, opt paint.Options
 	if len(c.paintMarks) == 2 || !something && !content {
 		return
 	}
-	began := float64(start.Sub(c.timeOrigin).Microseconds()/100) / 10
+	began := c.relativeTime(start)
 	if len(c.paintMarks) == 0 {
 		c.markPaint(paintMark{"first-paint", began, c.now()})
 	}

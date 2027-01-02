@@ -6,6 +6,22 @@ import (
 	"time"
 )
 
+// The same event measured by two frames belongs to the same 100µs tick
+// even when their navigation start times are at different offsets in it.
+func TestFramePerformanceClock(t *testing.T) {
+	base := time.Unix(100, 0)
+	for _, start := range []time.Duration{0, 30, 99, 110, 186} {
+		c := &Context{docState: &docState{timeOrigin: base.Add(start * time.Microsecond)}}
+		for _, at := range []time.Duration{99, 100, 118, 199, 200, 201} {
+			stamp := base.Add(at * time.Microsecond)
+			want := float64(max(0, at/100-start/100)) / 10
+			if got := c.relativeTime(stamp); got != want {
+				t.Errorf("origin %dµs, stamp %dµs: got %gms, want %gms", start, at, got, want)
+			}
+		}
+	}
+}
+
 // A cross-document navigation from a parser script finishes the running
 // script but abandons the rest of the input. Navigating from load still
 // fires the first element load. Both cases delay the parent until /next.
@@ -17,6 +33,7 @@ func TestFrameNavigationDuringParsing(t *testing.T) {
 		{"canceled", "navigation.onnavigate = e => e.preventDefault(); location.href='/next'", "loading,parsed,DOMContentLoaded,load,/first,parent"},
 		{"setSrc", "frameElement.src='/next'", "complete,/next,parent"},
 		{"stop", "stop()", "complete,parent"},
+		{"timer", "setTimeout(() => { parent.log.push(document.readyState); location.href='/next' }, 0)", "loading,parsed,loading,/next,parent"},
 		{"interactive", "document.onreadystatechange = () => { if (document.readyState == 'interactive') location.href='/next'; }", "loading,parsed,/next,parent"},
 		{"dcl", "document.addEventListener('DOMContentLoaded', () => location.href='/next')", "loading,parsed,DOMContentLoaded,/next,parent"},
 		{"dclMicrotask", "document.addEventListener('DOMContentLoaded', () => queueMicrotask(() => location.href='/next'))", "loading,parsed,DOMContentLoaded,/next,parent"},

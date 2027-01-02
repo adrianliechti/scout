@@ -125,7 +125,7 @@ func (c *Context) runFrame() {
 	if len(r.callbacks) > 0 {
 		// Every callback gets the frame's time.
 		frame := start.Sub(c.timeOrigin) / frameInterval * frameInterval
-		now := js.Number(float64(frame.Microseconds()/100) / 10)
+		now := js.Number(c.elapsedTime(frame))
 		r.running, r.callbacks = r.callbacks, r.running[:0]
 		for i := range r.running {
 			fn := r.running[i].fn

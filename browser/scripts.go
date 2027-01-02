@@ -643,6 +643,24 @@ func (c *Context) finishParsing(lp *liveParser) {
 	if c.mainParser != lp {
 		return
 	}
+	// The response and the parser's end-of-input notification are
+	// separate tasks for a navigated frame. Scripts' queued tasks can
+	// navigate or stop it before the document becomes interactive.
+	if f := c.bctx(); f != nil && f.element != nil && !f.creating && c.navTiming != nil {
+		// Deliver EOF no earlier than the next performance clock tick
+		// after the response. For all but tiny documents it is due now.
+		d := max(0, time.Until(c.navTiming.responseEnd.Add(performanceTick)))
+		c.queueTask(d, func() {
+			if c.mainParser == lp {
+				c.endSourceParsing(lp)
+			}
+		})
+		return
+	}
+	c.endSourceParsing(lp)
+}
+
+func (c *Context) endSourceParsing(lp *liveParser) {
 	c.mainParser = nil
 	c.specURLs = nil
 	c.parsing = false
