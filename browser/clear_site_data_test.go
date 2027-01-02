@@ -233,6 +233,37 @@ func TestClearSiteDataOpen(t *testing.T) {
 	}
 }
 
+func TestClearSiteDataFiles(t *testing.T) {
+	s := newOriginStorage()
+	s.local.set("k", "v")
+	for _, path := range [][]string{{"a"}, {"b"}, {"dir", "c"}} {
+		for i, name := range path {
+			if err := s.opfsGet(path[:i], name, i < len(path)-1, true); err != "" {
+				t.Fatal(err)
+			}
+		}
+		id, err := s.opfsOpenSync(path)
+		if err != "" || s.opfsSyncWrite(id, 0, []byte("data")) != "" {
+			t.Fatalf("could not write %v", path)
+		}
+	}
+	kids := s.opfs.kids
+	local, files := s.local.edits, s.edits[partOPFS]
+	s.clear()
+	s.clear()
+	if len(s.opfs.kids) != 0 || len(s.syncs) != 0 || s.opfsUsage() != 0 {
+		t.Error("a file, handle or its contents survived clearing the origin")
+	}
+	for _, k := range kids {
+		if k.parent != nil {
+			t.Errorf("%s is still linked to the root", k.name)
+		}
+	}
+	if s.local.edits != local+1 || s.edits[partOPFS] != files+1 {
+		t.Error("clearing the origin should record one edit per storage area")
+	}
+}
+
 // TestClearSiteDataProfile clears what an earlier run kept, which this one
 // has not read.
 func TestClearSiteDataProfile(t *testing.T) {
@@ -409,6 +440,35 @@ func siteDataWorkers(t *testing.T) (*Browser, *Page, *origin) {
 	p := b.NewPage()
 	swNavigate(t, p, "https://a.test/index.html")
 	return b, p, o
+}
+
+// Hold a controlled fetch between its creation and the worker's fetch
+// event. Clearing the origin must not send that request to the network.
+func TestClearSiteDataPendingFetch(t *testing.T) {
+	_, p, _ := siteDataWorkers(t)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	p.SetRequestFilter(func(r RequestInfo) error {
+		if r.URL.Path == "/never" {
+			<-gate
+		}
+		return nil
+	})
+	got := evalAsync(t, p, swHelpers+`
+		const r = await sw.register('/fetch.js', {scope: '/in/'});
+		await reach(r.installing, 'activated');
+		const f = await frame('/in/1');
+		window.pending = f.contentWindow.fetch('/never').then(() => 'network', e => e.name);
+		await fetch('/clear?storage');
+		controller(f)`)
+	release()
+	if got != "-" {
+		t.Fatalf("controller after clearing = %s", got)
+	}
+	if got := evalAsync(t, p, `await pending`); got != "TypeError" {
+		t.Errorf("pending fetch = %s", got)
+	}
 }
 
 // TestClearSiteDataWorkers removes the service workers of an origin at once,

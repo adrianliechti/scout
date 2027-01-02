@@ -279,6 +279,13 @@ func (c *Context) buildRequest(spec *js.Object, reqs *netRequests) (resourceRequ
 		redirect: str("redirect", "follow"), cors: cors, mode: mode,
 		cache: strings.TrimPrefix(str("cache", "default"), "default"),
 	}
+	// Bind the controller before handing the request to a network
+	// goroutine. A later Clear-Site-Data must fail a pending fetch,
+	// even if it is still waiting in a request filter.
+	if !request.noWorker {
+		request.controller = c.page.b.swControllerOf(c)
+		request.noWorker = request.controller == nil
+	}
 	if creds == "same-origin" {
 		request.sameOriginCookies(origin)
 	}

@@ -69,9 +69,7 @@ func (b *Browser) originStorage(origin string) *originStorage {
 
 // clear empties the storage. Files that are open close.
 func (s *originStorage) clear() {
-	if len(s.local.list()) > 0 {
-		s.local.clear()
-	}
+	s.local.clear()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.idb) > 0 {
@@ -87,13 +85,16 @@ func (s *originStorage) clear() {
 	}
 	clear(s.syncs)
 	clear(s.syncIDs)
-	if s.opfs != nil && len(s.opfs.kids) > 0 {
+	if root := s.opfs; root != nil && len(root.kids) > 0 {
 		s.edits[partOPFS]++
-		for len(s.opfs.kids) > 0 {
-			n := s.opfs.kids[0]
-			n.detach()
+		// Detach the whole directory in one pass. Removing each entry
+		// separately copies all the remaining siblings every time.
+		for _, n := range root.kids {
+			n.parent = nil
 			s.files.remove(n, s.edits[partOPFS])
 		}
+		root.kids = nil
+		root.modified = time.Now()
 	}
 }
 

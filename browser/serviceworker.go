@@ -443,6 +443,10 @@ func (b *Browser) swTerminate(v *swVersion) {
 // finish: install and activate wait for waitUntil, fetch for respondWith.
 func (b *Browser) swDispatch(v *swVersion, kind string, payload any, timeout time.Duration) swEvent {
 	b.sw.mu.Lock()
+	if v.state == "redundant" {
+		b.sw.mu.Unlock()
+		return swEvent{}
+	}
 	b.swInit()
 	id := b.sw.next()
 	ch := make(chan swEvent, 1)
@@ -1092,7 +1096,10 @@ func (p *Page) swIntercept(r *resourceRequest) (*resourceResponse, bool, error) 
 		return nil, false, nil
 	}
 	b.sw.mu.Lock()
-	v, id := c.swController, ""
+	v, id := r.controller, ""
+	if v == nil { // a resource without a controller chosen at creation
+		v = c.swController
+	}
 	if cl := b.sw.clients[c]; cl != nil {
 		id = cl.id
 	}

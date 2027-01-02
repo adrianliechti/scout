@@ -183,7 +183,8 @@ func (ws *workerState) crashed() {
 // join adds an object to a worker, which another tab may have left since.
 // The group is locked.
 func (g *workerGroup) join(ws *workerState, cl *workerClient) {
-	ws.clients = append(slices.Clip(ws.clients), cl)
+	// each may still read the existing elements. Append only past them.
+	ws.clients = append(ws.clients, cl)
 	if ws.rest != nil {
 		ws.rest.Stop()
 		ws.rest = nil
@@ -195,14 +196,14 @@ func (g *workerGroup) join(ws *workerState, cl *workerClient) {
 // last of them, or a while later if it has an extended lifetime.
 func (g *workerGroup) leave(ws *workerState, gone func(cl *workerClient) bool) {
 	g.mu.Lock()
-	left := slices.DeleteFunc(slices.Clone(ws.clients), gone)
-	if len(left) == len(ws.clients) {
+	if !slices.ContainsFunc(ws.clients, gone) {
 		g.mu.Unlock()
 		return
 	}
-	ws.clients = left
+	// each may still hold the original slice.
+	ws.clients = slices.DeleteFunc(slices.Clone(ws.clients), gone)
 	g.settle(ws)
-	last := len(left) == 0
+	last := len(ws.clients) == 0
 	if last && ws.extended && !ws.closing.Load() {
 		var rest *time.Timer
 		rest = time.AfterFunc(extendedLife, func() {

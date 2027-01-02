@@ -56,14 +56,16 @@ func parseSiteData(header string, note func(level, text string)) siteData {
 	}
 	all := false
 	for t := range strings.SplitSeq(header, ",") {
-		switch t = strings.Trim(t, " \t"); {
-		case t == "":
-		case t == `"*"`:
+		switch t = strings.Trim(t, " \t"); t {
+		case "":
+		case `"*"`:
 			all = true
-		case slices.Contains(siteDataTypes, t):
-			add(slices.Index(siteDataTypes, t))
 		default:
-			note("warning", "Unrecognized type: "+t+".")
+			if i := slices.Index(siteDataTypes, t); i >= 0 {
+				add(i)
+			} else {
+				note("warning", "Unrecognized type: "+t+".")
+			}
 		}
 	}
 	if all {
@@ -162,7 +164,7 @@ func (b *Browser) clearStorage(key string) {
 			if s := p.sessionStorage[key]; s != nil {
 				s.clear()
 			}
-			for _, c := range append([]*Context{p.ctx}, p.frameContexts()...) {
+			for _, c := range p.appendFrameContexts([]*Context{p.ctx}) {
 				if c == nil || c.disposed || c.nativeIfMade == nil || c.storageKey() != key {
 					continue
 				}

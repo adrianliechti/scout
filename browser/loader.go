@@ -87,7 +87,8 @@ type resourceRequest struct {
 	navigationType string // navigation timing type, for the service worker fetch event
 	// client is the document (or worker) the request is for: a document a
 	// service worker controls sends it through its fetch event
-	// (serviceworker.go). controller is set for a navigation a worker took.
+	// (serviceworker.go). controller records the worker chosen for a
+	// script's request or for a navigation a worker took.
 	client     *Context
 	controller *swVersion
 	noWorker   bool // goes to the network (a navigation preload)

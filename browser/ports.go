@@ -211,7 +211,7 @@ func (c *Context) broadcast(name, origin string, value js.Value) {
 	key, storage := c.originKey(), c.storageKey()
 	for _, p := range to {
 		p.post(func() {
-			for _, d := range append([]*Context{p.ctx}, p.frameContexts()...) {
+			for _, d := range p.appendFrameContexts([]*Context{p.ctx}) {
 				if d == nil || d.disposed || d.realmIfMade == nil || d.nativeIfMade == nil || d.originKey() != key || d.storageKey() != storage {
 					continue
 				}

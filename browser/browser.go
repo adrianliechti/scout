@@ -432,6 +432,9 @@ func (s *storageArea) remove(k string) {
 func (s *storageArea) clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.keys) == 0 {
+		return
+	}
 	s.keys = nil
 	s.items = map[string]string{}
 	s.edits++

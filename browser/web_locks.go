@@ -103,7 +103,7 @@ func (m *lockManager) request(r *lockRequest, steal, ifAvailable bool) int64 {
 func (m *lockManager) grant(name string, q *lockQueue) {
 	for len(q.waiting) > 0 && q.free(q.waiting[0].mode) {
 		r := q.waiting[0]
-		q.waiting = slices.Delete(q.waiting, 0, 1)
+		q.waiting = removeLock(q.waiting, 0)
 		q.held = append(q.held, r)
 		r.tell("granted")
 	}
@@ -143,9 +143,22 @@ func (m *lockManager) releaseID(id int64) {
 	}
 	delete(m.byID, id)
 	q := m.queues[r.name]
-	is := func(x *lockRequest) bool { return x == r }
-	q.held, q.waiting = slices.DeleteFunc(q.held, is), slices.DeleteFunc(q.waiting, is)
+	if i := slices.Index(q.held, r); i >= 0 {
+		q.held = removeLock(q.held, i)
+	} else if i := slices.Index(q.waiting, r); i >= 0 {
+		q.waiting = removeLock(q.waiting, i)
+	}
 	m.grant(r.name, q)
+}
+
+// Granting and releasing in order should not shift the entire queue
+// for every request. Keep the last slot for the next uncontended lock.
+func removeLock(list []*lockRequest, i int) []*lockRequest {
+	if i == 0 && len(list) > 1 {
+		list[0] = nil
+		return list[1:]
+	}
+	return slices.Delete(list, i, i+1)
 }
 
 // snapshot lists the held locks and the requests that wait, of all clients.
