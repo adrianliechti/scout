@@ -1853,6 +1853,23 @@ func lyGridLine(v string) layout.GridLine {
 	return g
 }
 
+// repeatCount resolves the positive integer in a fixed grid repeat().
+// Math functions round to an integer before the range is applied.
+func (s *lyStyler) repeatCount(es *cssElemStyle, count string) int {
+	if n, err := strconv.Atoi(count); err == nil {
+		return max(1, n)
+	}
+	vals := cssTrimWS(cssParseComponents(count))
+	if len(vals) == 1 && vals[0].fn {
+		if cl, ok := cssParseCalc(&vals[0]); ok && cl.kind() == "number" {
+			if n, ok := cl.eval(s.c.cssUnitsOf(es)); ok && n > 1 {
+				return int(min(math.Floor(n+.5), math.MaxInt32))
+			}
+		}
+	}
+	return 1
+}
+
 // tracks parses grid-template-rows/columns: an entry per track, with the
 // line names before it, and per repeat(), with the names of its lines.
 // Names before a repeat() or after the last track get an entry of their
@@ -1885,25 +1902,24 @@ func (s *lyStyler) tracks(es *cssElemStyle, v string, fs float64) []layout.Track
 			names = append(names, strings.Fields(strings.Trim(tok, "[]"))...)
 			continue
 		}
-		if strings.HasPrefix(tok, "repeat(") {
+		if strings.HasPrefix(tok, "repeat(") && strings.HasSuffix(tok, ")") {
+			args := lySplitComma(tok[7 : len(tok)-1])
+			if len(args) != 2 {
+				continue
+			}
 			flush()
-			inner := tok[7 : len(tok)-1]
-			cnt, list, _ := strings.Cut(inner, ",")
 			e := layout.TrackEntry{Count: 1}
-			switch strings.TrimSpace(cnt) {
+			switch args[0] {
 			case "auto-fill":
 				e.Repeat = layout.RepeatAutoFill
 			case "auto-fit":
 				e.Repeat = layout.RepeatAutoFit
 			default:
-				e.Count, _ = strconv.Atoi(strings.TrimSpace(cnt))
-				if e.Count < 1 {
-					e.Count = 1
-				}
+				e.Count = s.repeatCount(es, args[0])
 			}
 			// the repeated list's entries: one track each, but for the
 			// names after its last track
-			for _, sub := range s.tracks(es, strings.TrimSpace(list), fs) {
+			for _, sub := range s.tracks(es, args[1], fs) {
 				e.Sizes = append(e.Sizes, sub.Sizes...)
 				e.Names = append(e.Names, sub.Names...)
 				for len(e.Names) < len(e.Sizes) {

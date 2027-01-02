@@ -159,3 +159,19 @@ func TestRatioContainerMinHeight(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// The count is a CSS integer. A math function can have commas of its
+// own and can still depend on the element's font size after substitution.
+func TestGridRepeatMath(t *testing.T) {
+	got := gridCase(t, `
+		<div id=menu class=g style="display:inline-grid;--items:4;grid-template-columns:repeat(min(var(--items),2),249px);border:1px solid"></div>
+		<div id=rows class=g style="grid-template-rows:repeat(clamp(1,2.5,4),minmax(10px,20px))"></div>
+		<div id=sum class=g style="grid-template-columns:repeat(calc(1 + 3 * sign(100em - 1px)),150px)"></div>
+		<div id=floor1 class=g style="grid-template-columns:repeat(calc(-2),20px)"></div>
+		<div id=small class=g style="grid-template-columns:repeat(max(2,min(4,3)),minmax(1px,30px) 15px)"></div>`,
+		`[document.getElementById("menu").offsetWidth,tr("menu","gridTemplateColumns"),tr("rows","gridTemplateRows"),
+		  tr("sum","gridTemplateColumns"),tr("floor1","gridTemplateColumns"),tr("small","gridTemplateColumns")].join("|")`)
+	if want := "500|249 249|20 20 20|150 150 150 150|20|30 15 30 15 30 15"; got != want {
+		t.Errorf("calculated repeat counts = %q, want %q", got, want)
+	}
+}
