@@ -365,10 +365,9 @@ func (r *Runtime) jitCall(fr *frame, in *instr) bool {
 	}
 	if c.code.isAsync {
 		v := r.callAsync(f, c, r.callThis(c, this), args)
-		clear(fr.stack[base+1 : fr.sp])
-		fr.stack[base] = v
-		fr.sp = base + 1
-		fr.pc++
+		// Use the original call's result slot, as for a synchronous
+		// return. For a compiled f.call(this, ...), it is below base.
+		r.jitResult(v)
 		return true
 	}
 	nf := r.newPooledFrame(f, c, r.callThis(c, this), args, nil)

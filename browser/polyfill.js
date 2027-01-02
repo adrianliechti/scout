@@ -18,11 +18,60 @@
   N.realmCloneOf = (v) => (v !== null && typeof v === 'object' && typeof v[N.realmCloneSym] === 'function' ? v[N.realmCloneSym]() : undefined);
   // DOMException is the engine's; serializable through cloneSym.
   const DOMException = globalThis.DOMException;
+  // Some of its names have become classes.
+  const quotas = new WeakMap();
+  class QuotaExceededError extends DOMException {
+    constructor(message = '', options = undefined) {
+      super(message, 'QuotaExceededError');
+      if (options !== undefined && options !== null && typeof options !== 'object' && typeof options !== 'function') {
+        throw new TypeError("Failed to construct 'QuotaExceededError': The provided value is not of type 'QuotaExceededErrorOptions'.");
+      }
+      const member = (key) => {
+        const v = options ? options[key] : undefined;
+        if (v === undefined) return null;
+        const x = Number(v);
+        if (!Number.isFinite(x)) throw new TypeError(`Failed to construct 'QuotaExceededError': Failed to read the '${key}' property from 'QuotaExceededErrorOptions': The provided double value is non-finite.`);
+        return x;
+      };
+      const quota = member('quota'), requested = member('requested');
+      if (quota < 0 || requested < 0 || quota !== null && requested !== null && requested < quota) {
+        throw new RangeError("Failed to construct 'QuotaExceededError': The quota and what was requested must not be negative, nor the latter less.");
+      }
+      quotas.set(this, { quota, requested });
+    }
+    get quota() { return quotaOf(this).quota; }
+    get requested() { return quotaOf(this).requested; }
+  }
+  const quotaOf = (e) => { const q = quotas.get(e); if (!q) throw new TypeError('Illegal invocation'); return q; };
+  for (const k of ['quota', 'requested']) Object.defineProperty(QuotaExceededError.prototype, k, { enumerable: true });
+  tag(QuotaExceededError, 'QuotaExceededError');
+  defineGlobal('QuotaExceededError', QuotaExceededError);
+  N.domExceptionClass('QuotaExceededError', QuotaExceededError); // for those that the browser throws
+  // N.domException(message, name, e) makes one as the browser does; if e is
+  // one, with its stack and its quota.
+  N.domException = (message, name, e = undefined) => {
+    const q = e && (quotas.get(e) || (e.quota !== undefined && e.requested !== undefined ? { quota: e.quota, requested: e.requested } : undefined));
+    const out = name === 'QuotaExceededError' && (q || !e)
+      ? new QuotaExceededError(message, q && { quota: q.quota === null ? undefined : q.quota, requested: q.requested === null ? undefined : q.requested })
+      : new DOMException(message, name);
+    if (e) copyStack(out, e);
+    return out;
+  };
+  const copyStack = (out, e) => {
+    const { stack } = e;
+    if (typeof stack === 'string') define(out, 'stack', stack);
+  };
   Object.defineProperty(DOMException.prototype, cloneSym, {
-    value() { return new DOMException(this.message, this.name); }, writable: true, configurable: true,
+    value() { return N.domException(this.message, this.name, this); }, writable: true, configurable: true,
   });
 
   // ---------------------------------------------------------------- microtasks, cloning
+  // Structured deserialization creates own data properties even when the
+  // prototype has an accessor with the same name.
+  const defineProperty = Object.defineProperty;
+  const cloneProperty = (out, key, value) =>
+    defineProperty(out, key, { __proto__: null, value, writable: true, enumerable: true, configurable: true });
+  N.cloneProperty = cloneProperty;
   const enqueueMicrotask = G.queueMicrotask;
   const queueMicrotask = function queueMicrotask(cb) {
     if (typeof cb !== 'function') throw new TypeError("Failed to execute 'queueMicrotask' on 'Window': The callback provided as parameter 1 is not a function.");
@@ -34,34 +83,54 @@
   // [cloneSym](clone) returns a copy (serializable objects), and
   // [transferSym]() moves the object, returning the new one (transferables).
   const cloneError = (what) => new DOMException(`${what} could not be cloned.`, 'DataCloneError');
-  const errorCtors = { Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
+  const errorCtors = { __proto__: null, Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
+  // cloneErrorObject copies an error, of this realm or another: what of its
+  // kind, message and cause are its own data, and its stack. seen is called
+  // with the copy before the cause is cloned, which may be the error again.
+  const cloneErrorObject = (v, clone, seen) => {
+    const { name } = v;
+    const out = new errorCtors[typeof name === 'string' && name in errorCtors ? name : 'Error']();
+    const message = Object.getOwnPropertyDescriptor(v, 'message');
+    const cause = Object.getOwnPropertyDescriptor(v, 'cause');
+    if (message && 'value' in message) define(out, 'message', String(message.value));
+    copyStack(out, v);
+    seen(out);
+    if (cause && 'value' in cause) define(out, 'cause', clone(cause.value));
+    return out;
+  };
+  // The class of a typed array, whatever its constructor property says.
+  const typedArrayName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
+  const viewCtors = {
+    __proto__: null, DataView, Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
+    Float16Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array,
+  };
+  const cloneBuffer = (v) => {
+    if (v.detached) throw new DOMException('An ArrayBuffer is detached and could not be cloned.', 'DataCloneError');
+    const out = v.resizable ? new ArrayBuffer(v.byteLength, { maxByteLength: v.maxByteLength }) : new ArrayBuffer(v.byteLength);
+    new Uint8Array(out).set(new Uint8Array(v));
+    return out;
+  };
   // A copy of another realm's object of class brand, read through the
   // membrane; undefined for its plain objects and arrays (cloned as ours).
-  const cloneForeign = (v, brand, clone) => {
+  const cloneForeign = (v, brand, clone, seen) => {
     switch (brand) {
+      case 'Error': return cloneErrorObject(v, clone, seen);
       case 'Object': case 'Array': case 'Arguments': return undefined;
-      case 'DOMException': return new DOMException(String(v.message), String(v.name));
+      case 'DOMException': case 'QuotaExceededError': return N.domException(String(v.message), String(v.name), v);
       case 'Blob': case 'File': {
         const b = makeBlob(brand === 'File' ? File.prototype : Blob.prototype, new Uint8Array(N.foreignBytes(v)), String(v.type));
         if (brand === 'File') fileData.set(b, { name: String(v.name), lastModified: Number(v.lastModified), relativePath: v.webkitRelativePath });
         return b;
       }
       case 'FileList': if (N.makeFileList) return N.makeFileList(Array.from(v, (f) => clone(f))); break;
-      case 'ArrayBuffer': return N.foreignBytes(v);
-      case 'DataView': return new DataView(N.foreignBytes(v));
+      case 'ArrayBuffer': return cloneBuffer(v);
+      case 'SharedArrayBuffer': return N.shareMemory(v);
       case 'Date': return new Date(v.getTime());
       case 'RegExp': return new RegExp(v.source, v.flags);
-      case 'Map': { const m = new Map(); for (const [k, x] of Array.from(v)) m.set(clone(k), clone(x)); return m; }
-      case 'Set': { const m = new Set(); for (const x of Array.from(v)) m.add(clone(x)); return m; }
+      case 'Map': { const m = new Map(); seen(m); for (const [k, x] of Array.from(v)) m.set(clone(k), clone(x)); return m; }
+      case 'Set': { const m = new Set(); seen(m); for (const x of Array.from(v)) m.add(clone(x)); return m; }
       case 'Boolean': case 'Number': case 'String': return Object(v.valueOf());
-      case 'Error': {
-        const name = v.name in errorCtors ? v.name : 'Error';
-        const e = new errorCtors[name](String(v.message));
-        if (typeof v.stack === 'string') Object.defineProperty(e, 'stack', { value: v.stack, writable: true, configurable: true, enumerable: false });
-        return e;
-      }
       default: {
-        if (/^(Big)?(Ui|I)nt(8|16|32|64)(Clamped)?Array$|^Float(32|64)Array$/.test(brand) && typeof globalThis[brand] === 'function') return new globalThis[brand](N.foreignBytes(v));
         // a platform object with realm-crossing hooks: its realm describes
         // it, this realm rebuilds it
         const rc = N.foreignNative(v, 'realmCloneOf');
@@ -71,26 +140,39 @@
     throw cloneError(brand);
   };
   // serializeWithTransfer(value, transferList) -> { value, transferred: [new objects in list order] }
-  function serializeWithTransfer(value, transferList) {
+  // forStorage: the value is to be stored, which shared memory can't be.
+  function serializeWithTransfer(value, transferList, forStorage = false) {
     const list = transferList === undefined || transferList === null ? [] : Array.from(transferList);
-    const seenT = new Set();
-    const foreignT = new Set(); // another realm's transferables, which that realm moves
-    for (const t of list) {
-      if (N.proxyKind(t)) throw new DOMException('Value at index of transfer list is not a transferable object.', 'DataCloneError');
-      if (!(t instanceof ArrayBuffer) && !(t && typeof t[transferSym] === 'function')) {
-        if (t === null || typeof t !== 'object' || N.foreignBrand(t) === undefined || N.foreignNative(t, 'transferState') === undefined) throw new DOMException('Value at index of transfer list is not a transferable object.', 'DataCloneError');
-        foreignT.add(t);
-      }
-      if (seenT.has(t)) throw new DOMException('Duplicate object in the transfer list.', 'DataCloneError');
-      if (foreignT.has(t) ? N.foreignNative(t, 'transferState') === 'detached' : t instanceof ArrayBuffer ? t.detached : t[detachedSym]) throw new DOMException('An object in the transfer list is detached and could not be transferred.', 'DataCloneError');
-      if (t instanceof ArrayBuffer && !N.arrayBufferTransferable(t)) throw cloneError('ArrayBuffer');
-      seenT.add(t);
+    if (typeof value === 'object' && value !== null) {
+      const plain = N.clonePlain(value, list, forStorage);
+      if (plain) return { value: plain[0], transferred: plain[1] };
     }
-    // Transfer placeholders: resolved after the value is serialized.
-    const placeholders = new Map();
-    for (const t of list) placeholders.set(t, { t });
+    // What is in the list is looked at first; whether it has been moved away
+    // already, only once the value is serialized, which may run script.
+    const index = new Map(); // where in the list an object is
+    const foreign = new Set(); // objects of another realm, which that one moves
+    const brandOf = (t) => (foreign.has(t) ? N.foreignBrand(t) : Object.prototype.toString.call(t).slice(8, -1));
+    list.forEach((t, i) => {
+      let state = N.proxyKind(t) ? undefined : N.transferState(t);
+      if (state === undefined && t !== null && typeof t === 'object' && !N.proxyKind(t) && N.foreignBrand(t) !== undefined) {
+        state = N.foreignNative(t, 'transferState');
+        if (state !== undefined) foreign.add(t);
+      }
+      if (state === undefined) throw new DOMException(`Value at index ${i} does not have a transferable type.`, 'DataCloneError');
+      if (index.has(t)) throw new DOMException(`${brandOf(t)} at index ${i} is a duplicate of an earlier ${brandOf(t)}.`, 'DataCloneError');
+      index.set(t, i);
+    });
+    // An object that moves, or a view of a buffer that does, exists only once
+    // all have moved. A hole stands for it in the copy until then.
+    const holes = new Map(); // what stands there -> a function that returns the object
+    const moved = new Map();
+    const hole = (make) => {
+      const h = {};
+      let made;
+      holes.set(h, () => (made === undefined ? (made = make()) : made));
+      return h;
+    };
     const seen = new Map();
-    const fixups = [];
     const clone = (v) => {
       if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {
         if (typeof v === 'symbol') throw cloneError(String(v));
@@ -101,21 +183,26 @@
       // A proxy is not cloned, and its handler does not hear of it.
       const pk = N.proxyKind(v);
       if (pk) throw cloneError(pk === 'array' ? '[object Object]' : '#<Object>');
-      if (placeholders.has(v)) {
-        const ph = placeholders.get(v);
-        const holder = {};
-        fixups.push((m) => m.get(ph));
-        seen.set(v, holder);
-        holder.__ph = ph;
-        return holder;
-      }
       let out;
+      if (index.has(v)) { out = hole(() => moved.get(v)); seen.set(v, out); return out; }
+      if (ArrayBuffer.isView(v)) {
+        const range = N.viewRange(v);
+        if (!range) throw new DOMException('An ArrayBuffer is detached, or too short for a view of it, and could not be cloned.', 'DataCloneError');
+        const C = viewCtors[typedArrayName.call(v) || 'DataView'];
+        const of = v.buffer, buf = clone(of);
+        const view = (b) => (range[2] ? new C(b, range[0]) : new C(b, range[0], range[1]));
+        // (null: shared memory that does not reach this realm)
+        out = buf === null ? null : holes.has(buf) ? hole(() => view(moved.get(of))) : view(buf);
+        seen.set(v, out);
+        return out;
+      }
       if (typeof v[cloneSym] === 'function') { out = v[cloneSym](clone); seen.set(v, out); return out; }
       if (Object.getPrototypeOf(v) !== Object.prototype && !Array.isArray(v)) {
         // An object of another realm: platform objects by their class there.
         const brand = N.foreignBrand(v);
         if (brand !== undefined) {
-          out = cloneForeign(v, brand, clone);
+          if (forStorage && brand === 'SharedArrayBuffer') throw cloneError('#<SharedArrayBuffer>');
+          out = cloneForeign(v, brand, clone, (x) => seen.set(v, x));
           if (out !== undefined) { seen.set(v, out); return out; }
         }
       }
@@ -123,74 +210,72 @@
       if (N.isNode(v)) throw cloneError(Object.prototype.toString.call(v).slice(8, -1));
       if (Array.isArray(v)) {
         out = new Array(v.length); seen.set(v, out);
-        for (const k of Object.keys(v)) out[k] = clone(v[k]);
+        for (const k of Object.keys(v)) cloneProperty(out, k, clone(v[k]));
         return out;
       }
       if (v instanceof Date) out = new Date(v.getTime());
       else if (v instanceof RegExp) out = new RegExp(v.source, v.flags);
       else if (v instanceof Map) { out = new Map(); seen.set(v, out); for (const [k, x] of Array.from(v)) out.set(clone(k), clone(x)); return out; }
       else if (v instanceof Set) { out = new Set(); seen.set(v, out); for (const x of Array.from(v)) out.add(clone(x)); return out; }
-      else if (v instanceof ArrayBuffer) { if (v.detached) throw cloneError('ArrayBuffer'); out = v.slice(0); }
-      else if (ArrayBuffer.isView(v)) {
-        const buf = clone(v.buffer);
-        const holderFix = buf && buf.__ph;
-        if (holderFix) {
-          // view over a transferred buffer: rebuild once the buffer moved
-          const C = v.constructor, off = v.byteOffset, len = v instanceof DataView ? v.byteLength : v.length;
-          out = {};
-          fixups.push((m) => new C(m.get(holderFix), off, len));
-          seen.set(v, out); out.__view = fixups.length - 1;
-          return out;
-        }
-        out = v instanceof DataView ? new DataView(buf, v.byteOffset, v.byteLength) : new v.constructor(buf, v.byteOffset, v.length);
-      }
-      else if (v instanceof Error) {
-        const name = v.name in errorCtors ? v.name : 'Error';
-        out = new errorCtors[name]();
-        const d = Object.getOwnPropertyDescriptor(v, 'message');
-        if (d && 'value' in d) Object.defineProperty(out, 'message', { value: String(d.value), writable: true, configurable: true, enumerable: false });
-        else delete out.message;
-        if (typeof v.stack === 'string') Object.defineProperty(out, 'stack', { value: v.stack, writable: true, configurable: true, enumerable: false });
-      }
+      else if (v instanceof ArrayBuffer) out = cloneBuffer(v);
+      else if (N.isSharedMemory(v)) { if (forStorage) throw cloneError('#<SharedArrayBuffer>'); out = N.shareMemory(v); }
+      else if (v instanceof Error) return cloneErrorObject(v, clone, (x) => seen.set(v, x));
       else if (v instanceof Boolean || v instanceof Number || v instanceof String) out = Object(v.valueOf());
       else if (typeof BigInt !== 'undefined' && Object.prototype.toString.call(v) === '[object BigInt]') out = Object(v.valueOf());
       else if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null && !isPlainish(v)) throw cloneError(Object.prototype.toString.call(v).slice(8, -1) === 'Object' ? '#<' + ((v.constructor && v.constructor.name) || 'Object') + '>' : Object.prototype.toString.call(v).slice(8, -1));
       else {
         out = {}; seen.set(v, out);
-        for (const k of Object.keys(v)) out[k] = clone(v[k]);
+        for (const k of Object.keys(v)) cloneProperty(out, k, clone(v[k]));
         return out;
       }
       seen.set(v, out);
       return out;
     };
-    const result = clone(value);
+    let result = clone(value);
+    for (const [t, i] of index) {
+      const state = foreign.has(t) ? N.foreignNative(t, 'transferState') : N.transferState(t);
+      if (state === 'detached') throw new DOMException(`${brandOf(t)} at index ${i} is already detached.`, 'DataCloneError');
+      if (state !== 'ok') throw new TypeError(`${brandOf(t)} at index ${i} is not detachable and could not be transferred.`);
+    }
     // Transfer: detach the originals, create the moved objects.
-    const moved = new Map();
     const transferred = list.map((t) => {
       let n;
-      if (foreignT.has(t)) {
-        // An ArrayBuffer's bytes come here; other objects stay in their realm.
-        const bytes = N.foreignBrand(t) === 'ArrayBuffer' ? N.foreignBytes(t) : null;
+      if (foreign.has(t)) {
+        // What is in an object comes here, if that is known. Others, such as
+        // ports, stay in their realm.
+        const buffer = N.foreignBrand(t) === 'ArrayBuffer' ? cloneBuffer(t) : null;
         n = N.foreignNative(t, 'transferOut');
-        if (bytes) n = bytes;
+        const rc = buffer ? null : N.foreignNative(n, 'realmCloneOf');
+        if (buffer) n = buffer;
+        else if (rc && typeof rc.type === 'string' && typeof N.realmDecoders[rc.type] === 'function') n = N.realmDecoders[rc.type](rc.data);
       } else n = t instanceof ArrayBuffer ? t.transfer() : t[transferSym]();
-      moved.set(placeholders.get(t), n);
+      moved.set(t, n);
       return n;
     });
-    if (fixups.length) {
-      const resolve = (x, seen2) => {
-        if (x === null || typeof x !== 'object' || seen2.has(x)) return x;
-        seen2.add(x);
-        if (x.__ph) return moved.get(x.__ph);
-        if (x.__view !== undefined) return fixups[x.__view](moved);
-        if (x instanceof Map) { for (const [k, y] of Array.from(x)) { const ny = resolve(y, seen2); if (ny !== y) x.set(k, ny); } return x; }
-        if (x instanceof Set) { for (const y of Array.from(x)) { const ny = resolve(y, seen2); if (ny !== y) { x.delete(y); x.add(ny); } } return x; }
-        if (Array.isArray(x) || Object.getPrototypeOf(x) === Object.prototype) {
-          for (const k of Object.keys(x)) { const y = x[k]; const ny = resolve(y, seen2); if (ny !== y) x[k] = ny; }
+    if (holes.size) {
+      const done = new Set();
+      const fill = (x) => {
+        if (x === null || typeof x !== 'object') return x;
+        const make = holes.get(x);
+        if (make) return make();
+        if (done.has(x)) return x;
+        done.add(x);
+        if (x instanceof Map) {
+          const all = Array.from(x);
+          x.clear(); // (they keep their order)
+          for (const [k, y] of all) x.set(fill(k), fill(y));
+        } else if (x instanceof Set) {
+          const all = Array.from(x);
+          x.clear();
+          for (const y of all) x.add(fill(y));
+        } else if (x instanceof Error) {
+          if (Object.hasOwn(x, 'cause')) x.cause = fill(x.cause);
+        } else if (Array.isArray(x) || Object.getPrototypeOf(x) === Object.prototype) {
+          for (const k of Object.keys(x)) { const y = x[k], z = fill(y); if (z !== y) cloneProperty(x, k, z); }
         }
         return x;
       };
-      return { value: resolve(result, new Set()), transferred };
+      result = fill(result);
     }
     return { value: result, transferred };
   }
@@ -206,24 +291,49 @@
   }
   N.serializeWithTransfer = serializeWithTransfer;
   // For another realm transferring one of our objects (N.foreignNative):
-  // undefined (not transferable), 'detached' or 'ok'; and the move itself.
+  // undefined (not transferable), 'detached', 'fixed' (a buffer that is bound
+  // to its owner, such as WebAssembly memory) or 'ok'; and the move itself.
   N.transferState = (t) => {
-    if (t instanceof ArrayBuffer) return N.arrayBufferTransferable(t) ? 'ok' : 'detached';
+    if (t instanceof ArrayBuffer) return t.detached ? 'detached' : N.arrayBufferTransferable(t) ? 'ok' : 'fixed';
     if (t && typeof t[transferSym] === 'function') return t[detachedSym] ? 'detached' : 'ok';
     return undefined;
   };
   N.transferOut = (t) => serializeWithTransfer(undefined, [t]).transferred[0];
-  function structuredClone(value, opts) {
-    if (arguments.length === 0) throw new TypeError("Failed to execute 'structuredClone' on 'Window': 1 argument required, but only 0 present.");
-    const transfer = opts && opts.transfer !== undefined ? opts.transfer : [];
-    return serializeWithTransfer(value, transfer).value;
+  // transferList converts the sequence<object> that a method is given.
+  const transferList = (v, method) => {
+    const fail = (why) => { throw new TypeError(`Failed to execute ${method}: ${why}`); };
+    if (v === null || (typeof v !== 'object' && typeof v !== 'function') || typeof v[Symbol.iterator] !== 'function') {
+      fail('The provided value cannot be converted to a sequence.');
+    }
+    const list = Array.from(v);
+    for (const x of list) if (x === null || (typeof x !== 'object' && typeof x !== 'function')) fail("Failed to convert value to 'object'.");
+    return list;
+  };
+  // transferOption is that of a StructuredSerializeOptions dictionary.
+  const transferOption = (o, method) => {
+    if (o === undefined || o === null) return [];
+    if (typeof o !== 'object' && typeof o !== 'function') throw new TypeError(`Failed to execute ${method}: The provided value is not of type 'StructuredSerializeOptions'.`);
+    const v = o.transfer;
+    return v === undefined ? [] : transferList(v, method);
+  };
+  function structuredClone(value, options = undefined) {
+    const method = "'structuredClone' on 'Window'";
+    if (arguments.length === 0) throw new TypeError(`Failed to execute ${method}: 1 argument required, but only 0 present.`);
+    const list = transferOption(options, method);
+    // The copy is of the window that the method is called on.
+    if (this !== undefined && this !== null && this !== G && N.foreignBrand(this) === 'Window') {
+      return N.foreignNative(this, 'structuredCloneFor', value, list);
+    }
+    return serializeWithTransfer(value, list).value;
   }
+  N.structuredCloneFor = (window, value, list) => serializeWithTransfer(value, list).value;
   defineGlobal('structuredClone', structuredClone);
+  N.cloneForStorage = (value) => serializeWithTransfer(value, [], true).value;
 
   N.setHelpers({
     queueMicrotask: enqueueMicrotask,
-    domException: (msg, name) => new DOMException(msg, name),
-    structuredClone,
+    domException: (msg, name) => N.domException(msg, name),
+    structuredClone: N.cloneForStorage, // (history and navigation state)
   });
 
   // ---------------------------------------------------------------- iteration on DOM lists
@@ -464,21 +574,6 @@
   defineGlobal('webkitURL', URL);
 
   // ---------------------------------------------------------------- encoding
-  // goja has no SharedArrayBuffer: a stand-in whose instances are ordinary
-  // (non-shared) ArrayBuffers, so views and BufferSource checks accept them.
-  if (typeof G.SharedArrayBuffer === 'undefined') {
-    const SAB = function SharedArrayBuffer(length = 0) {
-      if (!new.target) throw new TypeError("Constructor SharedArrayBuffer requires 'new'");
-      return Object.setPrototypeOf(new ArrayBuffer(length), new.target.prototype);
-    };
-    SAB.prototype = Object.create(ArrayBuffer.prototype, {
-      constructor: { value: SAB, writable: true, configurable: true },
-      [Symbol.toStringTag]: { value: 'SharedArrayBuffer', configurable: true },
-      growable: { get() { return false; }, configurable: true },
-      maxByteLength: { get() { return this.byteLength; }, configurable: true },
-    });
-    defineGlobal('SharedArrayBuffer', SAB);
-  }
   const isBufferSource = (x) => x instanceof ArrayBuffer || ArrayBuffer.isView(x);
   // The bytes a BufferSource holds now (empty once detached).
   const bufferBytes = (x) => {
@@ -726,6 +821,19 @@
     for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
     return s;
   };
+  // What a FileReader and a FileReaderSync make of a blob's bytes.
+  const readBytes = {
+    buffer: (b) => b.slice().buffer,
+    text: (b, data, label) => {
+      let enc = label === undefined ? null : N.encodingName(label);
+      if (!enc) { const m = /;\s*charset=("?)([^";]+)\1/i.exec(data.type); if (m) enc = N.encodingName(m[2]); }
+      if (b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) enc = 'utf-8';
+      else if (b[0] === 0xFE && b[1] === 0xFF) enc = 'utf-16be';
+      else if (b[0] === 0xFF && b[1] === 0xFE) enc = 'utf-16le';
+      return new TextDecoder(enc || 'utf-8').decode(b);
+    },
+    url: (b, data) => 'data:' + (data.type || 'application/octet-stream') + ';base64,' + btoa(binaryString(b)),
+  };
   class FileReader extends EventTarget {
     constructor() { super(); frData.set(this, { state: 0, result: null, error: null, gen: 0 }); }
     get readyState() { return frOf(this).state; }
@@ -770,22 +878,13 @@
         });
       });
     }
-    readAsArrayBuffer(blob) { this.#read(blob, 'readAsArrayBuffer', (b) => b.slice().buffer); }
+    readAsArrayBuffer(blob) { this.#read(blob, 'readAsArrayBuffer', readBytes.buffer); }
     readAsBinaryString(blob) { this.#read(blob, 'readAsBinaryString', binaryString); }
     readAsText(blob, encoding = undefined) {
       const label = encoding === undefined ? undefined : String(encoding);
-      this.#read(blob, 'readAsText', (b, data) => {
-        let enc = label === undefined ? null : N.encodingName(label);
-        if (!enc) { const m = /;\s*charset=("?)([^";]+)\1/i.exec(data.type); if (m) enc = N.encodingName(m[2]); }
-        if (b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) enc = 'utf-8';
-        else if (b[0] === 0xFE && b[1] === 0xFF) enc = 'utf-16be';
-        else if (b[0] === 0xFF && b[1] === 0xFE) enc = 'utf-16le';
-        return new TextDecoder(enc || 'utf-8').decode(b);
-      });
+      this.#read(blob, 'readAsText', (b, data) => readBytes.text(b, data, label));
     }
-    readAsDataURL(blob) {
-      this.#read(blob, 'readAsDataURL', (b, data) => 'data:' + (data.type || 'application/octet-stream') + ';base64,' + btoa(binaryString(b)));
-    }
+    readAsDataURL(blob) { this.#read(blob, 'readAsDataURL', readBytes.url); }
     abort() {
       const d = frOf(this);
       if (d.state === 0 || d.state === 2) { d.result = null; return; }
@@ -801,6 +900,28 @@
   for (const t of ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']) defineEventHandler(FileReader.prototype, t);
   tag(FileReader, 'FileReader');
   defineGlobal('FileReader', FileReader);
+  if (N.isWorker) {
+    const readers = new WeakSet();
+    const read = (reader, args, what) => {
+      if (!readers.has(reader)) throw new TypeError('Illegal invocation');
+      if (args.length < 1) throw new TypeError(`Failed to execute '${what}' on 'FileReaderSync': 1 argument required, but only 0 present.`);
+      const data = blobDataOf(args[0]);
+      if (!data) throw new TypeError(`Failed to execute '${what}' on 'FileReaderSync': parameter 1 is not of type 'Blob'.`);
+      return data;
+    };
+    class FileReaderSync {
+      constructor() { readers.add(this); }
+      readAsArrayBuffer(blob) { return readBytes.buffer(read(this, arguments, 'readAsArrayBuffer').bytes); }
+      readAsBinaryString(blob) { return binaryString(read(this, arguments, 'readAsBinaryString').bytes); }
+      readAsDataURL(blob) { const d = read(this, arguments, 'readAsDataURL'); return readBytes.url(d.bytes, d); }
+      readAsText(blob, encoding = undefined) {
+        const d = read(this, arguments, 'readAsText');
+        return readBytes.text(d.bytes, d, encoding === undefined ? undefined : String(encoding));
+      }
+    }
+    tag(FileReaderSync, 'FileReaderSync');
+    defineGlobal('FileReaderSync', FileReaderSync);
+  }
 
   // Streams: see streams.js.
 
@@ -938,10 +1059,8 @@
   N.defineEventHandler = defineEventHandler;
   // Transfer list from the (sequence or StructuredSerializeOptions) argument.
   const transferArg = (arg) => {
-    if (arg === undefined || arg === null) return [];
-    if (typeof arg === 'object' && typeof arg[Symbol.iterator] === 'function') return Array.from(arg);
-    if (typeof arg === 'object') return arg.transfer === undefined ? [] : Array.from(arg.transfer);
-    throw new TypeError("Failed to execute 'postMessage': The provided value cannot be converted to a sequence.");
+    const method = "'postMessage'";
+    return arg !== null && typeof arg === 'object' && typeof arg[Symbol.iterator] === 'function' ? transferList(arg, method) : transferOption(arg, method);
   };
   N.transferArg = transferArg;
   // window.postMessage(message, targetOrigin | options, transfer): the native
@@ -952,9 +1071,10 @@
   // 'transfer' member is undefined), as in Chrome.
   N.prepareWindowMessage = function (message, targetOrigin, transfer) {
     const options = targetOrigin !== null && (typeof targetOrigin === 'object' || typeof targetOrigin === 'function');
-    const list = options ? transferArg({ transfer: targetOrigin.transfer }) : transferArg(transfer);
+    const method = "'postMessage' on 'Window'";
+    const list = options ? transferOption(targetOrigin, method) : transfer === undefined ? [] : transferList(transfer, method);
     const { value, transferred } = serializeWithTransfer(message, list);
-    return { data: value, ports: Object.freeze(transferred.filter((x) => x instanceof MessagePort)) };
+    return { data: value, ports: Object.freeze(transferred.filter((x) => x instanceof MessagePort || N.foreignBrand(x) === 'MessagePort')) };
   };
 
   // ---------------------------------------------------------------- messaging
@@ -996,9 +1116,21 @@
     if (init.data === undefined) N.setMessageData(ev, undefined);
     N.dispatchTrusted(target, ev);
   };
+  // The message can't be deserialized here.
+  const fireError = (target, origin) => N.dispatchTrusted(target, new MessageEvent_('messageerror', { data: null, origin }));
+  // Ports stay in their realm when another one on its loop gets them: home is
+  // the agent cluster of that, without which it is the port's own. from is
+  // the cluster of a message with shared memory (shared_memory.go).
+  const homeOf = (rec) => (rec.home === undefined ? N.clusterID : rec.home);
+  N.setPortHome = (port, home) => {
+    const r = portRecs.get(port);
+    if (r) r.home = home; else N.foreignNative(port, 'setPortHome', home);
+  };
   const deliverOne = (rec) => {
     if (!rec.enabled || !rec.owner || !rec.queue.length) return;
     const msg = rec.queue.shift();
+    if (msg.failed || (msg.from !== undefined && msg.from !== homeOf(rec))) { fireError(rec.owner); return; }
+    if (N.sharing) for (const p of msg.ports) N.setPortHome(p, homeOf(rec));
     fireMessage(rec.owner, { data: msg.value, ports: Object.freeze(msg.ports.slice()) });
   };
   const schedulePort = (rec, n) => { for (let i = 0; i < n; i++) setTimeout(() => deliverOne(rec)); };
@@ -1012,12 +1144,17 @@
       if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.");
       const list = transferArg(transfer);
       if (list.includes(this)) throw new DOMException("Failed to execute 'postMessage' on 'MessagePort': Port at index 0 contains the source port.", 'DataCloneError');
-      const { value, transferred } = serializeWithTransfer(message, list);
+      const serialize = () => serializeWithTransfer(message, list);
+      const [{ value, transferred }, from] = N.sharing ? N.sharing(serialize) : [serialize(), undefined];
       const target = r.other;
       if (r.closed || !target) return;
       const ports = transferred.filter((x) => x instanceof MessagePort);
-      if (target.remote) { target.remote(value, ports); return; } // entangled with another realm's port (worker.js)
-      target.queue.push({ value, ports });
+      if (target.remote) { // entangled with another realm's port (worker.js)
+        if (from !== undefined && from !== N.clusterID) throw cloneError('#<SharedArrayBuffer>');
+        target.remote(value, ports);
+        return;
+      }
+      target.queue.push({ value, ports, from });
       if (target.enabled) schedulePort(target, 1);
     }
     start() {
@@ -1041,9 +1178,12 @@
       return np;
     }
   }
-  // Internals for ports entangled across realms (worker.js).
+  // Internals for ports entangled across realms (worker.js). The record of a
+  // port that moved away stays as a stub for the one it is entangled with:
+  // remote sends a message there, through a side of a bridge.
   N.portInternals = { recOf: (p) => portRecs.get(p), setRec: (p, r) => portRecs.set(p, r), make: () => new MessagePort(portToken), schedule: schedulePort };
-  defineEventHandler(MessagePort.prototype, 'message', (port, fn) => { if (fn) port.start(); });
+  const startPort = MessagePort.prototype.start; // (a page may have put another there)
+  defineEventHandler(MessagePort.prototype, 'message', (port, fn) => { if (fn) startPort.call(port); });
   defineEventHandler(MessagePort.prototype, 'messageerror');
   tag(MessagePort, 'MessagePort');
   defineGlobal('MessagePort', MessagePort);
@@ -1091,7 +1231,7 @@
           fireMessage(d, { data: structuredClone(value), origin });
         });
       }
-      if (N.bcPost) N.bcPost(st.name, value, origin); // other realms of the page (frames.go)
+      if (N.bcPost) N.bcPost(st.name, value, origin); // other realms of the page, and workers (frames.go)
     }
     close() {
       const st = bcState.get(this);
@@ -1101,11 +1241,14 @@
     }
   }
   // Delivery from another realm of the page (frames.go).
-  N.bcDeliver = (name, value, origin) => {
+  N.bcDeliver = (name, value, origin, failed) => {
     for (const d of Array.from(channels.get(name) || [])) {
       setTimeout(() => {
         if (bcState.get(d).closed) return;
-        fireMessage(d, { data: structuredClone(value), origin });
+        let data;
+        try { if (failed !== true) data = structuredClone(value); } catch (e) { failed = true; }
+        if (failed === true) { fireError(d, origin); return; }
+        fireMessage(d, { data, origin });
       });
     }
   };

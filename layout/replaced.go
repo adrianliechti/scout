@@ -10,8 +10,7 @@ import (
 
 // Replaced elements (CSS 2.1 §10.3.2, §10.6.2) and form controls, sized
 // like Chrome's defaults: text fields by their size attribute and the
-// font's average character width, textareas by cols and rows, checkboxes
-// 13x13 and so on.
+// font's average character width, textareas by cols and rows and so on.
 
 // natural returns the natural content size of a replaced element; hasW
 // and hasH say which dimensions it has, ratio its aspect ratio (0: none).
@@ -361,11 +360,6 @@ func (lc *lctx) inputSize(b *Box) (w, h float64, hasW, hasH bool, ratio float64)
 	m := lc.metrics(st)
 	typ := InputType(n)
 	switch typ {
-	case "checkbox", "radio":
-		if !st.NativeAppearance {
-			return 0, 0, true, true, 0
-		}
-		return 13 * z, 13 * z, true, true, 0
 	case "range":
 		return 129 * z, sliderHeight(st), true, true, 0
 	case "color":
@@ -466,7 +460,7 @@ func controlBaseline(b *Box) bool {
 		return true
 	case "input":
 		switch strings.ToLower(attr(n, "type")) {
-		case "checkbox", "radio", "range", "image", "color":
+		case "range", "image", "color":
 			return false
 		}
 		return true
@@ -500,25 +494,13 @@ func fillsBlock(b *Box, c cons) bool {
 	return isTag(b.Node, "meter") || isTag(b.Node, "progress") || blockJustify(b) == AlignStretch
 }
 
-// tickBox reports whether b is a checkbox or a radio button in the
-// platform's look.
-func tickBox(b *Box) bool {
-	if n := b.Node; b.Style.NativeAppearance && n != nil && n.Namespace == "" && n.Data == "input" {
-		switch strings.ToLower(strings.TrimSpace(attr(n, "type"))) {
-		case "checkbox", "radio":
-			return true
-		}
-	}
-	return false
-}
-
 // sizing returns the natural size and the aspect ratio a replaced box
 // sizes by: its aspect-ratio, unless that is "auto && <ratio>" and the box
 // has a natural ratio. A ratio of its own goes with the natural width,
 // not height (an 80x40 image with aspect-ratio: 1/1 is 80x80).
 func (lc *lctx) sizing(b *Box) (nw, nh float64, hasW, hasH bool, ratio float64) {
 	nw, nh, hasW, hasH, ratio = lc.natural(b)
-	if ar := b.Style.AspectRatio; ar > 0 && !tickBox(b) && !(b.Style.AspectRatioAuto && ratio > 0) {
+	if ar := b.Style.AspectRatio; ar > 0 && !(b.Style.AspectRatioAuto && ratio > 0) {
 		ratio, hasH = ar, hasH && !hasW
 	}
 	return nw, nh, hasW, hasH, ratio
@@ -801,8 +783,7 @@ func (lc *lctx) layoutReplaced(b *Box, c cons) {
 		b.alignBlock(c.cbW-b.W-b.mH(), blockJustify(b))
 	}
 	b.hasBaseline = false
-	if !st.CentralBaseline() && (tickBox(b) || b.Node != nil && b.Node.Namespace == "" && b.Node.Data == "input" &&
-		strings.EqualFold(strings.TrimSpace(attr(b.Node, "type")), "range")) {
+	if !st.CentralBaseline() && isTag(b.Node, "input") && InputType(b.Node) == "range" {
 		// (Chrome: its bottom, without the margin)
 		b.baseline, b.hasBaseline = b.H, true
 		b.firstBL, b.hasFirstBL = b.H, true

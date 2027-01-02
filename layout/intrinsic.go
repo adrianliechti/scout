@@ -221,6 +221,10 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (fl
 		// size containment: an empty box's, its contain-intrinsic-width
 		return clamp(w + bp), clamp(w + bp)
 	}
+	if tickBox(b) && b.kind != kGrid { // a grid's tracks give its intrinsic width
+		w := clamp(tickBoxSize*st.zoom() + bp)
+		return w, w
+	}
 	var mn, mx float64
 	switch b.kind {
 	case kReplaced:

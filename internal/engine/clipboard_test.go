@@ -13,9 +13,84 @@ type clipboardView struct {
 	writes int
 }
 
-func (v *clipboardView) SetClipboard(item browser.ClipboardItem) {
+func (v *clipboardView) SetClipboard(item browser.ClipboardItem) error {
 	v.item = item
 	v.writes++
+	return nil
+}
+
+func TestTabCopyButtons(t *testing.T) {
+	b := browser.New(browser.Options{})
+	defer b.Close()
+	v := &clipboardView{testView: newTestView()}
+	tab := NewTab(b, v, browser.Window{}, 400, 300, 1, false, dataURL(`<!doctype html><title>Copy</title>
+	<input value="Hello World">
+	<button id="text" onclick="copyText()">Copy text</button>
+	<button id="range" onclick="copyRange()">Copy command</button>
+	<button id="custom" onclick="copyCustom()">Copy HTML</button>
+	<button id="rich" onclick="copyRich()">Copy item</button>
+	<script>
+	function copyText() {
+		const input = document.querySelector('input');
+		input.select();
+		input.setSelectionRange(0, 99999);
+		return navigator.clipboard.writeText(input.value);
+	}
+	function copyRange() {
+		const span = document.createElement('span');
+		span.style.cssText = 'position:fixed;clip:rect(0,0,0,0);white-space:pre;user-select:text';
+		span.textContent = 'npm i react-copy-to-clipboard\n  next';
+		document.body.appendChild(span);
+		const range = document.createRange(), sel = getSelection();
+		range.selectNodeContents(span);
+		sel.removeAllRanges();
+		sel.addRange(range);
+		document.execCommand('copy');
+		sel.removeAllRanges();
+		span.remove();
+	}
+	function copyCustom() {
+		document.addEventListener('copy', e => {
+			e.preventDefault();
+			e.clipboardData.setData('text/plain', 'custom');
+			e.clipboardData.setData('text/html', '<b>custom</b>');
+		}, {once:true});
+		document.execCommand('copy');
+	}
+	function copyRich() {
+		return navigator.clipboard.write([new ClipboardItem({
+			'text/plain': 'Zürich 🍎', 'text/html': Promise.resolve('<i>Zürich 🍎</i>')
+		})]);
+	}
+	</script>`))
+	defer tab.Close()
+	v.waitFor(t, "copy buttons", func() bool { return v.loc.Title == "Copy" && !v.loc.Loading })
+	for i, tc := range []struct{ id, text, html string }{
+		{"text", "Hello World", ""},
+		{"range", "npm i react-copy-to-clipboard\n  next", ""},
+		{"custom", "custom", "<b>custom</b>"},
+		{"rich", "Zürich 🍎", "<i>Zürich 🍎</i>"},
+	} {
+		if !tab.do(func(c *browser.Context) {
+			button, err := c.QuerySelector(c.Document(), "#"+tc.id)
+			if err != nil || button == nil {
+				t.Errorf("button %s: %v", tc.id, err)
+				return
+			}
+			c.Click(button)
+		}) {
+			t.Fatalf("could not click %s", tc.id)
+		}
+		// Let the promises in Clipboard.write settle before checking the window.
+		if !tab.do(func(*browser.Context) {
+			if v.writes != i+1 || string(v.item["text/plain"]) != tc.text ||
+				tc.html != "" && string(v.item["text/html"]) != tc.html || b.Clipboard() != tc.text {
+				t.Errorf("%s: window %q (%d writes), browser %q", tc.id, v.item, v.writes, b.Clipboard())
+			}
+		}) {
+			t.Fatal("could not check clipboard")
+		}
+	}
 }
 
 func TestTabClipboardShortcuts(t *testing.T) {

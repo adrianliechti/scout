@@ -2464,6 +2464,9 @@ func (c *Context) cssComputeDisplay(es *cssElemStyle, spec string) string {
 		}
 		return cssBlockify(spec)
 	}
+	if spec == "contents" && isTag(n, "input") {
+		return "none" // including a checkbox with generated content
+	}
 	if spec == "none" || spec == "contents" {
 		return spec
 	}

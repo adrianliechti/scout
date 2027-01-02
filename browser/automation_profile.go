@@ -309,6 +309,7 @@ func (p *Page) viewportSize() (w, h int) {
 
 // profile returns the page's current profile.
 func (p *Page) profile() Profile {
+	p = p.tab()
 	p.cfgMu.Lock()
 	defer p.cfgMu.Unlock()
 	w, h := p.viewportSize()

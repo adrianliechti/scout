@@ -186,6 +186,8 @@ type Browser struct {
 	mu       sync.Mutex
 	origins  map[string]*originStorage // by origin: localStorage, IndexedDB, OPFS (storage.go)
 	sw       swRegistry                // service workers (serviceworker.go)
+	locks    map[string]*lockManager   // by storage key (web_locks.go)
+	workers  workerGroup               // the web workers of all tabs (worker_page.go)
 	wasm     *wasmStore                // WebAssembly runtime (wasm.go)
 	pages    map[string]*Page
 	contexts map[string]bool
@@ -353,11 +355,12 @@ func (b *Browser) Close() {
 	}
 	b.sw.mu.Lock()
 	hosts := b.sw.hosts
-	b.sw.hosts = nil
+	b.sw.hosts, b.sw.closed = nil, true
 	b.sw.mu.Unlock()
 	for _, p := range hosts {
 		p.Close()
 	}
+	stopAll(b.workers.running(), closeWait) // (those that outlive their tabs)
 	if b.transport != nil {
 		b.transport.close()
 	}

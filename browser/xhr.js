@@ -90,7 +90,6 @@
   const canonicalCharset = (e) => canonicalNames[e] || (/^iso-8859-/.test(e) ? e.toUpperCase() : e);
 
   // ---------------------------------------------------------------- response helpers
-  const safelisted = new Set(['cache-control', 'content-language', 'content-length', 'content-type', 'expires', 'last-modified', 'pragma']);
   const originOf = N.requestOrigin;
   const local = (u) => u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('about:');
   // Builds the response the XHR keeps from a native result, applying the
@@ -101,21 +100,12 @@
     const list = res.urlList && res.urlList.length ? res.urlList : [res.url];
     let headers = res.headers.filter((h) => h[0] !== 'set-cookie' && h[0] !== 'set-cookie2');
     const tainted = list.some((u) => !local(u) && originOf(u) !== origin);
-    let type = 'basic';
-    if (tainted && !N.corsDisabled()) {
+    let type = res.workerType || 'basic';
+    if (!res.workerType && tainted && !N.corsDisabled()) {
       const reqOrigin = N.redirectOrigin(list.map(originOf), origin);
-      const acao = res.headers.filter((h) => h[0] === 'access-control-allow-origin').map((h) => h[1].trim());
-      if (acao.length !== 1) return null;
-      if (credentials) {
-        if (acao[0] !== reqOrigin) return null;
-        const acac = res.headers.find((h) => h[0] === 'access-control-allow-credentials');
-        if (!acac || acac[1].trim() !== 'true') return null;
-      } else if (acao[0] !== '*' && acao[0] !== reqOrigin) return null;
+      headers = N.corsResponseHeaders(headers, reqOrigin, credentials);
+      if (!headers) return null;
       type = 'cors';
-      const expose = new Set(res.headers.filter((h) => h[0] === 'access-control-expose-headers')
-        .flatMap((h) => h[1].split(',')).map((x) => x.trim().toLowerCase()).filter(Boolean));
-      const all = expose.has('*') && !credentials;
-      headers = headers.filter((h) => safelisted.has(h[0]) || all || expose.has(h[0]));
     }
     const body = new Uint8Array(res.body || new ArrayBuffer(0));
     let length = 0;
@@ -325,9 +315,9 @@
     }
     get responseType() { return st(this).responseType; }
     set responseType(v) {
-      if (N.isWorker && String(v) === 'document') return; // (a worker has no documents)
       const s = st(this);
       v = String(v);
+      if (N.isWorker && v === 'document') return; // (a worker has no documents)
       if (!['', 'arraybuffer', 'blob', 'document', 'json', 'text'].includes(v)) return;
       if (s.state === 3 || s.state === 4) throw new DOMException("Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be set if the object's state is LOADING or DONE.", 'InvalidStateError');
       if (s.sync && G.document) throw new DOMException("Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be changed for synchronous requests made from a document.", 'InvalidAccessError');
@@ -542,6 +532,7 @@
     Object.defineProperty(XMLHttpRequest.prototype, n, { value: i, enumerable: true });
   });
   tag(XMLHttpRequest, 'XMLHttpRequest');
+  if (N.isWorker) delete XMLHttpRequest.prototype.responseXML; // (a worker has no documents)
 
   defineGlobal('XMLHttpRequestEventTarget', XMLHttpRequestEventTarget);
   defineGlobal('XMLHttpRequestUpload', XMLHttpRequestUpload);

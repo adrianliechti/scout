@@ -39,7 +39,7 @@
       return new DOMException_(`Failed to execute '${method}' on '${iface}': Access Handles cannot be created if there is another open Access Handle or Writable stream associated with the same file.`, 'NoModificationAllowedError');
     }
     if (code === 'NoModificationAllowedError') return new DOMException_(`Failed to execute '${method}' on '${iface}': ${MESSAGES[code]}`, code);
-    return new DOMException_(MESSAGES[code] || code, code);
+    return N.domException(MESSAGES[code] || code, code);
   };
   const failed = (r) => typeof r === 'string' && r !== '';
   // Results arrive asynchronously, as from Chrome's file system backend.

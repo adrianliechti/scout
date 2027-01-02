@@ -391,6 +391,24 @@ func (o *Object) TypedArrayName() string {
 	return ""
 }
 
+// ViewRange returns what a typed array or DataView sees of its buffer: the
+// offset in bytes, and how many elements, or bytes of a DataView. tracking is
+// set if that changes with the buffer's length. ok is false for anything
+// else, and for a view whose buffer is detached or has become too short.
+func (o *Object) ViewRange() (offset, length int, tracking, ok bool) {
+	switch v := o.internal().(type) {
+	case *typedArray:
+		if r := o.shape.rt; !v.isOutOfBounds(r) {
+			return v.offset, v.length(r), v.tracking, true
+		}
+	case *dataView:
+		if !v.outOfBounds() {
+			return v.offset, v.viewLen(), v.tracking, true
+		}
+	}
+	return 0, 0, false, false
+}
+
 // Float32Bits returns the elements of a Float32Array as their bits, in its
 // own memory. ok is false for anything else, and for one that has no memory
 // or whose memory is immutable or isn't aligned.

@@ -183,6 +183,8 @@ func (c *Context) newWasmThread() *wasm.Thread {
 	t.Data = c
 	rt := c.rt
 	t.Interrupt = func() error { return rt.CheckInterrupt() }
+	t.Waiter = rt.SharedWaiter() // that Atomics.wait and notify have
+	t.CanBlock = c.worker != nil && c.worker.service == nil
 	return t
 }
 
@@ -819,6 +821,7 @@ func (c *Context) wasmMemoryBuffer(m *wasm.Memory) *js.Object {
 		ab = c.realm().NewSharedArrayBuffer(data[:len(data):len(data)])
 	} else {
 		ab = c.realm().NewArrayBuffer(data[:len(data):len(data)])
+		ab.PreventTransfer(m)
 	}
 	p.wasmBuffers = append(p.wasmBuffers, &wasmBuffer{c: c, mem: m, ab: ab, size: len(data)})
 	return ab

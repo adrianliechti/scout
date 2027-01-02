@@ -74,7 +74,7 @@ func TestWebGPUMapping(t *testing.T) {
 		out.push(...new Uint32Array(second));
 		r.destroy();
 		return [...out, range.byteLength, second.byteLength, r.mapState];
-	`, "mapped,8,8,OperationError,OperationError,TypeError,DataCloneError,unmapped,0,0,pending,mapped,42,1,2,3,8,99,AbortError,2,3,0,0,unmapped")
+	`, "mapped,8,8,OperationError,OperationError,TypeError,TypeError,unmapped,0,0,pending,mapped,42,1,2,3,8,99,AbortError,2,3,0,0,unmapped")
 }
 
 func TestWebGPUCompute(t *testing.T) {
@@ -209,7 +209,10 @@ func TestWebGPUWorker(t *testing.T) {
 	  }
 	  out.push(await msg);
 	  const x=new OffscreenCanvas(3,3).getContext("2d");
-	  x.drawImage(canvas,0,0);
+	  for(let i=0;i<300&&!x.getImageData(1,1,1,1).data[3];i++) { // (until the worker's frame is there)
+	    await new Promise(requestAnimationFrame);
+	    x.drawImage(canvas,0,0);
+	  }
 	  w.terminate();
 	  return [...out,...x.getImageData(1,1,1,1).data];
 	})()`)

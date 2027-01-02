@@ -339,6 +339,9 @@ type domExceptionData struct {
 }
 
 func (r *Runtime) newDOMException(msg, name string) *Exception {
+	if ctor := r.domExceptionClasses[name]; ctor != nil {
+		return &Exception{r: r, val: r.construct(ctor, []Value{StringValue(msg)}, nil)}
+	}
 	if ctor := r.domExceptionCtor; ctor != nil {
 		v := r.construct(ctor, []Value{StringValue(msg), StringValue(name)}, nil)
 		return &Exception{r: r, val: v}

@@ -51,10 +51,12 @@ type LifecycleEvent struct {
 // ContextCreatedEvent: a JavaScript realm for a new document is ready.
 type ContextCreatedEvent struct{ Context *Context }
 
-// ContextDestroyedEvent: a document was discarded.
+// ContextDestroyedEvent: a document was discarded, or a worker ended.
 type ContextDestroyedEvent struct{ Context *Context }
 
-// ConsoleEvent: console.* was called. Args are only valid on the event loop.
+// ConsoleEvent: console.* was called. Args are only valid on the event loop of
+// Context.Page(), where the subscriber is called: that of a worker isn't the
+// page's.
 type ConsoleEvent struct {
 	Context *Context
 	Level   string
@@ -63,7 +65,8 @@ type ConsoleEvent struct {
 	Time    time.Time
 }
 
-// ExceptionEvent: an uncaught exception or unhandled rejection.
+// ExceptionEvent: an uncaught exception or unhandled rejection. Value is as
+// ConsoleEvent's Args.
 type ExceptionEvent struct {
 	Context *Context
 	Message string

@@ -37,7 +37,7 @@
           icon: str('icon'), badge: str('badge'), vibrate: Object.freeze(vibrate),
           timestamp: o.timestamp === undefined ? Date.now() : Number(o.timestamp),
           renotify: !!o.renotify, silent: silent === null ? false : silent, requireInteraction: !!o.requireInteraction,
-          data: o.data === undefined ? null : structuredClone(o.data), actions: Object.freeze([]),
+          data: o.data === undefined ? null : N.cloneForStorage(o.data), actions: Object.freeze([]),
         });
         // Permission is never granted: the notification can't be shown.
         setTimeout_(() => this.dispatchEvent(new Event('error')), 0);

@@ -4,9 +4,9 @@
 # The late globals are those that N.global gives files that run before the one that defines them.
 late ReadableStream Worker XMLSerializer getComputedStyle matchMedia
 file polyfill.js
-reads Array ArrayBuffer BigInt Boolean CSSStyleDeclaration DOMTokenList DataView Date Document Element Error EvalError Event EventTarget Function HTMLAllCollection HTMLCollection Map Math NamedNodeMap Navigator NodeList Number Object ProgressEvent Promise RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array WeakMap WeakRef WeakSet btoa setTimeout
+reads Array ArrayBuffer BigInt BigInt64Array BigUint64Array Boolean CSSStyleDeclaration DOMTokenList DataView Date Document Element Error EvalError Event EventTarget Float16Array Float32Array Float64Array Function HTMLAllCollection HTMLCollection Int16Array Int32Array Int8Array Map Math NamedNodeMap Navigator NodeList Number Object ProgressEvent Promise RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap WeakRef WeakSet btoa setTimeout
 lazy webcrypto.js
-reads Array ArrayBuffer DOMException JSON Math Number Object Promise Set String Symbol TypeError Uint8Array WeakMap
+reads Array ArrayBuffer JSON Math Number Object Promise Set String Symbol TypeError Uint8Array WeakMap
 window Crypto:wc SubtleCrypto:wc CryptoKey:wc crypto:aec
 N.realmDecoders CryptoKey:wec
 lazy idb.js
@@ -25,7 +25,7 @@ N makeRectList:wec
 file fetch.js
 reads AbortController AbortSignal Array ArrayBuffer Blob Boolean DOMException Event File HTMLElement HTMLFormElement JSON Map Math Number Object Promise RangeError ReadableStream Reflect Set String Symbol TextDecoder TextEncoder TransformStream TypeError URLSearchParams Uint8Array WeakMap WeakSet clearTimeout
 lazy xhr.js
-reads ArrayBuffer Blob Boolean DOMException Date Event EventTarget JSON Map Math Number Object ProgressEvent Set String Symbol TextDecoder TextEncoder TypeError URLSearchParams Uint8Array WeakMap clearTimeout setTimeout
+reads ArrayBuffer Blob DOMException Date Event EventTarget JSON Map Math Number Object ProgressEvent String Symbol TextDecoder TextEncoder TypeError URLSearchParams Uint8Array WeakMap clearTimeout setTimeout
 window XMLHttpRequestEventTarget:wc XMLHttpRequestUpload:wc XMLHttpRequest:wc
 lazy net.js
 reads Array ArrayBuffer Blob CloseEvent DOMException Event EventTarget Math MessageEvent Number Object Set String Symbol TextDecoder TextEncoder TypeError URL Uint8Array WeakMap clearTimeout setTimeout
@@ -35,7 +35,7 @@ reads Array DOMException Event Map Math Number Object Set String Symbol TypeErro
 file observers.js
 reads Array Boolean DOMException Date ErrorEvent Map Math Number Object RangeError String Symbol TypeError WeakMap
 lazy navapis.js
-reads Array DOMException Date Event EventTarget Map Math Navigator Number Object Promise ReadableStream Reflect Set String Symbol TextEncoder TypeError URL Uint8Array WeakMap WeakSet cancelAnimationFrame requestAnimationFrame setTimeout structuredClone
+reads Array DOMException Date Event EventTarget Map Math Navigator Number Object Promise ReadableStream Reflect Set String Symbol TextEncoder TypeError URL Uint8Array WeakMap WeakSet cancelAnimationFrame requestAnimationFrame setTimeout
 window Notification:wc Plugin:wc MimeType:wc PluginArray:wc MimeTypeArray:wc chrome:wec BarProp:wc locationbar:aec menubar:aec personalbar:aec scrollbars:aec statusbar:aec toolbar:aec External:wc external:aec styleMedia:aec originAgentCluster:aec credentialless:aec webkitRequestAnimationFrame:wec webkitCancelAnimationFrame:wec find:wec SpeechSynthesisVoice:wc SpeechSynthesisUtterance:wc SpeechSynthesisEvent:wc SpeechSynthesisErrorEvent:wc SpeechSynthesis:wc speechSynthesis:aec BatteryManager:wc! showOpenFilePicker:wec! showSaveFilePicker:wec! showDirectoryPicker:wec! queryLocalFonts:wec! getScreenDetails:wec! Permissions:wc PermissionStatus:wc StorageManager:wc Geolocation:wc GeolocationPositionError:wc GeolocationCoordinates:wc GeolocationPosition:wc NetworkInformation:wc UserActivation:wc InputDeviceInfo:wc MediaDevices:wc! MediaDeviceInfo:wc! Scheduling:wc MediaMetadata:wc MediaSession:wc MediaCapabilities:wc DevicePosture:wc! WGSLLanguageFeatures:wc! GPU:wc! HID:wc! Serial:wc! USB:wc! DelegatedInkTrailPresenter:wc! Ink:wc! KeyboardLayoutMap:wc! Keyboard:wc! NavigatorLogin:wc! NavigatorManagedData:wc! Presentation:wc! VirtualKeyboard:wc! WakeLockSentinel:wc! WakeLock:wc! WindowControlsOverlay:wc! XRSystem:wc! Gamepad:wc GamepadButton:wc GamepadHapticActuator:wc GamepadEvent:wc ReportingObserver:wc ReportBody:wc
 N stateOfPermission:wec
 Navigator.prototype globalPrivacyControl:aec plugins:aec mimeTypes:aec pdfViewerEnabled:aec getBattery:wec! webkitTemporaryStorage:aec webkitPersistentStorage:aec sendBeacon:wec permissions:aec storage:aec geolocation:aec connection:aec userActivation:aec mediaDevices:aec! cpuPerformance:aec scheduling:aec mediaSession:aec mediaCapabilities:aec getUserMedia:wec! webkitGetUserMedia:wec! clearAppBadge:wec! setAppBadge:wec! getInstalledRelatedApps:wec! install:wec! requestMIDIAccess:wec! requestMediaKeySystemAccess:wec! unregisterProtocolHandler:wec! devicePosture:aec! gpu:aec! hid:aec! serial:aec! usb:aec! ink:aec! keyboard:aec! login:aec! managed:aec! presentation:aec! virtualKeyboard:aec! wakeLock:aec! windowControlsOverlay:aec! xr:aec!
@@ -122,9 +122,9 @@ SVGStopElement.prototype offset:aec
 file navigation.js
 reads EventTarget Map Object Promise String Symbol TypeError URL WeakMap decodeURIComponent
 file worker.js
-reads Array ArrayBuffer BigInt Boolean DataView Date Error EvalError EventTarget Map Number Object RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8ClampedArray WeakMap
+reads Array ArrayBuffer BigInt Boolean DataView Date Error EvalError EventTarget Map Number Object RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array Uint8ClampedArray WeakMap
 file serviceworker.js
-reads Array Boolean Map Object Promise Request Response String Symbol TypeError Uint8Array WeakMap setTimeout structuredClone
+reads Array Boolean Map Object Promise Request Response String Symbol TypeError Uint8Array WeakMap setTimeout
 lazy swservices.js
 reads Array ArrayBuffer DOMException EventTarget Map Number Object Promise Reflect Request ServiceWorkerRegistration String Symbol TypeError Uint8Array WeakMap atob
 window PushManager:wc! PushSubscription:wc! PushSubscriptionOptions:wc! SyncManager:wc! PeriodicSyncManager:wc! BackgroundFetchRecord:wc! BackgroundFetchRegistration:wc! BackgroundFetchManager:wc!

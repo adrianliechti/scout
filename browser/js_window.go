@@ -196,19 +196,7 @@ func (c *Context) installWindow() {
 		return js.Str(base64.StdEncoding.EncodeToString(b)), nil
 	}))
 	_ = w.Set("atob", newFn(vm, "atob", func(call *js.Call) (js.Value, error) {
-		s := strings.Map(func(r rune) rune {
-			if r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' {
-				return -1
-			}
-			return r
-		}, call.String(0))
-		if len(s)%4 == 0 {
-			s = strings.TrimSuffix(strings.TrimSuffix(s, "="), "=")
-		}
-		if len(s)%4 == 1 {
-			return js.Undefined, js.DOMException("InvalidCharacterError", "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded.")
-		}
-		b, err := base64.RawStdEncoding.DecodeString(s)
+		b, err := forgivingBase64(call.String(0))
 		if err != nil {
 			return js.Undefined, js.DOMException("InvalidCharacterError", "Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded.")
 		}

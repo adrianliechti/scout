@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"mime"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 // CORS for the requests of scripts (fetch, XMLHttpRequest, beacons): one
@@ -25,11 +26,25 @@ import (
 // A corsState is what the checks of a request in cors mode need to know.
 type corsState struct {
 	origin      string   // of the document or worker
+	partition   string   // top-level site and requesting origin, for preflights
 	credentials bool     // credentials mode "include"
 	names       []string // the headers the script set, in lower case
 	// A preflight goes ahead of a simple request too: upload listeners
 	// would show whether there is a server.
 	force bool
+}
+
+// Opaque origins serialize alike but cannot share cached permission.
+func (c *Context) preflightPartition() string {
+	if key := c.storageKey(); key != "" {
+		return key
+	}
+	return c.originKey()
+}
+
+// A response remains CORS-tainted on returning to the requesting origin.
+func (s *corsState) cross(req *http.Request) bool {
+	return urlOrigin(req.URL) != s.origin || req.Header.Get("Origin") == "null"
 }
 
 // redirected checks the redirect that led to req, after the requests via:
@@ -39,7 +54,14 @@ func (s *corsState) redirected(req *http.Request, via []*http.Request) error {
 		return nil
 	}
 	prev := via[len(via)-1]
-	if urlOrigin(prev.URL) == s.origin {
+	cross := s.cross(prev)
+	if req.URL.User != nil && (cross || urlOrigin(req.URL) != s.origin) {
+		password, _ := req.URL.User.Password()
+		if req.URL.User.Username() != "" || password != "" {
+			return errors.New("credentials in CORS redirect URL")
+		}
+	}
+	if !cross {
 		return nil
 	}
 	if err := s.allowed(req.Response.Header, prev.Header.Get("Origin")); err != nil {
@@ -48,11 +70,20 @@ func (s *corsState) redirected(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// requestOrigin is the origin that a request of c's is made for. What a
+// worker's first module imports is fetched for the realm that started it.
+func (c *Context) requestOrigin(req *resourceRequest) string {
+	if ws := c.worker; ws != nil && ws.outside != nil && req.owner == ws.outside {
+		return ws.owner.origin
+	}
+	return c.origin()
+}
+
 // elementCORS sets up the redirect checks for elements in CORS mode.
 // Also check the final response with elementResponse before using it.
 func (c *Context) elementCORS(req *resourceRequest) {
 	if req.mode == "cors" {
-		req.cors = &corsState{origin: c.origin(), credentials: !req.noCookie && req.ownCookies == ""}
+		req.cors = &corsState{origin: c.requestOrigin(req), credentials: !req.noCookie && req.ownCookies == ""}
 		req.onRedirect = c.corsRedirect(req)
 	}
 }
@@ -90,7 +121,8 @@ func (c *Context) corsRedirect(r *resourceRequest) func(req *http.Request, via [
 		if err := r.cors.redirected(req, via); err != nil {
 			return err
 		}
-		if prev := urlOrigin(via[len(via)-1].URL); prev != r.cors.origin && prev != urlOrigin(req.URL) {
+		prev := via[len(via)-1]
+		if prev.Header.Get("Origin") == "null" || urlOrigin(prev.URL) != r.cors.origin && urlOrigin(prev.URL) != urlOrigin(req.URL) {
 			req.Header.Set("Origin", "null")
 		}
 		return nil
@@ -119,14 +151,15 @@ func redirectOrigin(chain []string, origin string) string {
 // allowed is the CORS check of a response to a request with origin.
 func (s *corsState) allowed(h http.Header, origin string) error {
 	vs := h.Values("Access-Control-Allow-Origin")
+	creds := h.Values("Access-Control-Allow-Credentials")
 	switch {
 	case len(vs) == 0:
 		return errors.New("no 'Access-Control-Allow-Origin' header is present on the requested resource")
-	case len(vs) == 1 && !s.credentials && strings.TrimSpace(vs[0]) == "*":
+	case len(vs) == 1 && !s.credentials && strings.Trim(vs[0], " \t") == "*":
 		return nil
-	case len(vs) > 1 || strings.TrimSpace(vs[0]) != origin:
+	case len(vs) > 1 || strings.Trim(vs[0], " \t") != origin:
 		return fmt.Errorf("the 'Access-Control-Allow-Origin' header %q does not allow the origin %q", strings.Join(vs, ", "), origin)
-	case s.credentials && strings.TrimSpace(h.Get("Access-Control-Allow-Credentials")) != "true":
+	case s.credentials && (len(creds) != 1 || strings.Trim(creds[0], " \t") != "true"):
 		return errors.New("the 'Access-Control-Allow-Credentials' header is not 'true'")
 	}
 	return nil
@@ -142,9 +175,18 @@ func (s *corsState) unsafeHeaders(h http.Header) []string {
 		if len(vs) == 0 || slices.Contains(unsafe, name) || slices.Contains(safe, name) {
 			continue // (a redirect took it away)
 		}
-		if v := strings.Join(vs, ", "); safelistedHeader(name, v) {
+		// Fetch checks individual field values before combining them
+		// on the wire. The 1 KiB limit counts only safelisted values.
+		listed := true
+		for _, v := range vs {
+			if safelistedHeader(name, v) {
+				size += len(v)
+			} else {
+				listed = false
+			}
+		}
+		if listed {
 			safe = append(safe, name)
-			size += len(v)
 		} else {
 			unsafe = append(unsafe, name)
 		}
@@ -177,24 +219,20 @@ func safelistedHeader(name, value string) bool {
 		if strings.ContainsFunc(value, unsafeByte) {
 			return false
 		}
-		essence, _, err := mime.ParseMediaType(value)
-		if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
-			essence, _, _ = strings.Cut(value, ";")
-			essence = strings.ToLower(strings.TrimSpace(essence))
-		}
+		essence := mimeEssence(value)
 		return essence == "application/x-www-form-urlencoded" || essence == "multipart/form-data" || essence == "text/plain"
 	case "range":
-		from, to, ok := strings.Cut(strings.TrimPrefix(value, "bytes="), "-")
-		a, err := strconv.ParseUint(from, 10, 63)
-		if !ok || err != nil || !strings.HasPrefix(value, "bytes=") {
-			return false
-		}
-		b, err := strconv.ParseUint(to, 10, 63)
-		return to == "" || err == nil && a <= b
+		first, _, ok := singleRange(value, false)
+		return ok && first >= 0
 	case "save-data":
 		return value == "on"
-	case "device-memory", "dpr", "width", "viewport-width", "rtt", "downlink", "ect":
-		return true
+	case "device-memory", "dpr", "downlink":
+		whole, fraction, dot := strings.Cut(value, ".")
+		return asciiDigits(whole) && (!dot || asciiDigits(fraction))
+	case "width", "viewport-width", "rtt":
+		return asciiDigits(value)
+	case "ect":
+		return value == "slow-2g" || value == "2g" || value == "3g" || value == "4g"
 	}
 	return false
 }
@@ -204,7 +242,8 @@ func safelistedHeader(name, value string) bool {
 // covers the request. h are its headers, and origin its Origin.
 func (p *Page) checkCORS(ctx context.Context, r *resourceRequest, u *url.URL, method string, h http.Header, origin string) error {
 	s := r.cors
-	if p.b.corsDisabled() || urlOrigin(u) == s.origin || u.Scheme != "http" && u.Scheme != "https" {
+	r.preflight = nil
+	if p.b.corsDisabled() || urlOrigin(u) == origin || u.Scheme != "http" && u.Scheme != "https" {
 		return nil
 	}
 	unsafe := s.unsafeHeaders(h)
@@ -213,8 +252,9 @@ func (p *Page) checkCORS(ctx context.Context, r *resourceRequest, u *url.URL, me
 	}
 	target := *u
 	target.Fragment, target.RawFragment = "", ""
-	key := preflightKey{origin: origin, url: target.String(), credentials: s.credentials}
-	if p.b.preflights.get(key).allows(s, method, unsafe) == nil {
+	key := preflightKey{partition: s.partition, origin: origin, url: target.String()}
+	r.preflight = &key
+	if p.b.preflights.allows(key, s, method, unsafe) {
 		return nil
 	}
 	headers := http.Header{"Accept": {"*/*"}, "Access-Control-Request-Method": {method}, "Origin": {origin}}
@@ -228,7 +268,7 @@ func (p *Page) checkCORS(ctx context.Context, r *resourceRequest, u *url.URL, me
 	}
 	res, err := p.doRequest(ctx, resourceRequest{
 		url: &target, method: http.MethodOptions, headers: headers, typ: "Preflight", loaderID: r.loaderID,
-		referrer: r.referrer, noCookie: true, redirect: "manual", client: r.client, noWorker: true,
+		noCookie: true, redirect: "manual", client: r.client, noWorker: true,
 	})
 	if err != nil {
 		return fmt.Errorf("CORS preflight: %w", err)
@@ -239,11 +279,19 @@ func (p *Page) checkCORS(ctx context.Context, r *resourceRequest, u *url.URL, me
 	if res.status < 200 || res.status > 299 {
 		return fmt.Errorf("CORS preflight: the response has status %d", res.status)
 	}
-	grant := parsePreflight(res.headers)
+	grant, err := parsePreflight(res.headers)
+	if err != nil {
+		return err
+	}
 	if err := grant.allows(s, method, unsafe); err != nil {
 		return fmt.Errorf("CORS preflight: %w", err)
 	}
-	p.b.preflights.put(key, grant)
+	// A forced preflight (upload listeners or a stream) can cache a
+	// safelisted method even when the response omitted Allow-Methods.
+	if s.force && res.headers.Values("Access-Control-Allow-Methods") == nil {
+		grant.methods = []string{method}
+	}
+	p.b.preflights.put(key, s.credentials, grant)
 	return nil
 }
 
@@ -258,20 +306,31 @@ type preflightGrant struct {
 }
 
 type preflightKey struct {
-	origin, url string
-	credentials bool
+	partition, origin, url string
 }
 
-func parsePreflight(h http.Header) *preflightGrant {
-	list := func(name string) (out []string) {
+func parsePreflight(h http.Header) (*preflightGrant, error) {
+	list := func(name string) ([]string, error) {
+		var out []string
 		for _, v := range h.Values(name) {
 			for s := range strings.SplitSeq(v, ",") {
-				if s = strings.TrimSpace(s); s != "" {
+				if s = strings.Trim(s, " \t"); s != "" {
+					if !httpguts.ValidHeaderFieldName(s) {
+						return nil, fmt.Errorf("CORS preflight: invalid %s", name)
+					}
 					out = append(out, s)
 				}
 			}
 		}
-		return out
+		return out, nil
+	}
+	methods, err := list("Access-Control-Allow-Methods")
+	if err != nil {
+		return nil, err
+	}
+	headers, err := list("Access-Control-Allow-Headers")
+	if err != nil {
+		return nil, err
 	}
 	age := 5 // seconds, unless the server says; Chrome keeps none for over two hours
 	if v := h.Get("Access-Control-Max-Age"); v != "" {
@@ -279,23 +338,18 @@ func parsePreflight(h http.Header) *preflightGrant {
 			age = min(max(n, 0), 7200)
 		}
 	}
-	g := &preflightGrant{methods: list("Access-Control-Allow-Methods"), headers: list("Access-Control-Allow-Headers"),
+	g := &preflightGrant{methods: methods, headers: headers,
 		expires: time.Now().Add(time.Duration(age) * time.Second)}
 	for i, name := range g.headers {
 		g.headers[i] = strings.ToLower(name)
 	}
-	return g
+	return g, nil
 }
-
-var errNoPreflight = errors.New("none")
 
 // allows reports, as an error, what of a request the server does not
 // allow. "*" stands for everything but Authorization, when the request
 // has no credentials.
 func (g *preflightGrant) allows(s *corsState, method string, headers []string) error {
-	if g == nil {
-		return errNoPreflight
-	}
 	wild := func(list []string) bool { return !s.credentials && slices.Contains(list, "*") }
 	if !safelistedMethod(method) && !slices.Contains(g.methods, method) && !wild(g.methods) {
 		return fmt.Errorf("method %s is not allowed by 'Access-Control-Allow-Methods'", method)
@@ -308,33 +362,66 @@ func (g *preflightGrant) allows(s *corsState, method string, headers []string) e
 	return nil
 }
 
-// A preflightCache keeps the grants that did not expire.
+// Fetch caches method and header-name permissions separately. A new
+// answer for a URL need not repeat all of its still-valid permissions.
+type preflightEntry struct {
+	preflightKey
+	credentials    bool
+	method, header string // exactly one is set
+}
+
 type preflightCache struct {
-	mu     sync.Mutex
-	grants map[preflightKey]*preflightGrant
+	mu      sync.Mutex
+	entries map[preflightEntry]time.Time
 }
 
-func (c *preflightCache) get(k preflightKey) *preflightGrant {
+func (c *preflightCache) allows(k preflightKey, s *corsState, method string, headers []string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if g := c.grants[k]; g != nil && time.Now().Before(g.expires) {
-		return g
+	now := time.Now()
+	match := func(method, header string) bool {
+		entry := preflightEntry{k, s.credentials, method, header}
+		if now.Before(c.entries[entry]) {
+			return true
+		}
+		// Permission with credentials also covers a request without them.
+		entry.credentials = true
+		return !s.credentials && now.Before(c.entries[entry])
 	}
-	return nil
-}
-
-func (c *preflightCache) put(k preflightKey, g *preflightGrant) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.grants == nil {
-		c.grants = map[preflightKey]*preflightGrant{}
+	if (s.force || !safelistedMethod(method)) && !match(method, "") && (s.credentials || !match("*", "")) {
+		return false
 	}
-	if len(c.grants) >= 512 {
-		now := time.Now()
-		maps.DeleteFunc(c.grants, func(_ preflightKey, g *preflightGrant) bool { return !now.Before(g.expires) })
-		if len(c.grants) >= 512 {
-			clear(c.grants)
+	for _, name := range headers {
+		if !match("", name) && (s.credentials || name == "authorization" || !match("", "*")) {
+			return false
 		}
 	}
-	c.grants[k] = g
+	return true
+}
+
+func (c *preflightCache) put(k preflightKey, credentials bool, g *preflightGrant) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = map[preflightEntry]time.Time{}
+	}
+	if len(c.entries) >= 512 {
+		now := time.Now()
+		maps.DeleteFunc(c.entries, func(_ preflightEntry, expiry time.Time) bool { return !now.Before(expiry) })
+		if len(c.entries) >= 512 {
+			clear(c.entries)
+		}
+	}
+	for _, method := range g.methods {
+		c.entries[preflightEntry{k, credentials, method, ""}] = g.expires
+	}
+	for _, header := range g.headers {
+		c.entries[preflightEntry{k, credentials, "", header}] = g.expires
+	}
+}
+
+func (c *preflightCache) clear(k preflightKey) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.entries, func(e preflightEntry, _ time.Time) bool { return e.preflightKey == k })
 }

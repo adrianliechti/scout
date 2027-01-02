@@ -134,7 +134,11 @@ func isReplacedTag(n *html.Node) bool {
 	case hatom.Select:
 		return !ListBox(n)
 	case hatom.Input:
-		return !fileInput(n)
+		switch InputType(n) {
+		case "file", "checkbox", "radio":
+			return false // containers for generated content
+		}
+		return true
 	case hatom.Img, hatom.Video, hatom.Canvas, hatom.Iframe, hatom.Embed, hatom.Textarea,
 		hatom.Meter, hatom.Progress, hatom.Audio, hatom.Frame:
 		return true
@@ -165,7 +169,7 @@ func pseudoNames(n *html.Node) [2]string {
 	switch {
 	case fileInput(n):
 		return [2]string{fileButton, ""}
-	case isTag(n, "input"):
+	case isTag(n, "input") && isReplacedTag(n):
 		return InputParts(n)
 	}
 	return [2]string{"before", "after"}
@@ -260,7 +264,7 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 		case DisplayInline, DisplayRuby:
 			b.kind = kInline
 			b.inlineLevel = true
-			if isTag(n, "button") || n.Namespace == "" && (n.DataAtom == hatom.Input) {
+			if isTag(n, "button") {
 				b.kind = kBlock // buttons are inline-blocks
 			}
 		case DisplayRubyText:
@@ -299,7 +303,7 @@ func (bd *builder) newBox(n *html.Node, st *Style, parent *Box) *Box {
 	b.bfcRoot = b.kind != kBlock && b.kind != kInline || b.inlineLevel || st.Float != FloatNone ||
 		st.isOutOfFlow() || st.Display == DisplayFlowRoot || st.clips() || st.Contain&formattingContain != 0 || disp == DisplayTableCaption ||
 		b.kind == kCell || (parent != nil && (parent.kind == kFlex || parent.kind == kGrid)) ||
-		b.kind == kBlock && isButton(b) || // a button lays out its content on its own
+		b.kind == kBlock && fitsContent(b) || // a form control lays out its content on its own
 		b.kind == kBlock && (st.multicol() || st.AlignContent != AlignNormal) || // a multi-column container; aligned content
 		wmRoot || b.fs == fsBox || drawn
 	if b.kind == kInline {
@@ -525,7 +529,9 @@ func (bd *builder) fill(b *Box, n *html.Node, st *Style) {
 		bd.marker(b, n, st)
 	}
 	b.pseudoSt[0] = bd.pseudo(b, n, "before")
-	bd.addChildren(b, n, st)
+	if !isTag(n, "input") { // inputs expose generated content only
+		bd.addChildren(b, n, st)
+	}
 	b.pseudoSt[1] = bd.pseudo(b, n, "after")
 	bd.fixup(b)
 }

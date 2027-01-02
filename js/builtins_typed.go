@@ -417,7 +417,12 @@ func (r *Runtime) allocateArrayBuffer(nt *Object, n int64, maxLen int64, shared 
 	if n > 1<<31 || maxLen > 1<<31 {
 		panic(r.newRangeError("invalid array buffer length"))
 	}
-	ab := &arrayBuffer{data: make([]byte, n), shared: shared}
+	ab := &arrayBuffer{shared: shared}
+	if shared { // (others have it too, so that it can't move: growShared)
+		ab.data = make([]byte, n, max(n, maxLen))
+	} else {
+		ab.data = make([]byte, n)
+	}
 	if maxLen >= 0 {
 		ab.resizable = true
 		ab.maxLen = int(maxLen)
@@ -647,10 +652,9 @@ func (r *Runtime) initTypedArrays() {
 			panic(r.newTypeError("SharedArrayBuffer is not growable"))
 		}
 		n := r.toIndex(arg(args, 0))
-		if n > int64(ab.maxLen) || n < int64(len(ab.data)) {
+		if n > int64(ab.maxLen) || !ab.growShared(int(n)) {
 			panic(r.newRangeError("invalid array buffer length"))
 		}
-		ab.data = resizeBytes(ab.data, int(n))
 		return Undefined
 	})
 	r.defineFunc(sabp, "slice", 2, slice(true))

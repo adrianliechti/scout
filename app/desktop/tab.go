@@ -675,10 +675,8 @@ func (v *view) OpenTab(w browser.WindowOpenEvent) {
 	v.send("open", openTab{URL: w.URL, Origin: w.Origin, Sandbox: w.Sandbox, Window: w.Window, Background: w.Background})
 }
 
-func (v *view) SetClipboard(item browser.ClipboardItem) {
-	if err := shell.WriteClipboard(shell.ClipboardItem(item)); err != nil {
-		log.Printf("scout: write clipboard: %v", err)
-	}
+func (v *view) SetClipboard(item browser.ClipboardItem) error {
+	return shell.WriteClipboard(shell.ClipboardItem(item))
 }
 
 func readClipboard() browser.ClipboardItem {

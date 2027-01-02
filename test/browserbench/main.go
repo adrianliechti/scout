@@ -280,7 +280,7 @@ func (view) ShowLocation(engine.Location)                          {}
 func (view) ShowHover(string, string)                              {}
 func (view) OpenTab(browser.WindowOpenEvent)                       {}
 func (view) ShowContextMenu(engine.ContextMenu)                    {}
-func (view) SetClipboard(browser.ClipboardItem)                    {}
+func (view) SetClipboard(browser.ClipboardItem) error              { return nil }
 func (view) DevToolsMessages([]byte)                               {}
 func (view) ShowHighlight(*devtools.Highlight)                     {}
 func (view) ShowInspectMode(bool)                                  {}

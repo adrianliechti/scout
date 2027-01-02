@@ -26,7 +26,7 @@ import (
 //	N.requestStream(spec, onResponse, onChunk, onEnd) -> request id
 //
 // spec: {method, url, headers: [[name, value]...], body, type, redirect,
-// credentials, timeout}. A result is {status, statusText, url, urlList,
+// credentials, referrer, referrerPolicy, timeout}. A result is {status, statusText, url, urlList,
 // redirected, headers: [[lowercase name, value]...], body: ArrayBuffer,
 // bodyError} or {error: "network" | "timeout" | "abort", message}.
 //
@@ -129,9 +129,10 @@ func (c *Context) requestResult(res *resourceResponse, err error) js.Value {
 		body = slices.Clone(body)
 	}
 	_ = o.Set("status", js.Int(int64(res.status)))
-	_ = o.Set("statusText", js.Str(res.statusText))
+	_ = o.Set("statusText", js.Str(headerByteString(res.statusText)))
 	_ = o.Set("url", js.Str(res.url.String()))
 	_ = o.Set("redirected", js.Bool(res.redirected))
+	_ = o.Set("workerType", js.Str(res.workerType))
 	list := res.urlList
 	if len(list) == 0 {
 		list = []string{res.url.String()}
@@ -147,6 +148,39 @@ func (c *Context) requestResult(res *resourceResponse, err error) js.Value {
 	return o.Value()
 }
 
+// Headers uses Web IDL ByteString. Preserve each byte, including bytes
+// which together would be valid UTF-8, as one JS code unit and vice versa.
+func headerByteString(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			var out strings.Builder
+			out.WriteString(s[:i])
+			for ; i < len(s); i++ {
+				out.WriteRune(rune(s[i]))
+			}
+			return out.String()
+		}
+	}
+	return s
+}
+
+func headerBytes(s string) string {
+	for i, r := range s {
+		if r >= 0x80 {
+			out := make([]byte, 0, len(s))
+			out = append(out, s[:i]...)
+			for _, v := range s[i:] {
+				if v > 255 {
+					return s // browser-generated UTF-8
+				}
+				out = append(out, byte(v))
+			}
+			return string(out)
+		}
+	}
+	return s
+}
+
 func (c *Context) headerPairs(h http.Header) js.Value {
 	keys := make([]string, 0, len(h))
 	for k := range h {
@@ -156,7 +190,7 @@ func (c *Context) headerPairs(h http.Header) js.Value {
 	var pairs []any
 	for _, k := range keys {
 		for _, v := range h[k] {
-			pairs = append(pairs, c.realm().NewArray(js.Str(strings.ToLower(k)), js.Str(v)))
+			pairs = append(pairs, c.realm().NewArray(js.Str(strings.ToLower(k)), js.Str(headerByteString(v))))
 		}
 	}
 	return toValue(c.realm(), pairs).Object().Value()
@@ -175,7 +209,8 @@ func (c *Context) buildRequest(spec *js.Object, reqs *netRequests) (resourceRequ
 	if err != nil || !u.IsAbs() {
 		c.throwType("Failed to fetch: invalid URL")
 	}
-	u = c.upgraded(u) // (what follows compares its origin)
+	u = c.page.b.hsts.upgrade(c.upgraded(u)) // what follows compares its origin
+	typ := str("type", "Fetch")
 	headers := http.Header{}
 	var names []string
 	if arr, ok := asObj(jsGet(spec, "headers")); ok {
@@ -183,7 +218,11 @@ func (c *Context) buildRequest(spec *js.Object, reqs *netRequests) (resourceRequ
 		_ = exportTo(arr.Value(), &pairs)
 		for _, p := range pairs {
 			if len(p) == 2 {
-				headers.Add(p[0], p[1])
+				value := p[1]
+				if typ != "EventSource" { // Last-Event-ID is UTF-8
+					value = headerBytes(value)
+				}
+				headers.Add(p[0], value)
 				names = append(names, strings.ToLower(p[0]))
 			}
 		}
@@ -191,7 +230,7 @@ func (c *Context) buildRequest(spec *js.Object, reqs *netRequests) (resourceRequ
 	// The browser's own User-Agent and client hints win over authored ones.
 	headers.Del("User-Agent")
 	names = slices.DeleteFunc(names, func(n string) bool { return n == "user-agent" })
-	if headers.Get("Accept") == "" {
+	if headers.Values("Accept") == nil {
 		headers.Set("Accept", "*/*")
 	}
 	if u.Scheme == "http" || u.Scheme == "https" {
@@ -204,43 +243,35 @@ func (c *Context) buildRequest(spec *js.Object, reqs *netRequests) (resourceRequ
 		body = bytesOf(b)
 	}
 	origin := c.origin()
-	cross := urlOrigin(u) != origin
 	creds := str("credentials", "same-origin")
-	source := c.referrerSource() // the document URL (a srcdoc's container's)
-	policy := c.referrerPolicy()
-	referrer := referrerFor(policy, source, u)
-	explicitRef := false
-	if r := jsGet(spec, "referrer"); !isNullish(r) {
-		referrer, explicitRef = toStr(r), true
+	policy := str("referrerPolicy", "")
+	if policy == "" {
+		policy = c.referrerPolicy()
 	}
-	initiator := c.siteURL()
-	// Origin (Fetch's "append a request Origin header"): CORS requests to
-	// another origin, and other requests that are not GET or HEAD (unless
-	// the referrer policy withholds it)
-	method := strings.ToUpper(str("method", "GET"))
+	var source *url.URL
+	switch ref := str("referrer", "about:client"); ref {
+	case "about:client":
+		source = c.referrerSource()
+	case "":
+		// An explicitly empty referrer suppresses the header on every hop.
+	default:
+		// Request has already resolved and checked this URL.
+		u, _ := url.Parse(ref)
+		source = referrerURL(u)
+	}
 	mode := str("mode", "cors")
-	corsCross := mode == "cors" && cross
-	if u.Scheme == "http" || u.Scheme == "https" {
-		if o := requestOrigin(c.origin(), policy, u, corsCross, method); o != "" {
-			headers.Set("Origin", o)
-		}
-	}
-	metadata := metadataTarget(u)
-	if metadata {
-		headers.Set("Sec-Fetch-Site", fetchSite(initiator, u, ""))
-		headers.Set("Sec-Fetch-Mode", mode)
-		headers.Set("Sec-Fetch-Dest", "empty")
-	}
+	streamUpload := jsGet(spec, "streaming").Truthy()
 	var cors *corsState
 	if mode == "cors" {
-		cors = &corsState{origin: c.origin(), credentials: creds == "include", names: names, force: jsGet(spec, "preflight").Truthy()}
-		if str("type", "Fetch") == "EventSource" {
+		cors = &corsState{origin: origin, partition: c.preflightPartition(), credentials: creds == "include", names: names, force: streamUpload || jsGet(spec, "preflight").Truthy()}
+		if typ == "EventSource" {
 			cors.names = nil // (its headers are the browser's own)
 		}
 	}
 	request := resourceRequest{
 		url: u, method: str("method", "GET"), headers: headers, body: body,
-		typ: str("type", "Fetch"), loaderID: c.loaderID, referrer: referrer, client: c, initiator: initiator,
+		typ: typ, streamUpload: streamUpload, loaderID: c.loaderID, client: c, initiator: c.siteURL(), dest: "empty",
+		origin: origin, referrer: referrerFor(policy, source, u), referrerPolicy: policy,
 		// Fetches from a service worker bypass interception, even when
 		// fetch(event.request) preserves the original "navigate" mode.
 		noWorker: c.worker != nil && c.worker.service != nil,
@@ -249,55 +280,10 @@ func (c *Context) buildRequest(spec *js.Object, reqs *netRequests) (resourceRequ
 		cache: strings.TrimPrefix(str("cache", "default"), "default"),
 	}
 	if creds == "same-origin" {
-		request.sameOriginCookies(c.origin())
+		request.sameOriginCookies(origin)
 	}
 	if a := jsGet(spec, "asker"); !isNullish(a) { // a service worker's fetch of a page's navigation
 		request.site = &cookieSite{top: true, asker: toStr(a)}
-	}
-	// Each redirect hop recomputes the Referer (strict-origin-when-cross-
-	// origin against the new URL) and widens Sec-Fetch-Site.
-	page := c.page
-	request.onRedirect = func(req *http.Request, via []*http.Request) error {
-		if cors != nil && !page.b.corsDisabled() {
-			if err := cors.redirected(req, via); err != nil {
-				return err
-			}
-		}
-		// a CORS request redirected to another origin sends Origin; a
-		// redirect from another origin to yet another taints it
-		if len(via) > 0 && (req.URL.Scheme == "http" || req.URL.Scheme == "https") {
-			prev := via[len(via)-1].URL
-			switch {
-			case urlOrigin(prev) != urlOrigin(req.URL) && urlOrigin(prev) != origin:
-				if req.Header.Get("Origin") != "" || mode == "cors" {
-					req.Header.Set("Origin", "null")
-				}
-			case mode == "cors" && urlOrigin(req.URL) != origin && req.Header.Get("Origin") == "":
-				req.Header.Set("Origin", origin)
-			}
-		}
-		if !explicitRef {
-			if ref := referrerFor(policy, source, req.URL); ref != "" {
-				req.Header.Set("Referer", ref)
-			} else {
-				req.Header.Del("Referer")
-			}
-		}
-		if metadataTarget(req.URL) {
-			site := ""
-			for _, v := range via {
-				site = fetchSite(initiator, v.URL, site)
-			}
-			req.Header.Set("Sec-Fetch-Site", fetchSite(initiator, req.URL, site))
-		} else {
-			req.Header.Del("Sec-Fetch-Site")
-			req.Header.Del("Sec-Fetch-Mode")
-			req.Header.Del("Sec-Fetch-Dest")
-		}
-		if cors != nil {
-			return page.checkCORS(req.Context(), &request, req.URL, req.Method, req.Header, req.Header.Get("Origin"))
-		}
-		return nil
 	}
 	if u.Scheme == "blob" && request.method == http.MethodGet {
 		if ref := jsGet(spec, "blob"); ref.IsUndefined() {
@@ -313,19 +299,50 @@ func (c *Context) buildRequest(spec *js.Object, reqs *netRequests) (resourceRequ
 	return request, timeout
 }
 
-// strictOriginReferrer applies the strict-origin-when-cross-origin policy:
-// the full URL same-origin, the origin cross-origin, nothing on downgrade.
-func strictOriginReferrer(source, target *url.URL) string {
-	if source == nil {
-		return ""
+// setFetchOrigin adds the network Origin header after service worker
+// interception. On every redirect net/http starts from the original
+// headers, but Fetch uses the current method, origin and referrer policy.
+func (p *Page) setFetchOrigin(r *resourceRequest, h http.Header) {
+	origin, policy := r.origin, r.referrerPolicy
+	apply := func(h http.Header, u *url.URL, method string) {
+		if origin == "" || u.Scheme != "http" && u.Scheme != "https" {
+			return
+		}
+		if v := requestOrigin(origin, policy, u, r.mode, method); v != "" {
+			h.Set("Origin", v)
+		} else {
+			h.Del("Origin")
+		}
 	}
-	if source.Scheme == "https" && target.Scheme != "https" {
-		return ""
+	apply(h, r.url, r.method)
+	redirect := r.onRedirect
+	r.onRedirect = func(next *http.Request, via []*http.Request) error {
+		prev := via[len(via)-1]
+		if r.cors != nil && !p.b.corsDisabled() {
+			if err := r.cors.redirected(next, via); err != nil {
+				return err
+			}
+		}
+		if r.mode == "same-origin" && urlOrigin(next.URL) != origin {
+			return errors.New("cross-origin redirect in same-origin mode")
+		}
+		// Once a foreign origin redirects elsewhere, the origin remains
+		// opaque even on a return to the initial site.
+		if from := urlOrigin(prev.URL); origin != "" && from != origin && from != urlOrigin(next.URL) {
+			origin = "null"
+		}
+		policy = redirectReferrer(next, prev, policy)
+		apply(next.Header, next.URL, next.Method)
+		if redirect != nil {
+			if err := redirect(next, via); err != nil {
+				return err
+			}
+		}
+		if r.cors != nil {
+			return p.checkCORS(next.Context(), r, next.URL, next.Method, next.Header, origin)
+		}
+		return nil
 	}
-	if urlOrigin(source) == urlOrigin(target) {
-		return source.String()
-	}
-	return urlOrigin(source) + "/"
 }
 
 // metadataTarget reports whether fetch metadata headers go to u.
@@ -436,6 +453,14 @@ func (c *Context) installNetRequest(n *js.Object) {
 			if badPort(req.url) {
 				return nil, errors.New("port blocked: " + req.url.Port())
 			}
+			// Main fetch rejects these before any HTTP request is sent.
+			if req.url.Scheme == "http" || req.url.Scheme == "https" {
+				if urlOrigin(req.url) != origin && (req.mode == "same-origin" || req.mode == "no-cors" && req.redirect != "follow") {
+					return nil, errors.New("cross-origin request not allowed in this mode")
+				}
+			} else if req.url.Scheme == "about" && (req.mode != "no-cors" || req.url.Opaque != "blank") {
+				return nil, errors.New("unsupported about URL")
+			}
 			res, err := p.doRequest(ctx, req)
 			if err == nil && integrity != "" {
 				body, _ := decodeBody(res)
@@ -447,7 +472,7 @@ func (c *Context) installNetRequest(n *js.Object) {
 			return res, err
 		}
 		if !async {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			ctx, cancel := context.WithTimeout(p.lifetime, timeout)
 			res, err := do(ctx)
 			cancel()
 			return c.requestResult(res, err), nil
@@ -693,9 +718,6 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 	u, refused := p.admit(&r, r.url, false) // security_policy.go
 	r.url = u
 	p.setRequestHeaders(&r, headers)
-	if r.referrer != "" && headers.Get("Referer") == "" {
-		headers.Set("Referer", r.referrer)
-	}
 	p.emit(RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, Type: r.typ, Time: time.Now()})
 	if refused != nil {
 		p.emit(RequestFinishedEvent{ID: id, Err: refused, Time: time.Now()})
@@ -717,6 +739,7 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 	}
 	hreq.Header = headers
 	client := *p.b.client
+	client.Transport = redirectTransport{client.Transport}
 	client.Timeout = 0 // a stream lives until ctx is cancelled
 	redirect := client.CheckRedirect
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
@@ -724,11 +747,16 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 		if next.URL, err = p.admit(&r, next.URL, true); err != nil {
 			return err
 		}
+		if len(via) > 20 || badPort(next.URL) {
+			return errors.New("blocked event stream redirect")
+		}
+		if r.onRedirect != nil {
+			if err := r.onRedirect(next, via); err != nil {
+				return err
+			}
+		}
 		if redirect != nil {
 			return redirect(next, via)
-		}
-		if len(via) >= 10 {
-			return errors.New("too many redirects")
 		}
 		return nil
 	}
@@ -739,6 +767,13 @@ func (p *Page) streamRequest(ctx context.Context, r resourceRequest) (*http.Resp
 	if err != nil {
 		p.emit(RequestFinishedEvent{ID: id, Err: err, Time: time.Now()})
 		return nil, err
+	}
+	if s := r.cors; s != nil && !p.b.corsDisabled() && s.cross(resp.Request) {
+		if err := s.allowed(resp.Header, resp.Request.Header.Get("Origin")); err != nil {
+			resp.Body.Close()
+			p.emit(RequestFinishedEvent{ID: id, Err: err, Time: time.Now()})
+			return nil, err
+		}
 	}
 	restoreCoding(resp.Header)
 	p.emit(ResponseEvent{ID: id, LoaderID: r.loaderID, URL: resp.Request.URL.String(), Status: resp.StatusCode, StatusText: http.StatusText(resp.StatusCode), Headers: resp.Header, MimeType: mimeOf(resp.Header.Get("Content-Type")), Type: r.typ, Time: time.Now()})
@@ -766,7 +801,7 @@ func (f *finishOnClose) Close() error {
 var badPorts = map[string]bool{}
 
 func init() {
-	for _, p := range []int{1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79,
+	for _, p := range []int{0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79,
 		87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179,
 		389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636,
 		989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666,
@@ -780,16 +815,18 @@ func badPort(u *url.URL) bool {
 	return (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "ws" || u.Scheme == "wss") && badPorts[u.Port()]
 }
 
-// requestOrigin is the Origin header of a request from origin, or "" for
-// none: the origin for a CORS request to another origin; for another
-// request that is not GET or HEAD, the origin unless the referrer policy
-// withholds it ("null").
-func requestOrigin(origin, policy string, target *url.URL, corsCross bool, method string) string {
-	if corsCross {
-		return origin
-	}
-	if method == "GET" || method == "HEAD" {
+// requestOrigin implements Fetch's "append a request Origin header".
+// In CORS mode, crossing origins determines whether GET and HEAD send
+// Origin. Other methods send it even when the policy suppresses Referer.
+func requestOrigin(origin, policy string, target *url.URL, mode, method string) string {
+	if method == http.MethodGet || method == http.MethodHead {
+		if mode == "cors" && urlOrigin(target) != origin {
+			return origin
+		}
 		return ""
+	}
+	if mode == "cors" {
+		return origin
 	}
 	switch policy {
 	case "no-referrer":

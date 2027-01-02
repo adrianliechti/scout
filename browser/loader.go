@@ -3,7 +3,6 @@ package browser
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -53,15 +52,18 @@ type fetchedDocument struct {
 }
 
 type resourceRequest struct {
-	download *downloadRequest
-	url      *url.URL
-	method   string
-	headers  http.Header
-	body     []byte
-	typ      string // Document, Script, XHR, Fetch, Other
-	loaderID string
-	referrer string
-	noCookie bool
+	download     *downloadRequest
+	url          *url.URL
+	method       string
+	headers      http.Header
+	body         []byte
+	streamUpload bool   // a ReadableStream has no replayable source
+	typ          string // Document, Script, XHR, Fetch, Other
+	loaderID     string
+	// The serialized origin of a script request or form submission, and
+	// the referrer after applying the initiator's policy to the first URL.
+	origin, referrer, referrerPolicy string
+	noCookie                         bool
 	// ownCookies is set in credentials mode "same-origin": the origin that
 	// gets cookies, until a redirect leaves it
 	ownCookies string
@@ -73,14 +75,16 @@ type resourceRequest struct {
 	// per-hop Referer and Sec-Fetch-Site), or fails the request.
 	onRedirect func(req *http.Request, via []*http.Request) error
 	// cors is set for a script's request in cors mode (cors.go)
-	cors *corsState
+	cors      *corsState
+	preflight *preflightKey // permissions to clear on network error at this hop
 	// Fetch metadata (fetch_metadata.go): the request's destination
 	// (document, iframe, script, style, image, worker; "" sends none), its
 	// mode, the URL of the document that made it (nil: the user) and
 	// whether it is a navigation the user started.
-	dest, mode string
-	initiator  *url.URL
-	userNav    bool
+	dest, mode     string
+	initiator      *url.URL
+	userNav        bool
+	navigationType string // navigation timing type, for the service worker fetch event
 	// client is the document (or worker) the request is for: a document a
 	// service worker controls sends it through its fetch event
 	// (serviceworker.go). controller is set for a navigation a worker took.
@@ -173,10 +177,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	if req.contentType != "" {
 		h.Set("Content-Type", req.contentType)
 	}
-	origin := req.origin
-	if origin != "" {
-		h.Set("Origin", requestOrigin(origin, req.referrer.policy, req.url, false, method))
-	}
+	referrer := referrerFor(req.referrer.policy, req.referrer.source, req.url)
 	timing := &navTiming{start: time.Now(), typ: "navigate"}
 	switch {
 	case req.reload:
@@ -188,31 +189,11 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 		blob:     req.blob,
 		download: req.download,
 		url:      req.url, method: method, headers: h, body: req.body,
-		typ: "Document", loaderID: loaderID, referrer: referrerFor(req.referrer.policy, req.referrer.source, req.url),
-		nav: req.nav, dest: req.dest(), mode: "navigate", initiator: req.initiatorURL, userNav: req.userNav(), site: &req.cookies,
+		typ: "Document", loaderID: loaderID, origin: req.origin, referrer: referrer, referrerPolicy: req.referrer.policy,
+		nav: req.nav, dest: req.dest(), mode: "navigate", navigationType: timing.typ, initiator: req.initiatorURL, userNav: req.userNav(), site: &req.cookies,
 		cache: map[bool]string{true: "no-cache"}[req.reload || method == http.MethodPost], // (they revalidate the document)
 		onRedirect: func(next *http.Request, via []*http.Request) error {
-			prev := via[len(via)-1]
-			if origin != "" {
-				// A 307/308 can carry the POST across origins. Once a
-				// foreign origin redirects it elsewhere its origin is opaque.
-				if urlOrigin(prev.URL) != origin && urlOrigin(prev.URL) != urlOrigin(next.URL) {
-					origin = "null"
-				}
-				if o := requestOrigin(origin, req.referrer.policy, next.URL, false, next.Method); o != "" {
-					next.Header.Set("Origin", o)
-				} else {
-					next.Header.Del("Origin")
-				}
-			}
-			// net/http otherwise uses the previous hop's URL, even for
-			// noreferrer or a navigation from an embedded data: page.
-			source, _ := url.Parse(prev.Referer())
-			if ref := referrerFor(req.referrer.policy, referrerURL(source), next.URL); ref != "" {
-				next.Header.Set("Referer", ref)
-			} else {
-				next.Header.Del("Referer")
-			}
+			referrer = next.Referer()
 			timing.redirects++
 			timing.redirectEnd = time.Now()
 			return nil
@@ -234,7 +215,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 		sent := p.b.acceptedHints(urlOrigin(res.url))
 		p.b.acceptHints(res.url, res.headers)
 		if method == http.MethodGet && p.b.missesCriticalHints(res.url, res.headers, sent) && p.profile().Chromium {
-			fetch.url = res.url
+			fetch.url, fetch.referrer = res.url, referrer
 			res.pdfFile.close()
 			res, err = load()
 		}
@@ -299,7 +280,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	}
 	return &fetchedDocument{documentHeaders: *d, blob: req.blob, url: res.url, status: res.status, body: body, pdf: pdf, image: img, contentType: mediaType, timing: timing,
 		encoding: dec.encoding, undeclared: dec.undeclared, raw: dec.raw, coop: coop, coep: coep, controller: res.controller,
-		referrer: referrerFor(req.referrer.policy, req.referrer.source, res.url), refresh: res.headers.Get("Refresh")}, nil
+		referrer: referrer, refresh: res.headers.Get("Refresh")}, nil
 }
 
 // doRequest performs a request on behalf of the page and reports it through
@@ -334,10 +315,6 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 		}
 	}
 	p.setRequestHeaders(&r, headers)
-	setFetchMetadata(&r, headers)
-	if r.referrer != "" && headers.Get("Referer") == "" {
-		headers.Set("Referer", r.referrer)
-	}
 	event := RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, PostData: string(r.body), Type: r.typ, Time: time.Now()}
 	if r.nav != nil && r.nav.embedder != nil {
 		event.frameOwnerID = r.nav.embedder.loaderID
@@ -360,6 +337,9 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 		res, err = p.roundTrip(ctx, r, headers, arrived)
 	}
 	if err != nil {
+		if r.preflight != nil {
+			p.b.preflights.clear(*r.preflight)
+		}
 		p.emit(RequestFinishedEvent{ID: id, Err: err, Time: time.Now()})
 		return nil, err
 	}
@@ -390,6 +370,16 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 // is, and how caches are to treat it.
 func (p *Page) setRequestHeaders(r *resourceRequest, h http.Header) {
 	p.identify(r.url, h)
+	setFetchMetadata(r, h)
+	if h.Values("Range") != nil && h.Values("Accept-Encoding") == nil {
+		h.Set("Accept-Encoding", "identity")
+	}
+	if r.referrer != "" && h.Get("Referer") == "" {
+		h.Set("Referer", r.referrer)
+	}
+	if r.origin != "" || r.typ == "Document" {
+		p.setFetchOrigin(r, h)
+	}
 	if r.byWorker() || r.method == http.MethodOptions && r.typ == "Preflight" {
 		for _, k := range []string{"Sec-Ch-Ua", "Sec-Ch-Ua-Mobile", "Sec-Ch-Ua-Platform"} {
 			h.Del(k)
@@ -422,6 +412,28 @@ func (r *resourceRequest) byWorker() bool {
 	return r.client != nil && r.client.worker != nil
 }
 
+// An empty Location is a reference to the current URL. A 302 can thus
+// turn a POST into a GET at the same URL. net/http would treat it as
+// an absent header and never call CheckRedirect.
+type redirectTransport struct{ http.RoundTripper }
+
+func (t redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := t.RoundTripper.RoundTrip(req)
+	if err == nil && redirectStatus(res.StatusCode) && res.Header.Values("Location") != nil && res.Header.Get("Location") == "" {
+		res.Header = res.Header.Clone()
+		res.Header.Set("Location", req.URL.String())
+	}
+	return res, err
+}
+
+func redirectStatus(status int) bool {
+	switch status {
+	case 301, 302, 303, 307, 308:
+		return true
+	}
+	return false
+}
+
 // roundTrip performs a request. arrived, if set, is called with a response
 // whose body is streamed, before it is.
 func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.Header, arrived func(*resourceResponse)) (_ *resourceResponse, failure error) {
@@ -431,12 +443,12 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		return fetchDataURL(r.url)
 	case "blob":
 		if r.blob != nil {
-			return r.blob.response(r.url), nil
+			return r.blob.response(r.url, headers.Values("Range"))
 		}
 		if r.typ == "Document" {
 			return nil, errBlobNotFound
 		}
-		return p.fetchBlobURL(r.url)
+		return p.fetchBlobURL(r.url, headers.Values("Range"))
 	case "about":
 		return &resourceResponse{url: r.url, status: 200, statusText: "OK", headers: http.Header{"Content-Type": {"text/html"}}}, nil
 	case "file":
@@ -491,6 +503,11 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	} else if r.cache == "only-if-cached" {
 		return nil, errCacheMiss
 	}
+	if rawQuery(r.url.RawQuery) { // as with a redirect below
+		u := *r.url
+		u.RawQuery = pctEncodeString(u.RawQuery, inSpecialQuerySet)
+		r.url = &u
+	}
 	hreq, err := http.NewRequestWithContext(ctx, r.method, r.url.String(), body)
 	if err != nil {
 		return nil, err
@@ -499,6 +516,9 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	client := p.b.client
 	redirected := false
 	c := *client
+	if r.redirect == "" || r.redirect == "follow" {
+		c.Transport = redirectTransport{c.Transport}
+	}
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if r.redirect == "manual" {
 			return http.ErrUseLastResponse
@@ -506,10 +526,20 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		if r.redirect == "error" {
 			return errors.New("redirect not allowed")
 		}
-		if len(via) >= 20 {
+		if len(via) > 20 {
 			return errors.New("too many redirects")
 		}
+		if req.URL.Scheme != "http" && req.URL.Scheme != "https" || badPort(req.URL) {
+			return errors.New("blocked redirect URL")
+		}
+		prev := via[len(via)-1]
+		if r.streamUpload && prev.Method != http.MethodGet && req.Response.StatusCode != http.StatusSeeOther {
+			return errors.New("cannot redirect a streaming upload")
+		}
 		redirected = true
+		if !strings.Contains(req.Response.Header.Get("Location"), "#") {
+			req.URL.Fragment, req.URL.RawFragment = prev.URL.Fragment, prev.URL.RawFragment
+		}
 		// net/http leaves spaces and other unescaped characters in a
 		// Location query verbatim. Keep existing escapes and separators.
 		req.URL.RawQuery = pctEncodeString(req.URL.RawQuery, inSpecialQuerySet)
@@ -517,9 +547,28 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		if req.URL, err = p.admit(&r, req.URL, true); err != nil {
 			return err
 		}
+		// Fetch converts only POST to GET on 301/302. net/http converts
+		// every method except HEAD and then stops replaying the body, even
+		// on a later 307/308.
+		if prev.Method != http.MethodGet && prev.Method != http.MethodHead &&
+			prev.Method != http.MethodPost && req.Response.StatusCode != http.StatusSeeOther {
+			req.Method = prev.Method
+			if req.Body == nil && via[0].GetBody != nil {
+				req.Body, err = via[0].GetBody()
+				if err != nil {
+					return err
+				}
+				req.ContentLength = via[0].ContentLength
+			}
+		}
+		// The first change of origin strips Authorization for the rest
+		// of the chain, even between ports on the same host.
+		if prev.Header.Values("Authorization") == nil || urlOrigin(prev.URL) != urlOrigin(req.URL) {
+			req.Header.Del("Authorization")
+		}
 		// Keep the page's headers across redirects (Go drops some by default).
 		for k, vs := range via[0].Header {
-			if k == "Authorization" || k == "Cookie" {
+			if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Cookie") {
 				continue
 			}
 			if _, ok := req.Header[k]; !ok {
@@ -553,9 +602,13 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		return nil, err
 	}
 	decoded := restoreCoding(resp.Header)
-	statusText := http.StatusText(resp.StatusCode)
-	if i := strings.IndexByte(resp.Status, ' '); i > 0 {
-		statusText = resp.Status[i+1:]
+	// HTTP/2 and later have no reason phrase.
+	var statusText string
+	if resp.ProtoMajor < 2 {
+		_, statusText, _ = strings.Cut(resp.Status, " ")
+		if resp.ProtoMajor == 0 && statusText == "" {
+			statusText = http.StatusText(resp.StatusCode)
+		}
 	}
 	res := &resourceResponse{
 		url:        resp.Request.URL,
@@ -572,6 +625,25 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		}
 	}
 	defer resp.Body.Close()
+	if r.typ == "Preflight" {
+		// Only the response status and headers decide a CORS preflight.
+		return res, nil
+	}
+	if s := r.cors; s != nil && !p.b.corsDisabled() && s.cross(resp.Request) {
+		if err := s.allowed(resp.Header, resp.Request.Header.Get("Origin")); err != nil {
+			return nil, err
+		}
+	}
+	// An authentication challenge at the requesting origin would require
+	// replaying the body. A stream has no source from which to do so.
+	if resp.StatusCode == http.StatusUnauthorized && r.streamUpload && resp.Request.Method != http.MethodGet &&
+		!r.noCookie && (r.cors == nil || !r.cors.cross(resp.Request)) {
+		return nil, errors.New("cannot repeat a streaming upload for authentication")
+	}
+	// Error mode also rejects redirect statuses without a Location.
+	if r.redirect == "error" && redirectStatus(resp.StatusCode) {
+		return nil, errors.New("redirect not allowed")
+	}
 	// Skip speculative Link requests, decompression and body buffering
 	// when no document can be committed. A worker forwarding a request
 	// must still be able to read and transform the original response.
@@ -730,47 +802,6 @@ func readBodyChunks(r io.Reader) ([]byte, error) {
 		}
 	}
 	return out, err
-}
-
-func fetchDataURL(u *url.URL) (*resourceResponse, error) {
-	// A fragment selects a view of the resource after decoding.
-	raw, _, _ := strings.Cut(u.String(), "#")
-	rest := strings.TrimPrefix(raw, "data:")
-	comma := strings.IndexByte(rest, ',')
-	if comma < 0 {
-		return nil, errors.New("invalid data URL")
-	}
-	meta, data := rest[:comma], rest[comma+1:]
-	isB64 := strings.HasSuffix(meta, ";base64")
-	meta = strings.TrimSuffix(meta, ";base64")
-	if meta == "" {
-		meta = "text/plain;charset=US-ASCII"
-	}
-	var body []byte
-	if isB64 {
-		d, _ := url.PathUnescape(data)
-		d = strings.Map(func(r rune) rune {
-			if r == ' ' || r == '\n' || r == '\r' || r == '\t' {
-				return -1
-			}
-			return r
-		}, d)
-		b, err := base64.StdEncoding.DecodeString(d)
-		if err != nil {
-			b, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(d, "="))
-			if err != nil {
-				return nil, err
-			}
-		}
-		body = b
-	} else {
-		d, err := url.PathUnescape(data)
-		if err != nil {
-			d = data
-		}
-		body = []byte(d)
-	}
-	return &resourceResponse{url: u, status: 200, statusText: "OK", headers: http.Header{"Content-Type": {meta}}, body: body}, nil
 }
 
 func mimeOf(ct string) string {

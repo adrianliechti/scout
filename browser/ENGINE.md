@@ -6,8 +6,9 @@ CommonJS. This file describes how the bindings sit on the engine.
 
 ## Event loop
 
-A page has one event loop (`Page.run`, loop.go). Its documents, their
-frames and its workers all run on it.
+A page has one event loop (`Page.run`, loop.go). Its documents and their
+frames all run on it. Each of its workers has one of its own
+([Workers](#workers)).
 
 - Timers and queued tasks run one at a time, in the order they became due:
   a timer when it is due, a task when it was queued. `Context.post` queues a
@@ -15,13 +16,70 @@ frames and its workers all run on it.
   ahead of both, for a window's frames and input. After a frame the page's
   own tasks have a turn of up to 100 ms (`firstTurn`): a busy page still
   shows how far it is, and isn't slowed down by more frames than that takes.
-- Chrome runs other sites' frames in processes and workers on threads of
-  their own. Here both are in a second lane, which gets a quarter of the
-  time while the page has work waiting (`asideShare`) and all of it
-  otherwise.
+- Chrome runs other sites' frames in processes of their own. Here they are
+  in a second lane, which gets a quarter of the time while the page has work
+  waiting (`asideShare`) and all of it otherwise.
 - Idle callbacks run when nothing is due (idle.go).
 - The browser's own timers (`addTimer`, `addTask`) have negative ids: pages
   clear ranges of ids.
+
+## Workers
+
+- A dedicated or shared worker has a `Page` of its own (worker_page.go), so
+  an event loop and a runtime, on another goroutine. `Page.tab` is the page
+  it belongs to. Nothing but messages and the state behind a lock crosses
+  between them; post to the other's loop for the rest.
+- The workers and ports of all tabs are in one `workerGroup`. Tabs have a
+  shared worker together if its URL, name and storage key are the same. Its
+  tab is the first one, and another as soon as that one has no object of it
+  left (`settle`), so ask `Page.tab` anew each time. A tab that a program has
+  set up in its own way (`Page.plain`) keeps its shared workers to itself.
+- A worker ends with its last object. A shared worker that was made with
+  `extendedLifetime` rests for 30 seconds (`extendedLife`) first, in which a
+  page that asks for it gets it back. Its tab may be closed meanwhile.
+- Plain data crosses as a `js.Packed` (`Realm.Pack`), which takes over the
+  buffers of transferred ArrayBuffers. worker.js makes records of everything
+  else, which `exportNeutral` and `importNeutral` carry. MessagePorts are
+  connected by a `portBridge`, and a BroadcastChannel reaches the other loops
+  of its storage key, those of all tabs and of service workers, through
+  `Context.broadcast` (ports.go).
+- `serializeWithTransfer` (polyfill.js) clones everything else within a loop,
+  a window's message in the realm that gets it. What moves leaves a hole in
+  the copy until all of the value is read. A platform object that crosses has
+  the hidden methods `cloneSym` and `transferSym`, and for other loops and
+  realms `realmCloneSym` with a decoder in `N.realmDecoders`.
+- A worker's script, and what its first module imports, are requests of the
+  realm that started it (`workerState.outside`): that one's origin, policy
+  and referrer count. What it loads later are its own.
+- Three things are as in Chrome, for which pages are made, and not as in the
+  standard. A classic worker runs a script that the server sends as text/plain
+  or another type that a script element takes (`scriptRefused`); modules and
+  `importScripts` want JavaScript. A URL of another origin throws in the
+  constructor, which pages catch. And the error event of a classic dedicated
+  worker that does not compile has the message.
+- SharedArrayBuffers cross within an agent cluster whose realms are
+  cross-origin isolated (shared_memory.go): the documents of an origin in a
+  group of windows, and their dedicated workers. Elsewhere the receiver gets
+  a `messageerror` event. `Atomics.wait` and `memory.atomic.wait32` block a
+  worker, and throw on a page.
+- Web Locks are those of the browser (web_locks.go): the tabs, frames and
+  workers of a storage key have one `lockManager`, and hear on their own loop
+  what becomes of their requests. A realm that ends gives its locks back.
+
+## Service workers
+
+- All tabs share the registrations of the browser (`swRegistry`, under
+  `sw.mu`). A version runs in a page of its own, which is not a tab
+  (`newHostPage`). What a document sees of them, `swNotify` and `swPost` tell
+  it on its loop, in the order of the changes.
+- `register`, `update` and `unregister` are jobs (`swJob`). Those of a scope
+  run one after another, and one that installs a version ends with the
+  install: `installing` is still there when the promise settles, and nothing
+  takes its place. So `unregister` waits for an install, as in Chrome: five
+  minutes if that never ends (`swInstall`). Callers that ask for the same as
+  the last job share its answer. Activation is not part of a job.
+- A document that a worker controls is a client from its start (`swJoin`), with
+  scripts or without: a new version waits until it is gone.
 
 ## Styles
 
@@ -51,8 +109,8 @@ frames and its workers all run on it.
 ## Runtime and realms
 
 - **One `js.Runtime` per Page** (`Page.jsRuntime`, jsruntime.go). The page's
-  top-level document, its frames, its popups and its workers all share it,
-  because they all run on the page's event loop. **Each Context has its own
+  top-level document, its frames and its popups all share it, because they
+  all run on the page's event loop. **Each Context has its own
   Realm** (`Context.realm()`). `Realm.SetData(c)` links a realm back to its
   Context. Runtime-wide hooks find the Context through `ctxOf(realm)` and
   `Page.currentContext()`. Those hooks are the rejection tracker, the error
@@ -365,8 +423,8 @@ After the polyfills run, `Context.install` finishes setting up the interfaces.
 - `arrangeGlobal` (window_surface.go) gives the window the shape of a
   [Global] interface: members are enumerable own properties in Chrome's
   order, interface objects and ECMAScript globals are not enumerable, and
-  `SharedArrayBuffer` exists only in cross-origin isolated realms
-  (COOP/COEP).
+  `SharedArrayBuffer` exists only in cross-origin isolated groups of
+  windows (COOP/COEP).
 - `conformSurface` (surface.go) gives every interface object, prototype
   and namespace Chrome's shape from `chromesurface.txt`: its own keys in
   Chrome's order, Chrome's enumerable attributes (operations and

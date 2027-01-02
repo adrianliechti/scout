@@ -321,8 +321,9 @@ func (re *Realm) RunScriptWithBase(name, src, base string, line, col int, prepar
 			err = r.syntaxError(err, true)
 		}
 	})
-	if err == nil {
-		err = r.enter(re.in(), func() { v = r.runProgramCode(sc.fc, r.globalThis()) })
+	if err != nil {
+		return Undefined, notRun(err)
 	}
+	err = r.enter(re.in(), func() { v = r.runProgramCode(sc.fc, r.globalThis()) })
 	return v, err
 }

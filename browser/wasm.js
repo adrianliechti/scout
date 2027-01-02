@@ -197,11 +197,13 @@
   // ---------------------------------------------------------------- Memory
   const MEM = new WeakMap(); // Memory -> handle
   const memories = new Map();
-  const memoryFor = (h) => {
-    let m = memories.get(h);
-    if (!m) { m = Object.create(Memory.prototype); MEM.set(m, h); memories.set(h, m); }
+  const newMemory = (h) => {
+    const m = Object.create(Memory.prototype);
+    MEM.set(m, h);
+    if (!memories.has(h)) memories.set(h, m);
     return m;
   };
+  const memoryFor = (h) => memories.get(h) || newMemory(h);
   // EnforceRange for an unsigned long descriptor property
   const descriptorInt = (api, d, key, max, required) => {
     const v = d[key];
@@ -247,14 +249,25 @@
     },
   });
   tag(Memory, 'WebAssembly.Memory');
-  if (N.realmCloneSym && N.realmDecoders) {
-    // a shared memory crosses to workers (the runtime is the browser's)
-    define(Memory.prototype, N.realmCloneSym, function () {
-      const h = memOf('postMessage')(this);
-      if (!N.wasmMemShared(h)) throw new DOMException('#<Memory> could not be cloned.', 'DataCloneError');
-      return { type: 'WebAssembly.Memory', data: h };
+  // A shared memory can be cloned where its buffer can, which goes along.
+  const sharedHandle = (m) => {
+    const h = memOf('postMessage')(m);
+    if (!N.wasmMemShared(h)) throw new DOMException('#<Memory> could not be cloned.', 'DataCloneError');
+    return h;
+  };
+  if (N.cloneSym) {
+    define(Memory.prototype, N.cloneSym, function (clone) {
+      const h = sharedHandle(this);
+      clone(N.wasmMemBuffer(h));
+      return newMemory(h);
     });
-    N.realmDecoders['WebAssembly.Memory'] = (h) => memoryFor(h);
+  }
+  if (N.realmCloneSym && N.realmDecoders) {
+    define(Memory.prototype, N.realmCloneSym, function () {
+      const h = sharedHandle(this);
+      return { type: 'WebAssembly.Memory', data: [h, N.wasmMemBuffer(h)] };
+    });
+    N.realmDecoders['WebAssembly.Memory'] = ([h]) => newMemory(h);
   }
 
   // ---------------------------------------------------------------- Table

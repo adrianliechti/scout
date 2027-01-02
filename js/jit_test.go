@@ -334,6 +334,37 @@ func TestCodeReplacedAnyTime(t *testing.T) {
 	<-done
 }
 
+// A compiled f.call(receiver, ...) must return the promise of an async f,
+// including when it suspends or rejects before returning a value.
+func TestCompiledAsyncCall(t *testing.T) {
+	compileAtOnce(t)
+	jitCalls = 4
+	r := New()
+	_, err := r.RunScript("call.js", `
+		let result = "pending";
+		async function load(n) {
+			await 0;
+			if (n < 0) throw n;
+			return this.offset + n;
+		}
+		async function run() {
+			for (let i = 0; i < 20; i++) {
+				const n = i % 2 ? -i : i;
+				const data = await load.call({offset: 3}, n).catch(e => e);
+				if (data !== (n < 0 ? n : n + 3)) throw Error("wrong result at " + i);
+			}
+			return "ok";
+		}
+		run().then(v => result = v, e => result = String(e));
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.RunScript("result.js", "result"); err != nil || got.String() != "ok" {
+		t.Fatalf("result %v, error %v", got, err)
+	}
+}
+
 func TestCompiledEdgeCases(t *testing.T) {
 	compileAtOnce(t)
 	defer func() { noCaches = false }()

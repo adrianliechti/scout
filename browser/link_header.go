@@ -115,11 +115,10 @@ func linkQuoted(s string) (value, tail string, ok bool) {
 }
 
 type documentHeaders struct {
-	links          *responseLinks
-	policy         *responsePolicy
-	permissions    permissionsPolicy
-	headerReferrer string
-	unverifiedTLS  bool
+	links         *responseLinks
+	policy        *responsePolicy
+	permissions   permissionsPolicy
+	unverifiedTLS bool
 }
 
 func readDocumentHeaders(res *resourceResponse) *documentHeaders {
@@ -127,13 +126,6 @@ func readDocumentHeaders(res *resourceResponse) *documentHeaders {
 	d.policy = parseResponsePolicy(res.url, res.headers)
 	d.policy.fullscreen = d.permissions["fullscreen"]
 	d.policy.capture = d.permissions
-	for _, field := range res.headers.Values("Referrer-Policy") {
-		for value := range strings.SplitSeq(field, ",") {
-			if policy := strings.ToLower(strings.TrimSpace(value)); referrerPolicySet[policy] {
-				d.headerReferrer = policy
-			}
-		}
-	}
 	if res.status >= 200 && res.status < 300 {
 		d.links = parseResponseLinks(res.headers)
 	}
@@ -180,7 +172,6 @@ func (p *Page) postResponseLinks(id string, u *url.URL, d *documentHeaders, batc
 		if f.links == nil {
 			c := newContext(p, u, nil, "text/html", id)
 			c.setNavigationPolicy(f.req, d.policy, nil)
-			c.headerReferrer = d.headerReferrer
 			c.hintDoc = &hintDocument{origin: urlOrigin(u), policy: d.permissions}
 			site := cookieOrigin(c.origin())
 			c.cookies = cookieSite{party: site, asker: site}

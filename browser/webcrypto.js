@@ -12,7 +12,7 @@
   const tag = (cls, name) =>
     Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
 
-  const domErr = (name, msg) => new DOMException(msg, name);
+  const domErr = (name, msg) => N.domException(msg, name);
   const notSupported = (msg = 'Algorithm: Unrecognized name') => domErr('NotSupportedError', msg);
   const syntaxErr = (msg = 'Cannot create a key using the specified key usages.') => domErr('SyntaxError', msg);
   const dataErr = (msg = 'The provided key data is not valid.') => domErr('DataError', msg);

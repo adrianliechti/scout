@@ -32,6 +32,7 @@ func (p *Page) SetScriptsEnabled(on bool) {
 	if !on {
 		p.interruptScript("scripts disabled")
 	}
+	p.eachWorker(func(w *Page) { w.SetScriptsEnabled(on) })
 }
 
 // ScriptsEnabled reports whether the page's scripts run.
@@ -44,7 +45,19 @@ func (p *Page) ScriptsEnabled() bool { return !p.js.disabled.Load() }
 // taking a final snapshot (cmd/scout); any goroutine may call it.
 func (p *Page) Freeze() {
 	p.js.frozen.Store(true)
-	p.interruptScript("page frozen")
+	p.interruptScript(frozenReason)
+	p.eachWorker((*Page).Freeze)
+}
+
+const frozenReason = "page frozen"
+
+// whyFrozen is what a script is interrupted with that starts as the page is
+// frozen.
+func (p *Page) whyFrozen() string {
+	if p.worker != nil && p.worker.stopped.Load() {
+		return interruptDisposed
+	}
+	return frozenReason
 }
 
 func (p *Page) interruptScript(reason string) {

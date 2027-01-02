@@ -1117,7 +1117,7 @@
   function cloneDuring(tx, value) {
     const prev = tx.state;
     tx.state = 'inactive';
-    try { return structuredClone(value); } finally { if (tx.state === 'inactive') tx.state = prev; }
+    try { return N.cloneForStorage(value); } finally { if (tx.state === 'inactive') tx.state = prev; }
   }
   class IDBObjectStore {
     constructor(token) { construct(token); }

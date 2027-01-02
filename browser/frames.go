@@ -100,7 +100,7 @@ func (p *Page) attachTopContext(c *Context) {
 }
 
 // frameContexts lists the live documents of the page's child frames and
-// popups (not the top-level document), and its workers.
+// popups (not the top-level document), and the realm of a worker's page.
 func (p *Page) frameContexts() []*Context { return p.appendFrameContexts(nil) }
 
 func (p *Page) appendFrameContexts(out []*Context) []*Context {
@@ -112,7 +112,7 @@ func (p *Page) appendFrameContexts(out []*Context) []*Context {
 			}
 		}
 	}
-	return p.appendWorkerContexts(out) // worker realms (worker.go)
+	return p.appendWorkerContexts(out) // worker.go
 }
 
 func appendChildContexts(out []*Context, c *Context) []*Context {
@@ -205,8 +205,7 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 		loaderID = newLoaderID()
 	}
 	nc := newContext(f.page, u, res.body, res.contentType, loaderID)
-	nc.headerReferrer = res.headerReferrer
-	nc.isolated, f.page.nextIsolated = f.page.nextIsolated, false
+	nc.isolatedGroup = f.isolates(res, creator) // shared_memory.go
 	nc.swController, f.page.nextController = f.page.nextController, nil
 	r := nc.fx()
 	r.frame = f
@@ -238,8 +237,8 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 	}
 	if creator != nil && u.Scheme == "about" && nc.swController == nil && r.origin != "null" && r.origin == creator.origin() {
 		nc.swController = f.page.b.swControllerOf(creator) // inherits its creator's worker
-		nc.swControllerSeen = nc.swController
 	}
+	nc.swControllerSeen = nc.swController
 	old := f.ctx
 	if old != nil {
 		// contentDocument and the WindowProxy still point at old until
@@ -255,6 +254,10 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 	nc.joinSite(f, nil)
 	nc.lane.set(f.laneFor(nc.origin()))
 	f.ctx = nc
+	nc.isolated = nc.isolatedGroup && nc.policyAllows("cross-origin-isolated")
+	if nc.swController != nil && !f.creating {
+		nc.swJoin() // serviceworker.go
+	}
 	if nc.rt = f.page.jsRuntime(); nc.wantsRealm() {
 		nc.install()
 	} else {
@@ -495,8 +498,6 @@ func (f *frame) commit(res *fetchedDocument, initiator *Context) {
 	f.inheritEncoding(res) // encoding.go
 	// perf_nav.go: the fetch timing goes to the new document's context.
 	f.page.nextNavTiming = res.timing
-	// An isolated document's frames stay isolated when they embed likewise.
-	f.page.nextIsolated = res.coep && f.parent != nil && f.parent.ctx != nil && f.parent.ctx.isolated
 	f.page.nextController = res.controller // serviceworker.go: taken by newDocument
 	nc := f.newDocument(res, initiator)
 	if nc == nil {
@@ -1445,35 +1446,9 @@ func (c *Context) postMessage(call *js.Call) {
 	vm := c.realm()
 	data := call.Arg(0)
 	var ports js.Value = vm.NewArray().Value()
-	// With a transfer list, serialize in the caller's realm, where the
-	// transferred objects (MessagePorts...) live; the result is imported.
-	transfer := call.Arg(2)
-	if o, ok := asObj(call.Arg(1)); ok {
-		transfer = jsGet(o, "transfer")
-	}
-	var prepIn *Context
-	if t, ok := asObj(transfer); ok && !jsGet(t, "length").IsUndefined() && toInt(jsGet(t, "length")) > 0 &&
-		src != c && !src.disposed && src.nativeIfMade != nil {
-		prepIn = src
-	}
-	if prepIn != nil {
-		prep, _ := assertFunction(jsGet(prepIn.native(), "prepareWindowMessage"))
-		args := prepIn.importArgs(c, call.Args())
-		var r js.Value
-		c.callIn(prepIn, func() {
-			if prep == nil {
-				return
-			}
-			v, err := prep(js.Undefined, args...)
-			if err != nil {
-				throwErr(err)
-			}
-			r = v
-		})
-		if o, ok := asObj(c.importValue(prepIn, r)); ok {
-			data, ports = jsGet(o, "data"), jsGet(o, "ports")
-		}
-	} else if prep, ok := assertFunction(jsGet(c.native(), "prepareWindowMessage")); ok {
+	sent, done := c.page.beginShare()
+	defer done()
+	if prep, ok := assertFunction(jsGet(c.native(), "prepareWindowMessage")); ok {
 		// polyfill.js: structured serialization with the transfer list.
 		r, err := prep(js.Undefined, call.Args()...)
 		if err != nil {
@@ -1488,13 +1463,19 @@ func (c *Context) postMessage(call *js.Call) {
 		}
 		data = v
 	}
+	typ := "message"
+	if !sent.reaches(c) {
+		typ, data, ports = "messageerror", js.Null, vm.NewArray().Value()
+	} else if c.isolatedGroup {
+		c.takePorts(ports) // shared_memory.go
+	}
 	origin := src.origin()
 	var source js.Value = js.Null
 	if f := src.bctx(); f != nil && !src.disposed { // a dead incumbent realm has no window
 		source = c.windowFor(f)
 	}
 	c.queueTask(0, func() {
-		ev := c.newEventObject("MessageEvent", "message", false, false)
+		ev := c.newEventObject("MessageEvent", typ, false, false)
 		c.setEventField(ev, "data", data)
 		c.setEventField(ev, "origin", origin)
 		c.setEventField(ev, "source", source)
@@ -1840,13 +1821,16 @@ func (c *Context) crossOriginLocation(f *frame) js.Value {
 // installFrameHelpers adds the native helpers polyfill.js uses to reach the
 // other realms of the page: N.bcPost delivers a BroadcastChannel message to
 // the same-origin documents of the page (frames and popups), through their
-// N.bcDeliver.
+// N.bcDeliver, and to the workers.
 func (c *Context) installFrameHelpers() {
 	if c.nativeIfMade == nil {
 		return
 	}
 	c.installRealmHelpers(c.native()) // membrane.go
 	_ = c.native().Set("bcPost", newFn(c.realm(), "bcPost", func(call *js.Call) (js.Value, error) {
+		if ws := c.worker; ws != nil && ws.closing.Load() {
+			return js.Undefined, nil // (not eligible for messaging)
+		}
 		name, value, origin := call.Arg(0), call.Arg(1), call.Arg(2)
 		for _, d := range append([]*Context{c.page.ctx}, c.page.frameContexts()...) {
 			if d == nil || d == c || d.disposed || d.realmIfMade == nil || d.nativeIfMade == nil || !sameOrigin(d, c) {
@@ -1863,6 +1847,7 @@ func (c *Context) installFrameHelpers() {
 				}
 			})
 		}
+		c.broadcast(toStr(name), toStr(origin), value) // ports.go
 		return js.Undefined, nil
 	}))
 }

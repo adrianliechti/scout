@@ -108,6 +108,9 @@ func (r *Runtime) throwGoError(err error) {
 func (r *Runtime) exceptionFromGo(err error) any {
 	var exc *Exception
 	if errors.As(err, &exc) && exc.r == r {
+		if exc.unrun { // (the one that the host was given: the script that called it runs)
+			return &Exception{r: r, val: exc.val, goErr: exc.goErr}
+		}
 		return exc
 	}
 	var ie *InterruptedError
@@ -135,4 +138,14 @@ func (e *Exception) Unwrap() error {
 		}
 	}
 	return nil
+}
+
+// SetDOMExceptionClass has the realm make the exceptions of DOMException with
+// this name with ctor, a class derived from it that is given the message:
+// some names have become classes, such as QuotaExceededError.
+func (re *Realm) SetDOMExceptionClass(name string, ctor *Object) {
+	if re.domExceptionClasses == nil {
+		re.domExceptionClasses = map[string]*Object{}
+	}
+	re.domExceptionClasses[name] = ctor
 }

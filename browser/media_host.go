@@ -122,6 +122,7 @@ func (p *Page) ReopenPlayers() {
 }
 
 func (p *Page) mediaHostOf() MediaHost {
+	p = p.tab()
 	p.mediaMu.Lock()
 	defer p.mediaMu.Unlock()
 	return p.mediaHost

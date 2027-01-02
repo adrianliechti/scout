@@ -120,7 +120,7 @@ func (p *Page) loadNavigation(parent context.Context, r resourceRequest) (*resou
 		return res, err
 	}
 	source := r.download.source
-	source.PageID = p.ID
+	source.PageID = p.tab().ID
 	if err := b.mayDownload(source, res.download); err != nil { // hooks.go
 		res.download.Body.Close()
 		cancel()

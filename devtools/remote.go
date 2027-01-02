@@ -62,7 +62,7 @@ type objRef struct {
 
 const maxString = 100_000
 
-// remote describes v (on the page's loop), registering it in group when
+// remote describes v (on the loop of c's page), registering it in group when
 // it is an object. Objects of the top level have a preview.
 func (in *Inspector) remote(c *browser.Context, v js.Value, group string, preview bool) *remoteObject {
 	switch {
@@ -331,17 +331,22 @@ func (in *Inspector) addObject(c *browser.Context, v js.Value, group string) str
 	return id
 }
 
+var errGone = errors.New("the object is gone (its document was replaced, or the console cleared)")
+
 func (in *Inspector) object(id string) (*objRef, error) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	if o := in.objects[id]; o != nil && !o.ctx.Disposed() {
-		return o, nil
+	if o := in.objects[id]; o != nil {
+		return o, nil // (unless its loop says otherwise: onLoop)
 	}
-	return nil, errors.New("the object is gone (its document was replaced, or the console cleared)")
+	return nil, errGone
 }
 
 // releaseGroupLocked forgets the objects of group.
 func (in *Inspector) releaseGroupLocked(group string) {
+	if group == "" {
+		return
+	}
 	for id, o := range in.objects {
 		if o.group == group {
 			delete(in.objects, id)
@@ -387,7 +392,7 @@ func init() {
 		var props []property
 		var entries []entry
 		more := 0
-		err = in.onPage(func(*browser.Context) error {
+		err = ref.onLoop(in, func() error {
 			c, o := ref.ctx, ref.v.Object()
 			if o == nil {
 				return errors.New("not an object")
@@ -487,7 +492,10 @@ func init() {
 			}
 		}
 		var res map[string]any
-		err = in.onPage(func(*browser.Context) error {
+		if receiver.ctx.Page() != holder.ctx.Page() {
+			return nil, errGone
+		}
+		err = holder.onLoop(in, func() error {
 			o := holder.v.Object()
 			if o == nil {
 				return errors.New("not an object")

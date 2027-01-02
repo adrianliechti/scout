@@ -8,20 +8,21 @@ import (
 )
 
 // A page has one event loop: the goroutine of Page.run, on which all of its
-// documents and workers live. It runs the timers and the queued tasks in the
-// order they became due, one at a time, as Chrome's scheduler does.
+// documents live. It runs the timers and the queued tasks in the order they
+// became due, one at a time, as Chrome's scheduler does. Its workers have
+// loops of their own (worker_page.go).
 //
-// Chrome runs other sites' frames in processes, and workers on threads, of
-// their own. Here they share the loop, so while the page has work waiting
-// they get a part of the time (asideShare) and otherwise all of it: a page
-// is not held up by the advertising in it.
+// Chrome runs other sites' frames in processes of their own. Here they share
+// the loop, so while the page has work waiting they get a part of the time
+// (asideShare) and otherwise all of it: a page is not held up by the
+// advertising in it.
 
 // lane is what a task or timer competes in for the loop's time.
 type lane int32
 
 const (
 	laneMain  lane = iota // the page's own documents, and what belongs to none
-	laneAside             // other sites' frames, and workers
+	laneAside             // other sites' frames
 	numLanes
 )
 
@@ -154,6 +155,14 @@ func (f *frame) laneFor(origin string) lane {
 
 func (p *Page) run() {
 	defer p.guardLoop()
+	p.loop()
+	if p.of != nil && p.worker.ctx != nil { // it was stopped
+		p.worker.ctx.dispose()
+		p.tab().emit(ContextDestroyedEvent{Context: p.worker.ctx})
+	}
+}
+
+func (p *Page) loop() {
 	p.timer = time.NewTimer(time.Hour)
 	defer p.timer.Stop()
 	for {
@@ -287,7 +296,7 @@ func (p *Page) runNext() (wait time.Duration, ran bool) {
 }
 
 // appendDocs appends the page's documents, its frames' and popups', their
-// isolated worlds and the workers: whatever has timers.
+// isolated worlds, and the realm of a worker's page: whatever has timers.
 func (p *Page) appendDocs(out []*Context) []*Context {
 	first := len(out)
 	if c := p.ctx; c != nil && !c.disposed {

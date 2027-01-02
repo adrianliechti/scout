@@ -97,6 +97,50 @@ func (c *Context) installNetwork() {
 	_ = n.Set("arrayBufferTransferable", newFn(vm, "arrayBufferTransferable", func(call *js.Call) (js.Value, error) {
 		return js.Bool(call.Object(0) != nil && call.Object(0).Transferable()), nil
 	}))
+	// N.viewRange(view) -> [offset, length, whether it tracks the buffer's], or
+	// undefined for one that is out of bounds.
+	_ = n.Set("viewRange", newFn(vm, "viewRange", func(call *js.Call) (js.Value, error) {
+		if o := call.Object(0); o != nil {
+			if offset, length, tracking, ok := o.ViewRange(); ok {
+				return toValue(vm, []any{offset, length, tracking}), nil
+			}
+		}
+		return js.Undefined, nil
+	}))
+	_ = n.Set("domExceptionClass", newFn(vm, "domExceptionClass", func(call *js.Call) (js.Value, error) {
+		vm.SetDOMExceptionClass(call.String(0), call.Object(1))
+		return js.Undefined, nil
+	}))
+	// N.clonePlain(value, transfer, forStorage) -> [clone, moved buffers], or
+	// undefined for what serializeWithTransfer has to do itself.
+	_ = n.Set("clonePlain", newFn(vm, "clonePlain", func(call *js.Call) (js.Value, error) {
+		shared := c.isolated && !call.Bool(2)
+		from := c
+		if shared {
+			if src, o := c.foreignTarget(call.Arg(0)); o != nil {
+				from = src
+				shared = src.sharesWith(c)
+			}
+		}
+		m, ok := c.pack(call.Arg(0), call.Arg(1), shared)
+		if !ok {
+			return js.Undefined, nil
+		}
+		if s := c.page.sharing; s != nil && m.Shared() {
+			s.from = from
+		}
+		v, moved := m.Unpack(vm)
+		return vm.NewArray(v, vm.NewArrayOf(moved).Value()).Value(), nil
+	}))
+	_ = n.Set("isSharedMemory", newFn(vm, "isSharedMemory", func(call *js.Call) (js.Value, error) {
+		o := call.Object(0)
+		return js.Bool(o != nil && o.IsSharedArrayBuffer()), nil
+	}))
+	// N.shareMemory(v) -> another SharedArrayBuffer, or view of one, on v's
+	// memory; undefined if v is none.
+	_ = n.Set("shareMemory", newFn(vm, "shareMemory", func(call *js.Call) (js.Value, error) {
+		return c.shareMemory(call.Arg(0)) // shared_memory.go
+	}))
 	_ = n.Set("utf8Encode", newFn(vm, "utf8Encode", func(call *js.Call) (js.Value, error) {
 		return vm.NewArrayBuffer([]byte(call.String(0))).Value(), nil
 	}))
@@ -366,7 +410,7 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 	if err != nil {
 		return js.Undefined, js.TypeError("Failed to fetch: invalid URL")
 	}
-	u = c.upgraded(u)
+	u = c.page.b.hsts.upgrade(c.upgraded(u))
 	headers := http.Header{}
 	if arr, ok := asObj(call.Arg(2)); ok {
 		var pairs [][]string
@@ -394,15 +438,13 @@ func (c *Context) nativeFetch(call *js.Call) (js.Value, error) {
 	}
 	p := c.page
 	req := resourceRequest{url: u, method: method, headers: headers, body: body,
-		typ: typ, loaderID: c.loaderID, referrer: c.referrerTo(u), redirect: redirect, client: c,
+		typ: typ, loaderID: c.loaderID, origin: c.origin(), referrer: c.referrerTo(u), referrerPolicy: c.referrerPolicy(),
+		redirect: redirect, client: c,
 		dest: "empty", mode: "no-cors", initiator: c.siteURL()}
 	if ct := headers.Get("Content-Type"); ct != "" && !safelistedHeader("content-type", ct) {
 		// (a beacon: what a form can't send needs the server's consent)
 		req.mode = "cors"
-		req.cors = &corsState{origin: c.origin(), credentials: true, names: []string{"content-type"}}
-	}
-	if o := requestOrigin(c.origin(), c.referrerPolicy(), u, req.mode == "cors" && urlOrigin(u) != c.origin(), method); o != "" {
-		headers.Set("Origin", o)
+		req.cors = &corsState{origin: c.origin(), partition: c.preflightPartition(), credentials: true, names: []string{"content-type"}}
 	}
 	c.bindBlob(&req)
 	if typ == "Ping" && (c.policy().secure && insecureURL(c.upgraded(u)) || !c.reserveKeepalive(len(body))) {

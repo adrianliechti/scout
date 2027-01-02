@@ -948,46 +948,24 @@
     get mode() { return this.#mode; }
   }
   tag(Lock, 'Lock');
-  const lockQueues = new Map(); // name -> pending requests
-  const heldLocks = []; // { name, mode, req }
-  let lockClientId;
-  function grantable(req) {
-    const queue = lockQueues.get(req.name) || [];
-    const held = heldLocks.filter((h) => h.name === req.name);
-    if (req.mode === 'exclusive') return held.length === 0 && queue[0] === req;
-    if (held.some((h) => h.mode === 'exclusive')) return false;
-    for (const q of queue) { if (q === req) return true; if (q.mode !== 'shared') return false; }
-    return false;
-  }
-  function processLockQueue(name) {
-    const queue = lockQueues.get(name);
-    if (!queue) return;
-    for (const req of queue.slice()) {
-      if (!grantable(req)) break;
-      queue.splice(queue.indexOf(req), 1);
-      grantLock(req);
-    }
-    if (!queue.length) lockQueues.delete(name);
-  }
-  function releaseLock(h) {
-    const i = heldLocks.indexOf(h);
-    if (i < 0) return;
-    heldLocks.splice(i, 1);
-    processLockQueue(h.name);
-  }
-  function grantLock(req) {
-    const h = { name: req.name, mode: req.mode, req };
-    heldLocks.push(h);
-    req.held = h;
-    task(() => {
-      if (req.settled || realmGone()) return; // stolen or aborted before its callback ran
-      req.started = true;
-      if (req.signal) req.signal.removeEventListener('abort', req.onAbort);
-      let r;
-      try { r = req.callback(new Lock(KEY, req.name, req.mode)); } catch (e) { releaseLock(h); req.settle(false, e); return; }
-      Promise.resolve(r).then((v) => { releaseLock(h); req.settle(true, v); }, (e) => { releaseLock(h); req.settle(false, e); });
-    });
-  }
+  // The browser has the queues, which other realms share (web_locks.go). It
+  // knows a name by its JSON, where surrogates may be unpaired.
+  const { stringify, parse } = JSON;
+  const lockDenied = (method) => domErr(`Failed to execute '${method}' on 'LockManager': Access to the Locks API is denied in this context.`, 'SecurityError');
+  // Runs a request's callback with its lock, null if that isn't available.
+  const runLockCallback = (req, lock) => {
+    const done = (ok, v) => { if (lock) N.lockRelease(req.id); req.settle(ok, v); };
+    let r;
+    try { r = req.callback(lock); } catch (e) { done(false, e); return; }
+    Promise.resolve(r).then((v) => done(true, v), (e) => done(false, e));
+  };
+  const lockNews = (req, how) => {
+    if (how === 'stolen') req.settle(false, domErr('Lock broken by another request with the \'steal\' option.', 'AbortError'));
+    if (req.settled || realmGone()) return; // aborted before its callback ran
+    req.started = true;
+    if (req.signal) req.signal.removeEventListener('abort', req.onAbort);
+    runLockCallback(req, how === 'granted' ? new Lock(KEY, req.name, req.mode) : null);
+  };
   class LockManager {
     constructor(key) { if (key !== KEY) illegal(); }
     request(name, options, callback) {
@@ -1002,7 +980,10 @@
         const mode = options.mode === undefined ? 'exclusive' : String(options.mode);
         if (mode !== 'exclusive' && mode !== 'shared') throw new TypeError(`Failed to execute 'request' on 'LockManager': The provided value '${mode}' is not a valid enum value of type LockMode.`);
         const steal = !!options.steal, ifAvailable = !!options.ifAvailable;
-        const signal = options.signal === undefined ? null : options.signal;
+        const signal = options.signal;
+        if (signal !== undefined && !(signal instanceof AbortSignal) && N.foreignBrand(signal) !== 'AbortSignal') {
+          throw new TypeError("Failed to execute 'request' on 'LockManager': Failed to read the 'signal' property from 'LockOptions': Failed to convert value to 'AbortSignal'.");
+        }
         if (name.startsWith('-')) throw domErr("Failed to execute 'request' on 'LockManager': Names cannot start with '-'.", 'NotSupportedError');
         if (steal && ifAvailable) throw domErr("Failed to execute 'request' on 'LockManager': The 'steal' and 'ifAvailable' options cannot be used together.", 'NotSupportedError');
         if (steal && mode !== 'exclusive') throw domErr("Failed to execute 'request' on 'LockManager': The 'steal' option may only be used with 'exclusive' locks.", 'NotSupportedError');
@@ -1010,52 +991,21 @@
         if (signal && signal.aborted) return Promise.reject(signal.reason);
         const d = newDeferred();
         const req = {
-          name, mode, callback, signal, held: null, settled: false,
+          name, mode, callback, signal, id: 0, started: false, settled: false,
           settle(ok, v) { if (req.settled) return; req.settled = true; ok ? d.resolve(v) : d.reject(v); },
         };
-        if (steal) {
-          for (const h of heldLocks.filter((x) => x.name === name)) {
-            heldLocks.splice(heldLocks.indexOf(h), 1);
-            h.req.settle(false, domErr('Lock broken by another request with the \'steal\' option.', 'AbortError'));
-          }
-          const q = lockQueues.get(name) || [];
-          q.unshift(req); lockQueues.set(name, q);
-          processLockQueue(name);
-          return d.promise;
-        }
-        if (ifAvailable) {
-          const q = lockQueues.get(name) || [];
-          const held = heldLocks.filter((h) => h.name === name);
-          const free = mode === 'exclusive' ? held.length === 0 && q.length === 0 : !held.some((h) => h.mode === 'exclusive') && !q.some((x) => x.mode === 'exclusive');
-          if (!free) {
-            task(() => {
-              let r;
-              try { r = callback(null); } catch (e) { req.settle(false, e); return; }
-              Promise.resolve(r).then((v) => req.settle(true, v), (e) => req.settle(false, e));
-            });
-            return d.promise;
-          }
-        }
+        req.id = N.lockRequest(stringify(name), mode, steal, ifAvailable, (how) => lockNews(req, how));
+        if (req.id === undefined) throw lockDenied('request');
         if (signal) {
+          // An abort wins until the callback starts, even if the lock is
+          // granted: in the spec that happens in parallel.
           req.onAbort = () => {
             if (req.settled || req.started) return;
-            if (req.held) {
-              // granted but the callback hasn't started: give the lock back
-              if (heldLocks.includes(req.held)) { req.settled = true; releaseLock(req.held); d.reject(signal.reason); }
-              return;
-            }
-            const q = lockQueues.get(name);
-            if (q && q.includes(req)) { q.splice(q.indexOf(req), 1); if (!q.length) lockQueues.delete(name); }
+            N.lockRelease(req.id);
             req.settle(false, signal.reason);
-            processLockQueue(name);
           };
           signal.addEventListener('abort', req.onAbort);
         }
-        const q = lockQueues.get(name) || [];
-        q.push(req); lockQueues.set(name, q);
-        // An abort issued before the callback starts still wins: in the spec
-        // the grant happens in parallel, after request() returns.
-        processLockQueue(name);
         return d.promise;
       } catch (e) {
         return Promise.reject(e);
@@ -1067,23 +1017,25 @@
         return Promise.reject(new TypeError('Illegal invocation'));
       }
       if (realmGone()) return Promise.reject(notActive('query', 'LockManager'));
-      const info = (x) => ({ name: x.name, mode: x.mode, clientId: lockClientId ||= crypto.randomUUID() });
-      const pending = [];
-      for (const q of lockQueues.values()) for (const r of q) pending.push(info(r));
-      return Promise.resolve({ held: heldLocks.map(info), pending });
+      const all = N.lockQuery();
+      if (all === undefined) return Promise.reject(lockDenied('query'));
+      const [held, pending] = all.map((list) => list.map(([name, mode, clientId]) => ({ name: parse(name), mode, clientId })));
+      return Promise.resolve({ held, pending });
     }
   }
   tag(LockManager, 'LockManager');
   const theLockManager = new LockManager(KEY);
-  Object.defineProperty(Navigator.prototype, 'locks', {
-    get() {
-      if (typeof N.implementsInterface === 'function' && !N.implementsInterface(this, 'Navigator')) throw new TypeError('Illegal invocation');
-      return theLockManager;
-    },
-    configurable: true, enumerable: true,
-  });
-  defineGlobal('Lock', Lock);
-  defineGlobal('LockManager', LockManager);
+  if (G.isSecureContext) {
+    Object.defineProperty(Navigator.prototype, 'locks', {
+      get() {
+        if (typeof N.implementsInterface === 'function' && !N.implementsInterface(this, 'Navigator')) throw new TypeError('Illegal invocation');
+        return theLockManager;
+      },
+      configurable: true, enumerable: true,
+    });
+    defineGlobal('Lock', Lock);
+    defineGlobal('LockManager', LockManager);
+  }
 
   // ---------------------------------------------------------------- Cookie Store
   // Cookies live in the browser's jar (through document.cookie); the

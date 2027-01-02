@@ -81,17 +81,18 @@ func (c *Context) storage() *originStorage {
 // storageKey is c's origin, partitioned by the top-level site when a
 // frame above it is cross-site (Storage Partitioning, as Chrome keys
 // storage): a site embedded by another gets storage of its own there.
-// A worker has its owner's key; an opaque origin has none.
+// A worker has its owner's key; an opaque origin, which is also that of a
+// data: worker, has none.
 func (c *Context) storageKey() string {
 	if c.worker != nil && c.worker.service != nil {
 		return c.worker.service.reg.key
 	}
-	for c.worker != nil && c.worker.owner != nil && c.worker.owner != c {
-		c = c.worker.owner
-	}
 	o := c.origin()
 	if o == "null" || o == "" {
 		return ""
+	}
+	if c.worker != nil {
+		return c.worker.owner.storageKey
 	}
 	if c.cookies.party != "" || c.fr == nil || c.fr.frame == nil {
 		return o // (all of one site)

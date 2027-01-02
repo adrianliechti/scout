@@ -391,14 +391,14 @@ func (v *view) ShowFrame(f browser.CompositorFrame, s engine.ScrollState) {
 	default:
 	}
 }
-func (v *view) ShowLocation(engine.Location)       {}
-func (v *view) ShowHover(string, string)           {}
-func (v *view) OpenTab(browser.WindowOpenEvent)    {}
-func (v *view) ShowContextMenu(engine.ContextMenu) {}
-func (v *view) SetClipboard(browser.ClipboardItem) {}
-func (v *view) DevToolsMessages([]byte)            {}
-func (v *view) ShowHighlight(*devtools.Highlight)  {}
-func (v *view) ShowInspectMode(bool)               {}
+func (v *view) ShowLocation(engine.Location)             {}
+func (v *view) ShowHover(string, string)                 {}
+func (v *view) OpenTab(browser.WindowOpenEvent)          {}
+func (v *view) ShowContextMenu(engine.ContextMenu)       {}
+func (v *view) SetClipboard(browser.ClipboardItem) error { return nil }
+func (v *view) DevToolsMessages([]byte)                  {}
+func (v *view) ShowHighlight(*devtools.Highlight)        {}
+func (v *view) ShowInspectMode(bool)                     {}
 
 // seeded makes Math.random a generator with a seed (mulberry32).
 const seeded = `{

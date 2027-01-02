@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -30,6 +31,9 @@ func referrerURL(u *url.URL) *url.URL {
 	}
 	ref := *u
 	ref.Fragment, ref.RawFragment, ref.User = "", "", nil
+	if ref.Path == "" {
+		ref.Path = "/"
+	}
 	return &ref
 }
 
@@ -39,9 +43,21 @@ var referrerPolicySet = map[string]bool{
 	"unsafe-url": true,
 }
 
-// referrerPolicy returns the document's referrer policy from its
-// <meta name=referrer> elements ("" is the default); srcdoc documents
-// inherit their container's.
+// The last recognized token wins, including across multiple fields.
+// On a redirect an absent or unrecognized policy keeps the previous one.
+func responseReferrerPolicy(h http.Header, policy string) string {
+	for _, field := range h.Values("Referrer-Policy") {
+		for value := range strings.SplitSeq(field, ",") {
+			if v := strings.ToLower(strings.TrimSpace(value)); referrerPolicySet[v] {
+				policy = v
+			}
+		}
+	}
+	return policy
+}
+
+// referrerPolicy returns the response policy with any <meta name=referrer>
+// overrides. A srcdoc document inherits its container's policy by default.
 func (c *Context) referrerPolicy() string {
 	if !c.refPolicy.ok {
 		c.refPolicy.value = c.findReferrerPolicy()
@@ -116,39 +132,53 @@ func (c *Context) navigationReferrer(n *html.Node) navigationReferrer {
 
 // referrerFor applies policy to the referrer source for a request to target.
 func referrerFor(policy string, source, target *url.URL) string {
-	if source == nil {
+	if source == nil || policy == "no-referrer" {
 		return ""
 	}
-	downgrade := source.Scheme == "https" && target.Scheme != "https"
-	same := urlOrigin(source) == urlOrigin(target)
-	origin := urlOrigin(source) + "/"
+	src := urlOrigin(source)
+	same := src == urlOrigin(target)
+	origin := src + "/"
+	full := source.String()
+	if len(full) > 4096 {
+		full = origin
+	}
 	switch policy {
-	case "no-referrer":
-		return ""
 	case "unsafe-url":
-		return source.String()
+		return full
 	case "origin":
 		return origin
 	case "same-origin":
 		if same {
-			return source.String()
+			return full
 		}
 		return ""
-	case "strict-origin":
-		if downgrade {
-			return ""
-		}
-		return origin
 	case "origin-when-cross-origin":
 		if same {
-			return source.String()
+			return full
 		}
 		return origin
-	case "no-referrer-when-downgrade":
-		if downgrade {
-			return ""
-		}
-		return source.String()
 	}
-	return strictOriginReferrer(source, target)
+	if !same && potentiallyTrustworthy(source) && !potentiallyTrustworthy(target) {
+		return ""
+	}
+	// strict-origin, no-referrer-when-downgrade, or the default
+	// strict-origin-when-cross-origin.
+	if policy == "strict-origin" || !same && policy != "no-referrer-when-downgrade" {
+		return origin
+	}
+	return full
+}
+
+// A redirect can further restrict the referrer, but cannot recover a path
+// or URL already stripped on an earlier hop. net/http would otherwise send
+// the redirecting URL itself.
+func redirectReferrer(next, prev *http.Request, policy string) string {
+	policy = responseReferrerPolicy(next.Response.Header, policy)
+	source, _ := url.Parse(prev.Referer())
+	if ref := referrerFor(policy, referrerURL(source), next.URL); ref != "" {
+		next.Header.Set("Referer", ref)
+	} else {
+		next.Header.Del("Referer")
+	}
+	return policy
 }

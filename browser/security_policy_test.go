@@ -20,12 +20,16 @@ type policySite struct {
 	pages map[string]string
 	asked []string
 	sent  []string // the bodies of POST requests
+	heard func(*http.Request)
 }
 
 func (s *policySite) RoundTrip(r *http.Request) (*http.Response, error) {
 	u := *r.URL
 	u.Fragment = ""
 	s.mu.Lock()
+	if s.heard != nil {
+		s.heard(r)
+	}
 	s.asked = append(s.asked, u.String())
 	page, ok := s.pages[u.Host+u.RequestURI()]
 	if r.Method == http.MethodPost && r.Body != nil {

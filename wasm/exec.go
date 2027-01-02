@@ -22,6 +22,8 @@ type Thread struct {
 	// CanBlock says whether memory.atomic.wait may block the thread (a
 	// browser's main thread may not).
 	CanBlock bool
+	// Waiter, if set, is what the code waits and notifies with.
+	Waiter Waiter
 	// Interrupt, if set, is called now and then while code runs: an
 	// error it returns stops the code, which returns it.
 	Interrupt func() error

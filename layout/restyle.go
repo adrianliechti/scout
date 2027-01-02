@@ -63,7 +63,7 @@ var layoutFields = func() []int {
 			"BgColor", "BgClip", "BgLayers", "MaskLayers", "BorderImage",
 			"Filter", "BackdropFilter", "Blend", "ClipShape", "ClipRef", "DrawnClips",
 			"BoxShadow", "Outline", "Resize", "ListStyleImage", "ObjectFit",
-			"ObjectPosition", "PlaceholderColor", "CaretColor", "NativeAppearance",
+			"ObjectPosition", "PlaceholderColor", "CaretColor",
 			"DarkScheme", "transformOriginIgnore", "ClipKind", "ClipBox", "twins":
 		default:
 			fields = append(fields, i)

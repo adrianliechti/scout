@@ -66,6 +66,8 @@ type swRegistry struct {
 	pending  map[int64]chan swEvent
 	clients  map[*Context]*swClient // live documents that service workers may serve
 	hosts    []*Page
+	jobs     map[swScope][]*swJob // those that run, each before the ones that wait for it
+	closed   bool                 // with the browser: no version starts any more
 	// stamp orders the registry's changes: documents keep a view of it
 	// that the changes' messages update, and a view read later (newer) is
 	// not set back by an older change's message still on their loop.
@@ -93,6 +95,32 @@ func (c *Context) swClientOf() *swClient {
 		frameType = "nested"
 	}
 	return &swClient{ctx: c, key: c.storageKey(), url: c.url.String(), id: c.swClientID(), frameType: frameType}
+}
+
+// swJoin makes c a client, if it can be: a document of a tab, in a secure
+// context. One that a worker controls is from its start, so that the worker
+// stays active, and others are with their scripts.
+func (c *Context) swJoin() bool {
+	b, o := c.page.b, c.origin()
+	b.mu.Lock()
+	listed := b.pages[c.page.ID] == c.page
+	b.mu.Unlock()
+	if c.worker != nil || !listed || !(strings.HasPrefix(o, "https://") || strings.HasPrefix(o, "http://")) || !c.isSecureContext() {
+		return false
+	}
+	b.sw.mu.Lock()
+	b.swInit()
+	known := b.sw.clients[c] != nil
+	b.sw.mu.Unlock()
+	if known {
+		return true
+	}
+	cl := c.swClientOf()
+	b.sw.mu.Lock()
+	b.sw.clients[c] = cl
+	b.sw.mu.Unlock()
+	c.onDispose = append(c.onDispose, func() { b.swClientGone(c) })
+	return true
 }
 
 // info describes the client as a WindowClient.
@@ -132,6 +160,7 @@ func (b *Browser) swInit() {
 		b.sw.versions = map[int64]*swVersion{}
 		b.sw.pending = map[int64]chan swEvent{}
 		b.sw.clients = map[*Context]*swClient{}
+		b.sw.jobs = map[swScope][]*swJob{}
 	}
 }
 
@@ -145,6 +174,16 @@ func (b *Browser) swMatch(key, u string) *swRegistration {
 		}
 	}
 	return best
+}
+
+// swRegAt is the registration of a scope.
+func (b *Browser) swRegAt(at swScope) *swRegistration {
+	for _, r := range b.sw.regs {
+		if r.key == at.key && r.scope == at.scope && !r.unregistered {
+			return r
+		}
+	}
+	return nil
 }
 
 func (b *Browser) swRegByID(id int64) *swRegistration {
@@ -199,6 +238,9 @@ func (b *Browser) swNotify(key string, kind string, args ...any) {
 	}
 }
 
+// A swMessage is what postMessage sends (exportNeutral).
+type swMessage struct{ record any }
+
 func (c *Context) swPost(kind string, args ...any) {
 	c.post(func() {
 		if c.disposed || c.nativeIfMade == nil {
@@ -210,7 +252,11 @@ func (c *Context) swPost(kind string, args ...any) {
 		}
 		vals := []js.Value{js.Str(kind)}
 		for _, a := range args {
-			vals = append(vals, loadValue(c.realm(), a))
+			if m, ok := a.(swMessage); ok {
+				vals = append(vals, importNeutral(c, m.record))
+			} else {
+				vals = append(vals, loadValue(c.realm(), a))
+			}
 		}
 		_, _ = c.Call(fn, js.Undefined, vals...)
 	})
@@ -293,40 +339,47 @@ func (b *Browser) swSnapshot(r *swRegistration) any {
 // ---------------------------------------------------------------------------
 // Running a version
 
-// newHostPage opens a page that is not a tab: it runs a service worker.
+// newHostPage opens a page that is not a tab: it runs a service worker. There
+// is none in a closed browser.
 func (b *Browser) newHostPage() *Page {
 	p := b.newPage("", false, "")
 	b.sw.mu.Lock()
-	b.sw.hosts = append(b.sw.hosts, p)
+	closed := b.sw.closed
+	if !closed {
+		b.sw.hosts = append(b.sw.hosts, p)
+	}
 	b.sw.mu.Unlock()
+	if closed {
+		p.Close()
+		return nil
+	}
 	return p
 }
 
 // swStart runs the version's script in a new realm on a host page: true if
 // it evaluated without an uncaught exception.
 func (b *Browser) swStart(v *swVersion) bool {
-	v.host = b.newHostPage()
+	if v.host = b.newHostPage(); v.host == nil {
+		return false
+	}
 	v.host.requestFilter.Store(v.filter)
 	u, _ := url.Parse(v.scriptURL)
 	ok := make(chan bool, 1)
 	v.host.post(func() {
-		ws := &workerState{page: v.host, url: u, loaderID: newLoaderID(), module: v.module, service: v}
-		// in the worker registry, the host's loop runs its timers
-		ws.register()
+		ws := &workerState{page: v.host, url: u, loaderID: newLoaderID(), workerOptions: workerOptions{module: v.module}, service: v}
+		v.host.worker = ws // (the host's loop runs its timers)
 		c := newContext(v.host, u, []byte("<!DOCTYPE html><html><head></head><body></body></html>"), "text/html", ws.loaderID)
 		c.parseWhole()
 		c.worker = ws
 		ws.ctx = c
-		ws.owner = c
 		v.ctx = c
 		c.setPolicy(v.policy, nil, nil) // security_policy.go
 		c.joinSite(nil, nil)
 		c.install() // worker.js and serviceworker.js shape the global
 		c.realm().SetDynamicImportEnabled(false)
 		if v.module {
-			ws.runModule(string(v.script), u, func(err error) {
-				ok <- err == nil
-			})
+			done := func(err error) { ok <- err == nil }
+			ws.runModule(string(v.script), u, done, done)
 			return
 		}
 		_, err := c.runScriptSource(string(v.script), v.scriptURL)
@@ -421,6 +474,94 @@ func (b *Browser) swEventDone(id int64, ev swEvent) {
 // ---------------------------------------------------------------------------
 // Registration jobs
 
+// A swJob registers, updates or unregisters the service worker of a scope.
+// Those of a scope run one after another, each until its worker is installed:
+// no other one takes the place of a worker that installs (Service Workers
+// "Schedule Job").
+type swJob struct {
+	kind   string // register, update or unregister
+	script string // of register, as the next two
+	module bool
+	uvc    string // updateViaCache
+	run    func(*swJob)
+
+	// the callers, more than one if they ask for the same, and what they get:
+	// a registration's snapshot, or whether there was one to unregister
+	answers []swAnswer
+	settled bool
+	outcome func() any
+	err     error
+}
+
+type swAnswer func(v any, err error)
+
+// swScope is a scope of a storage key.
+type swScope struct{ key, scope string }
+
+func (j *swJob) same(o *swJob) bool {
+	return j.kind == o.kind && j.script == o.script && j.module == o.module && j.uvc == o.uvc
+}
+
+// settle answers the callers, unless they know. (sw.mu is held, so that the
+// answer is in order with the registry's messages.)
+func (j *swJob) settle(outcome func() any, err error) {
+	if j.settled {
+		return
+	}
+	j.settled, j.outcome, j.err = true, outcome, err
+	for _, answer := range j.answers {
+		j.tell(answer)
+	}
+	j.answers = nil
+}
+
+func (j *swJob) tell(answer swAnswer) {
+	if j.err != nil {
+		answer(nil, j.err)
+		return
+	}
+	answer(j.outcome(), nil)
+}
+
+// swSchedule runs a job after those that its scope has. One that asks for the
+// same as the last of them has its answer, as in Chrome also if that one is
+// settled and installs.
+func (b *Browser) swSchedule(at swScope, job *swJob) {
+	b.sw.mu.Lock()
+	defer b.sw.mu.Unlock()
+	b.swInit()
+	list := b.sw.jobs[at]
+	if n := len(list); n > 0 && list[n-1].same(job) {
+		last := list[n-1]
+		if !last.settled {
+			last.answers = append(last.answers, job.answers...)
+			return
+		}
+		for _, answer := range job.answers {
+			last.tell(answer)
+		}
+		return
+	}
+	b.sw.jobs[at] = append(list, job)
+	if len(list) == 0 {
+		go b.swRunJobs(at, job)
+	}
+}
+
+func (b *Browser) swRunJobs(at swScope, job *swJob) {
+	for job != nil {
+		job.run(job)
+		b.sw.mu.Lock()
+		if list := b.sw.jobs[at][1:]; len(list) > 0 && !b.sw.closed {
+			b.sw.jobs[at], job = list, list[0]
+		} else {
+			delete(b.sw.jobs, at)
+			job = nil
+		}
+		b.sw.mu.Unlock()
+	}
+}
+
 // swError is a rejection for register(): a DOMException name (or
 // TypeError) and Chrome's message.
 type swError struct{ name, msg string }
@@ -431,18 +572,30 @@ func isJavaScriptMIME(ct string) bool {
 	return jsMIMEEssence(mimeEssence(ct))
 }
 
-// swRegisterJob registers (or updates) the worker of scope with script,
-// fetched by client: it calls resolved (the job promise, with b.sw.mu held)
-// and returns the
-// registration once its new version is installing (or the existing one when
-// the script did not change), and finishes installing and activating it in
-// the background.
-func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.URL, module bool, uvc string, maxScopeChecked bool, resolved func(*swRegistration)) (*swRegistration, error) {
+// swRegister runs a job that registers (or updates) the worker of scope with
+// script, fetched by client. The job is settled with the registration once its
+// new version is installing (or the existing one when the script did not
+// change), and done when that is installed. It activates in the background.
+func (b *Browser) swRegister(job *swJob, client *Context, key, referrer string, script, scope *url.URL, module bool, uvc string) {
+	v, err := b.swNewVersion(job, client, key, referrer, script, scope, module, uvc)
+	if err != nil {
+		b.sw.mu.Lock()
+		job.settle(nil, err)
+		b.sw.mu.Unlock()
+	}
+	if v != nil {
+		b.swInstall(v)
+	}
+}
+
+// swNewVersion settles the job and returns the version that is to be installed,
+// if there is a new one.
+func (b *Browser) swNewVersion(job *swJob, client *Context, key, referrer string, script, scope *url.URL, module bool, uvc string) (*swVersion, error) {
 	failure := func(name, what string) error {
 		return &swError{name, "Failed to register a ServiceWorker for scope ('" + scope.String() + "') with script ('" + script.String() + "'): " + what}
 	}
 	res, err := client.page.doRequest(context.Background(), resourceRequest{url: script, typ: "Script", loaderID: client.loaderID,
-		referrer: client.url.String(), dest: "serviceworker", mode: "same-origin", initiator: client.url, site: &client.cookies, cache: "no-cache", owner: client,
+		referrer: referrer, dest: "serviceworker", mode: "same-origin", redirect: "error", initiator: client.url, site: &client.cookies, cache: "no-cache", owner: client,
 		headers: http.Header{"Accept": {"*/*"}, "Service-Worker": {"script"}}})
 	if err != nil {
 		return nil, failure("TypeError", "An unknown error occurred when fetching the script.")
@@ -454,7 +607,7 @@ func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.
 		m, _, _ := mime.ParseMediaType(ct)
 		return nil, failure("SecurityError", "The script has an unsupported MIME type ('"+m+"').")
 	}
-	if !maxScopeChecked {
+	if job.kind == "register" { // (or the scope was checked)
 		max := script.ResolveReference(&url.URL{Path: "./"}).Path
 		if a := res.headers.Get("Service-Worker-Allowed"); a != "" {
 			if au, err := script.Parse(a); err == nil {
@@ -468,25 +621,20 @@ func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.
 
 	b.sw.mu.Lock()
 	b.swInit()
-	var reg *swRegistration
-	for _, r := range b.sw.regs {
-		if r.key == key && r.scope == scope.String() && !r.unregistered {
-			reg = r
-		}
-	}
+	reg := b.swRegAt(swScope{key, scope.String()})
 	if reg != nil {
 		reg.updateViaCache = uvc
 		if n := reg.newest(); n != nil && n.scriptURL == script.String() && bytes.Equal(n.script, res.body) {
-			resolved(reg)
+			job.settle(func() any { return b.swSnapshot(reg) }, nil)
 			b.sw.mu.Unlock()
-			return reg, nil // unchanged
+			return nil, nil // unchanged
 		}
 	} else {
 		reg = &swRegistration{id: b.sw.next(), key: key, scope: scope.String(), updateViaCache: uvc, preloadHeader: "true"}
 		b.sw.regs = append(b.sw.regs, reg)
 	}
 	v := &swVersion{id: b.sw.next(), reg: reg, scriptURL: script.String(), script: res.body, module: module, state: "parsed", settled: make(chan struct{}),
-		policy: parseResponsePolicy(script, res.headers), filter: client.page.requestFilter.Load()}
+		policy: parseResponsePolicy(script, res.headers), filter: client.page.tab().requestFilter.Load()}
 	b.sw.versions[v.id] = v
 	b.sw.mu.Unlock()
 
@@ -500,22 +648,34 @@ func (b *Browser) swRegisterJob(client *Context, key string, script, scope *url.
 		return nil, failure("TypeError", "ServiceWorker script evaluation failed")
 	}
 	b.sw.mu.Lock()
-	if old := reg.installing; old != nil {
-		b.swSetState(old, "redundant")
-		b.swTerminate(old)
-	}
 	reg.installing = v
 	b.swSlots(reg)
 	b.swSetState(v, "installing")
-	resolved(reg)
+	job.settle(func() any { return b.swSnapshot(reg) }, nil)
 	b.swNotify(reg.key, "updatefound", float64(reg.id))
 	b.sw.mu.Unlock()
-	go b.swInstall(v)
-	return reg, nil
+	return v, nil
 }
 
-// swInstall fires install, then moves the version to waiting and tries to
-// activate it.
+// swUpdate runs a job that updates a registration with the script it has by then:
+// the jobs before this one can have changed it.
+func (b *Browser) swUpdate(job *swJob, client *Context, reg *swRegistration, referrer string) {
+	b.sw.mu.Lock()
+	n := reg.newest()
+	if n == nil || b.swRegAt(swScope{reg.key, reg.scope}) != reg {
+		job.settle(nil, &swError{"InvalidStateError", "Failed to update a ServiceWorker for scope ('" + reg.scope + "'): The registration is not found."})
+		b.sw.mu.Unlock()
+		return
+	}
+	uvc := reg.updateViaCache
+	b.sw.mu.Unlock()
+	script, _ := url.Parse(n.scriptURL)
+	scope, _ := url.Parse(reg.scope)
+	b.swRegister(job, client, reg.key, referrer, script, scope, n.module, uvc)
+}
+
+// swInstall fires install, then moves the version to waiting. It returns, and
+// the scope's next job can begin, while it tries to activate it.
 func (b *Browser) swInstall(v *swVersion) {
 	ev := b.swDispatch(v, "install", nil, 5*time.Minute)
 	b.sw.mu.Lock()
@@ -526,8 +686,8 @@ func (b *Browser) swInstall(v *swVersion) {
 	}
 	reg.installing = nil
 	if !ev.ok {
+		b.swSlots(reg) // (not installing any more when the event comes, as in Chrome)
 		b.swSetState(v, "redundant")
-		b.swSlots(reg)
 		b.swTerminate(v)
 		if reg.newest() == nil {
 			b.swRemove(reg)
@@ -543,7 +703,7 @@ func (b *Browser) swInstall(v *swVersion) {
 	b.swSlots(reg)
 	b.swSetState(v, "installed")
 	b.sw.mu.Unlock()
-	b.swTryActivate(reg)
+	go b.swTryActivate(reg)
 }
 
 // swTryActivate activates the waiting version when no client uses the
@@ -581,12 +741,21 @@ func (b *Browser) swTryActivate(reg *swRegistration) {
 	b.sw.mu.Unlock()
 }
 
-// swUnregister marks reg unregistered; it goes once no client uses it.
-func (b *Browser) swUnregister(reg *swRegistration) {
+// swUnregister runs a job that marks the registration of a scope unregistered;
+// it goes once no client uses it.
+func (b *Browser) swUnregister(job *swJob, at swScope) {
 	b.sw.mu.Lock()
-	reg.unregistered = true
+	reg := b.swRegAt(at)
+	if reg != nil {
+		reg.unregistered = true
+	}
 	b.sw.mu.Unlock()
-	b.swClear(reg)
+	if reg != nil {
+		b.swClear(reg)
+	}
+	b.sw.mu.Lock()
+	job.settle(func() any { return reg != nil }, nil)
+	b.sw.mu.Unlock()
 }
 
 // swClear removes an unregistered registration nobody uses any more.
@@ -653,7 +822,7 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 	headers := []any{}
 	for k, vs := range r.headers {
 		for _, x := range vs {
-			headers = append(headers, []any{strings.ToLower(k), x})
+			headers = append(headers, []any{strings.ToLower(k), headerByteString(x)})
 		}
 	}
 	var body any
@@ -677,6 +846,15 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 		mode = "no-cors"
 	}
 	dest := r.dest
+	if dest == "empty" {
+		dest = "" // Sec-Fetch-Dest's wire spelling of the empty destination
+	}
+	credentials := "include"
+	if r.ownCookies != "" {
+		credentials = "same-origin"
+	} else if r.noCookie {
+		credentials = "omit"
+	}
 	if dest == "document" || dest == "iframe" || dest == "frame" {
 		mode = "navigate"
 	}
@@ -685,7 +863,7 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 		hs := []any{}
 		for k, vs := range preload.headers {
 			for _, x := range vs {
-				hs = append(hs, []any{strings.ToLower(k), x})
+				hs = append(hs, []any{strings.ToLower(k), headerByteString(x)})
 			}
 		}
 		urls := []any{}
@@ -710,8 +888,10 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 	if r.site != nil && r.site.top {
 		asker = r.site.asker
 	}
-	req := nobj([]string{"url", "method", "headers", "body", "mode", "redirect", "destination", "referrer", "clientId", "resultingClientId", "preload", "asker"},
-		r.url.String(), method, headers, body, mode, redirect, dest, r.referrer, clientID, resultingClientID, pre, asker)
+	req := nobj([]string{"url", "method", "headers", "body", "mode", "redirect", "destination", "referrer", "referrerPolicy",
+		"credentials", "cache", "isReloadNavigation", "isHistoryNavigation", "clientId", "resultingClientId", "preload", "asker"},
+		r.url.String(), method, headers, body, mode, redirect, dest, r.referrer, r.referrerPolicy,
+		credentials, r.cache, r.navigationType == "reload", r.navigationType == "back_forward", clientID, resultingClientID, pre, asker)
 	ev := b.swDispatch(v, "fetch", req, b.opts.NavigationTimeout)
 	if !ev.ok {
 		return nil, true, &swError{"TypeError", "Failed to fetch"}
@@ -721,10 +901,19 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 	}
 	parts := nget(ev.resp, "parts")
 	typ := nstr(nget(parts, "type"))
-	if typ == "error" || (mode == "navigate" && typ == "opaque") {
+	redirected, _ := nget(parts, "redirected").(bool)
+	// Fetch's HTTP fetch checks the response type at the service worker
+	// boundary. The worker's own fetch already filtered a network response.
+	if typ == "error" || mode == "same-origin" && typ == "cors" ||
+		mode != "no-cors" && typ == "opaque" || redirect != "manual" && typ == "opaqueredirect" ||
+		redirect != "follow" && redirected {
 		return nil, true, &swError{"TypeError", "Failed to fetch"}
 	}
-	res := &resourceResponse{url: r.url, workerType: typ, status: int(nnum(nget(parts, "status"))), statusText: nstr(nget(parts, "statusText")), headers: http.Header{}}
+	if typ == "default" {
+		typ = "basic"
+	}
+	res := &resourceResponse{url: r.url, workerType: typ, redirected: redirected, decoded: true,
+		status: int(nnum(nget(parts, "status"))), statusText: headerBytes(nstr(nget(parts, "statusText"))), headers: http.Header{}}
 	if s := nstr(nget(parts, "url")); s != "" {
 		if u, err := url.Parse(s); err == nil {
 			res.url = u
@@ -732,7 +921,7 @@ func (b *Browser) swFetch(v *swVersion, r resourceRequest, clientID, resultingCl
 	}
 	for _, h := range nlist(nget(parts, "headers")) {
 		if kv := nlist(h); len(kv) == 2 {
-			res.headers.Add(nstr(kv[0]), nstr(kv[1]))
+			res.headers.Add(nstr(kv[0]), headerBytes(nstr(kv[1])))
 		}
 	}
 	if b, ok := nget(ev.resp, "bytes").([]byte); ok {

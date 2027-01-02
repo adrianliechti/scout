@@ -154,6 +154,15 @@ type scriptRequest struct {
 	cors         string
 	dest         string
 	ref          navigationReferrer
+	// outside is the realm that made the worker whose module's static
+	// imports these are: they are its requests (worker.go).
+	outside *Context
+}
+
+// runs reports whether the response is JavaScript to run: a script, or a
+// module that a worker's first one imports.
+func (r scriptRequest) runs() bool {
+	return r.dest == "script" || r.dest == "worker" || r.dest == "sharedworker"
 }
 
 func (c *Context) scriptRequest(n *html.Node, kind scriptKind) scriptRequest {
@@ -169,7 +178,13 @@ func (r scriptRequest) subject() cspSubject {
 }
 
 func (c *Context) scriptAllowed(u *url.URL, r scriptRequest, report bool) bool {
-	return (r.dest == "style" || !c.sandboxed(sandboxScripts)) && c.cspAllows(r.subject(), c.upgraded(u), report)
+	if r.dest != "style" && c.sandboxed(sandboxScripts) {
+		return false
+	}
+	if r.outside != nil {
+		c = r.outside
+	}
+	return c.cspAllows(r.subject(), c.upgraded(u), report)
 }
 
 // refusedScript is the fetch of a script that is not made.
@@ -258,14 +273,14 @@ func (c *Context) startFetch(u *url.URL, r scriptRequest) *scriptFetch {
 	requests := c.resourceStarted()
 	cors := r.cors
 	req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID, referrer: referrerFor(r.ref.policy, r.ref.source, u),
-		dest: r.dest, mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c, csp: r.subject()}
+		dest: r.dest, mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c, owner: r.outside, csp: r.subject()}
 	if cors != "" {
 		c.corsRequest(&req, cors)
 		c.elementCORS(&req)
 	}
 	c.bindBlob(&req)
 	ctx, untrack := c.stoppableLoad() // window.stop() aborts it (navigation.go)
-	origin := c.origin()
+	origin := c.requestOrigin(&req)
 	fetch := func() {
 		defer func() {
 			close(f.done)
@@ -289,7 +304,7 @@ func (c *Context) startFetch(u *url.URL, r scriptRequest) *scriptFetch {
 		if f.err != nil {
 			return
 		}
-		if r.dest == "script" {
+		if r.runs() {
 			if why := scriptResponseBlocked(res.headers, res.body, f.muted); why != "" {
 				f.err = errors.New(why)
 				return
@@ -307,7 +322,7 @@ func (c *Context) startFetch(u *url.URL, r scriptRequest) *scriptFetch {
 		}
 		f.setBody(res.body, res.headers.Get("Content-Type")) // encoding.go
 		f.url = res.url
-		if r.kind != scriptNone && r.dest == "script" && len(f.src) >= 128<<10 && len(f.src) <= 16<<20 && ctx.Err() == nil {
+		if r.kind != scriptNone && r.runs() && len(f.src) >= 128<<10 && len(f.src) <= 16<<20 && ctx.Err() == nil {
 			select {
 			case preparingScripts <- struct{}{}:
 				defer func() { <-preparingScripts }()
@@ -357,14 +372,17 @@ func (c *Context) resolveAgainst(ref string, base *url.URL) (*url.URL, error) {
 		}, ref)
 	}
 	r, err := url.Parse(ref)
-	if err != nil {
-		// Go rejects some input the WHATWG parser accepts.
+	if err != nil || rawQuery(r.RawQuery) && (httpScheme(r.Scheme) || r.Scheme == "" && httpScheme(base.Scheme)) {
+		// Go rejects some input the WHATWG parser accepts, and leaves what
+		// a query may not have as it is, such as spaces.
 		if b, berr := whatwgParse(base.String(), nil); berr == nil {
 			if w, werr := whatwgParseEnc(ref, b, c.urlEncoding()); werr == nil {
 				return w.toNetURL(), nil
 			}
 		}
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
 	}
 	u := base.ResolveReference(r)
 	// The fragment is always the reference's: Go keeps the base's for "#"
@@ -372,6 +390,8 @@ func (c *Context) resolveAgainst(ref string, base *url.URL) (*url.URL, error) {
 	u.Fragment, u.RawFragment = r.Fragment, r.RawFragment
 	return u, nil
 }
+
+func httpScheme(s string) bool { return s == "http" || s == "https" || s == "ws" || s == "wss" }
 
 // resolveNav resolves a navigation URL (location setters, window.open):
 // it fails, like the WHATWG parser, on input that isn't a valid URL even
@@ -490,7 +510,7 @@ func (c *Context) scriptOptions(nonce, cors string) scriptOptions {
 	if len(c.cspList()) == 0 {
 		nonce = ""
 	}
-	return scriptOptions{nonce: nonce, credentials: cors == "use-credentials"}
+	return scriptOptions{nonce: nonce, credentials: cors == "use-credentials", omit: cors == "omit"}
 }
 
 func (c *Context) newScriptRun(n *html.Node, kind scriptKind) *scriptRun {

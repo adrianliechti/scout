@@ -752,6 +752,9 @@ func encEncodeNCR(s, name string) []byte {
 // urlEncoding is the document's encoding as URL parsing uses it for
 // queries ("get an output encoding"), "" for UTF-8.
 func (c *Context) urlEncoding() string {
+	if c.worker != nil {
+		return "" // (the document that its realm has here is no page's)
+	}
 	switch c.charset {
 	case "", encUTF8, "UTF-16LE", "UTF-16BE", "replacement":
 		return ""

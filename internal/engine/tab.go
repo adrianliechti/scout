@@ -48,8 +48,9 @@ type View interface {
 	// right-clicked, where the page let the contextmenu event through. The
 	// menu waits for the user; the view does not.
 	ShowContextMenu(m ContextMenu)
-	// SetClipboard writes the representations of one clipboard item.
-	SetClipboard(item browser.ClipboardItem)
+	// SetClipboard writes the representations of one clipboard item
+	// on the page's event loop (browser.Page.SetClipboardWriter).
+	SetClipboard(item browser.ClipboardItem) error
 	// DevToolsMessages gives the web inspector's frontend the
 	// Inspector's messages: a JSON array of them.
 	DevToolsMessages(messages []byte)
@@ -276,6 +277,7 @@ func NewTabFrom(b *browser.Browser, view View, window browser.Window, width, hei
 	t.page.SetDeviceScaleFactor(scale)
 	t.page.SetWindow(window)
 	t.page.SetPrefersDark(dark)
+	t.page.SetClipboardWriter(view.SetClipboard)
 	t.page.ShowPopups(true)
 	t.page.SetSandbox(open.Sandbox)
 	if h, ok := view.(browser.MediaHost); ok {
@@ -731,7 +733,6 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 			}
 			return
 		}
-		var item browser.ClipboardItem
 		var preventPaste, stop bool
 		var history int
 		if !t.do(func(c *browser.Context) {
@@ -762,9 +763,9 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 			if k.Modifiers == 2 || k.Modifiers == 4 {
 				switch k.Key {
 				case "c", "C":
-					item = c.Copy()
+					c.Copy()
 				case "x", "X":
-					item = c.Cut()
+					c.Cut()
 				}
 			}
 		}) {
@@ -776,9 +777,6 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 		}
 		if history != 0 {
 			t.page.GoHistory(history)
-		}
-		if item != nil {
-			t.view.SetClipboard(item)
 		}
 	})
 }
@@ -804,17 +802,8 @@ func (t *Tab) Paste(read func() browser.ClipboardItem) {
 }
 
 // Copy and Cut handle the window's Edit menu independently of shortcuts.
-func (t *Tab) Copy() { t.clipboardCommand((*browser.Context).Copy) }
-func (t *Tab) Cut()  { t.clipboardCommand((*browser.Context).Cut) }
-
-func (t *Tab) clipboardCommand(command func(*browser.Context) browser.ClipboardItem) {
-	t.post(func() {
-		var item browser.ClipboardItem
-		if t.do(func(c *browser.Context) { item = command(c) }) && item != nil {
-			t.view.SetClipboard(item)
-		}
-	})
-}
+func (t *Tab) Copy() { t.post(func() { t.do(func(c *browser.Context) { c.Copy() }) }) }
+func (t *Tab) Cut()  { t.post(func() { t.do(func(c *browser.Context) { c.Cut() }) }) }
 
 // Undo takes back the last edit of a field or editable content, and Redo
 // does it again.

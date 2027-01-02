@@ -1751,8 +1751,8 @@ func (c *Context) setEventHandler(t *js.Object, typ string, v js.Value) {
 		m = map[string]js.Value{}
 		c.handlerProps.Set(t, m)
 	}
-	if _, ok := assertFunction(v); !ok {
-		v = js.Undefined // non-callable values (objects too) are dropped
+	if v.Object() == nil {
+		v = js.Undefined // (an object that can't be called is kept, and does nothing)
 	}
 	if v.IsUndefined() {
 		c.deactivateHandler(t, typ)

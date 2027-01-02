@@ -1004,7 +1004,8 @@
   Object.defineProperty(ReadableStreamAsyncIteratorPrototype, Symbol.toStringTag, { value: 'ReadableStream AsyncIterator', configurable: true });
 
   // ------------------------------------------------------------ tee
-  function readableStreamTee(s) {
+  const cloneChunk = G.structuredClone;
+  function readableStreamTee(s, cloneForBranch2 = false) {
     if (isLocked(s)) throw typeError("Failed to execute 'tee' on 'ReadableStream': Cannot tee a stream that already has a reader");
     const bytes = s.controller.kind === 'RBSC';
     const reader = acquireDefaultReader(s);
@@ -1031,6 +1032,14 @@
           readAgain = false;
           let chunk1 = chunk, chunk2 = chunk;
           if (bytes && !canceled1 && !canceled2) chunk2 = new Uint8Array(chunk);
+          if (cloneForBranch2 && !bytes && !canceled2) {
+            try { chunk2 = cloneChunk(chunk); } catch (e) {
+              rsdcError(branch1.controller, e);
+              rsdcError(branch2.controller, e);
+              cancelPromise.resolve(readableStreamCancel(s, e));
+              return;
+            }
+          }
           if (!canceled1) enqueue(branch1, chunk1);
           if (!canceled2) enqueue(branch2, chunk2);
           reading = false;
@@ -1945,6 +1954,35 @@
   };
   define(N, 'streamReadAllBytesCb', readAllBytesCb);
   define(N, 'streamReadAllBytes', (x) => new Promise((resolve, reject) => readAllBytesCb(x, resolve, reject)));
-  // tee() for platform code (Request/Response clone).
-  define(N, 'streamTee', (x) => readableStreamTee(rs(x)).map((b) => b.pub));
+  // Fetch clones the chunks for the second branch, unlike public tee().
+  define(N, 'streamTee', (x) => readableStreamTee(rs(x), true).map((b) => b.pub));
+  // A Request constructed from another Request proxies its body through
+  // an identity transform, disturbing and locking the source immediately.
+  define(N, 'streamProxy', (x) => {
+    const t = createPlatformTransform((c, chunk) => tsdcEnqueue(c, chunk), noop);
+    setHandled(readableStreamPipeTo(rs(x), t.writable, false, false, false, undefined));
+    return t.readable.pub;
+  });
+  define(N, 'streamCancel', (x, reason) => setHandled(readableStreamCancel(rs(x), reason)));
+  // A Fetch body backed by bytes supports both default and BYOB readers.
+  define(N, 'bodyByteStream', (start, pull, cancel) => {
+    const s = createReadableByteStream(noop, () => {
+      if (pull) pull(controller);
+      return resolvedWith(undefined);
+    }, () => {
+      if (cancel) cancel();
+      return resolvedWith(undefined);
+    });
+    const c = s.controller;
+    const controller = {
+      enqueue(chunk) { if (chunk.length) rbscEnqueue(c, chunk); },
+      error(reason) { rbscError(c, reason); },
+      close() {
+        rbscClose(c);
+        if (c.pendingPullIntos.length > 0) rbscRespondInternal(c, 0);
+      },
+    };
+    start(controller);
+    return s.pub;
+  });
 })

@@ -66,7 +66,8 @@ type Context struct {
 	kept            map[string]js.Value      // the globals lazy files read (platformfiles.go)
 	resources       *resourceTimings         // perf.go
 	timingMarks     []timingMark             // perf_nav.go
-	isolated        bool                     // cross-origin isolated: SharedArrayBuffer (window_surface.go)
+	isolatedGroup   bool                     // its browsing context group is cross-origin isolated: it has SharedArrayBuffer
+	isolated        bool                     // so is the realm, which may then share its memory (shared_memory.go)
 	thrower         callable
 	docBuiltins     map[string]bool // names on HTMLDocument.prototype's chain (doc_named.go)
 	validityObjs    nodeMap[*js.Object]
@@ -1180,10 +1181,12 @@ func (c *Context) guard(fn func() (js.Value, error)) (v js.Value, err error) {
 	}
 	if p.jsDepth == 0 {
 		p.turn++
-		c.rt.SetDeadline(time.Now().Add(p.b.opts.ScriptTimeout))
+		if p.of == nil { // (a worker may run, or wait, for as long as it likes)
+			c.rt.SetDeadline(time.Now().Add(p.b.opts.ScriptTimeout))
+		}
 		p.js.running.Store(c.rt)
 		if p.js.frozen.Load() { // frozen meanwhile: stop at once
-			c.rt.Interrupt("page frozen")
+			c.rt.Interrupt(p.whyFrozen())
 		}
 	}
 	p.jsDepth++

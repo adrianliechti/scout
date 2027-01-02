@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
@@ -81,6 +82,7 @@ type Inspector struct {
 	// the console
 	msgs            []*consoleMessage
 	msgSeq          int64
+	groupSeq        int64 // the last message that has objects
 	preserveConsole bool
 
 	// the network
@@ -443,6 +445,37 @@ func (in *Inspector) onPage(fn func(c *browser.Context) error) error {
 	return err
 }
 
+// workerPatience is how long the frontend waits for a worker's event loop: a
+// worker may run without an end, or wait for another one.
+const workerPatience = time.Second
+
+// onLoop runs fn on the event loop of the object: the page's, or that of the
+// worker it is from.
+func (o *objRef) onLoop(in *Inspector, fn func() error) error {
+	var taken atomic.Bool // by the loop, or by who gave up
+	done := make(chan error, 1)
+	go func() {
+		err := errGone
+		_ = o.ctx.Page().Do(func(*browser.Context) {
+			if taken.CompareAndSwap(false, true) && !o.ctx.Disposed() {
+				err = fn()
+			}
+		})
+		done <- err
+	}()
+	if o.ctx.Page() != in.page {
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(workerPatience):
+			if taken.CompareAndSwap(false, true) {
+				return errors.New("the worker is busy")
+			}
+		}
+	}
+	return <-done
+}
+
 func init() {
 	methods["Inspector.enable"] = func(f *Frontend, r *request) (any, error) {
 		in := f.in
@@ -498,8 +531,8 @@ func ms(t time.Time) float64 {
 // ---------------------------------------------------------------------------
 // Page events
 
-// onEvent records a page event. It runs on the page's event loop or a
-// network goroutine, and must not block or call Page.Do.
+// onEvent records a page event. It runs on the page's event loop, one of its
+// workers' or a network goroutine, and must not block or call Page.Do.
 func (in *Inspector) onEvent(ev browser.Event) {
 	switch e := ev.(type) {
 	case browser.ContextCreatedEvent:
@@ -556,6 +589,9 @@ func (in *Inspector) contextDestroyed(c *browser.Context) {
 		}
 	}
 	in.mu.Unlock()
+	if c.Page() != in.page {
+		return // a worker's
+	}
 	if f := in.frontend(); f != nil {
 		f.dom.contextDestroyed(c)
 	}

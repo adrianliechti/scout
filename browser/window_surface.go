@@ -23,11 +23,11 @@ var esGlobals = map[string]bool{
 // interface (WebIDL §3.7.2): its attributes and operations are enumerable
 // own properties, while interface objects (Event, webkitURL), namespaces
 // (CSS, console) and the ECMAScript globals are not. It also takes away
-// SharedArrayBuffer unless the realm is cross-origin isolated, as
-// browsers do since Spectre.
+// SharedArrayBuffer outside cross-origin isolated browsing context groups,
+// as browsers do since Spectre.
 func (c *Context) arrangeGlobal() {
 	g := c.window()
-	if !c.isolated {
+	if !c.isolatedGroup {
 		_ = g.Delete("SharedArrayBuffer")
 	}
 	// Keys Chrome's table lacks (chromesurface.txt): WebIDL members of

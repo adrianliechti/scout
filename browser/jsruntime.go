@@ -7,11 +7,12 @@ import (
 
 // The page's JavaScript agent.
 //
-// Every document, frame, popup and worker of a page has its own realm
+// Every document, frame and popup of a page has its own realm
 // (Context.realm), and all of them share one js.Runtime: they run on the
 // page's event loop, so objects pass between realms directly (no
 // membrane). Runtime-wide hooks find the realm's Context through
-// Realm.Data.
+// Realm.Data. A worker has a page, and so a runtime, of its own
+// (worker_page.go).
 
 // jsRuntime returns the page's runtime, creating it on first use.
 func (p *Page) jsRuntime() *js.Runtime {
@@ -50,6 +51,7 @@ func (p *Page) jsRuntime() *js.Runtime {
 		}
 		return nil
 	})
+	rt.SetWake(func() { p.post(func() {}) }) // the microtasks run after it
 	p.rt = rt
 	return rt
 }
@@ -78,7 +80,7 @@ func (p *Page) currentContext() *Context {
 			return p.fx.realms[n-1]
 		}
 	}
-	return p.ctx
+	return p.mainContext()
 }
 
 // nodeOfObj returns the node behind a node wrapper of any realm of the

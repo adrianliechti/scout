@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -343,6 +344,50 @@ func TestConsole(t *testing.T) {
 	tf.event("Console.cleared", nil)
 	tf.mustCall("Console.evaluate", map[string]any{"expression": "console.log('after')"}, nil)
 	tf.event("Console.messageAdded", func(p jsontext.Value) bool { return strings.Contains(string(p), `"text":"after"`) })
+}
+
+// A worker's values are read on its own event loop.
+func TestConsoleOfWorker(t *testing.T) {
+	_, _, in := openPage(t, testServer(t).URL, Options{})
+	tf := connect(t, in)
+	var res struct{ Result, Exception *remoteObject }
+	tf.mustCall("Console.evaluate", map[string]any{"expression": `globalThis.w = new Worker(URL.createObjectURL(new Blob([
+		"const o = {n: 1, list: [1, 2], get late() { return this.n + 1 }}; console.log('of the worker', o); onmessage = () => { for (;;); }"]))); 0`}, &res)
+	r := waitFor(t, tf, "the worker's message", func(r enableResult) bool {
+		return slices.ContainsFunc(r.Console, func(m consoleMessage) bool { return strings.HasPrefix(m.Text, "of the worker") })
+	})
+	var o *remoteObject
+	for _, m := range r.Console {
+		if strings.HasPrefix(m.Text, "of the worker") {
+			o = m.Args[1]
+		}
+	}
+	var props struct{ Properties []property }
+	tf.mustCall("Runtime.getProperties", map[string]any{"objectId": o.ObjectID}, &props)
+	var names []string
+	for _, p := range props.Properties {
+		names = append(names, p.Name)
+	}
+	if got := strings.Join(names, " "); got != "n list late [[Prototype]]" {
+		t.Errorf("properties %s", got)
+	}
+	tf.mustCall("Runtime.invokeGetter", map[string]any{"objectId": o.ObjectID, "name": "late"}, &res)
+	if res.Result == nil || res.Result.Description != "2" {
+		t.Errorf("getter: %+v", res.Result)
+	}
+
+	// One that is busy doesn't hold up the frontend, and one that is gone
+	// takes its values along.
+	tf.mustCall("Console.evaluate", map[string]any{"expression": `w.postMessage(0)`}, &res)
+	time.Sleep(50 * time.Millisecond)
+	if err := tf.call("Runtime.getProperties", map[string]any{"objectId": o.ObjectID}, nil); err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Errorf("properties of a busy worker's object: %v", err)
+	}
+	tf.mustCall("Console.evaluate", map[string]any{"expression": `w.terminate()`}, &res)
+	time.Sleep(50 * time.Millisecond)
+	if err := tf.call("Runtime.getProperties", map[string]any{"objectId": o.ObjectID}, nil); err == nil || !strings.Contains(err.Error(), "gone") {
+		t.Errorf("properties of an ended worker's object: %v", err)
+	}
 }
 
 func TestNetwork(t *testing.T) {

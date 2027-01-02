@@ -107,6 +107,7 @@ func (m *Context) newWorld(name string, hidden bool) *Context {
 		page:           m.page,
 		worldName:      name,
 		mainWorld:      m,
+		isolatedGroup:  m.isolatedGroup,
 		isolated:       m.isolated,
 		classesIfMade:  map[string]*class{},
 		timerMap:       map[int]*jsTimer{},

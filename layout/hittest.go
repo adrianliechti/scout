@@ -521,6 +521,9 @@ func (pb *plBuilder) box(b *Box) {
 	for i := range max(1, len(b.Pieces())) {
 		pb.emit(ItemBox, b, i)
 	}
+	if tickBox(b) {
+		pb.emit(ItemReplaced, b, 0) // native check mark underneath any generated content
+	}
 }
 
 // blocks emits the backgrounds of in-flow block-level descendants.

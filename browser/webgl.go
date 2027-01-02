@@ -191,7 +191,7 @@ func (c *Context) newGL(canvas js.Value, s *cvSurface, v2 bool, a webgl.Attribut
 	}
 	g.Later = func(f func()) { c.queueTask(0, f) }
 	g.Hung = func() { g.lostNow(true) }
-	if s.node != nil {
+	if s.node != nil || s.screen != nil {
 		g.Changed = func() {
 			g.use()
 			c.gl.drawn = append(c.gl.drawn, g)
@@ -258,7 +258,7 @@ func (c *Context) endGLFrame() {
 func (g *glContext) endFrame() {
 	defer g.guard()
 	g.surface.changed()
-	if n := g.surface.node; g.c.isConnected(n) { // (others aren't shown, and keep what they have)
+	if s := g.surface; s.screen != nil || g.c.isConnected(s.node) { // (others aren't shown, and keep what they have)
 		g.EndFrame()
 		if g.watched {
 			g.Start()

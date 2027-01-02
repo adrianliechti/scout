@@ -20,11 +20,19 @@ func (p *Page) SetTimeZone(name string) error {
 		loc = l
 	}
 	return p.Do(func(*Context) {
+		p.cfgMu.Lock()
 		p.timeZone = loc
-		if p.rt != nil {
-			p.rt.SetTimeZone(p.zone())
-		}
+		p.cfgMu.Unlock()
+		p.takeZone()
+		p.eachWorker(func(w *Page) { w.post(w.takeZone) })
 	})
+}
+
+// takeZone gives the page's scripts its time zone.
+func (p *Page) takeZone() {
+	if p.rt != nil {
+		p.rt.SetTimeZone(p.zone())
+	}
 }
 
 // TimeZone returns the identifier of the time zone the page sees.
@@ -37,8 +45,12 @@ func (p *Page) TimeZone() string {
 // zone is the page's time zone: the emulated one, else Options.TimeZone,
 // else nil (the host's).
 func (p *Page) zone() *time.Location {
-	if p.timeZone != nil {
-		return p.timeZone
+	p = p.tab()
+	p.cfgMu.Lock()
+	zone := p.timeZone
+	p.cfgMu.Unlock()
+	if zone != nil {
+		return zone
 	}
 	if p.b.opts.TimeZone != "" {
 		if l, err := loadZone(p.b.opts.TimeZone); err == nil {

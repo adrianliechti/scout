@@ -98,7 +98,7 @@ func (re *Realm) RunScript(name, src string) (v Value, err error) {
 	var fc *funcCode
 	r.inRealm(re.in(), func() { fc, err = r.compileScript(name, src, false) })
 	if err != nil {
-		return Undefined, err
+		return Undefined, notRun(err)
 	}
 	err = r.enter(re.in(), func() { v = r.runProgramCode(fc, r.globalThis()) })
 	return v, err
@@ -113,7 +113,7 @@ func (re *Realm) RunScriptAt(name, src string, line, col int) (v Value, err erro
 	var fc *funcCode
 	r.inRealm(re.in(), func() { fc, err = r.compileScriptAt(name, src, max(line-1, 0), max(col-1, 0), false) })
 	if err != nil {
-		return Undefined, err
+		return Undefined, notRun(err)
 	}
 	err = r.enter(re.in(), func() { v = r.runProgramCode(fc, r.globalThis()) })
 	return v, err

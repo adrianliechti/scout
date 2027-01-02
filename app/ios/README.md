@@ -7,6 +7,8 @@ page tiles independently of the page's event loop. Scout handles nested
 scroll areas and sites that intercept wheel events. The session lives in
 memory. There are no saved tabs, downloads or browser extensions.
 
+Tap a website's copy button to copy plain text to the system clipboard.
+
 On a [certificate warning](../desktop/README.md#certificate-warnings),
 **Accept until Scout quits** allows the displayed certificate for this
 host and port for the session. An orange shield in the address bar marks

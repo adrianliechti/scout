@@ -704,10 +704,9 @@ func requestCookies(ctx context.Context, u *url.URL) (site *cookieSite, omit boo
 // sameOriginCookies has a request made by a document of an origin send
 // cookies to that alone (credentials mode "same-origin").
 func (r *resourceRequest) sameOriginCookies(origin string) {
+	r.ownCookies = origin // keep the credentials mode for a service worker
 	if urlOrigin(r.url) != origin {
 		r.noCookie = true
-	} else {
-		r.ownCookies = origin
 	}
 }
 

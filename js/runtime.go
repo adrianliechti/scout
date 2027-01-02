@@ -41,6 +41,19 @@ type Exception struct {
 	r     *Runtime
 	val   Value
 	goErr error // Go error returned by a host function, if any
+	unrun bool
+}
+
+// NotRun reports whether e is why a script given to RunScript, RunScriptAt or
+// RunScriptWithBase did not compile: it says nothing of what one does.
+func (e *Exception) NotRun() bool { return e.unrun }
+
+// notRun marks the error of a script that did not compile.
+func notRun(err error) error {
+	if e, ok := err.(*Exception); ok {
+		e.unrun = true
+	}
+	return err
 }
 
 // Value returns the thrown JavaScript value.
@@ -207,7 +220,8 @@ type Runtime struct {
 	jobs        jobQueue
 	inJobs      bool
 	interrupted atomic.Bool
-	canBlock    bool // [[CanBlock]]: Atomics.wait may block (SetCanBlock)
+	canBlock    bool                   // [[CanBlock]]: Atomics.wait may block (SetCanBlock)
+	blocked     atomic.Pointer[waiter] // what it blocks in
 	interruptV  atomic.Value
 	startTime   time.Time
 	apiDepth    int // nesting of embedder calls into JavaScript
@@ -344,6 +358,7 @@ type realm struct {
 	arrayBufferCtor, sharedArrayBufferCtor                           *Object
 	disposableStackProto, asyncDisposableStackProto                  *Object
 	callSiteProto, domExceptionProto, domExceptionCtor               *Object
+	domExceptionClasses                                              map[string]*Object // SetDOMExceptionClass
 	evalFn                                                           *Object
 	throwTypeErrorFn                                                 *Object
 	objectProtoToString, errorProtoToString                          *Object // for noSideEffectsToString
@@ -1223,6 +1238,12 @@ type interruptBox struct{ v any }
 func (r *Runtime) Interrupt(v any) {
 	r.interruptV.Store(interruptBox{v})
 	r.interrupted.Store(true)
+	if w := r.blocked.Load(); w != nil {
+		select {
+		case w.stop <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // InterruptPending reports whether an interrupt has been requested. Workers
@@ -1714,15 +1735,30 @@ func (q *jobQueue) pop() job {
 // runtimeInbox holds work posted from other goroutines (Atomics.waitAsync
 // notifications and timeouts); the job loop moves it to the job queue.
 type runtimeInbox struct {
-	mu  sync.Mutex
-	fns []job
+	mu   sync.Mutex
+	fns  []job
+	wake func()
+}
+
+// SetWake has the runtime call fn when Atomics.waitAsync settles a promise
+// from another goroutine: jobs are pending then, and the embedder should run
+// them soon (RunJobs). fn runs on that goroutine and must not wait for
+// anything.
+func (r *Runtime) SetWake(fn func()) {
+	r.inbox.mu.Lock()
+	r.inbox.wake = fn
+	r.inbox.mu.Unlock()
 }
 
 // post queues fn as a job of realm re; safe from any goroutine.
 func (r *Runtime) post(re *realm, fn func()) {
 	r.inbox.mu.Lock()
 	r.inbox.fns = append(r.inbox.fns, funcJob(re, fn))
+	wake := r.inbox.wake
 	r.inbox.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
 }
 
 func (r *Runtime) inboxPending() bool {

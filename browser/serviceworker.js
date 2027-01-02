@@ -25,8 +25,9 @@
   };
   const handlers = (proto, names) => { if (N.defineEventHandler) for (const n of names) N.defineEventHandler(proto, n); };
   const fire = (target, ev) => (N.dispatchTrusted ? N.dispatchTrusted(target, ev) : target.dispatchEvent(ev));
-  const encode = (v) => N.storableEncode(structuredClone(v));
-  const decode = (d) => N.storableDecode(d);
+  // (worker.js: a message's record, and its { value, ports })
+  const encode = (v, transfer) => N.encodeMessage(v, N.transferArg(transfer));
+  const decode = N.decodeMessage;
   const required = (n, got, method, iface) => {
     if (got < n) throw new TypeError(`Failed to execute '${method}' on '${iface}': ${n} argument${n > 1 ? 's' : ''} required, but only ${got} present.`);
   };
@@ -80,15 +81,14 @@
   members(ServiceWorker.prototype, {
     get scriptURL() { return swOf(this).scriptURL; },
     get state() { return swOf(this).state; },
-    postMessage(message) {
+    postMessage(message, transfer = undefined) {
       const s = swOf(this);
       required(1, arguments.length, 'postMessage', 'ServiceWorker');
       if (typeof N.swDetached === 'function' && N.swDetached()) {
         throw new DOMException_("Failed to execute 'postMessage' on 'ServiceWorker': Failed to post a message: No associated provider is available.", 'InvalidStateError');
       }
-      if (s.state === 'redundant') return;
-      const data = encode(message);
-      if (typeof N.swPostToWorker === 'function') N.swPostToWorker(s.id, data);
+      const data = encode(message, transfer);
+      if (s.state !== 'redundant') N.swPostToWorker(s.id, data);
     },
   });
   handlers(ServiceWorker.prototype, ['statechange', 'error']);
@@ -159,7 +159,7 @@
     unregister() {
       const g = rgOf(this);
       if (typeof N.swUnregister !== 'function') return Promise.resolve(false);
-      return N.swUnregister(g.id);
+      return N.swUnregister(g.scope);
     },
     update() {
       const g = rgOf(this);
@@ -303,10 +303,10 @@
         case 'controllerchange': fire(container, new Event_('controllerchange')); checkReady(); break;
         case 'ready': checkReady(); break;
         case 'message': {
-          let data;
-          try { data = decode(a); } catch (e) { deliver(new MessageEvent_('messageerror', { origin: c, source: workerOf(b) })); break; }
-          const ev = new MessageEvent_('message', { data, origin: c, source: workerOf(b) });
-          if (data === undefined && N.setMessageData) N.setMessageData(ev, undefined);
+          let m;
+          try { m = decode(a); } catch (e) { deliver(new MessageEvent_('messageerror', { origin: c, source: workerOf(b) })); break; }
+          const ev = new MessageEvent_('message', { data: m.value, ports: m.ports, origin: c, source: workerOf(b) });
+          if (m.value === undefined && N.setMessageData) N.setMessageData(ev, undefined);
           deliver(ev);
           break;
         }
@@ -411,10 +411,10 @@
     get id() { return clOf(this).id; },
     get type() { return clOf(this).type; },
     get frameType() { return clOf(this).frameType; },
-    postMessage(message) {
+    postMessage(message, transfer = undefined) {
       const c = clOf(this);
       required(1, arguments.length, 'postMessage', 'Client');
-      N.swClientPost(c.id, encode(message));
+      N.swClientPost(c.id, encode(message, transfer));
     },
   });
   tag(Client, 'Client');
@@ -473,6 +473,16 @@
     'backgroundfetchclick', 'canmakepayment', 'paymentrequest', 'abortpayment']);
 
   // ---------------------------------------------------------------- dispatch
+  // The service worker that sent a message: maybe one of another registration,
+  // whose state is as of its last message.
+  const senderOf = (w) => {
+    const known = workerOf(w.id);
+    if (known) return known;
+    const s = new ServiceWorker(KEY);
+    SW.set(s, { id: w.id, scriptURL: w.scriptURL, state: w.state, stamp: 0 });
+    workers.set(w.id, s);
+    return s;
+  };
   // An event from the browser: the outcome goes back once its lifetime
   // promises settle (N.swDone(id, ok, response)).
   const settle = (x) => Promise.allSettled(x.promises).then(async (rs) => {
@@ -480,7 +490,7 @@
     if (x.promises.length > rs.length) return settle(x);
     return rs.every((r) => r.status === 'fulfilled');
   });
-  N.swDispatch = (kind, id, payload) => {
+  N.swDispatch = (kind, id, payload, message) => {
     if (kind === 'statechange') { onStateChange(payload.id, payload.state); return; }
     let ev;
     switch (kind) {
@@ -494,13 +504,14 @@
         break;
       }
       case 'message': {
-        let data;
-        try { data = decode(payload.data); } catch (e) {
-          ev = new ExtendableMessageEvent('messageerror', { origin: payload.origin, source: clientOf(payload.client) });
+        const origin = payload.origin, source = payload.worker ? senderOf(payload.worker) : clientOf(payload.client);
+        let m;
+        try { m = decode(message); } catch (e) {
+          ev = new ExtendableMessageEvent('messageerror', { origin, source });
           break;
         }
-        ev = new ExtendableMessageEvent('message', { data, origin: payload.origin, source: clientOf(payload.client) });
-        emOf(ev).data = data;
+        ev = new ExtendableMessageEvent('message', { data: m.value, origin, source, ports: m.ports });
+        emOf(ev).data = m.value;
         break;
       }
       default: return;

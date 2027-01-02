@@ -70,6 +70,15 @@ func (b *Browser) SetClipboard(text string) {
 // Text uses UTF-8. Binary values, such as image/png, are raw bytes.
 type ClipboardItem map[string][]byte
 
+// SetClipboardWriter connects copies and cuts to the window's clipboard.
+// The writer runs on the page's event loop after Hooks.Copy. It must return
+// promptly and must not modify the item or call back into the page. An error
+// prevents the copy and any cut. With a nil writer only the browser's own
+// clipboard is used, as in automation.
+func (p *Page) SetClipboardWriter(write func(ClipboardItem) error) {
+	_ = p.Do(func(*Context) { p.writeClipboard = write })
+}
+
 func (i ClipboardItem) clone() ClipboardItem {
 	clone := make(ClipboardItem, len(i))
 	for typ, value := range i {
@@ -129,6 +138,36 @@ func clipboardItem(v js.Value) ClipboardItem {
 
 func notAllowed(msg string) error { return js.DOMException("NotAllowedError", msg) }
 
+// Scripts can write to a window's clipboard only while the document has
+// focus and transient user activation. Menu and shortcut commands come
+// directly from the window and do not need a preceding input event.
+func (c *Context) scriptCopy(item ClipboardItem) bool {
+	if c.page.b.PermissionState("clipboard-write") == "denied" {
+		return false
+	}
+	if c.page.writeClipboard != nil {
+		if _, active := c.activationState(); !active || !c.fullyActive() || c.unloadHidden || !c.documentHasFocus(c.doc) {
+			return false
+		}
+	}
+	return c.copyItem(item) != nil
+}
+
+// copyItem writes the same filtered representations to both clipboards.
+func (c *Context) copyItem(item ClipboardItem) ClipboardItem {
+	if item = c.mayCopy(item); len(item) == 0 {
+		return nil
+	}
+	if write := c.page.writeClipboard; write != nil {
+		if err := write(item); err != nil {
+			c.page.log.Warn("cannot write clipboard", "err", err)
+			return nil
+		}
+	}
+	c.page.b.setClipboardItem(item)
+	return item
+}
+
 func (c *Context) installClipboardNatives(n *js.Object) {
 	vm := c.realm()
 	b := c.page.b
@@ -150,10 +189,9 @@ func (c *Context) installClipboardNatives(n *js.Object) {
 	}))
 	_ = n.Set("clipboardWrite", newFn(vm, "clipboardWrite", func(call *js.Call) (js.Value, error) {
 		item := ClipboardItem{"text/plain": []byte(call.String(0))}
-		if item = c.mayCopy(item); item == nil {
+		if !c.scriptCopy(item) {
 			return js.Undefined, notAllowed("Write permission denied.")
 		}
-		b.setClipboardItem(item)
 		return js.Undefined, nil
 	}))
 	_ = n.Set("copySelection", newFn(vm, "copySelection", func(call *js.Call) (js.Value, error) {
@@ -161,11 +199,8 @@ func (c *Context) installClipboardNatives(n *js.Object) {
 		if t == nil {
 			return js.Undefined, nil
 		}
-		if item := c.selectedItem(t); item != nil {
-			if item = c.mayCopy(item); item == nil {
-				return js.False, nil
-			}
-			b.setClipboardItem(item)
+		if item := c.selectedItem(t); item != nil && !c.scriptCopy(item) {
+			return js.False, nil
 		}
 		if t = c.execTarget(); call.Arg(0).Truthy() && t != nil {
 			c.deleteCut(t, true)
@@ -182,19 +217,15 @@ func (c *Context) installClipboardNatives(n *js.Object) {
 		return c.clipboardEntries(item), nil
 	}))
 	_ = n.Set("clipboardWriteItem", newFn(vm, "clipboardWriteItem", func(call *js.Call) (js.Value, error) {
-		item := clipboardItem(call.Arg(0))
-		if len(item) > 0 {
-			if item = c.mayCopy(item); item == nil {
-				return js.Undefined, notAllowed("Write permission denied.")
-			}
+		if !c.scriptCopy(clipboardItem(call.Arg(0))) {
+			return js.Undefined, notAllowed("Write permission denied.")
 		}
-		b.setClipboardItem(item)
 		return js.Undefined, nil
 	}))
 }
 
-// Copy and Cut dispatch the user's clipboard command. A nil result
-// means to leave the system clipboard untouched. A page can supply its
+// Copy and Cut dispatch the user's clipboard command and return the item
+// written, or nil if nothing was copied. A page can supply its
 // own formats by canceling the event and populating clipboardData.
 func (c *Context) Copy() ClipboardItem { return c.focusedContext().copyOrCut("copy") }
 func (c *Context) Cut() ClipboardItem  { return c.focusedContext().copyOrCut("cut") }
@@ -249,11 +280,7 @@ func (c *Context) copyOrCut(cmd string) ClipboardItem {
 	}
 	result := c.fireClipboard(c.clipboardTarget(t), cmd, js.Undefined)
 	if item := clipboardItem(result); item != nil {
-		if item = c.mayCopy(item); len(item) == 0 {
-			return nil
-		}
-		c.page.b.setClipboardItem(item)
-		return item
+		return c.copyItem(item)
 	}
 	if !result.Truthy() || c.keyTarget() != t {
 		return nil
@@ -261,14 +288,10 @@ func (c *Context) copyOrCut(cmd string) ClipboardItem {
 	if cmd == "cut" && !c.selReadWrite(t) {
 		return nil
 	}
-	item := c.selectedItem(t)
+	item := c.copyItem(c.selectedItem(t))
 	if item == nil {
 		return nil
 	}
-	if item = c.mayCopy(item); item == nil {
-		return nil
-	}
-	c.page.b.setClipboardItem(item)
 	if cmd == "cut" {
 		c.deleteCut(t, false)
 	}

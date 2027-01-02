@@ -65,6 +65,13 @@ type ModuleGraph struct {
 	root *moduleRecord
 }
 
+// Link links g, as Evaluate does first: an import of a name that no module
+// exports fails before any of them runs.
+func (g *ModuleGraph) Link() error {
+	r := g.re.rt
+	return r.enter(g.re, func() { r.linkModule(g.root) })
+}
+
 // Evaluate links and evaluates g, with the same completion as LoadModule.
 func (g *ModuleGraph) Evaluate(done func(ns *Object, err error)) {
 	g.re.rt.evaluateLoaded(g.re, g.root, done)

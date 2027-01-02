@@ -225,21 +225,29 @@ func TestSharedWorkerOutlivesCreator(t *testing.T) {
 	waitResult(t, p, "ready 2")
 	eval(t, p, `window.res = ''; f.remove(); b.port.postMessage('ping'); 0`)
 	waitResult(t, p, "reply 2")
+	g := p.group()
 	if err := p.Do(func(c *Context) {
-		r := &p.workers
-		if len(r.list) != 1 || len(r.list[0].owners) != 1 || r.list[0].owner != c || len(r.bridges) != 1 {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if len(g.list) != 1 || len(g.list[0].clients) != 1 || g.list[0].clients[0].ctx != c || len(g.ports) != 1 {
 			t.Error("only the second owner and its port should remain")
 		}
 	}); err != nil {
 		t.Fatal(err)
 	}
 	loadHTML(t, p, `<body>done`)
-	if err := p.Do(func(*Context) {
-		if len(p.workers.list) != 0 || len(p.workers.bridges) != 0 {
-			t.Error("worker or port outlived the last owner")
+	left := func() (workers, ports int) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return len(g.list), len(g.ports)
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if workers, _ := left(); workers == 0 {
+			break // (its loop has ended)
 		}
-	}); err != nil {
-		t.Fatal(err)
+	}
+	if workers, ports := left(); workers != 0 || ports != 0 {
+		t.Errorf("%d workers and %d ports outlived the last owner", workers, ports)
 	}
 }
 

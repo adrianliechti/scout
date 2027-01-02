@@ -198,9 +198,9 @@ func (v *testView) OpenTab(w browser.WindowOpenEvent) {
 	v.poke()
 }
 
-func (v *testView) ShowHover(cursor, link string)           {}
-func (v *testView) ShowContextMenu(m ContextMenu)           {}
-func (v *testView) SetClipboard(item browser.ClipboardItem) {}
+func (v *testView) ShowHover(cursor, link string)                 {}
+func (v *testView) ShowContextMenu(m ContextMenu)                 {}
+func (v *testView) SetClipboard(item browser.ClipboardItem) error { return nil }
 
 func (v *testView) DevToolsMessages(messages []byte) {
 	var batch []any

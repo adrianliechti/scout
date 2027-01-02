@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"image/color"
 	"testing"
 	"time"
 )
@@ -46,6 +47,60 @@ func TestInputButtonTextIndent(t *testing.T) {
 			t.Errorf("%dx: indented label starts at %d", scale, left)
 		}
 	}
+}
+
+// A custom switch uses the checkbox for its track and ::after for its
+// sliding thumb. Clicking the thumb should toggle the checkbox itself.
+func TestCheckboxSwitch(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(80, 40)
+	loadHTML(t, p, `<!doctype html><style>
+		body { margin:0; display:flex }
+		input { appearance:none; position:relative; margin:0; flex:none;
+			width:36px; height:21px; border-radius:99px; background:#5a5a5a }
+		input:checked { background:#3774cb }
+		input::after { content:""; display:block; width:17px; height:17px;
+			margin:2px; border-radius:50%; background:white }
+		input:checked::after { transform:translateX(15px) }
+		</style><input id=s type=checkbox role=switch checked>`)
+	step := newLookSteps(t, p)
+	check := func(left, right color.RGBA) {
+		t.Helper()
+		for _, scale := range []int{1, 2} {
+			im, err := p.ScreenshotImage(t.Context(), ScreenshotOptions{Scale: float64(scale)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, r := im.RGBAAt(10*scale, 10*scale), im.RGBAAt(25*scale, 10*scale)
+			if l != left || r != right {
+				t.Errorf("%dx switch: left %v, right %v, want %v, %v", scale, l, r, left, right)
+			}
+		}
+	}
+	blue, gray, white := color.RGBA{55, 116, 203, 255}, color.RGBA{90, 90, 90, 255}, color.RGBA{255, 255, 255, 255}
+	step("checked", true, func() {})
+	check(blue, white)
+	step("off", true, func() { click(t, p, 25, 10) })
+	expect(t, p, "s.checked", "false")
+	check(white, gray)
+	step("on", true, func() { click(t, p, 10, 10) })
+	check(blue, white)
+}
+
+// A native checkbox has its own size. A grid takes its width from the
+// tracks. Without the native appearance both dimensions fit the content.
+func TestCheckableAppearance(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><style>
+		input { display:block; margin:0 }
+		input::before { content:""; display:block; width:24px; height:17px; margin:2px }
+		.custom input { appearance:none }
+		</style><input type=checkbox><input type=radio style="display:grid">`)
+	const sizes = `Array.from(document.querySelectorAll("input"), el => el.offsetWidth + "x" + el.offsetHeight).join()`
+	expect(t, p, sizes, "13x13,28x13")
+	expect(t, p, `document.body.className = "custom"; `+sizes, "28x21,28x21")
+	expect(t, p, `document.body.className = ""; `+sizes, "13x13,28x13")
+	expect(t, p, `const box = document.querySelector("input"); box.style.display = "contents"; getComputedStyle(box).display`, "none")
 }
 
 // newLookSteps returns a function that does something to p's document and

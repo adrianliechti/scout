@@ -47,6 +47,11 @@ type cvSurface struct {
 	node        *html.Node // a canvas element's
 	owner       *Context
 	placeholder bool // a canvas element controlled by an OffscreenCanvas
+	// screen: of an OffscreenCanvas of owner that stands for a canvas element
+	// on another loop (canvas_screen.go). presents: it drew since the last
+	// frame.
+	screen   *cvScreen
+	presents bool
 	// version names what the bitmap shows: it changes whenever the bitmap
 	// does (changed), so that a window repaints a canvas only then
 	version uint64
@@ -60,6 +65,14 @@ var cvVersions atomic.Uint64
 // changed records that the bitmap changed.
 func (s *cvSurface) changed() {
 	s.version = cvVersions.Add(1)
+	if s.screen != nil {
+		if r := &s.owner.rendering; !s.presents {
+			s.presents = true
+			r.canvases = append(r.canvases, s)
+			s.owner.queueFrame(time.Time{})
+		}
+		return
+	}
 	if s.owner != nil {
 		s.owner.lyState().canvasDrawn = s.version
 		if s.placeholder && !s.owner.disposed {

@@ -14,7 +14,9 @@ import (
 // the permissions policy of the frames containing this document.
 func (c *Context) installWebAPIHelpers(n *js.Object) {
 	vm := c.realm()
-	c.installAnimNatives(n) // css_anim.go
+	c.installAnimNatives(n)    // css_anim.go
+	c.installLockNatives(n)    // web_locks.go
+	c.installSharingNatives(n) // shared_memory.go
 	// webMCP() reports whether document.modelContext is on (Options.WebMCP).
 	webMCP := c.page != nil && c.page.b != nil && c.page.b.opts.WebMCP
 	_ = n.Set("webMCP", newFn(vm, "webMCP", func(*js.Call) (js.Value, error) { return js.Bool(webMCP), nil }))

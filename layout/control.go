@@ -39,6 +39,18 @@ type ControlParts struct {
 	NativeThumb  bool // the thumb keeps its native look and size
 }
 
+// Checkboxes and radio buttons lay out ::before and ::after in their own
+// formatting context. Only the native look gives them an intrinsic size.
+const tickBoxSize = 13
+
+func tickBox(b *Box) bool {
+	if !b.Style.NativeAppearance || b.Pseudo != "" || b.anonymous || !isTag(b.Node, "input") {
+		return false
+	}
+	t := InputType(b.Node)
+	return t == "checkbox" || t == "radio"
+}
+
 // sliderThumb is the size of a slider's native thumb.
 const sliderThumb = 16
 

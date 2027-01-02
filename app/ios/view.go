@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"runtime"
 	"strconv"
 
@@ -15,6 +16,7 @@ type display interface {
 	draw(browser.CompositorFrame, engine.ScrollState)
 	locate(engine.Location)
 	keyboard(kind string)
+	clipboard(text []byte)
 }
 
 // The same tab can run on the host for tests without an Apple media stack.
@@ -128,11 +130,19 @@ func (v *view) ShowFrame(f browser.CompositorFrame, scroll engine.ScrollState) {
 	v.draw(f, scroll)
 }
 
+func (v *view) SetClipboard(item browser.ClipboardItem) error {
+	text, ok := item["text/plain"]
+	if !ok {
+		return errors.New("iOS clipboard requires plain text")
+	}
+	v.clipboard(text)
+	return nil
+}
+
 func (v *view) ShowLocation(loc engine.Location)  { v.locate(loc) }
 func (v *view) OpenTab(w browser.WindowOpenEvent) { v.tab.OpenHere(w) }
 func (*view) ShowHover(string, string)            {}
 func (*view) ShowContextMenu(engine.ContextMenu)  {}
-func (*view) SetClipboard(browser.ClipboardItem)  {}
 func (*view) DevToolsMessages([]byte)             {}
 func (*view) ShowHighlight(*devtools.Highlight)   {}
 func (*view) ShowInspectMode(bool)                {}

@@ -31,6 +31,17 @@ type consoleMessage struct {
 	URL   string          `json:"url,omitzero"`
 	Stack string          `json:"stack,omitzero"`
 	Time  float64         `json:"time"`
+
+	group string // of its objects
+}
+
+// newGroup names the objects of a message. (The page and its workers log at
+// the same time.)
+func (in *Inspector) newGroup() string {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.groupSeq++
+	return "c" + strconv.FormatInt(in.groupSeq, 10)
 }
 
 // consoleTable is console.table's table: its columns, the first the rows'
@@ -57,11 +68,9 @@ func (in *Inspector) consoleEvent(e browser.ConsoleEvent) {
 		in.clearConsole(true)
 		return
 	}
-	in.mu.Lock()
-	group := "c" + strconv.FormatInt(in.msgSeq+1, 10)
-	in.mu.Unlock()
+	m.group = in.newGroup()
 	for _, a := range e.Args {
-		m.Args = append(m.Args, in.remote(c, a, group, true))
+		m.Args = append(m.Args, in.remote(c, a, m.group, true))
 	}
 	if e.Level == "table" && len(e.Args) > 0 {
 		var cols js.Value
@@ -89,10 +98,8 @@ func (in *Inspector) exceptionEvent(e browser.ExceptionEvent) {
 		m.Stack = strings.Join(ls, "\n")
 	}
 	if c := e.Context; c != nil && !e.Value.IsUndefined() {
-		in.mu.Lock()
-		group := "c" + strconv.FormatInt(in.msgSeq+1, 10)
-		in.mu.Unlock()
-		ro := in.remote(c, e.Value, group, true)
+		m.group = in.newGroup()
+		ro := in.remote(c, e.Value, m.group, true)
 		if ro.Subtype != "error" {
 			m.Args = []*remoteObject{ro}
 		}
@@ -115,7 +122,7 @@ func (in *Inspector) addMessageLocked(m *consoleMessage) {
 	in.msgs = append(in.msgs, m)
 	if over := len(in.msgs) - in.opts.MaxMessages; over > 0 {
 		for _, old := range in.msgs[:over] {
-			in.releaseGroupLocked("c" + strconv.FormatInt(old.Seq, 10))
+			in.releaseGroupLocked(old.group)
 		}
 		in.msgs = append(in.msgs[:0:0], in.msgs[over:]...)
 	}
@@ -124,7 +131,7 @@ func (in *Inspector) addMessageLocked(m *consoleMessage) {
 
 func (in *Inspector) clearMessagesLocked() {
 	for _, m := range in.msgs {
-		in.releaseGroupLocked("c" + strconv.FormatInt(m.Seq, 10))
+		in.releaseGroupLocked(m.group)
 	}
 	in.releaseGroupLocked("eval")
 	in.msgs = nil

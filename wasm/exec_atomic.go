@@ -119,7 +119,7 @@ func (t *Thread) atomic(in *instr, r []uint64, mem []byte, inst *Instance) (Trap
 	switch {
 	case sub == 0: // memory.atomic.notify
 		n := uint32(r[in.c])
-		r[in.a] = uint64(waiter.Notify(mem, ea, n))
+		r[in.a] = uint64(t.waiter().Notify(mem, ea, n))
 	case sub == 1 || sub == 2: // memory.atomic.wait32, wait64
 		args := r[in.b : in.b+3]
 		if inst.mem == nil || inst.mem.all == nil {
@@ -130,7 +130,11 @@ func (t *Thread) atomic(in *instr, r []uint64, mem []byte, inst *Instance) (Trap
 		}
 		timeout := time.Duration(int64(args[2]))
 		expected := args[1] & mask
-		r[in.a] = uint64(waiter.Wait(mem, ea, int(size), expected, timeout))
+		how, err := t.waiter().Wait(mem, ea, int(size), expected, timeout)
+		if err != nil {
+			return noTrap, err
+		}
+		r[in.a] = uint64(how)
 	case sub <= 0x16: // loads
 		r[in.a] = atomicLoad(mem, ea, size)
 	case sub <= 0x1d: // stores
@@ -177,18 +181,24 @@ func (t *Thread) atomic(in *instr, r []uint64, mem []byte, inst *Instance) (Trap
 // A Waiter implements memory.atomic.wait and notify on shared memories.
 // Wait blocks while the value of size bytes at offset is expected, for at
 // most timeout (forever if it is negative): it returns 0 when notified, 1
-// if the value was another and 2 when the time ran out. Notify wakes at
-// most count waiters at offset, and returns how many it woke.
+// if the value was another and 2 when the time ran out. An error, which ends
+// the code, is one of what interrupted it. Notify wakes at most count waiters
+// at offset, and returns how many it woke.
+//
+// The threads of a memory must have waiters that know of each other.
 type Waiter interface {
-	Wait(mem []byte, offset uint64, size int, expected uint64, timeout time.Duration) int
+	Wait(mem []byte, offset uint64, size int, expected uint64, timeout time.Duration) (int, error)
 	Notify(mem []byte, offset uint64, count uint32) uint32
 }
 
-var waiter Waiter = &waitList{}
+var defaultWaiter = &waitList{}
 
-// SetWaiter makes w the waiter of all shared memories: an embedder's that
-// its own atomics share, so that each wakes the other's waiters.
-func SetWaiter(w Waiter) { waiter = w }
+func (t *Thread) waiter() Waiter {
+	if t.Waiter != nil {
+		return t.Waiter
+	}
+	return defaultWaiter
+}
 
 type waitKey struct {
 	base   *byte
@@ -200,12 +210,12 @@ type waitList struct {
 	m  map[waitKey][]chan struct{}
 }
 
-func (l *waitList) Wait(mem []byte, offset uint64, size int, expected uint64, timeout time.Duration) int {
+func (l *waitList) Wait(mem []byte, offset uint64, size int, expected uint64, timeout time.Duration) (int, error) {
 	key := waitKey{unsafe.SliceData(mem), offset}
 	l.mu.Lock()
 	if atomicLoad(mem, offset, uint64(size)) != expected {
 		l.mu.Unlock()
-		return 1
+		return 1, nil
 	}
 	ch := make(chan struct{})
 	if l.m == nil {
@@ -215,13 +225,13 @@ func (l *waitList) Wait(mem []byte, offset uint64, size int, expected uint64, ti
 	l.mu.Unlock()
 	if timeout < 0 {
 		<-ch
-		return 0
+		return 0, nil
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-ch:
-		return 0
+		return 0, nil
 	case <-timer.C:
 	}
 	l.mu.Lock()
@@ -233,10 +243,10 @@ func (l *waitList) Wait(mem []byte, offset uint64, size int, expected uint64, ti
 			if len(l.m[key]) == 0 {
 				delete(l.m, key)
 			}
-			return 2
+			return 2, nil
 		}
 	}
-	return 0 // woken as the time ran out
+	return 0, nil // woken as the time ran out
 }
 
 func (l *waitList) Notify(mem []byte, offset uint64, count uint32) uint32 {

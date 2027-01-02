@@ -26,10 +26,12 @@ type testScreen struct {
 	frames    chan snapshot
 	locations chan engine.Location
 	fields    chan string
+	copies    chan string
 }
 
 func newScreen() *testScreen {
-	return &testScreen{frames: make(chan snapshot, 64), locations: make(chan engine.Location, 64), fields: make(chan string, 8)}
+	return &testScreen{frames: make(chan snapshot, 64), locations: make(chan engine.Location, 64),
+		fields: make(chan string, 8), copies: make(chan string, 8)}
 }
 
 // Sample a pixel from the document tiles at the engine's scroll position.
@@ -62,6 +64,7 @@ func (s *testScreen) draw(f browser.CompositorFrame, scroll engine.ScrollState) 
 }
 func (s *testScreen) locate(l engine.Location) { s.locations <- l }
 func (s *testScreen) keyboard(kind string)     { s.fields <- kind }
+func (s *testScreen) clipboard(text []byte)    { s.copies <- string(text) }
 
 func waitFor[T any](t *testing.T, ch <-chan T, match func(T) bool) T {
 	t.Helper()
@@ -145,6 +148,20 @@ func TestBrowse(t *testing.T) {
 	waitFor(t, s.frames, func(f snapshot) bool { return f.size == image.Pt(1024, 720) })
 	v.input("home", "")
 	loaded("Scout")
+}
+
+func TestTapCopyButton(t *testing.T) {
+	s := newScreen()
+	v := new(view)
+	v.open(s, 390, 660, 2, false, device{major: 17})
+	defer v.close()
+	waitFor(t, s.locations, func(l engine.Location) bool { return !l.Loading && l.Title == "Scout" })
+	v.input("navigate", `data:text/html,<title>Copy</title><button style="width:200px;height:60px" onclick="navigator.clipboard.writeText('Hello 🍎')">Copy</button>`)
+	waitFor(t, s.locations, func(l engine.Location) bool { return !l.Loading && l.Title == "Copy" })
+	v.tab.Tap(40, 30, v.keyboard)
+	if got := waitFor(t, s.copies, func(string) bool { return true }); got != "Hello 🍎" {
+		t.Errorf("copied %q", got)
+	}
 }
 
 func TestScrolling(t *testing.T) {

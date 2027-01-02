@@ -197,6 +197,21 @@ func (b *Browser) missesCriticalHints(u *url.URL, h http.Header, sent hintSet) b
 	return critical != nil && parseHints(critical)&b.acceptedHints(urlOrigin(u))&^sent != 0
 }
 
+// hintDocument is the document that the tab shows.
+func (p *Page) hintDocument() hintDocument {
+	p.cfgMu.Lock()
+	defer p.cfgMu.Unlock()
+	return p.hintDoc
+}
+
+// hintDocument is the one that c's requests are for.
+func (c *Context) hintDocument() hintDocument {
+	if c.hintDoc != nil {
+		return *c.hintDoc
+	}
+	return c.page.tab().hintDocument()
+}
+
 // requestHints is the client hints a request to u carries.
 func (p *Page) requestHints(r *resourceRequest, u *url.URL) hintSet {
 	if !potentiallyTrustworthy(u) {
@@ -207,12 +222,10 @@ func (p *Page) requestHints(r *resourceRequest, u *url.URL) hintSet {
 		return p.b.acceptedHints(to)
 	}
 	var doc hintDocument
-	if r.client != nil && r.client.hintDoc != nil {
-		doc = *r.client.hintDoc
+	if r.client != nil {
+		doc = r.client.hintDocument()
 	} else {
-		p.cfgMu.Lock()
-		doc = p.hintDoc
-		p.cfgMu.Unlock()
+		doc = p.tab().hintDocument()
 	}
 	if doc.origin == "" {
 		return 0

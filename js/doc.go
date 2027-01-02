@@ -225,7 +225,8 @@
 // a SharedArrayBuffer of another runtime (postMessage to a worker); Atomics
 // operations on it are atomic across goroutines. Atomics.wait blocks only
 // in runtimes with rt.SetCanBlock(true) (workers); elsewhere it throws, as
-// on a browser main thread. A blocked wait can be interrupted.
+// on a browser main thread. A blocked wait can be interrupted. WebAssembly
+// waits and notifies with them through rt.SharedWaiter().
 //
 // # Type queries
 //
@@ -290,7 +291,7 @@
 // Atomics.waitAsync settles its promise from Atomics.notify, from a timer,
 // or from another runtime's goroutine by posting to the waiting runtime's
 // job queue: the settlement runs at the next job checkpoint
-// (HasPendingJobs reports it).
+// (HasPendingJobs reports it, and rt.SetWake's function hears of it).
 //
 //	rt.SetImportMeta(func(name string, meta *js.Object) { ... }) // url is preset
 //

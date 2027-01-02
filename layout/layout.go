@@ -949,6 +949,11 @@ func (lc *lctx) dispatch(b *Box, c cons, f *floats, fx, fy float64) {
 	default:
 		lc.layoutFlow(b, c, f, fx, fy)
 	}
+	if tickBox(b) && !b.Style.CentralBaseline() {
+		// Its bottom, without the margin, as for a native slider.
+		b.baseline, b.hasBaseline = b.H, true
+		b.firstBL, b.hasFirstBL = b.H, true
+	}
 }
 
 // altered records that b's parent changed b's layout after laying it out
@@ -1007,7 +1012,7 @@ func (lc *lctx) measure(b *Box, c cons) result {
 // are (Blink's ShouldBlockContainerChildStretchAutoInlineSize; the others
 // are replaced boxes here).
 func fitsContent(b *Box) bool {
-	return isButton(b) || b.Pseudo == "" && !b.anonymous && b.kind != kText && fileInput(b.Node)
+	return isButton(b) || b.Pseudo == "" && !b.anonymous && b.kind != kText && isTag(b.Node, "input")
 }
 
 // resolveWidth returns b's border-box width as a block-level box in normal
@@ -1165,6 +1170,9 @@ func (lc *lctx) definiteH(b *Box, c cons) (h float64, ok bool) {
 		}
 		return b.clampH(h+b.bpV(), c.cbH), true
 	}
+	if tickBox(b) {
+		return b.clampH(tickBoxSize*b.Style.zoom()+b.bpV(), c.cbH), true
+	}
 	return 0, false
 }
 
@@ -1186,6 +1194,9 @@ func (lc *lctx) heightFromRatio(b *Box, c cons) bool {
 func (lc *lctx) raisedByContent(b *Box, c cons, contentH float64) (float64, bool) {
 	if !lc.heightFromRatio(b, c) || !b.Style.MinHeight.IsAuto() || b.Style.isScrollContainer() {
 		return 0, false
+	}
+	if tickBox(b) {
+		contentH = tickBoxSize * b.Style.zoom() // the control itself supplies its minimum
 	}
 	defH, _ := lc.definiteH(b, c)
 	h := b.clampH(contentH+b.bpV(), c.cbH)

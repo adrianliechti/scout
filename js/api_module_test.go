@@ -1003,6 +1003,45 @@ func TestModuleGraphErrorOrder(t *testing.T) {
 	}
 }
 
+// Link finds that a name is not exported before anything runs.
+func TestModuleGraphLink(t *testing.T) {
+	rt := New()
+	re := rt.Realm()
+	rt.SetModuleSourceFetcher(func(_ *Realm, spec, ref, typ string, done func(ModuleSource, error)) {
+		done(ModuleSource{Name: spec, Source: `globalThis.ran = 1; export const a = 1;`}, nil)
+	})
+	for name, want := range map[string]string{"a": "", "b": "SyntaxError"} {
+		re.FetchModuleGraph(ModuleSource{Name: "main " + name, Source: `import {` + name + `} from "dep"`}, func(g *ModuleGraph, err error) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = g.Link(); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
+				t.Errorf("link %s: %v, want %q", name, err, want)
+			}
+		})
+	}
+	if got := mustRun(t, re, "typeof ran").String(); got != "undefined" {
+		t.Errorf("a module ran: %s", got)
+	}
+}
+
+// NotRun tells a script that does not compile from one that throws, be it
+// the SyntaxError of another.
+func TestExceptionNotRun(t *testing.T) {
+	rt := New()
+	re := rt.Realm()
+	_ = re.Global().Set("run", re.NewFunction("run", 1, func(call *Call) (Value, error) {
+		return re.RunScript("inner.js", call.String(0))
+	}).Value())
+	for src, want := range map[string]bool{"}": true, "throw 1": false, `eval("}")`: false, `run("}")`: false, `new Function("}")`: false} {
+		_, err := re.RunScript("a.js", src)
+		ex, ok := err.(*Exception)
+		if !ok || ex.NotRun() != want {
+			t.Errorf("%s: %v, NotRun %t, want %t", src, err, ok && ex.NotRun(), want)
+		}
+	}
+}
+
 func TestClassicImportBase(t *testing.T) {
 	rt := New()
 	re := rt.Realm()

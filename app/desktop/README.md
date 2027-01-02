@@ -627,11 +627,16 @@ using `clipboardData.setData` and `preventDefault()`. Text, HTML, RTF and
 PNG use native formats. Custom MIME types can travel between go-shell apps.
 The default action copies the selected text. Passwords cannot be copied or cut.
 
+Website copy buttons write to the same clipboard through
+`navigator.clipboard.writeText()`, `navigator.clipboard.write()` or
+`document.execCommand("copy")`. Scripted copies and cuts require a focused
+document and a recent user action. A failed copy leaves the selection intact.
+
 Scout reads the system clipboard on a trusted paste event. A page can
 inspect the formats in `event.clipboardData`, including a PNG as a file.
 The default edit inserts plain text. Canceling the shortcut, `paste` or
-`beforeinput` prevents that edit. The page's asynchronous
-`navigator.clipboard` API uses Scout's separate browser clipboard.
+`beforeinput` prevents that edit. With read permission, scripts can read
+Scout's internal clipboard. System paste events keep their data separate.
 
 ### Context menu
 

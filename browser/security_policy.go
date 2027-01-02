@@ -56,7 +56,7 @@ func (c *Context) policy() *securityPolicy {
 // cspList is the policies that apply to c: the scripts of isolated worlds
 // are an automation client's, not the page's.
 func (c *Context) cspList() []*cspPolicy {
-	if c.mainWorld != nil || c.page == nil || c.page.bypassCSP.Load() {
+	if c.mainWorld != nil || c.page == nil || c.page.tab().bypassCSP.Load() {
 		return nil
 	}
 	return c.policy().csp
@@ -69,13 +69,14 @@ func (p *Page) SetBypassCSP(on bool) { p.bypassCSP.Store(on) }
 // responsePolicy is what a document's response says about its security.
 type responsePolicy struct {
 	csp          []*cspPolicy
+	referrer     string
 	frameOptions []string // X-Frame-Options, split at commas
 	fullscreen   []string // Permissions-Policy allowlist
 	capture      permissionsPolicy
 }
 
 func parseResponsePolicy(u *url.URL, h http.Header) *responsePolicy {
-	r := &responsePolicy{}
+	r := &responsePolicy{referrer: responseReferrerPolicy(h, "")}
 	if v := h.Values("Content-Security-Policy"); len(v) > 0 {
 		r.csp = parseCSP(v, u, false)
 	}
@@ -139,6 +140,7 @@ func (c *Context) setPolicy(res *responsePolicy, from *securityPolicy, embedder 
 	s := &securityPolicy{secure: c.url.Scheme == "https"}
 	if res != nil {
 		s.csp = res.csp
+		c.headerReferrer = res.referrer
 		c.fullscreen.allow = res.fullscreen
 		c.captureAllow = res.capture
 	}

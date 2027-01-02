@@ -5,12 +5,10 @@ import (
 	"net/url"
 )
 
-// Fetch metadata request headers (Fetch Metadata §2) of the requests the
-// page makes itself — navigations and the scripts, style sheets, images and
-// workers its documents load — sent the way Chromium and Firefox send them:
+// Fetch metadata request headers (Fetch Metadata §2) of navigations,
+// scripts, and other resources, sent the way Chromium and Firefox send them:
 // to potentially trustworthy URLs only, with Sec-Fetch-Site recomputed on
-// every redirect. Script-made requests (fetch, XHR) set theirs in
-// buildRequest (netreq.go).
+// every redirect.
 
 // setFetchMetadata adds r's Sec-Fetch-* headers to h, unless r has no
 // destination or h already carries them, and hooks r's redirects to keep

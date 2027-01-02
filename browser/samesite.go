@@ -108,19 +108,15 @@ func (r *CookieRecord) allowed(use siteUse, now time.Time) bool {
 }
 
 // joinSite makes c, a new document shown in f (nil: the page itself) or a
-// worker (of owner), part of the site for cookies of what it is in, and
-// gives it its storage. Its origin is known by then.
-func (c *Context) joinSite(f *frame, owner *Context) {
+// worker (of a realm with the site owner), part of the site for cookies of
+// what it is in, and gives it its storage. Its origin is known by then.
+func (c *Context) joinSite(f *frame, owner *cookieSite) {
 	site := cookieOrigin(c.origin())
 	s := cookieSite{party: site, asker: site}
-	var in *Context
-	switch {
-	case owner != nil:
-		in = owner
-	case f != nil && f.parent != nil:
-		in = f.parent.ctx
+	if f != nil && f.parent != nil && f.parent.ctx != nil {
+		owner = &f.parent.ctx.cookies
 	}
-	if site == "null" || in != nil && in.cookies.party != site {
+	if site == "null" || owner != nil && owner.party != site {
 		s.party = ""
 	}
 	c.cookies = s

@@ -506,9 +506,11 @@ func (c *Context) corsRequest(r *resourceRequest, crossorigin string) {
 	if r.url.Scheme != "http" && r.url.Scheme != "https" {
 		return
 	}
-	o := c.origin()
+	o := c.requestOrigin(r)
 	r.headers.Set("Origin", o)
-	if !withCredentials(crossorigin) {
+	if crossorigin == "omit" { // (scriptOptions)
+		r.noCookie = true
+	} else if !withCredentials(crossorigin) {
 		r.sameOriginCookies(o)
 	}
 }

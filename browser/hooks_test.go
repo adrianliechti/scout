@@ -137,6 +137,11 @@ func TestClipboardHooks(t *testing.T) {
 	s := &policySite{pages: map[string]string{"a.test/": "\n\n<textarea id=t>a secret</textarea>"}}
 	p, console := policyPage(t, s, Options{Hooks: Hooks{Copy: hook, Paste: hook}}, "https://a.test/")
 	b := p.b
+	var writes []ClipboardItem
+	p.SetClipboardWriter(func(i ClipboardItem) error {
+		writes = append(writes, i)
+		return nil
+	})
 	do := func(fn func(c *Context)) {
 		t.Helper()
 		if err := p.Do(fn); err != nil {
@@ -154,6 +159,16 @@ func TestClipboardHooks(t *testing.T) {
 	expect(t, p, "document.getElementById('t').value", "the ***")
 	if from[0].URL != "https://a.test/" || from[0].Origin != "https://a.test" || from[0].PageID != p.ID {
 		t.Errorf("source %+v", from[0])
+	}
+	do(func(c *Context) { c.UserGesture() })
+	if got := evalWait(t, p, `navigator.clipboard.write([new ClipboardItem({
+		"text/plain":"web secret", "text/html":"<b>secret</b>"
+	})]).then(() => "ok")`); got != "ok" {
+		t.Errorf("write: %s", got)
+	}
+	if len(writes) != 2 || string(writes[0]["text/plain"]) != "a ***" ||
+		len(writes[1]) != 1 || string(writes[1]["text/plain"]) != "web ***" || b.Clipboard() != "web ***" {
+		t.Errorf("filtered writes: window %q, browser %q", writes, b.Clipboard())
 	}
 
 	deny = true
@@ -183,6 +198,9 @@ func TestClipboardHooks(t *testing.T) {
 	}
 	if got := b.Clipboard(); got != "kept" {
 		t.Errorf("the clipboard has %q", got)
+	}
+	if len(writes) != 2 {
+		t.Errorf("denied copy reached window: %q", writes)
 	}
 	if !strings.Contains(console(), "The application does not allow this page to copy: not here") {
 		t.Error(console())

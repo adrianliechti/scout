@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"slices"
@@ -236,10 +237,13 @@ func (v *view) ShowHover(cursor, link string) {
 func (v *view) OpenTab(w browser.WindowOpenEvent) { v.enqueue(input{popup: &w}) }
 
 // SetClipboard has the page write the text: the worker has no clipboard.
-func (v *view) SetClipboard(item browser.ClipboardItem) {
-	if text, ok := item["text/plain"]; ok {
-		v.post("clipboard", struct{ Text string }{string(text)})
+func (v *view) SetClipboard(item browser.ClipboardItem) error {
+	text, ok := item["text/plain"]
+	if !ok {
+		return errors.New("web clipboard requires plain text")
 	}
+	v.post("clipboard", struct{ Text string }{string(text)})
+	return nil
 }
 
 // The page has no context menu nor web inspector (yet).

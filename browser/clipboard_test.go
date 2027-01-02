@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"errors"
 	"reflect"
 	"runtime"
 	"testing"
@@ -183,6 +184,61 @@ func TestAsyncClipboardFormats(t *testing.T) {
 	p.b.SetPermission("clipboard-read", "denied")
 	eval(t, p, `navigator.clipboard.read().then(() => result="unexpected read", e => result=e.name)`)
 	waitFor(t, p, "result", "NotAllowedError")
+}
+
+func TestScriptClipboardWriter(t *testing.T) {
+	p := inputTestPage(t, `<input value="selected"><button onclick="window.result=navigator.clipboard.writeText('button')">Copy</button>`)
+	p.b.SetClipboard("keep")
+	p.SetClipboardWriter(func(item ClipboardItem) error {
+		t.Errorf("unexpected write to window: %q", item)
+		return nil
+	})
+	denied := func(expr string) {
+		t.Helper()
+		if got := evalWait(t, p, expr+`.then(() => 'wrote', e => e.name)`); got != "NotAllowedError" {
+			t.Errorf("%s: %s", expr, got)
+		}
+	}
+	// A script-generated click must not give the page clipboard access.
+	eval(t, p, `document.querySelector('button').click()`)
+	denied("result")
+	expect(t, p, `const field = document.querySelector("input"); field.select(); document.execCommand("cut")`, "false")
+	expect(t, p, "field.value", "selected")
+	if err := p.Do(func(c *Context) { c.UserGesture() }); err != nil {
+		t.Fatal(err)
+	}
+	p.SetVisible(false)
+	denied(`navigator.clipboard.write([new ClipboardItem({"text/plain":"hidden"})])`)
+	p.SetVisible(true)
+	p.b.SetPermission("clipboard-write", "denied")
+	denied(`navigator.clipboard.writeText("denied")`)
+	expect(t, p, `document.execCommand("copy")`, "false")
+	if got := p.b.Clipboard(); got != "keep" {
+		t.Errorf("blocked copy changed browser clipboard to %q", got)
+	}
+}
+
+func TestClipboardWriteFailure(t *testing.T) {
+	p := inputTestPage(t, `<textarea>original</textarea>`)
+	p.b.SetClipboard("keep")
+	p.SetClipboardWriter(func(ClipboardItem) error { return errors.New("busy") })
+	eval(t, p, `const field = document.querySelector('textarea'); field.select()`)
+	if err := p.Do(func(c *Context) {
+		if c.Cut() != nil {
+			t.Error("window cut succeeded")
+		}
+		c.UserGesture()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, p, `document.execCommand("cut")`, "false")
+	expect(t, p, "field.value", "original")
+	if got := evalWait(t, p, `navigator.clipboard.writeText('no').then(() => 'wrote', e => e.name)`); got != "NotAllowedError" {
+		t.Errorf("writeText: %s", got)
+	}
+	if got := p.b.Clipboard(); got != "keep" {
+		t.Errorf("failed write changed browser clipboard to %q", got)
+	}
 }
 
 func TestClipboardBinaryAndText(t *testing.T) {

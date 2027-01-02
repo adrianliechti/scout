@@ -264,6 +264,7 @@ type waitKey struct {
 // (settle, which posts to the waiting runtime).
 type waiter struct {
 	ch     chan struct{}
+	stop   chan struct{} // of ch: Runtime.Interrupt sends to it
 	settle func(outcome string)
 	timer  *time.Timer
 }
@@ -331,6 +332,7 @@ func (r *Runtime) atomicsWaitAsync(args []Value) Value {
 	if timeout == 0 {
 		return result(false, StringValue("timed-out"))
 	}
+	limit := waitLimit(timeout)
 	cap := r.newNativeCapability()
 	re := r.realm
 	w := &waiter{}
@@ -341,8 +343,8 @@ func (r *Runtime) atomicsWaitAsync(args []Value) Value {
 		waiters.m = map[waitKey][]*waiter{}
 	}
 	waiters.m[key] = append(waiters.m[key], w)
-	if !math.IsInf(timeout, 1) {
-		w.timer = time.AfterFunc(time.Duration(timeout*float64(time.Millisecond)), func() {
+	if limit >= 0 {
+		w.timer = time.AfterFunc(limit, func() {
 			waiters.Lock()
 			defer waiters.Unlock()
 			if removeWaiter(key, w) {
@@ -376,45 +378,113 @@ func (r *Runtime) atomicsWait(args []Value) Value {
 	if !r.canBlock {
 		panic(r.newTypeError("Atomics.wait cannot be called in this context"))
 	}
-	key := waitKeyOf(ta, i)
-	waiters.Lock()
-	if atomicLoad(ta, i) != expect {
-		waiters.Unlock()
+	switch r.block(waitKeyOf(ta, i), func() bool { return atomicLoad(ta, i) == expect }, waitLimit(timeout)) {
+	case waitDiffers:
 		return StringValue("not-equal")
+	case waitTimedOut:
+		return StringValue("timed-out")
+	case waitStopped:
+		r.checkInterrupt()
 	}
-	w := &waiter{ch: make(chan struct{})}
+	return StringValue("ok")
+}
+
+// waitLimit is a timeout in milliseconds as a duration, negative for none.
+func waitLimit(ms float64) time.Duration {
+	if ms >= math.MaxInt64/float64(time.Millisecond) {
+		return -1
+	}
+	return time.Duration(ms * float64(time.Millisecond))
+}
+
+const (
+	waitWoken = iota
+	waitDiffers
+	waitTimedOut
+	waitStopped // by an interrupt, which is pending
+)
+
+// block waits at key, if the value there is the expected one: until a notify,
+// for at most limit if that isn't negative.
+func (r *Runtime) block(key waitKey, expected func() bool, limit time.Duration) int {
+	waiters.Lock()
+	if !expected() {
+		waiters.Unlock()
+		return waitDiffers
+	}
+	w := &waiter{ch: make(chan struct{}), stop: make(chan struct{}, 1)}
 	if waiters.m == nil {
 		waiters.m = map[waitKey][]*waiter{}
 	}
 	waiters.m[key] = append(waiters.m[key], w)
 	waiters.Unlock()
 
-	var deadline time.Time
-	if !math.IsInf(timeout, 1) {
-		deadline = time.Now().Add(time.Duration(timeout * float64(time.Millisecond)))
+	r.blocked.Store(w)
+	defer r.blocked.Store(nil)
+	var timeout <-chan time.Time
+	if limit >= 0 {
+		timer := time.NewTimer(limit)
+		defer timer.Stop()
+		timeout = timer.C
 	}
-	tick := time.NewTicker(20 * time.Millisecond) // polls for Interrupt
-	defer tick.Stop()
 	for {
-		select {
-		case <-w.ch:
-			return StringValue("ok")
-		case <-tick.C:
-		}
-		timedOut := !deadline.IsZero() && !time.Now().Before(deadline)
-		if timedOut || r.interrupted.Load() {
-			waiters.Lock()
-			removed := removeWaiter(key, w)
-			waiters.Unlock()
-			if !removed { // notified concurrently
-				return StringValue("ok")
+		how := waitTimedOut
+		if r.interrupted.Load() {
+			how = waitStopped
+		} else {
+			select {
+			case <-w.ch:
+				return waitWoken
+			case <-w.stop:
+				continue
+			case <-timeout:
 			}
-			if !timedOut {
-				r.checkInterrupt()
-			}
-			return StringValue("timed-out")
 		}
+		waiters.Lock()
+		removed := removeWaiter(key, w)
+		waiters.Unlock()
+		if !removed { // notified at the same time
+			return waitWoken
+		}
+		return how
 	}
+}
+
+// A SharedWaiter has the code of another language that runs on shared memory
+// wait and notify together with Atomics.wait and Atomics.notify
+// (wasm.Waiter). It waits for its runtime, whose Interrupt ends that.
+type SharedWaiter struct{ r *Runtime }
+
+// SharedWaiter returns the waiter of the runtime.
+func (r *Runtime) SharedWaiter() SharedWaiter { return SharedWaiter{r} }
+
+// Wait blocks while the value of size (4 or 8) bytes at offset of mem is
+// expected, for at most timeout (forever if it is negative). It returns 0 when
+// notified, 1 if the value was another and 2 when the time ran out.
+func (s SharedWaiter) Wait(mem []byte, offset uint64, size int, expected uint64, timeout time.Duration) (int, error) {
+	p := unsafe.Pointer(&mem[offset])
+	how := s.r.block(waitKey{unsafe.Pointer(unsafe.SliceData(mem)), int(offset)}, func() bool {
+		var b [8]byte
+		if size == 4 {
+			binary.NativeEndian.PutUint32(b[:], atomic.LoadUint32((*uint32)(p)))
+		} else {
+			binary.NativeEndian.PutUint64(b[:], atomic.LoadUint64((*uint64)(p)))
+		}
+		return binary.LittleEndian.Uint64(b[:]) == expected
+	}, timeout)
+	if how == waitStopped {
+		if err := s.r.CheckInterrupt(); err != nil {
+			return 0, err
+		}
+		how = waitWoken
+	}
+	return how, nil
+}
+
+// Notify wakes at most count waiters at offset of mem, and returns how many it
+// woke.
+func (SharedWaiter) Notify(mem []byte, offset uint64, count uint32) uint32 {
+	return uint32(notify(waitKey{unsafe.Pointer(unsafe.SliceData(mem)), int(offset)}, float64(count)))
 }
 
 func removeWaiter(key waitKey, w *waiter) bool {
@@ -444,7 +514,11 @@ func (r *Runtime) atomicsNotify(args []Value) Value {
 	if !ta.ab().shared {
 		return Int(0)
 	}
-	key := waitKeyOf(ta, i)
+	return Int(int64(notify(waitKeyOf(ta, i), count)))
+}
+
+// notify wakes at most count waiters at key, the oldest first.
+func notify(key waitKey, count float64) int {
 	waiters.Lock()
 	defer waiters.Unlock()
 	ws := waiters.m[key]
@@ -459,7 +533,7 @@ func (r *Runtime) atomicsNotify(args []Value) Value {
 	} else {
 		waiters.m[key] = ws
 	}
-	return Int(int64(n))
+	return n
 }
 
 // ---------------------------------------------------------------------------

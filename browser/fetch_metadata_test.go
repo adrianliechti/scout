@@ -189,3 +189,43 @@ func TestOriginHeader(t *testing.T) {
 		}
 	}
 }
+
+// A document can suppress Referer without losing the Origin that a
+// same-origin API checks on a CORS-mode POST.
+func TestOriginWithNoReferrer(t *testing.T) {
+	const origin = "https://app.test"
+	site := siteFunc(func(r *http.Request) *http.Response {
+		if r.URL.Path == "/" {
+			return siteResponse(r, 200, "text/html", []byte(`<meta name=referrer content=no-referrer>`),
+				"Referrer-Policy", "same-origin", "Set-Cookie", "__Host-session=test; Path=/; Secure; HttpOnly")
+		}
+		if r.Referer() != "" || r.Header.Get("Cookie") != "__Host-session=test" {
+			t.Errorf("%s: Referer %q, Cookie %q", r.URL.Path, r.Referer(), r.Header.Get("Cookie"))
+		}
+		if r.URL.Path == "/preview" && r.Header.Get("Origin") != origin {
+			return siteResponse(r, 403, "text/plain", []byte(r.Header.Get("Origin")))
+		}
+		return siteResponse(r, 200, "text/plain", []byte(r.Header.Get("Origin")))
+	})
+	p := openStream(t, Options{Transport: site}, origin+"/")
+	for _, tc := range []struct{ request, want string }{
+		{`fetch('/preview', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})`, "200 " + origin},
+		{`fetch('/get')`, "200 absent"},
+		{`fetch('/post', {method:'POST', mode:'same-origin'})`, "200 null"},
+		{`fetch('/post', {method:'POST', mode:'no-cors'})`, "200 null"},
+	} {
+		if got := await(t, p, tc.request+`.then(async r => r.status + ' ' + (await r.text() || 'absent'))`); got != tc.want {
+			t.Errorf("%s: status and Origin = %q, want %q", tc.request, got, tc.want)
+		}
+	}
+	got := await(t, p, `new Promise(ok => {
+		const x = new XMLHttpRequest();
+		x.open('POST', '/preview');
+		x.setRequestHeader('Content-Type', 'application/json');
+		x.onloadend = () => ok(x.status + ' ' + x.responseText);
+		x.send('{}');
+	})`)
+	if got != "200 "+origin {
+		t.Errorf("XHR status and Origin = %q", got)
+	}
+}

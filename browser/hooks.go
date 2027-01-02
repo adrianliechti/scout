@@ -104,7 +104,7 @@ type PrintEvent struct{ Context *Context }
 
 // actionSource describes c's document. (On the loop.)
 func (c *Context) actionSource() ActionSource {
-	s := ActionSource{PageID: c.page.ID, URL: c.href(), Origin: c.origin(), TopURL: c.href()}
+	s := ActionSource{PageID: c.page.tab().ID, URL: c.href(), Origin: c.origin(), TopURL: c.href()}
 	if f := c.bctx(); f != nil && f.top().ctx != nil {
 		s.TopURL = f.top().ctx.href()
 	}
@@ -114,8 +114,9 @@ func (c *Context) actionSource() ActionSource {
 
 // SetRequestFilter sets a rule for the page's requests, as Hooks.Request is
 // for those of all pages: both must allow a request. The service workers
-// that the page's documents register follow it too. fn is called from
-// network goroutines; nil allows everything.
+// that the page's documents register follow it too, and a shared worker those
+// of all tabs that use it. fn is called from network goroutines; nil allows
+// everything.
 func (p *Page) SetRequestFilter(fn func(RequestInfo) error) {
 	if fn == nil {
 		p.requestFilter.Store(nil)
@@ -129,8 +130,14 @@ func (p *Page) allowRequest(r *resourceRequest, u *url.URL, redirected bool) err
 	if p.b.opts.ContentBlocker.blocks(r, u) {
 		return ErrBlocked
 	}
-	hook, filter := p.b.opts.Hooks.Request, p.requestFilter.Load()
-	if hook == nil && filter == nil {
+	hook := p.b.opts.Hooks.Request
+	var filters []func(RequestInfo) error
+	for _, tab := range p.tabs() {
+		if f := tab.requestFilter.Load(); f != nil {
+			filters = append(filters, *f)
+		}
+	}
+	if hook == nil && filters == nil {
 		return nil
 	}
 	switch u.Scheme {
@@ -139,7 +146,7 @@ func (p *Page) allowRequest(r *resourceRequest, u *url.URL, redirected bool) err
 		return nil // (what the page has already)
 	}
 	target := *u
-	info := RequestInfo{PageID: p.ID, URL: &target, Method: r.method, Type: r.typ, Redirect: redirected,
+	info := RequestInfo{PageID: p.tab().ID, URL: &target, Method: r.method, Type: r.typ, Redirect: redirected,
 		MainFrame: r.typ == "Document" && r.dest == "document"}
 	if info.Method == "" {
 		info.Method = "GET"
@@ -147,8 +154,8 @@ func (p *Page) allowRequest(r *resourceRequest, u *url.URL, redirected bool) err
 	if r.initiator != nil {
 		info.Initiator = r.initiator.String()
 	}
-	if filter != nil {
-		if err := (*filter)(info); err != nil {
+	for _, filter := range filters {
+		if err := filter(info); err != nil {
 			return blockedError(err)
 		}
 	}

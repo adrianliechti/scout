@@ -1415,6 +1415,7 @@
     ['Path2D', Path2D], ['CanvasRenderingContext2D', CanvasRenderingContext2D],
     ['OffscreenCanvasRenderingContext2D', OffscreenCanvasRenderingContext2D], ['OffscreenCanvas', OffscreenCanvas], ['ImageBitmap', ImageBitmap],
     ['ImageBitmapRenderingContext', ImageBitmapRenderingContext], ['WebGLContextEvent', WebGLContextEvent]]) {
+    if (N.isWorker && cls === CanvasRenderingContext2D) continue; // (of canvas elements)
     defineGlobal(name, cls);
   }
 })

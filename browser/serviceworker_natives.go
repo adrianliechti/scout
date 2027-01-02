@@ -2,6 +2,7 @@ package browser
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/adrianliechti/scout/js"
@@ -52,31 +53,26 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 		}()
 		return p.Value()
 	}
-	// jobPromise runs a register or update job off the loop: the promise
-	// settles when the job resolves it, before the new worker installs (its
-	// updatefound and state changes follow on the loop), or with its error.
-	jobPromise := func(job func(resolved func(*swRegistration)) error) js.Value {
+	// jobPromise schedules a job of a scope: the promise settles on the loop
+	// when the job is, before a new worker installs (its updatefound and state
+	// changes follow).
+	jobPromise := func(at swScope, job *swJob) js.Value {
 		if v, ok := inactive(); ok {
 			return v
 		}
 		p, resolve, reject := vm.NewPromise()
-		go func() {
-			err := job(func(reg *swRegistration) {
-				snap := b.swSnapshot(reg) // in order with the change messages
-				c.post(func() {
-					if !c.disposed {
-						resolve(loadValue(vm, snap))
-					}
-				})
+		job.answers = []swAnswer{func(v any, err error) {
+			c.post(func() {
+				switch {
+				case c.disposed:
+				case err != nil:
+					reject(c.swErrorValue(err))
+				default:
+					resolve(loadValue(vm, v))
+				}
 			})
-			if err != nil {
-				c.post(func() {
-					if !c.disposed {
-						reject(c.swErrorValue(err))
-					}
-				})
-			}
-		}()
+		}}
+		b.swSchedule(at, job)
 		return p.Value()
 	}
 	idOf := func(v *swVersion) any {
@@ -120,22 +116,11 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 		c.installServiceWorkerScopeNatives(n, set, promise)
 		return
 	}
-	// A document of a tab, in a secure context, can be a client.
-	listed := false
-	b.mu.Lock()
-	listed = b.pages[c.page.ID] == c.page
-	b.mu.Unlock()
-	o := c.origin()
-	available := c.worker == nil && listed && (strings.HasPrefix(o, "https://") || strings.HasPrefix(o, "http://")) && c.isSecureContext()
+	available := c.swJoin()
 	set("swAvailable", func(*js.Call) (js.Value, error) { return js.Bool(available), nil })
 	if !available {
 		return
 	}
-	cl := c.swClientOf()
-	b.sw.mu.Lock()
-	b.sw.clients[c] = cl
-	b.sw.mu.Unlock()
-	c.onDispose = append(c.onDispose, func() { b.swClientGone(c) })
 
 	set("swRegister", func(call *js.Call) (js.Value, error) {
 		script, scope, err := c.swRegisterURLs(call.String(0), call.Arg(1))
@@ -147,12 +132,9 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 			reject(c.swErrorValue(err))
 			return p.Value(), nil
 		}
-		module, uvc := call.String(2) == "module", call.String(3)
-		key := c.storageKey()
-		return jobPromise(func(resolved func(*swRegistration)) error {
-			_, err := b.swRegisterJob(c, key, script, scope, module, uvc, false, resolved)
-			return err
-		}), nil
+		key, referrer := c.storageKey(), c.referrerTo(script)
+		return jobPromise(swScope{key, scope.String()}, &swJob{kind: "register", script: script.String(), module: call.String(2) == "module", uvc: call.String(3),
+			run: func(job *swJob) { b.swRegister(job, c, key, referrer, script, scope, job.module, job.uvc) }}), nil
 	})
 	// later: the answer comes after the registry's messages already on the
 	// loop, as Chrome's comes back over IPC
@@ -224,66 +206,55 @@ func (c *Context) installServiceWorkerNatives(n *js.Object) {
 	set("swUpdate", func(call *js.Call) (js.Value, error) {
 		b.sw.mu.Lock()
 		r := b.swRegByID(toInt(call.Arg(0)))
-		var script, scope *url.URL
-		var module bool
-		if r != nil {
-			if n := r.newest(); n != nil {
-				script, _ = url.Parse(n.scriptURL)
-				module = n.module
-			}
-			scope, _ = url.Parse(r.scope)
-		}
-		uvc := ""
-		if r != nil {
-			uvc = r.updateViaCache
+		var n *swVersion
+		if r != nil && !r.unregistered {
+			n = r.newest()
 		}
 		b.sw.mu.Unlock()
-		key := c.storageKey()
-		return jobPromise(func(resolved func(*swRegistration)) error {
-			if r == nil {
-				return &swError{"InvalidStateError", "Failed to update a ServiceWorker: The registration is not found."}
+		if n == nil {
+			if v, ok := inactive(); ok {
+				return v, nil
 			}
-			if script == nil || r.unregistered {
-				return &swError{"InvalidStateError", "Failed to update a ServiceWorker for scope ('" + r.scope + "'): The registration is not found."}
-			}
-			_, err := b.swRegisterJob(c, key, script, scope, module, uvc, true, resolved)
-			return err
-		}), nil
+			p, _, reject := vm.NewPromise()
+			reject(c.swErrorValue(&swError{"InvalidStateError", "Failed to update a ServiceWorker: The registration is not found."}))
+			return p.Value(), nil
+		}
+		script, _ := url.Parse(n.scriptURL)
+		referrer := c.referrerTo(script)
+		return jobPromise(swScope{r.key, r.scope}, &swJob{kind: "update", run: func(job *swJob) { b.swUpdate(job, c, r, referrer) }}), nil
 	})
+	// swUnregister(scope)
 	set("swUnregister", func(call *js.Call) (js.Value, error) {
-		b.sw.mu.Lock()
-		r := b.swRegByID(toInt(call.Arg(0)))
-		b.sw.mu.Unlock()
-		return promise(func() (any, error) {
-			if r == nil || r.unregistered {
-				return false, nil
-			}
-			b.swUnregister(r)
-			return true, nil
-		}), nil
+		at := swScope{c.storageKey(), call.String(0)}
+		return jobPromise(at, &swJob{kind: "unregister", run: func(job *swJob) { b.swUnregister(job, at) }}), nil
 	})
-	// swPostToWorker(verId, data): a message for the version's realm.
 	set("swDetached", func(*js.Call) (js.Value, error) { return js.Bool(!c.fullyActive()), nil })
+	// swPostToWorker(verId, record)
 	set("swPostToWorker", func(call *js.Call) (js.Value, error) {
-		b.sw.mu.Lock()
-		v := b.sw.versions[toInt(call.Arg(0))]
-		if v == nil || v.state == "redundant" || v.host == nil {
-			b.sw.mu.Unlock()
-			return js.Undefined, nil
-		}
-		b.sw.mu.Unlock()
-		data := storeValue(call.Arg(1))
-		info := c.swClientOf().info()
-		origin := c.origin()
-		v.host.post(func() {
-			if v.ctx == nil || v.ctx.disposed {
-				return
-			}
-			if fn, ok := assertFunction(jsGet(v.ctx.native(), "swDispatch")); ok {
-				_, _ = v.ctx.Call(fn, js.Undefined, js.Str("message"), js.Number(0), loadValue(v.ctx.realm(), nobj([]string{"data", "origin", "client"}, data, origin, info)))
-			}
-		})
+		b.swPostToWorker(toInt(call.Arg(0)), c.exportNeutral(call.Arg(1)), c.origin(), "client", c.swClientOf().info())
 		return js.Undefined, nil
+	})
+}
+
+// swPostToWorker sends a message to a version's realm. from is what sends it:
+// a client, or a worker.
+func (b *Browser) swPostToWorker(version int64, record any, origin, from string, source any) {
+	b.sw.mu.Lock()
+	v := b.sw.versions[version]
+	if v == nil || v.state == "redundant" || v.host == nil {
+		b.sw.mu.Unlock()
+		return
+	}
+	host := v.host
+	b.sw.mu.Unlock()
+	host.post(func() {
+		if v.ctx == nil || v.ctx.disposed {
+			return
+		}
+		if fn, ok := assertFunction(jsGet(v.ctx.native(), "swDispatch")); ok {
+			_, _ = v.ctx.Call(fn, js.Undefined, js.Str("message"), js.Number(0),
+				loadValue(v.ctx.realm(), nobj([]string{"origin", from}, origin, source)), importNeutral(v.ctx, record))
+		}
 	})
 }
 
@@ -359,6 +330,7 @@ func (c *Context) installServiceWorkerScopeNatives(n *js.Object, set func(string
 			if v.reg.active != v {
 				return nil, &swError{"InvalidStateError", "Failed to execute 'claim' on 'Clients': Only the active worker can claim clients."}
 			}
+			var left []*swRegistration
 			for _, cl := range b.swClientsOf(v.reg.key, nil) {
 				if cl.ctx.swController == v || !strings.HasPrefix(cl.url, v.reg.scope) {
 					continue
@@ -366,16 +338,32 @@ func (c *Context) installServiceWorkerScopeNatives(n *js.Object, set func(string
 				if r := b.swMatch(v.reg.key, cl.url); r != v.reg {
 					continue
 				}
+				if old := cl.ctx.swController; old != nil && old.reg != v.reg && !slices.Contains(left, old.reg) {
+					left = append(left, old.reg)
+				}
 				cl.ctx.swController = v
 				cl.ctx.swControllerChange(v)
+			}
+			for _, reg := range left { // as when a document goes (swClientGone)
+				go func() {
+					b.swTryActivate(reg)
+					b.swClear(reg)
+				}()
 			}
 			return storedUndefined, nil
 		}), nil
 	})
-	// swClientPost(clientId, data): a message for a client document.
+	set("swPostToWorker", func(call *js.Call) (js.Value, error) {
+		b.sw.mu.Lock()
+		from := nobj([]string{"id", "scriptURL", "state"}, float64(v.id), v.scriptURL, v.state)
+		b.sw.mu.Unlock()
+		b.swPostToWorker(toInt(call.Arg(0)), c.exportNeutral(call.Arg(1)), c.origin(), "worker", from)
+		return js.Undefined, nil
+	})
+	// swClientPost(clientId, record): a message for a client document.
 	set("swClientPost", func(call *js.Call) (js.Value, error) {
 		id := call.String(0)
-		data := storeValue(call.Arg(1))
+		data := swMessage{c.exportNeutral(call.Arg(1))}
 		b.sw.mu.Lock()
 		defer b.sw.mu.Unlock()
 		for _, cl := range b.swClientsOf(v.reg.key, nil) {

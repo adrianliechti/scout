@@ -25,10 +25,10 @@ type Page struct {
 	BrowserContextID string
 
 	gl      glAgent                    // its WebGL contexts
+	sharing *sharing                   // the message being cloned (shared_memory.go)
 	cookies atomic.Pointer[cookieSite] // its document's (samesite.go), for other goroutines
 
 	nextNavTiming  *navTiming               // for the next document's context (perf_nav.go)
-	nextIsolated   bool                     // the next frame document is cross-origin isolated (window_surface.go)
 	nextController *swVersion               // the service worker of the next frame document (frames.go)
 	wasmBuffers    []*wasmBuffer            // the realms' Memory buffers (wasm.go)
 	wasm           *wasmAgent               // the realms' WebAssembly heap (wasm.go)
@@ -68,7 +68,8 @@ type Page struct {
 	subSeq int
 
 	// Everything below is owned by the loop goroutine.
-	passkeys       PasskeyProvider // of the window showing this page
+	writeClipboard func(ClipboardItem) error // of the window showing this page
+	passkeys       PasskeyProvider           // of the window showing this page
 	ctx            *Context
 	js             scriptSwitch // SetScriptsEnabled (scripting.go)
 	pendingNav     *navRequest
@@ -98,7 +99,9 @@ type Page struct {
 	loads          map[*Context]map[int]context.CancelFunc // fetches window.stop() aborts (navigation.go)
 	loadSeq        int
 	sessionStorage map[string]*storageArea
-	workers        pageWorkers
+	of             *atomic.Pointer[Page] // the tab whose worker this page runs (worker_page.go)
+	worker         *workerState          // the worker that runs here
+	clients        workerClients         // the Worker objects of the page's realms
 	timer          *time.Timer
 	rt             *js.Runtime // JavaScript agent shared by the page's realms (jsruntime.go)
 	// observerRegs are the mutation observers of the nodes of every document
@@ -221,23 +224,8 @@ func (b *Browser) NewPageInContext(browserContextID string) *Page {
 // newPage opens a page with a document; one not listed is not a tab
 // (Pages): it hosts a service worker (serviceworker.go) or a popup.
 func (b *Browser) newPage(browserContextID string, listed bool, content string) *Page {
-	lifetime, endLife := context.WithCancel(context.Background())
-	p := &Page{
-		ID:               strings.ToUpper(newID()[:32]),
-		BrowserContextID: browserContextID,
-		b:                b,
-		log:              b.log,
-		tasks:            taskQueue{wake: make(chan struct{}, 1)},
-		first:            make(chan func(), 16),
-		lifetime:         lifetime,
-		endLife:          endLife,
-		closed:           lifetime.Done(),
-		subs:             map[int]func(Event){},
-		sessionStorage:   map[string]*storageArea{},
-		hist:             sessionHistory{idx: -1},
-		dialogAccepts:    true,
-		prefersDark:      b.opts.PrefersDark,
-	}
+	p := b.makePage()
+	p.ID, p.BrowserContextID = strings.ToUpper(newID()[:32]), browserContextID
 	if listed {
 		b.mu.Lock()
 		b.pages[p.ID] = p
@@ -257,8 +245,30 @@ func (b *Browser) newPage(browserContextID string, listed bool, content string) 
 	return p
 }
 
+func (b *Browser) makePage() *Page {
+	lifetime, endLife := context.WithCancel(context.Background())
+	return &Page{
+		b:              b,
+		log:            b.log,
+		tasks:          taskQueue{wake: make(chan struct{}, 1)},
+		first:          make(chan func(), 16),
+		lifetime:       lifetime,
+		endLife:        endLife,
+		closed:         lifetime.Done(),
+		subs:           map[int]func(Event){},
+		sessionStorage: map[string]*storageArea{},
+		hist:           sessionHistory{idx: -1},
+		dialogAccepts:  true,
+		prefersDark:    b.opts.PrefersDark,
+	}
+}
+
 // Browser returns the browser that owns this page.
 func (p *Page) Browser() *Browser { return p.b }
+
+// closeWait is how long Close waits for the page's loop, and then for its
+// workers, to end.
+const closeWait = 2 * time.Second
 
 // Close stops the event loop and discards the page.
 func (p *Page) Close() {
@@ -272,15 +282,15 @@ func (p *Page) Close() {
 				p.ctx.dispose()
 				p.emit(ContextDestroyedEvent{Context: p.ctx})
 			}
-			// Includes the service worker of a hidden host page.
-			for len(p.workers.list) > 0 {
-				p.workers.list[len(p.workers.list)-1].terminate()
+			if ws := p.worker; ws != nil && ws.ctx != nil { // a service worker
+				ws.ctx.dispose()
 			}
 		})
 		select {
 		case <-done:
-		case <-time.After(2 * time.Second):
+		case <-time.After(closeWait):
 		}
+		p.stopWorkers(closeWait)
 		p.finishClose()
 	})
 }
@@ -288,10 +298,14 @@ func (p *Page) Close() {
 // finishClose also runs when the loop itself failed. Nothing may wait for
 // it to run another task then, including Close. Only closeOnce calls this.
 func (p *Page) finishClose() {
-	p.b.mu.Lock()
-	delete(p.b.pages, p.ID)
-	p.b.mu.Unlock()
+	if p.of == nil {
+		p.b.mu.Lock()
+		delete(p.b.pages, p.ID)
+		p.b.mu.Unlock()
+	}
 	p.endLife()
+	p.stopWorkers(0)
+	p.group().dropPorts(func(c *Context) bool { return c.page == p })
 	p.emit(PageClosedEvent{})
 }
 
@@ -313,8 +327,12 @@ func (p *Page) guardLoop() {
 			for len(c.onDispose) > 0 {
 				p.releaseAfterFailure(c)
 			}
+			c.dropWorkerClients()
 		}
 		p.closeOnce.Do(p.finishClose)
+		if p.of != nil {
+			p.worker.crashed()
+		}
 	}
 	// A navigation can still be queued or already committing (past
 	// p.fetching) when the loop fails. Release all its callers.
@@ -571,6 +589,15 @@ func (p *Page) emit(ev Event) {
 	for _, fn := range fns {
 		p.deliver(fn, ev)
 	}
+	if p.of != nil { // a worker is part of its tab
+		switch ev.(type) {
+		case PageClosedEvent, ContextDestroyedEvent: // (Page.run has it)
+		default:
+			if tab := p.tab(); !tab.Closed() {
+				tab.emit(ev)
+			}
+		}
+	}
 }
 
 // Network workers and the closing page also notify subscribers. A broken
@@ -692,6 +719,7 @@ func (p *Page) SetUserAgent(ua string) {
 }
 
 func (p *Page) userAgentProducts() string {
+	p = p.tab()
 	p.cfgMu.Lock()
 	defer p.cfgMu.Unlock()
 	if p.userAgent != "" {
@@ -701,6 +729,7 @@ func (p *Page) userAgentProducts() string {
 }
 
 func (p *Page) config() ([]InitScript, []Binding, http.Header) {
+	p = p.tab()
 	p.cfgMu.Lock()
 	defer p.cfgMu.Unlock()
 	return append([]InitScript(nil), p.initScripts...), append([]Binding(nil), p.bindings...), p.extraHeaders.Clone()
@@ -1187,7 +1216,6 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 		p.requests = &documentRequests{page: p}
 		c = newContext(p, res.url, res.body, res.contentType, loaderID)
 		c.setNavigationPolicy(req, res.policy, res.from)
-		c.headerReferrer = res.headerReferrer
 		c.swController = res.controller // serviceworker.go
 	}
 	if res.blob != nil {
@@ -1207,6 +1235,7 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 	c.referrer = res.referrer
 	c.unverifiedTLS = res.unverifiedTLS
 	c.isolated = res.coop && res.coep && potentiallyTrustworthy(res.url) // window_surface.go
+	c.isolatedGroup = c.isolated
 	p.ctx = c
 	c.swControllerSeen = res.controller
 	p.attachTopContext(c)
@@ -1216,6 +1245,9 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 		c.joinStorage()
 	} else {
 		c.joinSite(nil, nil)
+	}
+	if c.swController != nil {
+		c.swJoin()
 	}
 	p.cookies.Store(&c.cookies)
 	p.loadType = p.commitHistory(req, c, res.url) // navigation.go
@@ -1252,16 +1284,51 @@ func (p *Page) onDocumentLoaded(c *Context) {
 type documentRequests struct {
 	page     *Page
 	inflight int
+	of       *documentRequests // a worker's page: those of the tab's document
 }
 
 func (p *Page) requestStarted() *documentRequests {
-	p.requests.inflight++
+	r := p.requests
+	r.inflight++
 	p.idleGen++
-	return p.requests
+	if of := r.of; of != nil {
+		of.page.post(func() {
+			of.inflight++
+			of.page.idleGen++
+		})
+	}
+	return r
+}
+
+// top is the requests of the tab's document that r is part of.
+func (r *documentRequests) top() *documentRequests {
+	if r != nil && r.of != nil {
+		return r.of
+	}
+	return r
+}
+
+// letGo gives up what the requests of a worker's page are part of: none of
+// them keeps the document busy any more.
+func (r *documentRequests) letGo() {
+	of, n := r.of, r.inflight
+	if of == nil {
+		return
+	}
+	r.of = nil
+	of.page.post(func() {
+		for range n {
+			of.finished()
+		}
+	})
 }
 
 func (r *documentRequests) finished() {
 	r.inflight--
+	if r.of != nil {
+		r.of.page.post(r.of.finished)
+		return
+	}
 	if r.inflight == 0 && r.page.requests == r {
 		r.page.checkNetworkIdle()
 	}
@@ -1368,7 +1435,7 @@ func (p *Page) runTask(fn func()) {
 			}
 			stack := string(debug.Stack())
 			p.b.log.Error("scout: panic in page task", "page", p.ID, "panic", r, "stack", stack)
-			c := p.ctx
+			c := p.mainContext()
 			p.jsDepth = 0
 			if c != nil {
 				c.depth = 0
@@ -1384,6 +1451,14 @@ func (p *Page) runTask(fn func()) {
 	p.endOfTask()
 }
 
+// mainContext is the page's document, or for a worker's page its realm.
+func (p *Page) mainContext() *Context {
+	if p.ctx == nil && p.worker != nil {
+		return p.worker.ctx
+	}
+	return p.ctx
+}
+
 // endOfTask performs the microtask checkpoint that ends a task: the
 // microtasks Go code queued (mutation observers, custom element reactions)
 // run, if no script did it.
@@ -1395,7 +1470,7 @@ func (p *Page) endOfTask() {
 		p.rt.EndTask()
 		return
 	}
-	if c := p.ctx; c != nil && !c.disposed && c.realmIfMade != nil {
+	if c := p.mainContext(); c != nil && !c.disposed && c.realmIfMade != nil {
 		c.microtaskCheckpoint()
 	}
 }

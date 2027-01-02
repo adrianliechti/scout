@@ -132,6 +132,17 @@ func inQuerySet(b byte) bool {
 	return inC0Set(b) || b == ' ' || b == '"' || b == '#' || b == '<' || b == '>'
 }
 func inSpecialQuerySet(b byte) bool { return inQuerySet(b) || b == '\'' }
+
+// rawQuery reports whether q has what the query of an HTTP URL may not have.
+func rawQuery(q string) bool {
+	for i := 0; i < len(q); i++ {
+		if inSpecialQuerySet(q[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 func inPathSet(b byte) bool {
 	return inQuerySet(b) || b == '?' || b == '^' || b == '`' || b == '{' || b == '}'
 }
@@ -159,10 +170,23 @@ func pctEncodeRune(sb *strings.Builder, r rune, set func(byte) bool) {
 }
 
 func pctEncodeString(s string, set func(byte) bool) string {
+	// Work on the original bytes. A Location header can contain bytes
+	// which are not valid UTF-8 and must not become replacement characters.
 	var sb strings.Builder
-	for _, r := range s {
-		pctEncodeRune(&sb, r, set)
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if b := s[i]; set(b) {
+			sb.WriteString(s[start:i])
+			sb.WriteByte('%')
+			sb.WriteByte(upperHex[b>>4])
+			sb.WriteByte(upperHex[b&15])
+			start = i + 1
+		}
 	}
+	if start == 0 {
+		return s
+	}
+	sb.WriteString(s[start:])
 	return sb.String()
 }
 

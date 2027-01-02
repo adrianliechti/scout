@@ -19,10 +19,10 @@
 
   // ---------------------------------------------------------------- serialization
   // A message crosses realms as a record tree of plain objects, arrays,
-  // primitives and ArrayBuffers: { root, objs, ports }. A value in it is a
+  // primitives, ArrayBuffers and SharedArrayBuffers: { root, objs, ports }. A value in it is a
   // primitive, { n: string } (a BigInt) or { r: i } (the object objs[i],
   // a record [kind, ...]).
-  const errorCtors = { Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
+  const errorCtors = { __proto__: null, Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
   const viewCtors = {};
   for (const name of ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array',
     'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array', 'Float16Array', 'DataView']) {
@@ -53,6 +53,29 @@
     t.queue.push(m);
     if (t.enabled) PI.schedule(t, 1);
   };
+
+  // A port moving to another realm: this realm keeps its record as a stub
+  // forwarding to the bridge; queued messages move with the port. One that
+  // has a bridge to another realm takes its side of that along.
+  const portRecord = (N.portRecord = (p) => {
+    const r = PI.recOf(p);
+    const queued = r ? r.queue.map((m) => encodeCloned(m.value, m.ports)) : [];
+    const has = r && r.other && r.other.bridge;
+    if (r) { r.queue = []; r.owner = null; r.enabled = false; }
+    if (has) {
+      r.other.other = null;
+      r.other = null;
+      N.portBridgeDetach(has.id, has.side);
+      return ['P', has.id, has.side, queued];
+    }
+    const id = N.portBridgeNew();
+    if (r) {
+      r.bridge = { id, side: 0 };
+      r.remote = (value, ps) => bridgeSend(id, 0, value, ps);
+      N.portBridgeAttach(id, 0, (data) => deliverTo(r.other, received(data)));
+    }
+    return ['P', id, 1, queued];
+  });
 
   // encodeCloned(value, ports): value is already a structured clone made in
   // this realm (serializeWithTransfer), ports the MessagePorts it moved.
@@ -85,39 +108,34 @@
       if (v instanceof RegExp) return ['R', v.source, v.flags];
       if (v instanceof Map) { const e = Array.from(v); return ['M', e.map((x) => enc(x[0])), e.map((x) => enc(x[1]))]; }
       if (v instanceof Set) return ['S', Array.from(v).map(enc)];
-      if (v instanceof ArrayBuffer) return ['B', v.slice(0)];
+      if (v instanceof ArrayBuffer) return v.resizable ? ['B', v.slice(0), v.maxByteLength] : ['B', v.slice(0)];
+      if (N.isSharedMemory(v)) return ['Z', v]; // (not cloned: shared_memory.go)
       if (ArrayBuffer.isView(v)) {
         const name = v instanceof DataView ? 'DataView' : toStr(v);
-        return ['V', name, enc(v.buffer), v.byteOffset, v instanceof DataView ? v.byteLength : v.length];
+        const range = N.viewRange(v) || [0, 0, false];
+        return ['V', name, enc(v.buffer), range[0], range[2] ? -1 : range[1]]; // (-1: as long as the buffer)
       }
-      if (DOMException_ && v instanceof DOMException_) return ['X', v.message, v.name];
+      if (DOMException_ && v instanceof DOMException_) {
+        const r = ['X', v.message, v.name, typeof v.stack === 'string' ? v.stack : undefined];
+        if (v.quota !== undefined) r.push(v.quota, v.requested);
+        return r;
+      }
       if (v instanceof Error) {
-        const d = Object.getOwnPropertyDescriptor(v, 'message');
-        return ['E', v.name in errorCtors ? v.name : 'Error', d && 'value' in d ? String(d.value) : undefined, typeof v.stack === 'string' ? v.stack : undefined];
+        const d = Object.getOwnPropertyDescriptor(v, 'message'), cause = Object.getOwnPropertyDescriptor(v, 'cause');
+        const r = ['E', v.name in errorCtors ? v.name : 'Error', d && 'value' in d ? String(d.value) : undefined, typeof v.stack === 'string' ? v.stack : undefined];
+        if (cause && 'value' in cause) r.push(enc(cause.value));
+        return r;
       }
+      if (N.hasRun('clipboard.js') && v instanceof N.global('FileList')) return ['L', Array.from(v).map(enc)];
       if (File_ && v instanceof File_) return ['F', blobBuffer(v), v.type, v.name, v.lastModified];
       if (Blob_ && v instanceof Blob_) return ['b', blobBuffer(v), v.type];
       if (N.hasRun('geometry.js') && v instanceof N.global('ImageData')) return ['I', v.data.slice().buffer, v.width, v.height, v.colorSpace];
       const t = toStr(v);
+      if (t === 'MessagePort') return N.foreignNative(v, 'portRecord'); // another window's, which has its messages
       if (v instanceof Boolean || v instanceof Number || v instanceof String || t === 'BigInt') return ['W', enc(v.valueOf())];
       if (geometry[t] && typeof G[t] === 'function') return ['G', t, geometryInit(t, v)];
       const keys = Object.keys(v);
       return ['O', keys, keys.map((k) => enc(v[k]))];
-    };
-    // A port moving to another realm: this realm keeps its record as a stub
-    // forwarding to the bridge; queued messages move with the port.
-    const portRecord = (p) => {
-      const r = PI.recOf(p);
-      const id = N.portBridgeNew();
-      const queued = r ? r.queue.map((m) => encodeCloned(m.value, m.ports)) : [];
-      if (r) {
-        r.queue = [];
-        r.owner = null;
-        r.enabled = false;
-        r.remote = (value, ps) => N.portBridgeSend(id, 0, encodeCloned(value, ps));
-        N.portBridgeAttach(id, 0, (data) => deliverTo(r.other, decode(data)));
-      }
-      return ['P', id, queued];
     };
     const root = enc(value);
     return { root, objs, ports: ports.map(enc) };
@@ -129,6 +147,7 @@
 
   function decode(data) {
     const objs = data.objs;
+    if (objs === undefined) return data; // plain data (importNeutral in worker.go)
     const made = new Array(objs.length);
     const dec = (e) => {
       if (e === null || typeof e !== 'object') return e;
@@ -140,34 +159,42 @@
       if (made[i] !== undefined) return made[i];
       const rec = objs[i];
       switch (rec[0]) {
-        case 'O': { const o = (made[i] = {}); rec[1].forEach((k, j) => { o[k] = dec(rec[2][j]); }); return o; }
-        case 'A': { const a = (made[i] = new Array(rec[1])); rec[2].forEach((k, j) => { a[k] = dec(rec[3][j]); }); return a; }
+        case 'O': { const o = (made[i] = {}); rec[1].forEach((k, j) => N.cloneProperty(o, k, dec(rec[2][j]))); return o; }
+        case 'A': { const a = (made[i] = new Array(rec[1])); rec[2].forEach((k, j) => N.cloneProperty(a, k, dec(rec[3][j]))); return a; }
         case 'D': return (made[i] = new Date(rec[1]));
         case 'R': return (made[i] = new RegExp(rec[1], rec[2]));
         case 'M': { const m = (made[i] = new Map()); rec[1].forEach((k, j) => m.set(dec(k), dec(rec[2][j]))); return m; }
         case 'S': { const s = (made[i] = new Set()); rec[1].forEach((x) => s.add(dec(x))); return s; }
-        case 'B': return (made[i] = rec[1]);
+        case 'B': {
+          if (rec[2] === undefined) return (made[i] = rec[1]);
+          const b = (made[i] = new ArrayBuffer(rec[1].byteLength, { maxByteLength: rec[2] }));
+          new Uint8Array(b).set(new Uint8Array(rec[1]));
+          return b;
+        }
+        case 'Z': if (rec[1] !== undefined) return (made[i] = rec[1]); break; // of another agent cluster
         case 'C':
           N.global('OffscreenCanvas'); // load the local canvas implementation
           return (made[i] = N.offscreenFromSurface(rec[1], rec[2], rec[3]));
         case 'V': {
           const C = viewCtors[rec[1]];
           if (!C) break;
-          return (made[i] = new C(dec(rec[2]), rec[3], rec[4]));
+          return (made[i] = rec[4] === -1 ? new C(dec(rec[2]), rec[3]) : new C(dec(rec[2]), rec[3], rec[4]));
         }
-        case 'X': return (made[i] = new DOMException_(rec[1], rec[2]));
+        case 'X': return (made[i] = N.domException(rec[1], rec[2], { stack: rec[3], quota: rec[4], requested: rec[5] }));
         case 'E': {
           const e = (made[i] = new (errorCtors[rec[1]] || Error)());
           if (rec[2] !== undefined) define(e, 'message', rec[2]);
           if (rec[3] !== undefined) define(e, 'stack', rec[3]);
+          if (rec.length > 4) define(e, 'cause', dec(rec[4]));
           return e;
         }
+        case 'L': N.global('FileList'); return (made[i] = N.makeFileList(rec[1].map(dec)));
         case 'F': return (made[i] = new File_([rec[1]], rec[3], { type: rec[2], lastModified: rec[4] }));
         case 'b': return (made[i] = new Blob_([rec[1]], { type: rec[2] }));
         case 'I': return (made[i] = new (N.global('ImageData'))(new Uint8ClampedArray(rec[1]), rec[2], rec[3], { colorSpace: rec[4] }));
         case 'W': return (made[i] = Object(dec(rec[1])));
         case 'G': if (typeof G[rec[1]] === 'function') return (made[i] = G[rec[1]][geometry[rec[1]]](rec[2])); break;
-        case 'P': return (made[i] = makePort(rec[1], rec[2]));
+        case 'P': return (made[i] = makePort(rec[1], rec[2], rec[3]));
         case 'H': {
           const f = N.realmDecoders && N.realmDecoders[rec[1]];
           if (typeof f === 'function') return (made[i] = f(dec(rec[2])));
@@ -179,21 +206,33 @@
     return { value: dec(data.root), ports: data.ports.map(dec) };
   }
 
+  // What a port gets, if only that it can't be deserialized here.
+  const received = (data) => { try { return decode(data); } catch (e) { return { value: null, ports: [], failed: true }; } };
+  const bridgeSend = (id, side, value, ports) => {
+    if (ports.length || !N.portBridgePlain(id, side, value)) N.portBridgeSend(id, side, encodeCloned(value, ports));
+  };
   // The receiving end of a port moved here from another realm.
-  function makePort(id, queued) {
+  function makePort(id, side, queued) {
     const np = PI.make();
     const rec = { owner: np, other: null, queue: [], enabled: false, closed: false };
-    rec.other = { remote: (value, ports) => N.portBridgeSend(id, 1, encodeCloned(value, ports)), other: rec, queue: [] };
+    rec.other = { remote: (value, ports) => bridgeSend(id, side, value, ports), bridge: { id, side }, other: rec, queue: [] };
     PI.setRec(np, rec);
-    for (const q of queued) rec.queue.push(decode(q));
-    N.portBridgeAttach(id, 1, (data) => deliverTo(rec, decode(data)));
+    for (const q of queued) rec.queue.push(received(q));
+    N.portBridgeAttach(id, side, (data) => deliverTo(rec, received(data)));
     return np;
   }
+  // A message of a BroadcastChannel in another realm (ports.go).
+  N.bcReceive = (name, data, origin) => {
+    const m = received(data);
+    N.bcDeliver(name, m.value, origin, m.failed === true);
+  };
 
   const encodeMessage = (message, list) => {
     const { value, transferred } = serialize(message, list);
-    return encodeCloned(value, transferred.filter((x) => MessagePort_ && x instanceof MessagePort_));
+    return encodeCloned(value, transferred.filter((x) => x instanceof MessagePort_ || N.foreignBrand(x) === 'MessagePort'));
   };
+  N.encodeMessage = encodeMessage; // (serviceworker.js)
+  N.decodeMessage = decode;
   // Delivery (worker.go): a message event, or messageerror when the data
   // can't be deserialized here.
   const fire = (target, data) => {
@@ -227,37 +266,48 @@
     // Use the internal base URL, even when a page wraps document.baseURI
     // or URL.prototype. A <base> changes resolution, never the owner origin.
     const raw = String(scriptURL);
-    const u = N.parseURL(raw, N.documentURL());
-    if (!u) {
-      throw new DOMException_(`Failed to construct '${what}': The URL '${raw}' is invalid.`, 'SyntaxError');
-    }
     if (options !== undefined && options !== null && typeof options !== 'object' && typeof options !== 'function') {
       throw new TypeError(`Failed to construct '${what}': The provided value is not of type 'WorkerOptions'.`);
     }
     const o = options || {};
-    const type = o.type === undefined ? 'classic' : String(o.type);
-    if (type !== 'classic' && type !== 'module') {
-      throw new TypeError(`Failed to construct '${what}': The provided value '${type}' is not a valid enum value of type WorkerType.`);
+    const member = (key, type, values) => {
+      const v = o[key];
+      if (v === undefined) return values ? values[0] : '';
+      const s = String(v);
+      if (values && !values.includes(s)) {
+        throw new TypeError(`Failed to construct '${what}': Failed to read the '${key}' property from 'WorkerOptions': The provided value '${s}' is not a valid enum value of type ${type}.`);
+      }
+      return s;
+    };
+    const credentials = member('credentials', 'RequestCredentials', ['same-origin', 'omit', 'include']);
+    const name = member('name');
+    const type = member('type', 'WorkerType', ['classic', 'module']);
+    const extended = what === 'SharedWorker' && Boolean(o.extendedLifetime);
+    const u = N.workerURL(raw);
+    if (!u) {
+      throw new DOMException_(`Failed to construct '${what}': The URL '${raw}' is invalid.`, 'SyntaxError');
     }
-    const name = o.name === undefined ? '' : String(o.name);
+    // A URL of another origin fails right here, as in Chrome, and not with an
+    // event: pages catch it to start the worker from a Blob instead.
     const owner = N.documentOrigin();
     const origin = u.protocol === 'file:' ? 'file://' : u.origin;
     if (u.protocol !== 'data:' && u.protocol !== 'blob:' && (origin === 'null' || origin !== owner)) {
       throw new DOMException_(`Failed to construct '${what}': Script at '${u.href}' cannot be accessed from origin '${owner}'.`, 'SecurityError');
     }
-    return { href: u.href, type, name };
+    return { href: u.href, type, name, credentials, extended };
   };
   class Worker extends EventTarget {
     constructor(scriptURL, options = undefined) {
       if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
       super();
       const a = workerArgs('Worker', scriptURL, options);
-      workerIds.set(this, N.workerNew(this, a.href, a.type, a.name));
+      workerIds.set(this, N.workerNew(this, a.href, a.type, a.name, a.credentials));
     }
     postMessage(message, transfer = undefined) {
       const id = idOf(this);
       if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Worker': 1 argument required, but only 0 present.");
-      N.workerPost(id, encodeMessage(message, transferArg(transfer)));
+      const list = transferArg(transfer);
+      if (!N.workerPostPlain(id, message, list)) N.workerPost(id, encodeMessage(message, list));
     }
     terminate() { N.workerTerminate(idOf(this)); }
   }
@@ -266,18 +316,20 @@
   tag(Worker, 'Worker');
   define(G, 'Worker', Worker);
 
-  // SharedWorker: one worker per (url, name) of the page; each object
-  // talks to it through its own MessagePort.
+  // SharedWorker: one worker per (url, name) of a site, in all its tabs; each
+  // object talks to it through its own MessagePort.
   const sharedPorts = new WeakMap();
   class SharedWorker extends EventTarget {
     constructor(scriptURL, options = undefined) {
       if (arguments.length < 1) throw new TypeError("Failed to construct 'SharedWorker': 1 argument required, but only 0 present.");
       super();
-      const a = workerArgs('SharedWorker', scriptURL, typeof options === 'string' ? { name: options } : options);
+      // (DOMString or WorkerOptions)
+      if (options !== null && options !== undefined && typeof options !== 'object' && typeof options !== 'function') options = { name: String(options) };
+      const a = workerArgs('SharedWorker', scriptURL, options);
       const ch = new G.MessageChannel();
       const { transferred } = serialize(ch.port2, [ch.port2]);
       sharedPorts.set(this, ch.port1);
-      N.sharedWorkerConnect(this, a.href, a.type, a.name, encodeCloned(transferred[0], transferred));
+      N.sharedWorkerConnect(this, a.href, a.type, a.name, a.credentials, a.extended, encodeCloned(transferred[0], transferred));
     }
     get port() {
       const p = sharedPorts.get(this);
@@ -287,7 +339,7 @@
   }
   N.defineEventHandler(SharedWorker.prototype, 'error');
   tag(SharedWorker, 'SharedWorker');
-  define(G, 'SharedWorker', SharedWorker);
+  if (!N.isWorker) define(G, 'SharedWorker', SharedWorker);
   // The timer handler is a required argument.
   for (const k of ['setTimeout', 'setInterval']) {
     if (typeof G[k] === 'function') try { Object.defineProperty(G[k], 'length', { value: 1, configurable: true }); } catch (e) { /* keep */ }
@@ -330,7 +382,7 @@
     'originAgentCluster credentialless getScreenDetails showOpenFilePicker showSaveFilePicker showDirectoryPicker ' +
     'queryLocalFonts documentPictureInPicture launchQueue cookieStore chrome webkitRequestAnimationFrame ' +
     'webkitCancelAnimationFrame').split(' '));
-  const windowOnlyInterfaces = new Set(('Window Navigator Location History Screen ScreenOrientation BarProp External ' +
+  const windowOnlyInterfaces = new Set(('Window Navigator Location History Screen ScreenOrientation BarProp External CanvasRenderingContext2D ' +
     'Document XMLDocument DocumentFragment DocumentType DOMImplementation Node Element Attr CharacterData Text Comment ' +
     'CDATASection ProcessingInstruction ShadowRoot Range StaticRange AbstractRange Selection TreeWalker NodeIterator ' +
     'NodeFilter NodeList NamedNodeMap DOMTokenList DOMStringMap RadioNodeList MutationObserver WebKitMutationObserver MutationRecord ' +
@@ -421,29 +473,33 @@
   }
   if (Object.prototype.hasOwnProperty.call(G, Symbol.toStringTag)) delete G[Symbol.toStringTag];
 
-  // importScripts(...urls): fetch all, then run each in order.
+  // importScripts(...urls) fetches and runs each in order.
   Object.defineProperty(WGS, 'importScripts', {
     value: function importScripts(...urls) {
       if (info.type === 'module') throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
-      const list = urls.map((x) => {
+      const scripts = urls.map((x) => {
         const u = N.parseURL(String(x), locURL.href);
         if (!u) {
           throw new DOMException_(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${x}' is invalid.`, 'SyntaxError');
         }
-        return u.href;
+        return N.importScript(u.href);
       });
-      for (const u of list) {
-        const fetched = N.importScriptFetch(u);
-        N.workerRunScript(fetched.text, fetched.url, fetched.base || "");
-      }
+      for (const run of scripts) run();
     },
     writable: true, configurable: true, enumerable: true,
   });
-  if (!info.service) Object.defineProperty(DWGS, 'name', { get() { return info.name; }, enumerable: true, configurable: true });
+  // The name is the global's own, and replaceable: many a script has a
+  // variable of that name.
+  if (!info.service) Object.defineProperty(G, 'name', {
+    get() { return info.name; },
+    set(value) { Object.defineProperty(G, 'name', { value, writable: true, enumerable: true, configurable: true }); },
+    enumerable: true, configurable: true,
+  });
   if (!info.shared && !info.service) Object.defineProperty(DWGS, 'postMessage', {
     value: function postMessage(message, transfer = undefined) {
       if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present.");
-      N.workerGlobalPost(encodeMessage(message, transferArg(transfer)));
+      const list = transferArg(transfer);
+      if (!N.workerGlobalPlain(message, list)) N.workerGlobalPost(encodeMessage(message, list));
     },
     writable: true, configurable: true, enumerable: true,
   });
@@ -454,7 +510,7 @@
   // A service worker has no XMLHttpRequest and starts no workers.
   if (info.service) {
     for (const k of ['XMLHttpRequest', 'XMLHttpRequestEventTarget', 'XMLHttpRequestUpload', 'Worker', 'SharedWorker', 'requestAnimationFrame',
-      'cancelAnimationFrame', 'webkitURL']) {
+      'cancelAnimationFrame', 'webkitURL', 'FileReaderSync']) {
       try { delete G[k]; } catch (e) { /* keep */ }
     }
   }

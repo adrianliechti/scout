@@ -29,7 +29,8 @@ func (e *moduleFetchError) Unwrap() error { return e.error }
 // own options, even when their import() calls happen much later.
 type scriptOptions struct {
 	nonce       string
-	credentials bool
+	credentials bool // sent to other origins too
+	omit        bool // sent to none (the option of a module worker)
 }
 
 func (c *Context) setImportOptions(key string, options scriptOptions) {
@@ -106,9 +107,20 @@ func (p *Page) fetchModule(re *js.Realm, specifier, referrer, typ string, done f
 	options := c.importOptions[referrer]
 	if options.credentials {
 		cors = "use-credentials"
+	} else if options.omit {
+		cors = "omit"
 	}
 	req := c.importRequest(cors, base)
 	req.nonce = options.nonce
+	if ws := c.worker; ws != nil && ws.outside != nil {
+		// The imports of its first module are requests of the realm that
+		// made the worker, for a worker, by that one's policies. What the
+		// module asks for when it runs are the worker's own.
+		req.outside, req.dest = ws.outside, ws.dest()
+		if req.ref.policy == "" {
+			req.ref.policy = ws.owner.referrer
+		}
+	}
 	if typ == "css" {
 		req.dest = "style"
 	} else if typ != "" {

@@ -26,17 +26,18 @@ func TestTerminatedWorkersCollected(t *testing.T) {
 		s.port.onmessage = e => { if (e.data === 'bye') window.res = 'bye'; else ready(e) }; 0`)
 	waitResult(t, p, "ready")
 	var collected atomic.Int32
-	if err := p.Do(func(*Context) {
-		workers := p.appendWorkerContexts(nil)
-		if len(workers) != 2 {
-			t.Errorf("live workers = %d, want 2", len(workers))
-		}
-		for i, w := range workers {
-			runtime.AddCleanup(w, func(int) { collected.Add(1) }, i)
-		}
-	}); err != nil {
-		t.Fatal(err)
+	workers := p.ownWorkers()
+	if len(workers) != 2 {
+		t.Errorf("live workers = %d, want 2", len(workers))
 	}
+	for i, ws := range workers {
+		if err := ws.page.Do(func(*Context) {
+			runtime.AddCleanup(ws.ctx, func(int) { collected.Add(1) }, i)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workers = nil
 	eval(t, p, `window.res = ''; w.terminate(); s.port.postMessage('stop'); 0`)
 	waitResult(t, p, "bye")
 	for deadline := time.Now().Add(5 * time.Second); collected.Load() < 2 && time.Now().Before(deadline); {

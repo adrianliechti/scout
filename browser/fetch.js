@@ -134,14 +134,14 @@
     let proto = iterProtos[name];
     if (!proto) {
       proto = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
-      define(proto, 'next', function next() {
+      Object.defineProperty(proto, 'next', { enumerable: true, configurable: true, writable: true, value: function next() {
         const st = iterStates.get(this);
         if (!st) throw new TypeError('Illegal invocation');
         const list = typeof st.list === 'function' ? st.list() : st.list;
         if (st.i >= list.length) return { value: undefined, done: true };
         const e = list[st.i++];
         return { value: st.kind === 'key' ? e[0] : st.kind === 'value' ? e[1] : [e[0], e[1]], done: false };
-      });
+      } });
       Object.defineProperty(proto, Symbol.toStringTag, { value: name, configurable: true });
       iterProtos[name] = proto;
     }
@@ -347,6 +347,7 @@
   const hs = (o) => HS.get(o) || illegal();
   const tokenRe = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
   const byteString = (v, what) => {
+    if (typeof v === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string');
     v = String(v);
     if (/[^\u0000-\u00ff]/.test(v)) throw new TypeError(`Failed to execute '${what}' on 'Headers': Value is not a valid ByteString.`);
     return v;
@@ -370,7 +371,8 @@
     return false;
   };
   const unsafeHeaderByte = /[\x00-\x08\x0a-\x1f"():<>?@[\\\]{}\x7f]/;
-  const isCorsSafelisted = (name, value) => {
+  // Range is privileged. Scripts cannot add it with the no-cors guard.
+  const noCorsSafelisted = (name, value) => {
     if (value.length > 128) return false;
     switch (name) {
       case 'accept': return !unsafeHeaderByte.test(value);
@@ -380,7 +382,6 @@
         const m = parseMime(value);
         return !!m && ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'].includes(m.essence);
       }
-      case 'range': return /^bytes=\d+-\d*$/.test(value);
       default: return false;
     }
   };
@@ -397,7 +398,7 @@
     if (st.guard === 'request' && isForbiddenRequestHeader(name, value)) return;
     if (st.guard === 'request-no-cors') {
       const cur = combined(st.list, name);
-      if (!isCorsSafelisted(name, cur === null ? value : cur + ', ' + value)) return;
+      if (!noCorsSafelisted(name, cur === null ? value : cur + ', ' + value)) return;
     }
     if (st.guard === 'response' && (name === 'set-cookie' || name === 'set-cookie2')) return;
     st.list.push([name, value]);
@@ -429,14 +430,13 @@
       return;
     }
     for (const k of Reflect.ownKeys(init)) {
-      if (typeof k !== 'string') continue;
       const d = Object.getOwnPropertyDescriptor(init, k);
       if (!d || !d.enumerable) continue;
-      headersAppend(h, k, init[k]);
+      headersAppend(h, byteString(k, 'Headers'), init[k]);
     }
   }
   class Headers {
-    constructor(init) {
+    constructor(init = undefined) {
       HS.set(this, { list: [], guard: 'none' });
       fillHeaders(this, init);
     }
@@ -445,6 +445,7 @@
       headersAppend(this, name, value);
     }
     delete(name) {
+      if (!arguments.length) throw new TypeError("Failed to execute 'delete' on 'Headers': 1 argument required.");
       const st = hs(this);
       name = checkName(name, 'delete');
       if (st.guard === 'immutable') throw new TypeError("Failed to execute 'delete' on 'Headers': Headers are immutable");
@@ -453,9 +454,16 @@
       if (st.guard === 'response' && (name === 'set-cookie' || name === 'set-cookie2')) return;
       st.list = st.list.filter((e) => e[0] !== name);
     }
-    get(name) { return combined(hs(this).list, checkName(name, 'get')); }
+    get(name) {
+      if (!arguments.length) throw new TypeError("Failed to execute 'get' on 'Headers': 1 argument required.");
+      return combined(hs(this).list, checkName(name, 'get'));
+    }
     getSetCookie() { return hs(this).list.filter((e) => e[0] === 'set-cookie').map((e) => e[1]); }
-    has(name) { name = checkName(name, 'has'); return hs(this).list.some((e) => e[0] === name); }
+    has(name) {
+      if (!arguments.length) throw new TypeError("Failed to execute 'has' on 'Headers': 1 argument required.");
+      name = checkName(name, 'has');
+      return hs(this).list.some((e) => e[0] === name);
+    }
     set(name, value) {
       if (arguments.length < 2) throw new TypeError(`Failed to execute 'set' on 'Headers': 2 arguments required, but only ${arguments.length} present.`);
       const st = hs(this);
@@ -463,13 +471,13 @@
       value = checkValue(value, 'set');
       if (st.guard === 'immutable') throw new TypeError("Failed to execute 'set' on 'Headers': Headers are immutable");
       if (st.guard === 'request' && isForbiddenRequestHeader(name, value)) return;
-      if (st.guard === 'request-no-cors' && !isCorsSafelisted(name, value)) return;
+      if (st.guard === 'request-no-cors' && !noCorsSafelisted(name, value)) return;
       if (st.guard === 'response' && (name === 'set-cookie' || name === 'set-cookie2')) return;
       const i = st.list.findIndex((e) => e[0] === name);
       if (i < 0) st.list.push([name, value]);
       else { st.list[i] = [name, value]; st.list = st.list.filter((e, j) => j <= i || e[0] !== name); }
     }
-    forEach(cb, thisArg) {
+    forEach(cb, thisArg = undefined) {
       if (typeof cb !== 'function') throw new TypeError("Failed to execute 'forEach' on 'Headers': The callback provided as parameter 1 is not a function.");
       for (let i = 0; ; i++) {
         const pairs = sortAndCombine(hs(this).list);
@@ -480,8 +488,8 @@
     keys() { const st = hs(this); return listIterator(() => sortAndCombine(st.list), 'key', 'Headers Iterator'); }
     values() { const st = hs(this); return listIterator(() => sortAndCombine(st.list), 'value', 'Headers Iterator'); }
     entries() { const st = hs(this); return listIterator(() => sortAndCombine(st.list), 'entry', 'Headers Iterator'); }
-    [Symbol.iterator]() { return this.entries(); }
   }
+  define(Headers.prototype, Symbol.iterator, Headers.prototype.entries);
   tag(Headers, 'Headers');
   defineGlobal('Headers', Headers);
   const newHeaders = (guard, list = []) => { const h = new Headers(); const st = hs(h); st.guard = guard; st.list = list.map((e) => [e[0], e[1]]); return h; };
@@ -535,15 +543,10 @@
     b.feed = null;
   }
   function streamFromFeed(feed) {
-    return new ReadableStream({
-      start(c) {
-        readFeed(feed, {
-          data(x) { if (x.length) c.enqueue(x); },
-          end(e) { if (e) c.error(e.reason); else c.close(); },
-        });
-      },
-      cancel() { dropFeed(feed); },
-    });
+    return N.bodyByteStream((c) => readFeed(feed, {
+      data(x) { c.enqueue(x); },
+      end(e) { if (e) c.error(e.reason); else c.close(); },
+    }), null, () => dropFeed(feed));
   }
   const emptyBytes = () => new Uint8Array(0);
   // extract a body: returns { body, type }.
@@ -591,12 +594,13 @@
   function streamFromBytes(b) {
     const bytes = b.bytes;
     const fr = b.fetch;
-    return new ReadableStream({
-      pull(c) {
-        if (fr && fr.aborted) { c.error(fr.reason); return; }
-        if (bytes && bytes.length) c.enqueue(bytes.slice());
-        c.close();
-      },
+    return N.bodyByteStream((c) => {
+      if (fr && fr.aborted) c.error(fr.reason);
+      else if (!bytes || !bytes.length) c.close();
+    }, (c) => {
+      if (fr && fr.aborted) { c.error(fr.reason); return; }
+      c.enqueue(bytes.slice());
+      c.close();
     });
   }
   function getStream(b) {
@@ -641,10 +645,7 @@
         b = owner(o).body;
         if (b === null) return done(emptyBytes());
         if (unusable(b)) throw new TypeError('Failed to execute: body stream already read');
-        if (b.fetch && b.fetch.aborted) {
-          if (!b.stream) b.used = true;
-          throw b.fetch.reason;
-        }
+        if (b.fetch && b.fetch.aborted) throw b.fetch.reason;
         settleBody(b);
         if (!b.stream && b.feed) {
           b.used = true;
@@ -675,7 +676,7 @@
       return { stream: null, bytes: null, used: false, fetch: b.fetch, feed };
     }
     if (!b.stream) return { stream: null, bytes: b.bytes, used: false, fetch: b.fetch };
-    const [s1, s2] = b.stream.tee();
+    const [s1, s2] = N.streamTee(b.stream);
     b.stream = s1;
     return { stream: s2, bytes: null, used: false, fetch: b.fetch };
   }
@@ -736,6 +737,7 @@
     referrerPolicy: ['', 'no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'],
     mode: ['navigate', 'same-origin', 'no-cors', 'cors'],
     credentials: ['omit', 'same-origin', 'include'],
+    duplex: ['half'],
     cache: ['default', 'no-store', 'reload', 'no-cache', 'force-cache', 'only-if-cached'],
     redirect: ['follow', 'error', 'manual'],
     priority: ['high', 'low', 'auto'],
@@ -755,10 +757,10 @@
   };
   N.requestOrigin = originOf;
   // Reads a RequestInit like a WebIDL dictionary: members in sorted order,
-  // each read once. `duplex` is deliberately not read.
-  const requestInitKeys = ['body', 'cache', 'credentials', 'headers', 'integrity', 'keepalive', 'method', 'mode', 'priority', 'redirect', 'referrer', 'referrerPolicy', 'signal', 'window'];
+  // each read once.
+  const requestInitKeys = ['body', 'cache', 'credentials', 'duplex', 'headers', 'integrity', 'keepalive', 'method', 'mode', 'priority', 'redirect', 'referrer', 'referrerPolicy', 'signal', 'window'];
   function readInit(init, keys, iface) {
-    const out = {};
+    const out = Object.create(null);
     if (init === undefined || init === null) return out;
     if (!isObject(init)) throw new TypeError(`Failed to construct '${iface}': The provided value is not of type '${iface}Init'.`);
     for (const k of keys) {
@@ -776,7 +778,7 @@
   // AbortSignal brand check and propagation apply across frame boundaries.
   N.requestSignal = signal => AbortSignal.any([signal]);
   class Request {
-    constructor(input, init) {
+    constructor(input, init = undefined) {
       if (arguments.length < 1) throw new TypeError("Failed to construct 'Request': 1 argument required, but only 0 present.");
       let src = null;
       if (isObject(input) && RQ.has(input)) src = input;
@@ -799,6 +801,7 @@
       }
       if (Object.keys(o).length) {
         if (r.mode === 'navigate') r.mode = 'same-origin';
+        r.isReloadNavigation = r.isHistoryNavigation = false;
         delete r.asker;
         r.referrer = 'about:client';
         r.referrerPolicy = '';
@@ -817,6 +820,7 @@
       if (mode === 'navigate') throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a RequestInit whose mode member is set as 'navigate'.");
       if (mode !== null) r.mode = mode;
       if (o.credentials !== undefined) r.credentials = checkEnum('credentials', o.credentials);
+      if (o.duplex !== undefined) checkEnum('duplex', o.duplex);
       if (o.cache !== undefined) r.cache = checkEnum('cache', o.cache);
       if (r.cache === 'only-if-cached' && r.mode !== 'same-origin') throw new TypeError("Failed to construct 'Request': 'only-if-cached' can be set only with 'same-origin' mode");
       if (o.redirect !== undefined) r.redirect = checkEnum('redirect', o.redirect);
@@ -856,19 +860,21 @@
       if (o.body !== undefined && o.body !== null) {
         const ex = extractBody(o.body);
         initBody = ex.body;
+        r.streaming = !!initBody.stream;
+        if (r.streaming && o.duplex === undefined) throw new TypeError("Failed to construct 'Request': A stream body requires duplex 'half'.");
         if (ex.type !== null && !hs(headers).list.some((e) => e[0] === 'content-type')) headersAppend(headers, 'Content-Type', ex.type);
       }
       let finalBody = initBody !== null ? initBody : inputBody;
-      if (r.keepalive && finalBody && finalBody.stream && !finalBody.bytes) {
+      if (r.keepalive && r.streaming) {
         throw new TypeError("Failed to construct 'Request': A stream body cannot be kept alive.");
       }
-      if (finalBody !== null && finalBody.stream && initBody !== null && r.mode !== 'same-origin' && r.mode !== 'cors') {
+      if (r.streaming && r.mode !== 'same-origin' && r.mode !== 'cors') {
         throw new TypeError("Failed to construct 'Request': A stream body requires 'same-origin' or 'cors' mode.");
       }
       if (initBody === null && inputBody !== null) {
         if (unusable(inputBody)) throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
         // The new request takes the body over; the input's is now used.
-        finalBody = { stream: inputBody.stream, bytes: inputBody.bytes, used: false, fetch: inputBody.fetch };
+        finalBody = { stream: inputBody.stream && N.streamProxy(inputBody.stream), bytes: inputBody.bytes, used: false, fetch: inputBody.fetch };
         if (!inputBody.stream) { inputBody.used = true; inputBody.bytes = null; }
       }
       RQ.set(this, r);
@@ -886,10 +892,10 @@
     get redirect() { return rq(this).redirect; }
     get integrity() { return rq(this).integrity; }
     get keepalive() { return rq(this).keepalive; }
-    get isReloadNavigation() { return false; }
-    get isHistoryNavigation() { return false; }
+    get isReloadNavigation() { return !!rq(this).isReloadNavigation; }
+    get isHistoryNavigation() { return !!rq(this).isHistoryNavigation; }
     get signal() { return rq(this).signal; }
-    get duplex() { return 'half'; }
+    get duplex() { rq(this); return 'half'; }
     clone() {
       const st = owner(this);
       if (unusable(st.body)) throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
@@ -909,8 +915,9 @@
   N.requestFromParts = (p, bytes) => {
     const c = Object.create(Request.prototype);
     RQ.set(c, {
-      url: p.url, method: p.method, mode: p.mode, credentials: p.mode === 'navigate' ? 'include' : 'same-origin', cache: 'default',
-      redirect: p.mode === 'navigate' ? 'manual' : p.redirect, referrer: p.referrer || '', referrerPolicy: '', integrity: '',
+      url: p.url, method: p.method, mode: p.mode, credentials: p.credentials, cache: p.cache || 'default',
+      redirect: p.mode === 'navigate' ? 'manual' : p.redirect, referrer: p.referrer || '', referrerPolicy: p.referrerPolicy, integrity: '',
+      isReloadNavigation: p.isReloadNavigation, isHistoryNavigation: p.isHistoryNavigation,
       keepalive: false, priority: 'auto', destination: p.destination, signal: new AbortController().signal, asker: p.asker,
     });
     bodyOwners.set(c, { body: bytes ? { stream: null, bytes: new Uint8Array(bytes), used: false, fetch: null } : null, headers: newHeaders('immutable', p.headers) });
@@ -961,6 +968,7 @@
     }
     static error() { return makeResponse({ type: 'error', url: '', status: 0, statusText: '', redirected: false }, null, newHeaders('immutable')); }
     static redirect(url, status = 302) {
+      if (!arguments.length) throw new TypeError("Failed to execute 'redirect' on 'Response': 1 argument required.");
       const parsed = N.parseURL(usv(url), docBase());
       if (!parsed) throw new TypeError(`Failed to execute 'redirect' on 'Response': Failed to parse URL from ${url}`);
       status = Number(status) & 0xffff;
@@ -1021,29 +1029,37 @@
       step();
     });
   }
-  // The response passes the CORS check: https://fetch.spec.whatwg.org/#concept-cors-check
-  function corsCheck(res, origin, credentials) {
-    const acao = res.headers.filter((h) => h[0] === 'access-control-allow-origin').map((h) => h[1].trim());
-    if (acao.length !== 1) return false;
-    if (credentials !== 'include' && acao[0] === '*') return true;
-    if (acao[0] !== origin) return false;
-    if (credentials !== 'include') return true;
-    const acac = res.headers.find((h) => h[0] === 'access-control-allow-credentials');
-    return !!acac && acac[1].trim() === 'true';
-  }
+  // Fetch and XHR expose the same CORS-filtered response. A malformed
+  // expose list grants no additional names, even before the bad token.
+  const trimHTTP = (s) => s.replace(/^[ \t]+|[ \t]+$/g, '');
+  N.corsResponseHeaders = (headers, origin, credentials) => {
+    const allow = combined(headers, 'access-control-allow-origin');
+    if (allow === null || (trimHTTP(allow) !== origin && (credentials || trimHTTP(allow) !== '*'))) return null;
+    if (credentials && trimHTTP(combined(headers, 'access-control-allow-credentials') || '') !== 'true') return null;
+    const raw = combined(headers, 'access-control-expose-headers') || '';
+    const names = raw.split(',').map(trimHTTP).filter(Boolean);
+    const expose = new Set(names.every((n) => tokenRe.test(n)) ? names.map((n) => n.toLowerCase()) : []);
+    if (!credentials && expose.has('*')) return headers;
+    return headers.filter(([name]) => safelistedResponse.has(name) || expose.has(name));
+  };
   // The origin a request has after its redirects: an opaque one, once
   // another origin sent it on to yet another.
   const redirectOrigin = (origins, origin) => (origins.some((o, i) => i > 0 && origins[i - 1] !== o && origins[i - 1] !== origin) ? 'null' : origin);
   N.redirectOrigin = redirectOrigin;
   const localScheme = (u) => /^(data|blob|about):/.test(u);
   function fetch(input, init = undefined) {
+    if (!arguments.length) return Promise.reject(new TypeError("Failed to execute 'fetch': 1 argument required."));
     return new Promise((resolve, reject) => {
       let request;
       try { request = new Request(input, init); } catch (e) { reject(e); return; }
       const r = rq(request);
       const st = owner(request);
       const signal = r.signal;
-      if (signal.aborted) { reject(signal.reason); return; }
+      if (signal.aborted) {
+        if (st.body && st.body.stream) N.streamCancel(st.body.stream, signal.reason);
+        reject(signal.reason);
+        return;
+      }
       if (unusable(st.body)) { reject(new TypeError('Failed to fetch: the request body is already used.')); return; }
       const fr = { aborted: false, reason: undefined };
       let settled = false, reqId = null, source = null;
@@ -1051,13 +1067,15 @@
       signal.addEventListener('abort', () => {
         fr.aborted = true;
         fr.reason = signal.reason;
+        if (st.body && st.body.stream) N.streamCancel(st.body.stream, signal.reason);
         if (reqId !== null) { N.requestAbort(reqId); reqId = null; }
         settle(reject, signal.reason);
         if (source) sourceEnd(source, { reason: signal.reason });
       });
       (async () => {
         let body = null;
-        if (st.body !== null) {
+        // A data: URL is resolved locally. There is no upload to drain.
+        if (st.body !== null && !r.url.startsWith('data:')) {
           if (r.keepalive && st.body.bytes && !st.body.stream) {
             // Dispatch an already buffered body before its frame can unload.
             st.body.used = true;
@@ -1074,6 +1092,7 @@
           try {
             const spec = {
               method: r.method, url, headers: pairs, body, redirect: r.redirect, type: 'Fetch', credentials: r.credentials, mode: r.mode, cache: r.cache, asker: r.asker, integrity: r.integrity, keepalive: r.keepalive,
+              referrer: r.referrer, referrerPolicy: r.referrerPolicy, streaming: !!r.streaming,
             };
             if (url.startsWith('blob:')) spec.blob = r.blob;
             reqId = N.request(spec, (x) => {
@@ -1102,21 +1121,21 @@
         const origin = N.documentOrigin();
         const urls = res.urlList && res.urlList.length ? res.urlList : [finalURL];
         const tainted = urls.some((u) => !localScheme(u) && originOf(u) !== origin);
-        let type = 'basic';
+        let type = res.workerType || 'basic';
         let list = res.headers.filter((h) => h[0] !== 'set-cookie' && h[0] !== 'set-cookie2');
-        if (tainted && !(r.mode === 'cors' && N.corsDisabled())) {
+        if (type === 'opaque' || type === 'opaqueredirect') {
+          return makeResponse({ type, url: type === 'opaque' ? '' : finalURL, status: 0, statusText: '', redirected: false }, null, newHeaders('immutable'));
+        }
+        if (!res.workerType && tainted && !(r.mode === 'cors' && N.corsDisabled())) {
           if (r.mode === 'same-origin') throw failed();
           if (r.mode === 'no-cors') {
             unseen();
             return makeResponse({ type: 'opaque', url: '', status: 0, statusText: '', redirected: false }, null, newHeaders('immutable'));
           }
           const reqOrigin = redirectOrigin(urls.map(originOf), origin);
-          if (!corsCheck(res, reqOrigin, r.credentials)) throw failed();
+          list = N.corsResponseHeaders(list, reqOrigin, r.credentials === 'include');
+          if (!list) throw failed();
           type = 'cors';
-          const exposeRaw = list.filter((h) => h[0] === 'access-control-expose-headers').map((h) => h[1]).join(',');
-          const expose = new Set(exposeRaw.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
-          const all = expose.has('*') && r.credentials !== 'include';
-          list = list.filter((h) => all || safelistedResponse.has(h[0]) || expose.has(h[0]));
         }
         const noBody = nullBodyStatus(res.status) || r.method === 'HEAD';
         // a body that failed to decode errors when read

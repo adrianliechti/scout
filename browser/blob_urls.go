@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -168,22 +170,39 @@ func (c *Context) installBlobURLNatives(n *js.Object) {
 }
 
 // fetchBlobURL serves a blob: URL from the store.
-func (p *Page) fetchBlobURL(u *url.URL) (*resourceResponse, error) {
+func (p *Page) fetchBlobURL(u *url.URL, ranges []string) (*resourceResponse, error) {
 	entry := p.b.lookupBlob(u.String())
 	if entry == nil {
 		return nil, errBlobNotFound
 	}
-	return entry.response(u), nil
+	return entry.response(u, ranges)
 }
 
-func (e *blobEntry) response(u *url.URL) *resourceResponse {
+func (e *blobEntry) response(u *url.URL, ranges []string) (*resourceResponse, error) {
 	// Fetch exposes a Content-Type header even for a Blob with no type.
 	typ := e.typ
 	if mimeEssence(typ) == "" {
 		typ = ""
 	}
-	h := http.Header{"Content-Length": {strconv.Itoa(len(e.data))}, "Content-Type": {typ}}
-	return &resourceResponse{url: u, status: 200, statusText: "OK", headers: h, body: e.data}
+	h := http.Header{"Content-Type": {typ}}
+	body, status := e.data, http.StatusOK
+	if len(ranges) > 0 {
+		first, last, ok := singleRange(ranges[0], true)
+		n := len(body)
+		if !ok || len(ranges) != 1 || n == 0 || first >= n || first < 0 && last == 0 {
+			return nil, errors.New("invalid blob byte range")
+		}
+		if first < 0 {
+			first, last = max(0, n-last), n-1
+		} else if last < 0 || last >= n {
+			last = n - 1
+		}
+		status = http.StatusPartialContent
+		h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, n))
+		body = body[first : last+1]
+	}
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	return &resourceResponse{url: u, status: status, statusText: http.StatusText(status), headers: h, body: body}, nil
 }
 
 type blobError struct{}
@@ -191,3 +210,39 @@ type blobError struct{}
 func (blobError) Error() string { return "blob URL not found" }
 
 var errBlobNotFound error = blobError{}
+
+// singleRange parses Fetch's single byte range. Blob requests allow HTTP
+// whitespace where the CORS safelist does not. A missing position is -1.
+func singleRange(value string, whitespace bool) (first, last int, ok bool) {
+	unit, positions, equals := strings.Cut(value, "=")
+	from, to, dash := strings.Cut(positions, "-")
+	if whitespace {
+		unit = strings.TrimRight(unit, " \t")
+		from = strings.Trim(from, " \t")
+		to = strings.TrimLeft(to, " \t")
+	}
+	if unit != "bytes" || !equals || !dash || from == "" && to == "" ||
+		from != "" && !asciiDigits(from) || to != "" && !asciiDigits(to) {
+		return 0, 0, false
+	}
+	// Compare before converting. Range positions can exceed machine
+	// integers. Saturation is then sufficient for indexing a blob.
+	if from != "" && to != "" {
+		a, b := strings.TrimLeft(from, "0"), strings.TrimLeft(to, "0")
+		if len(a) > len(b) || len(a) == len(b) && a > b {
+			return 0, 0, false
+		}
+	}
+	position := func(s string) int {
+		if s == "" {
+			return -1
+		}
+		n, _ := strconv.ParseUint(s, 10, strconv.IntSize-1)
+		return int(n)
+	}
+	return position(from), position(to), true
+}
+
+func asciiDigits(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(r rune) bool { return !isASCIIDigit(r) })
+}

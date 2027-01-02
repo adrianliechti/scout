@@ -433,6 +433,19 @@ void location(uintptr_t session, const char *url, const char *title, int back, i
     }
 }
 
+void clipboard(uintptr_t session, const unsigned char *bytes, size_t length) {
+    @autoreleasepool {
+        NSString *text = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+        if (!text) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PageView *page = front.page;
+            if (page.session == session && page.window.windowScene.activationState == UISceneActivationStateForegroundActive) {
+                UIPasteboard.generalPasteboard.string = text;
+            }
+        });
+    }
+}
+
 void keyboard(uintptr_t session, const char *field) {
     @autoreleasepool {
         NSString *kind = [NSString stringWithUTF8String:field];

@@ -162,8 +162,6 @@
 596	a display:table-cell aspect-ratio:2;display:block | 0 0 162 84 300 84
 599	a display:table-cell writing-mode:vertical-rl | 0 0 36 162 300 167
 600	a display:table-cell writing-mode:vertical-rl;display:block | 0 0 36 162 300 162
-646	c display:flex;height:60px aspect-ratio:2;display:block | 0 0 13 60 300 60
-671	c display:grid;height:60px aspect-ratio:2;display:block | 0 0 300 13 300 60
 696	c display:grid;grid-template-columns:auto 1fr;gap:4px aspect-ratio:2;display:block | 0 0 13 13 300 20
 750	c direction:rtl writing-mode:vertical-rl;display:block | 0 0 13 13 300 13
 824	i  writing-mode:vertical-rl | 0 0 21 31 300 36

@@ -748,15 +748,15 @@ func (r *Runtime) instanceofOperator(v, target Value) bool {
 }
 
 // instanceofCached is instanceofOperator with an inline cache, for functions
-// that have the usual [Symbol.hasInstance]: idx says where they have their
-// prototype.
+// and builtin constructors that have the usual [Symbol.hasInstance]: idx says
+// where they have their prototype.
 func (r *Runtime) instanceofCached(v, target Value, c *propCache) bool {
 	if !target.IsObject() || noCaches {
 		return r.instanceofOperator(v, target)
 	}
 	f := target.obj()
 	if f.shape != c.shape || f.proto != c.proto || c.epoch != r.protoEpoch {
-		if f.flags&(objClosure|objConstructor|objExotic) != objClosure|objConstructor || !f.shape.cacheable() || f.shape.find(symHasInstance) >= 0 {
+		if !f.hasPrototype() || !f.shape.cacheable() || f.shape.find(symHasInstance) >= 0 {
 			return r.instanceofOperator(v, target)
 		}
 		i := f.shape.find(atomPrototype)
@@ -773,10 +773,16 @@ func (r *Runtime) instanceofCached(v, target Value, c *propCache) bool {
 	return r.instanceofOperator(v, target)
 }
 
+// hasPrototype reports whether o is a constructor whose instances inherit
+// from its own property: not a bound function or a proxy.
+func (o *Object) hasPrototype() bool {
+	return o.flags&(objConstructor|objExotic) == objConstructor && o.flags&(objClosure|objNative) != 0
+}
+
 // plainInstanceOf is ordinaryHasInstance if that runs no script and does not
 // throw.
 func (r *Runtime) plainInstanceOf(v Value, c *Object) (is, ok bool) {
-	if c.flags&(objClosure|objConstructor) != objClosure|objConstructor || c.isExotic() {
+	if !c.hasPrototype() {
 		return false, false
 	}
 	if !v.IsObject() {

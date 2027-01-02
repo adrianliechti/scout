@@ -7,6 +7,7 @@ package main
 #include "ui/frame.h"
 void location(uintptr_t id, const char *url, const char *title, int back, int forward, int loading, int unverifiedTLS);
 void keyboard(uintptr_t id, const char *kind);
+void clipboard(uintptr_t id, const unsigned char *text, size_t length);
 */
 import "C"
 
@@ -143,6 +144,10 @@ func (w window) keyboard(kind string) {
 	text := C.CString(kind)
 	defer C.free(unsafe.Pointer(text))
 	C.keyboard(C.uintptr_t(w), text)
+}
+
+func (w window) clipboard(text []byte) {
+	C.clipboard(C.uintptr_t(w), (*C.uchar)(unsafe.Pointer(unsafe.SliceData(text))), C.size_t(len(text)))
 }
 
 //export ScoutOpen

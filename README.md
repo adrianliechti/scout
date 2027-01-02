@@ -873,8 +873,7 @@ rendering, compute and a compute pass feeding a draw.
 - WebAssembly is compiled once, when a function is first called, without the
   optimizations that Chrome does later to what runs often. On other systems,
   or with `SCOUT_WASM_INTERPRET=1`, it is interpreted, five to twenty times
-  slower. No memory64, multiple memories or relaxed SIMD. Workers share the
-  page's event loop, so `memory.atomic.wait` cannot block.
+  slower. No memory64, multiple memories or relaxed SIMD.
 - Latin, Greek, Cyrillic, CJK and Hebrew text is set with kerning and
   standard ligatures (`liga`, `clig`, `rlig`; `ccmp` joins emoji
   sequences), Arabic joined through presentation forms; no contextual

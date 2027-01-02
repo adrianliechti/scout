@@ -742,6 +742,9 @@ func init() {
 		}
 		var id int
 		err = f.in.onPage(func(*browser.Context) error {
+			if ref.ctx.Page() != f.in.page || ref.ctx.Disposed() { // (a worker has no nodes)
+				return errGone
+			}
 			n := ref.ctx.NodeOf(ref.v)
 			if n == nil {
 				return errors.New("not a node")

@@ -36,8 +36,9 @@ type rendering struct {
 	scrolling []*html.Node
 	smooth    []*smoothScroll // scroll_smooth.go
 	rest      time.Duration
-	observing observing // observe.go
-	focusGen  int       // the layoutGen the focus was looked at for (focusFixup)
+	canvases  []*cvSurface // drawn on, for elements on another loop (canvas_screen.go)
+	observing observing    // observe.go
+	focusGen  int          // the layoutGen the focus was looked at for (focusFixup)
 }
 
 // requestFrame queues an animation frame callback and returns its handle.
@@ -152,6 +153,7 @@ func (c *Context) runFrame() {
 	c.observeLayout()
 	c.endGLFrame()  // webgl.go
 	c.endGPUFrame() // webgpu_canvas.go
+	c.presentCanvases()
 	if f := c.page.onFrame.Load(); f != nil && c.worker == nil {
 		(*f)()
 	}
