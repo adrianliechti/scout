@@ -87,3 +87,39 @@ func TestVideoFrameCanvas(t *testing.T) {
 		waitFor(t, p, `out === 'pending' ? 'pending' : out`, c.want)
 	}
 }
+
+// WebGL takes frames, and every other image source, also in a worker and
+// without a secure context, which that of an opaque origin's blob hasn't.
+func TestVideoFrameWebGL(t *testing.T) {
+	p := newMediaPage(t)
+	eval(t, p, `window.out = 'pending';
+window.w = new Worker(URL.createObjectURL(new Blob([`+"`"+`
+onmessage = () => {
+  const gl = new OffscreenCanvas(4, 4).getContext('webgl2'), r = [isSecureContext], px = new Uint8Array(4);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  const tex = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  const upload = (source) => {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.readPixels(3, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    r.push(gl.getError() + ':' + px.join(' '));
+  };
+  const frame = new VideoFrame(new Uint8Array([...Array(16).fill(235), ...Array(8).fill(128)]),
+    { format: 'NV12', codedWidth: 4, codedHeight: 4, timestamp: 0 });
+  upload(frame);
+  upload(new ImageData(new Uint8ClampedArray(64).fill(255), 4, 4));
+  const c = new OffscreenCanvas(4, 4);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'lime';
+  ctx.fillRect(0, 0, 4, 4);
+  upload(c);
+  frame.close();
+  try { upload(frame); } catch (e) { r.push(e.name); }
+  postMessage(r.join());
+}`+"`"+`])));
+w.onmessage = e => { out = e.data; };
+w.onerror = e => { out = 'error ' + e.message; };
+w.postMessage(0); 0`)
+	waitFor(t, p, `out`, "false,0:255 255 255 255,0:255 255 255 255,0:0 255 0 255,1281:0 255 0 255")
+}

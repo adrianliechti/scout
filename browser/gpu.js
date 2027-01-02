@@ -130,7 +130,7 @@ WebGLVertexArrayObject|WebGLObject||`;
     made[name] = cls;
   }
   // canvas.js makes contexts with it
-  N.glSetup(Object.fromEntries(Object.entries(made).filter(([k]) => k.startsWith('WebGL'))));
+  N.glSetup(Object.fromEntries(Object.entries(made).filter(([k]) => k.startsWith('WebGL'))), (source) => N.gpuImageSource(source));
   N.newGLContext = N.glNew;
   for (const k of ['WebGL2RenderingContext', 'WebGLRenderingContext']) {
     if (!made[k]) continue;
@@ -210,7 +210,7 @@ WebGLVertexArrayObject|WebGLObject||`;
     const obj = Object.create(made.GPUSupportedFeatures.prototype);
     featureSets.set(obj, new Set(names));
     return obj;
-  }, (source) => N.gpuImageSource(source));
+  });
   N.gpuAdapter = N.gpuRequest;
   N.gpuCanvasContext = N.gpuNewCanvas;
 })

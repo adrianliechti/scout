@@ -84,7 +84,6 @@ func (c *Context) installWebGPU(n *js.Object) {
 		c.gpu.makeError, _ = assertFunction(call.Arg(1))
 		c.gpu.fire, _ = assertFunction(call.Arg(2))
 		c.gpu.features, _ = assertFunction(call.Arg(3))
-		c.gpu.source, _ = assertFunction(call.Arg(4))
 		return js.Undefined
 	})
 	def("gpuRequest", func(call *js.Call) js.Value { return c.gpuRequest(call.Bool(0)) })

@@ -1495,7 +1495,7 @@ func decodeCvImage(data []byte, mime, fragment string) *cvImage {
 // they were multiplied with alpha, four bytes each; nil when that makes no
 // difference.
 func (im *cvImage) straight(cs *colorSpace) []byte {
-	if im.empty() || im.f == nil && im.img.Opaque() {
+	if im.empty() || im.f == nil && opaquePix(im.img, im.img.Rect) {
 		return nil
 	}
 	if im.plain == nil && im.encoded != nil {
@@ -1569,7 +1569,7 @@ func (s *cvSurface) drawImage(src cvPix, sx, sy, sw, sh, dx, dy, dw, dh float64,
 	s.glow = s.glow || src.glow && !s.opaque
 	toDevice := st.m.mul(mat6{dw / sw, 0, 0, dh / sh, dx - sx*dw/sw, dy - sy*dh/sh})
 	inv, ok := toDevice.invert()
-	if !ok {
+	if !ok || s.blit(src, sx, sy, sw, sh, toDevice, st) {
 		return
 	}
 	q := st.m.rect(dx, dy, dw, dh)

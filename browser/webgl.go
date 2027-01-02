@@ -137,7 +137,8 @@ func (c *Context) installWebGL(n *js.Object) {
 	// glMembers(interface): an object with the functions and accessors
 	// ("get canvas") of its members.
 	def("glMembers", func(call *js.Call) js.Value { return c.glMembers(call.String(0)) })
-	// glSetup(constructors): the interfaces, by name.
+	// glSetup(constructors, source): the interfaces, by name, and
+	// canvas.js's gpuImageSource, which WebGPU uses too.
 	def("glSetup", func(call *js.Call) js.Value {
 		c.gl.protos = map[string]*js.Object{}
 		cls := call.Object(0)
@@ -145,6 +146,7 @@ func (c *Context) installWebGL(n *js.Object) {
 		for _, k := range keys {
 			c.gl.protos[k] = jsGet(jsGet(cls, k).Object(), "prototype").Object()
 		}
+		c.gpu.source, _ = assertFunction(call.Arg(1))
 		return js.Undefined
 	})
 	// glNew(canvas, surface, webgl2, attributes, fire): a context,
@@ -1058,7 +1060,7 @@ func (k *glCall) image(i int) (im *webgl.Image, found bool) {
 	case img == nil:
 		img = image.NewRGBA(image.Rect(0, 0, src.w, src.h))
 	}
-	return &webgl.Image{W: src.w, H: src.h, Pix: img.Pix, Stride: img.Stride, Premultiplied: true, Opaque: img.Opaque(), AsIs: bitmap}, true
+	return &webgl.Image{W: src.w, H: src.h, Pix: img.Pix, Stride: img.Stride, Premultiplied: true, Opaque: opaquePix(img, img.Rect), AsIs: bitmap}, true
 }
 
 func (g *glContext) unpack() *colorSpace { return predefinedColorSpace(g.unpackSpace) }

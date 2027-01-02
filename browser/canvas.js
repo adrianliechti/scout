@@ -1303,8 +1303,9 @@
         const size = N.cvImageSize(src);
         if (!size || !size[0] || !size[1]) throw bad('No image can be retrieved from the provided element.');
         [w, h] = size;
-        // Canvases are copied now, not when the promise settles.
-        if (!BITMAPS.has(image)) {
+        // Canvases are copied now, not when the promise settles. (The pixels
+        // of bitmaps and of video frames never change.)
+        if (!BITMAPS.has(image) && !frameImage(image)) {
           const big = (crop ? Math.abs(crop[2]) * Math.abs(crop[3]) : w * h) > 1 << 25;
           if (!big) src = N.cvSnapshot(src) || src;
         }

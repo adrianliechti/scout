@@ -224,6 +224,14 @@ func (fr *vfFrame) rgba(r image.Rectangle, out []byte, stride int, keepAlpha boo
 		return
 	}
 	k := fr.coeffs()
+	if f.bytes == 1 && !(f.alpha && keepAlpha) {
+		inRows(r.Min.Y, r.Max.Y, r.Dx(), func(y0, y1 int) {
+			for y := y0; y < y1; y++ {
+				fr.rgbaRow(y, r.Min.X, r.Max.X, out[(y-r.Min.Y)*stride:], &k)
+			}
+		})
+		return
+	}
 	nv12 := f.name == "NV12"
 	ps := f.planes[1]
 	for y := r.Min.Y; y < r.Max.Y; y++ {
@@ -250,6 +258,41 @@ func (fr *vfFrame) rgba(r image.Rectangle, out []byte, stride int, keepAlpha boo
 		}
 	}
 }
+
+// rgbaRow converts row y of an 8-bit frame, from x0 to x1, to opaque RGBA.
+func (fr *vfFrame) rgbaRow(y, x0, x1 int, out []byte, k *yuvCoeffs) {
+	f := fr.f
+	ps := f.planes[1]
+	ys := fr.planes[0][y*fr.w:][x0:x1]
+	cs := f.stride(1, fr.w)
+	us := fr.planes[1][y/ps.sy*cs:][:cs]
+	vs := us[1:] // NV12's samples come in pairs
+	if ps.n == 1 {
+		vs = fr.planes[2][y/ps.sy*cs:][:cs]
+	}
+	out = out[:len(ys)*4]
+	yOff, cOff, yMul := int32(k.yOff), int32(k.cOff), int32(k.yMul)
+	rv, gu, gv, bu := int32(k.rv), int32(k.gu), int32(k.gv), int32(k.bu)
+	// The pixels of one sample of chroma at a time.
+	for c := x0 / ps.sx; len(ys) > 0; c++ {
+		n := min((c+1)*ps.sx-x0, len(ys))
+		x0 += n
+		u, v := int32(us[c*ps.n])-cOff, int32(vs[c*ps.n])-cOff
+		cr, cg, cb := rv*v+1<<15, 1<<15-gu*u-gv*v, bu*u+1<<15
+		for i, l := range ys[:n] {
+			yy := (int32(l) - yOff) * yMul
+			r, g, b := yy+cr, yy+cg, yy+cb
+			if uint32(r|g|b) >= 1<<24 {
+				r, g, b = clampFix(r), clampFix(g), clampFix(b)
+			}
+			binary.LittleEndian.PutUint32(out[i*4:], uint32(r)>>16|uint32(g)>>16<<8|uint32(b)>>16<<16|255<<24)
+		}
+		ys, out = ys[n:], out[n*4:]
+	}
+}
+
+// clampFix limits a value of 16 fraction bits to those of a byte.
+func clampFix(v int32) int32 { return max(0, min(v, 1<<24-1)) }
 
 // image returns the frame drawn as v describes, premultiplied RGBA.
 func (fr *vfFrame) image(v vfView) *cvImage {

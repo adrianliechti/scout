@@ -277,10 +277,21 @@ func (k *gpuCall) uploadImage() {
 	}
 	data := make([]byte, row*size.Height)
 	bgra := to.Texture.Format == "bgra8unorm" || to.Texture.Format == "bgra8unorm-srgb"
+	// Bytes stay as they are in 8-bit textures.
+	as8 := straight == nil && pix.img != nil && (bgra || to.Texture.Format == "rgba8unorm") && to.Texture.Format != "bgra8unorm-srgb" &&
+		(premul || opaquePix(pix.img, pix.img.Rect))
 	for y := range size.Height {
 		sy := origin.Y + y
 		if flip {
 			sy = origin.Y + size.Height - 1 - y
+		}
+		if as8 {
+			out := data[y*row:][:row]
+			copy(out, pix.img.Pix[pix.img.PixOffset(pix.img.Rect.Min.X+origin.X, pix.img.Rect.Min.Y+sy):])
+			for i := 0; bgra && i+4 <= len(out); i += 4 {
+				out[i], out[i+2] = out[i+2], out[i]
+			}
+			continue
 		}
 		for x := range size.Width {
 			sx := origin.X + x
