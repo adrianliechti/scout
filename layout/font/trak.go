@@ -23,7 +23,8 @@ func readTracking(b []byte) []trackPoint {
 		return nil
 	}
 	for i := p + 8; i < p+8+n*8; i += 8 {
-		if u32(b, i) != 0 {
+		// Some system faces have a single, non-zero track (PingFang SC).
+		if n > 1 && u32(b, i) != 0 {
 			continue
 		}
 		values := int(u16(b, i+6))

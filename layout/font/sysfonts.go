@@ -193,25 +193,8 @@ func cmapRangesAt(path string, base int64) []Range {
 			cmap = f.read(t.off, int(t.n))
 		}
 	}
-	if len(cmap) < 4 {
-		return nil
-	}
+	best, bestFormat := unicodeCmap(cmap)
 	be := binary.BigEndian
-	// the best Unicode subtable: format 12 (full repertoire), else 4 (BMP)
-	var best []byte
-	bestFormat := 0
-	n := int(be.Uint16(cmap[2:]))
-	for i := 0; i < n && 4+i*8+8 <= len(cmap); i++ {
-		rec := cmap[4+i*8:]
-		pid, eid, off := be.Uint16(rec), be.Uint16(rec[2:]), int(be.Uint32(rec[4:]))
-		if !(pid == 0 || pid == 3 && (eid == 1 || eid == 10)) || off+4 > len(cmap) {
-			continue
-		}
-		format := int(be.Uint16(cmap[off:]))
-		if format == 12 && bestFormat != 12 || format == 4 && bestFormat == 0 {
-			best, bestFormat = cmap[off:], format
-		}
-	}
 	var out []Range
 	switch bestFormat {
 	case 12:
@@ -247,4 +230,28 @@ func cmapRangesAt(path string, base int64) []Range {
 	}
 	slices.SortFunc(out, func(a, b Range) int { return int(a.Lo - b.Lo) })
 	return out
+}
+
+// unicodeCmap chooses the full Unicode mapping, or the BMP one in its absence.
+func unicodeCmap(cmap []byte) ([]byte, int) {
+	if len(cmap) < 4 {
+		return nil, 0
+	}
+	be := binary.BigEndian
+	// the best Unicode subtable: format 12 (full repertoire), else 4 (BMP)
+	var best []byte
+	bestFormat := 0
+	n := int(be.Uint16(cmap[2:]))
+	for i := 0; i < n && 4+i*8+8 <= len(cmap); i++ {
+		rec := cmap[4+i*8:]
+		pid, eid, off := be.Uint16(rec), be.Uint16(rec[2:]), int(be.Uint32(rec[4:]))
+		if !(pid == 0 || pid == 3 && (eid == 1 || eid == 10)) || off < 0 || off > len(cmap)-4 {
+			continue
+		}
+		format := int(be.Uint16(cmap[off:]))
+		if format == 12 && bestFormat != 12 || format == 4 && bestFormat == 0 {
+			best, bestFormat = cmap[off:], format
+		}
+	}
+	return best, bestFormat
 }

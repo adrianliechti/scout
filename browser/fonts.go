@@ -1130,7 +1130,7 @@ func (c *Context) styleFont(ls *layout.Style, es *cssElemStyle) *font.Font {
 			ff.alternates, ff.settings = v, get("font-feature-settings")
 		}
 	}
-	return c.webFont(ls.FontFamily, ls.FontWeight, get("font-style"), get("font-stretch"), c.fontSynthesis(es),
+	return c.webFont(ls.FontFamily, cssLocale(get("-webkit-locale")), ls.FontWeight, get("font-style"), get("font-stretch"), c.fontSynthesis(es),
 		c.fontAxesOf(es, ls.FontSize), ff)
 }
 
@@ -1155,6 +1155,7 @@ const maxFontComps = 4096
 
 type fontCompKey struct {
 	families string
+	han      string // preferred system fallback for Han characters
 	weight   int
 	style    string
 	stretch  float64
@@ -1167,7 +1168,7 @@ type fontCompKey struct {
 // webFont returns the composite font of a font-family list that names a
 // web font family, nil when none applies. style and stretch are computed
 // font-style and font-stretch values, synthesis font-synthesis.
-func (c *Context) webFont(families []string, weight int, style, stretch, synthesis string, axes fontAxes, features fontFeatures) *font.Font {
+func (c *Context) webFont(families []string, lang string, weight int, style, stretch, synthesis string, axes fontAxes, features fontFeatures) *font.Font {
 	wf := c.webfonts
 	if c.systemFonts() || features.adjust.metric != "" {
 		c.webFontState()
@@ -1176,6 +1177,9 @@ func (c *Context) webFont(families []string, weight int, style, stretch, synthes
 	}
 	k := fontCompKey{families: strings.Join(families, "\x00"), weight: weight, style: style, synth: synthesis,
 		optical: axes.size > 0, axes: axes, features: features}
+	if c.systemFonts() {
+		k.han = font.HanFallback(families, lang)
+	}
 	k.stretch, _ = fontStretchValue(strings.TrimSpace(stretch))
 	if k.stretch == 0 {
 		k.stretch = 100
@@ -1291,6 +1295,15 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 	}
 	var comp *font.Font
 	if system {
+		if k.han != "" && !seen[k.han] {
+			if f := c.systemFace(k.han, want); f != nil {
+				// Only after the requested families and the standard font.
+				p := font.Part{Dynamic: f.fontOf, After: true, Ranges: hanRanges,
+					Bold: synthBold && f.bold, Oblique: synthStyle && f.oblique}
+				parts = append(parts, p)
+				sig = append(sig, partSig{sys: f, bold: p.Bold, oblique: p.Oblique})
+			}
+		}
 		std := c.systemFace("", want) // (the standard font, for what the others lack)
 		fb, _ := features.featured(std.font())
 		sig = append(sig, partSig{sys: std, font: fb, oblique: std.oblique})
@@ -1330,6 +1343,13 @@ func (c *Context) resolveFont(k fontCompKey, families []string) *font.Font {
 		wf.keyOf[comp] = k
 	}
 	return comp
+}
+
+// Han ideographs, radicals and their punctuation. Other scripts keep
+// their own fallback even when the preferred face also covers them.
+var hanRanges = []font.Range{
+	{Lo: 0x2e80, Hi: 0x303f}, {Lo: 0x3400, Hi: 0x4dbf}, {Lo: 0x4e00, Hi: 0x9fff},
+	{Lo: 0xf900, Hi: 0xfaff}, {Lo: 0xff01, Hi: 0xff60}, {Lo: 0x20000, Hi: 0x323af},
 }
 
 // sysFontKey is a family and the text it is to set.

@@ -32,13 +32,20 @@ type InstalledFace struct {
 	base   int64 // where the font starts in its file (a collection has many)
 	once   sync.Once
 	font   *Font
+	load   func() *Font // substitute outlines when the original format is unsupported
 	ronce  sync.Once
 	ranges []Range
 }
 
 // Font returns the face's font, nil if scout cannot read it.
 func (f *InstalledFace) Font() *Font {
-	f.once.Do(func() { f.font = loadInstalled(f.path, f.base) })
+	f.once.Do(func() {
+		if f.load != nil {
+			f.font = f.load()
+		} else {
+			f.font = loadInstalled(f.path, f.base)
+		}
+	})
 	return f.font
 }
 
@@ -185,6 +192,9 @@ func indexInstalled() {
 			ff.index(path, base)
 		}
 	})
+	if runtime.GOOS == "darwin" && SystemFontDirs == nil && len(installed.families["pingfang sc"]) == 0 {
+		indexPingFang()
+	}
 }
 
 // fontFile reads the tables of a font file.

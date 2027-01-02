@@ -1003,7 +1003,7 @@ func (c *Context) cssFontMetric(es *cssElemStyle, unit string, size float64) flo
 	fst := c.cssGet(es, "font-style")
 	fams := lyFamilies(c.cssGet(es, "font-family"))
 	f, _ := font.Lookup(fams, weight, fst == "italic" || strings.HasPrefix(fst, "oblique"))
-	if wf := c.webFont(fams, weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size), fontFeatures{adjust: parseSizeAdjustment(c.cssGet(es, "font-size-adjust"))}); wf != nil {
+	if wf := c.webFont(fams, cssLocale(c.cssGet(es, "-webkit-locale")), weight, fst, c.cssGet(es, "font-stretch"), c.fontSynthesis(es), c.fontAxesOf(es, size), fontFeatures{adjust: parseSizeAdjustment(c.cssGet(es, "font-size-adjust"))}); wf != nil {
 		f = wf
 	}
 	// A face added to document.fonts can also replace the fallback.
