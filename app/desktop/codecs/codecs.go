@@ -8,6 +8,7 @@ package codecs
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"runtime"
 	"strings"
 	"sync"
@@ -47,7 +48,7 @@ func decodable(t browser.MediaTrack) bool {
 
 // inBand reports whether the page reads a codec's size from its stream.
 func inBand(codec string) bool {
-	for _, p := range []string{"avc1.", "avc3.", "hvc1.", "hev1.", "av01."} {
+	for _, p := range []string{"avc1.", "avc3.", "hvc1.", "hev1.", "av01.", "vp09."} {
 		if strings.HasPrefix(codec, p) {
 			return true
 		}
@@ -75,6 +76,9 @@ func (h *Host) Encodes(c browser.EncoderConfig) bool {
 }
 
 func newDecoder(t browser.MediaTrack) (*shell.Decoder, error) {
+	if !decodable(t) { // (as its stream says by now)
+		return nil, errors.New("the stream's format is not supported")
+	}
 	return shell.NewDecoder(shell.MediaTrack{Video: t.Kind == "video", Codec: t.Codec, Config: t.Config, Timescale: t.Timescale,
 		Width: t.CodedWidth, Height: t.CodedHeight, SampleRate: t.SampleRate, Channels: t.Channels},
 		shell.DecoderOptions{LowLatency: t.LowLatency && !t.Reordered, FullRange: t.FullRange})

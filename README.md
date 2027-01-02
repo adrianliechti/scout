@@ -902,7 +902,8 @@ rendering, compute and a compute pass feeding a draw.
   frames in presentation order. What the host doesn't decode, or without
   one, Scout decodes itself if it is PCM audio or H.264 video
   (`internal/codec/h264`: Baseline to High 10 in 4:2:0; not interlaced
-  video, 4:2:2, 4:4:4 and slice groups).
+  video, 4:2:2, 4:4:4 and slice groups). All of it takes the browser's
+  `Options.Video` or `Options.Audio` (`-media`).
   `VideoEncoder` encodes H.264 through a `browser.EncoderHost`. The
   desktop app is both, the iOS app decodes. `VideoFrame` and `AudioData`
   work in full (copyTo, canvas `drawImage`, `createImageBitmap`). No

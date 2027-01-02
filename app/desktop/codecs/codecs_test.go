@@ -106,7 +106,7 @@ func TestDecodable(t *testing.T) {
 		want bool
 	}{
 		{browser.MediaTrack{Kind: "video", Codec: "avc1.42e01e"}, true}, // (its size comes with the stream)
-		{browser.MediaTrack{Kind: "video", Codec: "vp09.00.10.08"}, false},
+		{browser.MediaTrack{Kind: "video", Codec: "vp09.00.10.08"}, true},
 		{browser.MediaTrack{Kind: "video", Codec: "vp09.00.10.08", CodedWidth: 640, CodedHeight: 480}, true},
 		{browser.MediaTrack{Kind: "video", Codec: "avc1.42e01e", CodedWidth: 20000, CodedHeight: 480}, false},
 		{browser.MediaTrack{Kind: "audio", Codec: "opus", Channels: 2, SampleRate: 48000}, true},

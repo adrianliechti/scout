@@ -120,6 +120,7 @@ const (
 	convNone   = iota
 	convAnnexB // H.264 or H.265 in Annex B: length-prefixed, the parameter sets as the avcC or hvcC
 	convAV1    // the sequence header as the av1C
+	convVP9    // as they are; the size from the key frames
 	convADTS   // AAC in ADTS: raw, the header as the ES_Descriptor
 )
 
@@ -151,6 +152,7 @@ type wcDecoder struct {
 	track   MediaTrack
 	conv    int
 	open    bool // the host has the decoder open
+	stale   bool // but not yet with the track (convVP9)
 	reorder int  // pictures held back for presentation order
 	guessed bool // reorder is a guess, to raise when a picture comes late
 	last    int64
@@ -224,7 +226,7 @@ func decoderTrack(video bool, cfg *js.Object) (t MediaTrack, conv int, reorder i
 			c := t.Config
 			t.stream(codec.Stream{ReorderKnown: true, Color: codec.Color{Known: true,
 				Primaries: int(c[7]), Transfer: int(c[8]), Matrix: int(c[9]), Full: c[6]&1 != 0}}, false)
-			return t, convNone, 0, true
+			return t, convVP9, 0, true
 		case name == "vp8":
 			t.Format = "vp08"
 			return t, convNone, 0, true
@@ -480,10 +482,13 @@ func (c *Context) installWebCodecs(n *js.Object) {
 		}
 		d.track, d.conv, d.cfg = t, conv, readConfig(cfg)
 		d.reorders(reorder)
-		if conv != convNone {
-			d.track.Config = nil // (the next key frame has it)
-		} else {
+		switch conv {
+		case convNone:
 			d.reopen()
+		case convVP9:
+			d.stale = true
+		default:
+			d.track.Config = nil // (the next key frame has it)
 		}
 		return js.True
 	})
@@ -622,6 +627,21 @@ func (d *wcDecoder) prepare(s *MediaSample) string {
 			d.reopen()
 		}
 		s.Data = data
+	case convVP9:
+		if !s.Sync {
+			break
+		}
+		// (the first frame of a chunk in spatial layers is smaller than
+		// what the page configured)
+		t := &d.track
+		if w, h := codec.VP9Size(s.Data); w > 0 && (w > t.CodedWidth || h > t.CodedHeight) {
+			t.Width, t.Height, t.CodedWidth, t.CodedHeight = w, h, w, h
+			d.stale = true
+		}
+		if !d.open || d.stale {
+			d.stale = false
+			d.reopen()
+		}
 	case convADTS:
 		asc, payload, ok := codec.ADTS(s.Data)
 		if !ok {

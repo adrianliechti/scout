@@ -23,7 +23,7 @@ func canDecode(t browser.MediaTrack, vp9, av1 bool) bool {
 				return true
 			}
 		}
-		return av1 && strings.HasPrefix(t.Codec, "av01.") || vp9 && strings.HasPrefix(t.Codec, "vp09.") && w > 0 && h > 0
+		return av1 && strings.HasPrefix(t.Codec, "av01.") || vp9 && strings.HasPrefix(t.Codec, "vp09.")
 	case "audio":
 		if t.Channels < 1 || t.Channels > 8 || t.SampleRate < 8000 || t.SampleRate > 192000 {
 			return false

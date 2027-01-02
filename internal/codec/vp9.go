@@ -1,0 +1,35 @@
+package codec
+
+// VP9Size returns the size of a VP9 key frame (VP9 bitstream specification,
+// 6.2); 0 for another frame.
+func VP9Size(b []byte) (width, height int) {
+	r := &bits{b: b}
+	if r.u(2) != 2 { // frame_marker
+		return 0, 0
+	}
+	profile := r.u(1) | r.u(1)<<1
+	if profile == 3 {
+		r.u(1)
+	}
+	// show_existing_frame and frame_type; show_frame and
+	// error_resilient_mode
+	if r.u(2) != 0 || r.u(2) > 3 || r.u(24) != 0x498342 {
+		return 0, 0
+	}
+	if profile >= 2 {
+		r.u(1) // ten_or_twelve_bit
+	}
+	if r.u(3) != 7 { // color_space, other than RGB
+		r.u(1) // color_range
+		if profile&1 == 1 {
+			r.u(3) // subsampling_x, subsampling_y
+		}
+	} else if profile&1 == 1 {
+		r.u(1)
+	}
+	width, height = int(r.u(16))+1, int(r.u(16))+1
+	if r.bad {
+		return 0, 0
+	}
+	return width, height
+}

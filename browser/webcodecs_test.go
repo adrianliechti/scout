@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 
@@ -367,6 +368,32 @@ func TestVideoDecoderErrors(t *testing.T) {
 	waitFor(t, p, `log.join()`, "frame 0,frame 10,flushed")
 	if _, tracks, _, _ := host.decoder(); len(tracks) != 2 || tracks[1].Codec != "vp09.02.10.10" {
 		t.Errorf("reformatted: %+v", tracks)
+	}
+}
+
+// VP9's size comes with its key frames, unless the page configured one as
+// large.
+func TestVP9Size(t *testing.T) {
+	p, host := newCodecPage(t, "vp09")
+	eval(t, p, decoderLog)
+	// A key frame of 386×218, then the same of 642×218.
+	eval(t, p, `window.key = (ts, w) => new EncodedVideoChunk({ type: 'key', timestamp: ts, data: new Uint8Array([0x82, 0x49, 0x83, 0x42, 0, w, 0x10, 0x0d, 0x96, 4, 0x38, 0x24]) }); 0`)
+	sizes := func() (out []int) {
+		_, tracks, _, _ := host.decoder()
+		for _, tr := range tracks {
+			out = append(out, tr.CodedWidth, tr.CodedHeight)
+		}
+		return out
+	}
+	eval(t, p, `decode(VideoDecoder, { codec: 'vp09.00.10.08' }, [key(0, 0x18), key(10, 0x18), key(20, 0x28)]); 0`)
+	waitFor(t, p, `log.join()`, "frame 0,frame 10,frame 20,flushed")
+	if got := sizes(); !slices.Equal(got, []int{386, 218, 642, 218}) {
+		t.Errorf("sizes = %v", got)
+	}
+	eval(t, p, `log = []; decode(VideoDecoder, { codec: 'vp09.00.10.08', codedWidth: 640, codedHeight: 360 }, [key(0, 0x18)]); 0`)
+	waitFor(t, p, `log.join()`, "frame 0,flushed")
+	if got := sizes(); !slices.Equal(got, []int{640, 360}) {
+		t.Errorf("configured size = %v", got)
 	}
 }
 
