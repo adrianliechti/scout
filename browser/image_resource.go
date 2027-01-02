@@ -7,6 +7,7 @@ import (
 	"weak"
 
 	"github.com/adrianliechti/scout/html"
+	"github.com/adrianliechti/scout/layout"
 )
 
 // An imageLoad is the download of an image, which everything in a document
@@ -114,4 +115,59 @@ func (l *imageLoad) image(ctx context.Context, u string) image.Image {
 		return nil
 	}
 	return decodePaintImage(u, l.res.body, l.res.headers.Get("Content-Type"))
+}
+
+// loadBackgroundImages starts CSS background requests before the document
+// fires load. They must not depend on a compositor or screenshot painting
+// the document. The renderer can reuse the same downloads.
+func (c *Context) loadBackgroundImages() {
+	if c.css == nil || c.page == nil || !c.page.b.opts.LoadImages {
+		return
+	}
+	tree := c.layoutTree()
+	if tree == nil || tree.Root == nil {
+		return
+	}
+	var seen map[string]bool
+	tree.Root.Walk(func(b *layout.Box) bool {
+		if b.Style == nil {
+			return true
+		}
+		if b.Style.Display == layout.DisplayNone {
+			return false
+		}
+		if len(b.Style.BgLayers) == 0 || b.Node == nil || b.Node.Type != html.ElementNode {
+			return true
+		}
+		// A stylesheet from another origin must not expose its image
+		// URLs in this document's resource timing entries. Leave those
+		// requests to the painter until it can carry the sheet's origin.
+		es := c.cssStyleOf(b.Node, b.Pseudo)
+		_, _, m, ok := c.cssDeclFor(es, "background-image")
+		if !ok || m == nil || m.base != nil && urlOrigin(m.base) != c.origin() {
+			return true
+		}
+		for _, layer := range b.Style.BgLayers {
+			raw := layer.URL
+			if raw == "" || seen[raw] {
+				continue
+			}
+			if _, ok := c.lyState().images[raw]; ok {
+				continue
+			}
+			u, ok := paintableURL(raw)
+			if !ok || u.Scheme != "http" && u.Scheme != "https" {
+				continue
+			}
+			if seen == nil {
+				seen = make(map[string]bool)
+			}
+			seen[raw] = true
+			l := c.imgPreload(u, nil)
+			if !l.settled && c.delayLoad() {
+				l.then = append(l.then, c.undelayLoad)
+			}
+		}
+		return true
+	})
 }

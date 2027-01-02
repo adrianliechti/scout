@@ -741,6 +741,12 @@ func (c *Context) isChildBrowsingContext() bool {
 // finishLoad runs the rest of the load steps once the load event can fire,
 // then reports the load to the container.
 func (c *Context) finishLoad(complete func()) {
+	// Resolve backgrounds only once pending style and script events have
+	// run. Flushing layout earlier can change which sheet a pending
+	// <style> load event observes. Images can delay load in turn.
+	if c.fr == nil || c.fr.delayCount == 0 {
+		c.loadBackgroundImages()
+	}
 	if c.fr != nil && c.fr.delayCount > 0 {
 		// Recheck when the task runs. A microtask can add another
 		// load blocker after the last one releases the delay.
