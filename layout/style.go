@@ -1112,7 +1112,8 @@ type Style struct {
 	BreakBefore, BreakAfter, BreakInside Break
 	Orphans, Widows                      int
 	// NoScrollAnchor is overflow-anchor: none (scrollanchor.go)
-	NoScrollAnchor bool
+	NoScrollAnchor      bool
+	InitialScrollTarget bool // scroll-initial-target: nearest
 	// LegacyBox marks a -webkit-box (or -webkit-inline-box) flex
 	// container: its items take their flexibility and order from
 	// BoxFlex and BoxOrdinal, and its alignment ignores their align-self.

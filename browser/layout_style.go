@@ -1038,6 +1038,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 	}
 	st.BreakBefore, st.BreakAfter = lyBreaks[get("break-before")], lyBreaks[get("break-after")]
 	st.BreakInside = lyBreaks[get("break-inside")]
+	if get("scroll-initial-target") == "nearest" {
+		st.InitialScrollTarget = true
+		if ly := c.lyState(); ly.initial == nil {
+			ly.initial = new(initialScrolls)
+		}
+	}
 	st.NoScrollAnchor = get("overflow-anchor") == "none"
 	st.Orphans, _ = strconv.Atoi(get("orphans"))
 	st.Widows, _ = strconv.Atoi(get("widows"))

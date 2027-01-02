@@ -88,8 +88,9 @@ type lyState struct {
 	avScroll [2]float64
 	avView   *[4]float64
 	avFocus  *html.Node
-	avStyles bool // a layout style had content-visibility: auto or contain-intrinsic-size: auto
-	hiddenCV bool // a layout style had content-visibility: hidden
+	initial  *initialScrolls // scroll-initial-target in a layout style
+	avStyles bool            // a layout style had content-visibility: auto or contain-intrinsic-size: auto
+	hiddenCV bool            // a layout style had content-visibility: hidden
 	// a ::backdrop was styled (top_layer.go)
 	backdrops bool
 	// the inputs with a list attribute, and whether there are suggestions
@@ -202,6 +203,9 @@ func (c *Context) layoutTree() *layout.Tree {
 	}
 	for c.ly != nil && c.ly.office != nil && c.officePages(tree) {
 		tree = c.computeLayoutTree()
+	}
+	if c.ly != nil && c.ly.initial != nil && tree != nil && tree.Root != nil {
+		tree = c.applyInitialScrolls(tree)
 	}
 	if c.cssSampleScrollAnimations(tree) {
 		tree = c.computeLayoutTree()

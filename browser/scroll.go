@@ -52,12 +52,9 @@ func (c *Context) windowScroll() (float64, float64) {
 	return 0, 0
 }
 
-// laidOutScroll is windowScroll with the document laid out, which may have
-// got too short for it.
+// laidOutScroll is windowScroll after layout has applied initial targets
+// and clamped the offset to the document's current extent.
 func (c *Context) laidOutScroll() (float64, float64) {
-	if x, y := c.windowScroll(); x == 0 && y == 0 {
-		return x, y
-	}
 	c.layoutTree()
 	return c.windowScroll()
 }
@@ -130,6 +127,7 @@ func (c *Context) scrollViewport(x, y float64, by scrollKind) {
 	}
 	s.x, s.y = x, y
 	s.generation++
+	c.didScroll(c.doc)
 	if c.ly != nil {
 		delete(c.ly.anchors, nil)
 	}
@@ -383,6 +381,9 @@ func (c *Context) keepScrolls(tree *layout.Tree) *layout.Tree {
 	}
 	ly := c.lyState()
 	anchors := ly.anchoring
+	if ly.initial != nil {
+		ly.initial.dirty = true
+	}
 	moved := false
 	for _, n := range ly.scrollers {
 		b := tree.Box(n).ScrollBox()
@@ -454,6 +455,9 @@ func (c *Context) scrollsRemoved(gone func(*html.Node) bool) {
 			return false
 		}
 		ly.scroll.del(n)
+		if ly.initial != nil {
+			ly.initial.managed.del(n)
+		}
 		delete(ly.anchors, n)
 		return true
 	})

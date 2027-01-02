@@ -146,11 +146,10 @@ func (c *Context) elementScroll(n *html.Node) (float64, float64) {
 	if c.isRootScroller(n) {
 		return c.laidOutScroll()
 	}
-	if ly := c.ly; ly != nil && ly.scroll.get(n) != [2]float64{} {
-		if b := c.lyBox(n).ScrollBox(); b != nil && b.IsScrollContainer() {
-			o := ly.scroll.get(n)
-			return o[0], o[1]
-		}
+	// The first layout can itself set a nonzero initial position.
+	if b := c.lyBox(n).ScrollBox(); b != nil && b.IsScrollContainer() {
+		o := c.ly.scroll.get(n)
+		return o[0], o[1]
 	}
 	return 0, 0
 }
@@ -250,6 +249,7 @@ func (c *Context) scrollElement(n *html.Node, x, y float64, by scrollKind) {
 		}
 		return
 	}
+	c.didScroll(n)
 	ly.scroll.set(n, [2]float64{x, y})
 	if !slices.Contains(ly.scrollers, n) {
 		ly.scrollers = append(ly.scrollers, n)
@@ -335,15 +335,20 @@ const (
 	reachAll        scrollReach = iota
 	reachSameOrigin             // not into documents of another origin around c's
 	reachNearest                // the nearest scroll container (container: "nearest")
+	reachInitial                // the nearest scroll container, at its initial snap position
 )
+
+func (c *Context) scrollTargetRect(t *layout.Tree, n *html.Node) layout.Rect {
+	r := t.BoundingRect(n)
+	m := c.scrollEdges(n, "scroll-margin-", 0, 0)
+	return layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
+}
 
 // scrollIntoViewIn is scrollIntoView, reaching as far as reach says. The target's scroll-margin widens it and each scroller's
 // scroll-padding narrows its scrollport.
 func (c *Context) scrollIntoViewIn(n *html.Node, block, inline, behavior string, reach scrollReach) {
 	c.scrollRectIntoView(n, func(t *layout.Tree) layout.Rect {
-		r := t.BoundingRect(n)
-		m := c.scrollEdges(n, "scroll-margin-", 0, 0)
-		return layout.Rect{X: r.X - m[3], Y: r.Y - m[0], W: r.W + m[1] + m[3], H: r.H + m[0] + m[2]}
+		return c.scrollTargetRect(t, n)
 	}, block, inline, behavior, reach)
 }
 
@@ -422,7 +427,7 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 	// the physical axes' alignments in a scroller of style st: block and
 	// inline are its writing mode's axes, start its start edges (the right
 	// in vertical-rl or right to left, the bottom of upward lines)
-	axes := func(st *layout.Style) (hx, hy string) {
+	axes := func(st *layout.Style, block, inline string) (hx, hy string) {
 		if block == "focus" { // (what gets the focus: sideways only if no part shows)
 			return "if-hidden", "if-needed"
 		}
@@ -452,8 +457,26 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 		}
 		return
 	}
-	// scroll containers between n and the viewport
 	r := target()
+	// Map both the requested target and any snap areas into the same
+	// scrollport coordinates, including its logical start edges and padding.
+	offsets := func(box *layout.Box, view layout.Rect, sx, sy float64, p [4]float64) (float64, float64) {
+		var st *layout.Style
+		if box != nil {
+			st = box.Style
+		}
+		project := func(area layout.Rect, block, inline string) (float64, float64) {
+			hx, hy := axes(st, block, inline)
+			return alignIn(area.X-view.X, area.W, sx, view.W, p[3], p[1], hx),
+				alignIn(area.Y-view.Y, area.H, sy, view.H, p[0], p[2], hy)
+		}
+		x, y := project(r, block, inline)
+		if reach == reachInitial && box != nil {
+			return c.snapInitialPosition(t, box, x, y, project)
+		}
+		return x, y
+	}
+	// scroll containers between n and the viewport
 	for a := b.Parent; a != nil; a = a.Parent {
 		an := a.ScrollNode()
 		if !a.IsScrollContainer() || an == nil || c.isRootScroller(an) {
@@ -469,9 +492,7 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 				break
 			}
 		}
-		hx, hy := axes(a.Style)
-		nx := alignIn(r.X-pr.X+sx, r.W, sx, pr.W, p[3], p[1], hx)
-		ny := alignIn(r.Y-pr.Y+sy, r.H, sy, pr.H, p[0], p[2], hy)
+		nx, ny := offsets(a, pr.Translate(-sx, -sy), sx, sy, p)
 		smooth := c.scrollsSmoothly(an, behavior)
 		if smooth {
 			if ex, ey, ok := c.clampElementScroll(an, nx, ny); ok {
@@ -479,7 +500,7 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 			}
 		}
 		c.scrollTo(an, nx, ny, behavior)
-		if reach == reachNearest {
+		if reach == reachNearest || reach == reachInitial {
 			return
 		}
 		t = c.layoutTree()
@@ -494,12 +515,8 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 	vw, vh := view.W, view.H
 	sx, sy := c.windowScroll()
 	p := c.scrollEdges(documentElement(c.doc), "scroll-padding-", vw, vh)
-	var rootSt *layout.Style
-	if t.Root != nil {
-		rootSt = t.Root.Style // (with the body's writing mode)
-	}
-	hx, hy := axes(rootSt)
-	c.scrollTo(documentElement(c.doc), alignIn(r.X-view.X, r.W, sx, vw, p[3], p[1], hx), alignIn(r.Y-view.Y, r.H, sy, vh, p[0], p[2], hy), behavior)
+	nx, ny := offsets(t.Root, view, sx, sy, p)
+	c.scrollTo(documentElement(c.doc), nx, ny, behavior)
 	c.scrollFrameIntoView(r, block, inline, behavior, reach)
 }
 
@@ -508,7 +525,7 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 func (c *Context) scrollFrameIntoView(r layout.Rect, block, inline, behavior string, reach scrollReach) {
 	f := c.bctx()
 	if f == nil || f.parent == nil || f.owner == nil || f.element == nil || f.owner.disposed ||
-		reach == reachNearest || reach == reachSameOrigin && !sameOrigin(c, f.owner) {
+		reach == reachNearest || reach == reachInitial || reach == reachSameOrigin && !sameOrigin(c, f.owner) {
 		return
 	}
 	sx, sy := c.windowScroll()
