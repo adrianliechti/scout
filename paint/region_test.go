@@ -63,6 +63,47 @@ func TestPaintIntoMatchesPaint(t *testing.T) {
 	}
 }
 
+// At 2× this body's background is 2880×8640 pixels. A small paint region
+// can show the end of one repetition and the start of the next.
+func TestLargeCanvasBackground(t *testing.T) {
+	root, s := layouttest.Parse(`<!doctype html><body id="bg" style="margin:0;height:10000px">`)
+	tree := layout.Layout(root, s, layout.Options{ViewportWidth: 1440, ViewportHeight: 900})
+	body := tree.Box(layouttest.Find(root, "bg"))
+	top, bottom := color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255}
+	white := color.RGBA{255, 255, 255, 255}
+	middle := color.RGBA{127, 255, 127, 255} // half-opaque green over white
+	img := image.NewRGBA(image.Rect(0, 0, 1, 3))
+	img.SetRGBA(0, 0, top)
+	img.SetRGBA(0, 1, color.RGBA{G: 128, A: 128})
+	img.SetRGBA(0, 2, bottom)
+	for _, c := range []struct {
+		repeat        layout.Repeat
+		y             float64
+		before, after color.RGBA
+	}{
+		{layout.RepeatTile, 350, bottom, top},
+		{layout.RepeatTile, 350 + 2160, middle, middle},
+		{layout.RepeatTile, 350 + 4320, bottom, top},
+		{layout.RepeatNone, 350, white, top},
+		{layout.RepeatNone, 350 + 4320, bottom, white},
+		{layout.RepeatSpace, 4320, bottom, white},
+		{layout.RepeatSpace, 10000 - 4320, white, top},
+		{layout.RepeatRound, 350 + 5000, bottom, top},
+	} {
+		body.Style.BgLayers = []layout.BackgroundLayer{{
+			URL: "bg.png", SizeKind: layout.SizeExplicit, W: layout.Pct(100), H: layout.Auto,
+			Y: layout.Px(350), RepeatX: c.repeat, RepeatY: c.repeat,
+		}}
+		got := Paint(tree, Options{
+			Scale: 2, Clip: layout.Rect{X: 100, Y: c.y - 1, W: 2, H: 2},
+			URLImage: func(string) image.Image { return img },
+		})
+		if a, b := got.RGBAAt(1, 1), got.RGBAAt(1, 2); a != c.before || b != c.after {
+			t.Errorf("repeat %d at y=%v: got %v and %v, want %v and %v", c.repeat, c.y, a, b, c.before, c.after)
+		}
+	}
+}
+
 func TestPaintIntoLeavesTheRest(t *testing.T) {
 	root, s := layouttest.Parse(smokePage)
 	tree := layout.Layout(root, s, layout.Options{ViewportWidth: 600, ViewportHeight: 400})

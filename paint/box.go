@@ -641,9 +641,8 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		}
 		// the tile, scaled
 		itw, ith := max(1, int(math.Round(tw))), max(1, int(math.Round(th)))
-		if itw*ith > 4096*4096 {
-			continue
-		}
+		tx := tiling{at: x0, size: tw, step: stepX, repeat: repeatX}
+		ty := tiling{at: y0, size: th, step: stepY, repeat: repeatY}
 		ix0, iy0 := int(math.Round(x0)), int(math.Round(y0))
 		single := ar.In(image.Rect(ix0, iy0, ix0+itw, iy0+ith))
 		mk := func() *image.RGBA {
@@ -660,6 +659,29 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 		var tile, layer, own *image.RGBA // (own: a layer of the pool)
 		svg, isSVG := img.(*SVG)
 		switch {
+		case itw > 4096*4096/ith:
+			if img == nil || isSVG {
+				continue
+			}
+			// A page background at device scale can be too big to scale
+			// whole. Sample just the visible part of each repetition.
+			// Paint straight onto the destination unless the layer
+			// needs a mask or a blend operation below.
+			direct := crad.zero() && p.alpha == 1 && l.Blend == layout.BlendNormal
+			if direct {
+				layer = dst
+			} else {
+				own = takeLayer(ar)
+				layer = own
+			}
+			ty.each(ar.Min.Y, ar.Max.Y, func(y0, y1 int) {
+				tx.each(ar.Min.X, ar.Max.X, func(x0, x1 int) {
+					scaleBilinear(layer, ar, image.Rect(x0, y0, x1, y1), img, 255, !direct)
+				})
+			})
+			if direct {
+				continue
+			}
 		case isSVG:
 			tile = p.svgImage(svg, itw, ith, true) // vector: sharp at any size
 		case img != nil:
@@ -683,8 +705,6 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			layer.Rect = ar // (the tile where it is painted: it is only read)
 		}
 		if layer == nil {
-			tx := tiling{at: x0, size: tw, step: stepX, repeat: repeatX}
-			ty := tiling{at: y0, size: th, step: stepY, repeat: repeatY}
 			if tx.whole(ar.Min.X, ar.Max.X) && ty.whole(ar.Min.Y, ar.Max.Y) {
 				layer = p.tiled(tile, ar, itw, ith, ix0, iy0, repeatX, repeatY)
 			} else {
@@ -752,6 +772,20 @@ type tiling struct {
 	at, size float64 // of one of the tiles
 	step     float64 // from one tile to the next
 	repeat   bool
+}
+
+// each gives the full bounds of the tiles intersecting [lo, hi). Snap
+// each edge from the original position so adjacent paint regions agree.
+func (t tiling) each(lo, hi int, paint func(int, int)) {
+	first, end := 0.0, 1.0
+	if t.repeat {
+		first = math.Floor((float64(lo) - t.at) / t.step)
+		end = math.Ceil((float64(hi) - t.at) / t.step)
+	}
+	for i := range int(end - first) {
+		x := t.at + (first+float64(i))*t.step
+		paint(SnapPixel(x), SnapPixel(x+t.size))
+	}
 }
 
 // whole reports whether the tiles between lo and hi begin and end at whole
