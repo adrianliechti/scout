@@ -363,6 +363,24 @@ func (p *painter) paint(items []layout.DisplayItem) {
 			p.canvas()
 		}
 	}
+	// Only the canvas shows through a stable scrollbar gutter. Clip
+	// along the inline axis, leaving offscreen tiles on the other axis
+	// intact for scrolling.
+	if view, vp := p.tree.Scrollport(), p.tree.Viewport; view != vp {
+		clip := view.Translate(p.opt.ScrollX, p.opt.ScrollY)
+		if p.opt.FullPage {
+			clip = view.Translate(p.tree.Left, 0)
+			clip.W += p.tree.Width - vp.W
+			clip.H += p.tree.Height - vp.H
+		}
+		r, bounds := p.boxRect(nil, clip), p.dst.Bounds()
+		if view.W != vp.W {
+			bounds.Min.X, bounds.Max.X = r.Min.X, r.Max.X
+		} else {
+			bounds.Min.Y, bounds.Max.Y = r.Min.Y, r.Max.Y
+		}
+		p.dst = p.dst.SubImage(bounds).(*image.RGBA)
+	}
 	p.run(items)
 }
 

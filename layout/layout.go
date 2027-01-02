@@ -120,6 +120,32 @@ func (opt Options) defaults() Options {
 	return opt
 }
 
+// Scrollport is the viewport inside the root's stable scrollbar gutters.
+// Viewport units and media queries still use the entire viewport.
+func (t *Tree) Scrollport() Rect {
+	r := t.Viewport
+	if t.Root == nil || t.Root.Style.Gutter == 0 {
+		return r
+	}
+	st := t.Root.Style.physical()
+	size := st.Gutter
+	if st.GutterBoth {
+		size *= 2
+	}
+	if st.WritingMode.Vertical() {
+		r.H = max(0, r.H-size)
+		if st.GutterBoth {
+			r.Y += st.Gutter
+		}
+	} else {
+		r.W = max(0, r.W-size)
+		if st.GutterBoth {
+			r.X += st.Gutter
+		}
+	}
+	return r
+}
+
 func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bool, opt Options) *Tree {
 	opt = opt.defaults()
 	t := &Tree{Viewport: Rect{0, 0, opt.ViewportWidth, opt.ViewportHeight}}
@@ -166,7 +192,8 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 		clear(t.boxes)
 		return t
 	}
-	lc := &lctx{t: t, vw: opt.ViewportWidth, vh: opt.ViewportHeight, sx: opt.ScrollX, sy: opt.ScrollY, quirks: opt.QuirksMode,
+	view := t.Scrollport()
+	lc := &lctx{t: t, vw: view.W, vh: view.H, sx: opt.ScrollX, sy: opt.ScrollY, quirks: opt.QuirksMode,
 		quirkyLines: opt.QuirksMode || opt.LimitedQuirksMode}
 	t.lc = lc
 	lc.scroller, _ = s.(Scroller)
@@ -190,6 +217,8 @@ func layoutTree(prev *Tree, root *html.Node, s Styler, dirty func(*html.Node) bo
 	if t.vertical {
 		lc.toPhysical(r, lc.vw, lc.vh)
 	}
+	r.x += view.X
+	r.y += view.Y
 	lc.position()
 	return t
 }
@@ -229,13 +258,14 @@ func (t *Tree) scrollSizes() {
 		ow, oh = math.Max(ow, r.x+r.W+r.Margin[Right]), math.Max(oh, r.y+r.H+r.Margin[Bottom])
 	}
 	vw, vh := t.Viewport.W, t.Viewport.H
-	t.Width = math.Max(vw, ow)
-	t.Height = math.Max(vh, oh)
+	view := t.Scrollport()
+	t.Width = vw + max(0, ow-view.Right())
+	t.Height = vh + max(0, oh-view.Bottom())
 	t.Left = 0
 	if r.ScrollsRTL() {
 		// the scroll origin is at the right: the area runs left from the
 		// viewport's right edge (CSSOM View's scrolling area origin)
-		t.Left = math.Min(0, math.Min(lx, pb.Right()-r.ScrollW))
+		t.Left = math.Min(0, math.Min(lx, pb.Right()-r.ScrollW)-view.X)
 		t.Width = vw - t.Left
 	}
 }

@@ -93,6 +93,16 @@ func (p *Page) NewRenderer(onChange func()) *Renderer {
 	return &Renderer{page: p, parallel: runtime.GOMAXPROCS(0), loader: newImageLoader(p, onChange)}
 }
 
+// gutterMoved reports whether the viewport clip in the document changed.
+// Scrolling parallel to a gutter can still reuse the usual pixels.
+func gutterMoved(old, tree *layout.Tree, dx, dy float64) bool {
+	view, vp := tree.Scrollport(), tree.Viewport
+	if old != nil && old != tree && old.Scrollport() != view && (old.Scrollport() != old.Viewport || view != vp) {
+		return true
+	}
+	return dx != 0 && view.W != vp.W || dy != 0 && view.H != vp.H
+}
+
 // Render paints the next frame. It is for one goroutine at a time: the
 // frame's image is the one the next call paints into.
 func (r *Renderer) Render(o RenderOptions) (RenderFrame, error) {
@@ -147,7 +157,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	bounds := image.Rect(0, 0, w, h)
 
 	// (a frame's document changed out of sight: paint everything)
-	stale := r.loader.takeMerged()
+	stale := r.loader.takeMerged() || gutterMoved(r.tree, tree, sx-r.sx, sy-r.sy)
 	full := o.Full || stale || r.img == nil || r.img.Bounds() != bounds || c != r.ctx || scale != r.scale || highlight.Dims() != r.highlight.Dims()
 	images := c.sampleImages(time.Now(), 0)
 	opt.Progress = c.lyState().busy.phase
@@ -195,7 +205,7 @@ func (r *Renderer) frame(c *Context, o RenderOptions) (RenderFrame, error) {
 	} else {
 		items = r.signatures(c, tree, opt)
 	}
-	if canvas != r.canvas {
+	if canvas != r.canvas || shift != (image.Point{}) && paint.CanvasSource(tree).FixedBackground() {
 		full = true // the canvas background changed
 	}
 
@@ -472,7 +482,7 @@ func (r *Renderer) signatures(c *Context, t *layout.Tree, opt paint.Options) []i
 	list := t.DisplayList()
 	for k := range out {
 		if b := list[out[k].index].Box; b != nil {
-			out[k].moves = b.Fixed() || sticky[b]
+			out[k].moves = b.Fixed() || sticky[b] || b.FixedBackground()
 		}
 	}
 	return out

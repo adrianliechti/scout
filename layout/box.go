@@ -404,6 +404,27 @@ func (b *Box) Continuation() *Box { return b.cont }
 // Container returns the block container of an inline-level box's line.
 func (b *Box) Container() *Box { return b.container }
 
+// FixedBackground reports whether a background image stays anchored to
+// the viewport. A transform on the element or an ancestor turns a fixed
+// background into a scrolling one (CSS Transforms 1, section 3).
+func (b *Box) FixedBackground() bool {
+	if b == nil || b.Style == nil {
+		return false
+	}
+	for i := range b.Style.BgLayers {
+		if !b.Style.BgLayers[i].Fixed {
+			continue
+		}
+		for p := b; p != nil; p = p.Parent {
+			if p.Style != nil && p.Style.Transform != nil {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // BorderBox returns the border box in document coordinates. For inline
 // boxes, the union of their fragments.
 func (b *Box) BorderBox() Rect {

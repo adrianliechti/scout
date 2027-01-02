@@ -385,10 +385,11 @@ type compLayer struct {
 	// (backdrop-filter, mix-blend-mode): the layer paints that below it,
 	// from the display items before first (paint.Options.Below), again
 	// where that changes or moves (repaint)
-	backdrop bool
-	sigs     []itemSig // its items' (areas: of the document, the viewport, or without the sticky offset)
-	covered  int       // leading items completely hidden by a solid fill in this layer
-	live     []int     // its canvases' items (indexes in sigs)
+	backdrop         bool
+	fixedBackgrounds []image.Rectangle // document areas whose backgrounds track the viewport
+	sigs             []itemSig         // its items' (areas: of the document, the viewport, or without the sticky offset)
+	covered          int               // leading items completely hidden by a solid fill in this layer
+	live             []int             // its canvases' items (indexes in sigs)
 	// memory for those of the next frame
 	spareItems []layout.DisplayItem
 	spareSigs  []itemSig
@@ -664,7 +665,7 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions, newerScroll bool) (C
 	f.UserScrollX, f.UserScrollY = c.ViewportUserScrolls()
 	f.Fullscreen = c.fullscreenElement() != nil
 	now := time.Now()
-	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile {
+	if o.Full || c != cp.ctx || scale != cp.scale || ts != cp.tile || gutterMoved(cp.tree, tree, sx-cp.sx, sy-cp.sy) {
 		cp.gen++
 		cp.layers, cp.tree, cp.scroll, cp.canvases, cp.looks = nil, nil, nil, nil, nil
 		cp.cache.Clear()
@@ -730,11 +731,22 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions, newerScroll bool) (C
 		cp.resize(pw, ph, ts, &f)
 	}
 	scrolled := sx != cp.sx || sy != cp.sy
-	if scrolled {
+	if scrolled || cp.tree != nil && cp.tree.Viewport != tree.Viewport {
+		var damage map[*compLayer][]image.Rectangle
 		// The document moves under fixed layers, but under a sticky
 		// layer only while it sticks. Changes in lower layers, including
 		// a fixed one crossing the sticky box, are handled by repaint.
 		for _, l := range cp.layers {
+			if len(l.fixedBackgrounds) > 0 {
+				if l.Kind == DocumentLayer {
+					if damage == nil {
+						damage = make(map[*compLayer][]image.Rectangle)
+					}
+					damage[l] = l.fixedBackgrounds
+				} else {
+					l.stale = true
+				}
+			}
 			if !l.backdrop || l.Kind == DocumentLayer || l.stale {
 				continue
 			}
@@ -747,8 +759,8 @@ func (cp *Compositor) frame(c *Context, o CompositeOptions, newerScroll bool) (C
 			}
 			l.stale = true
 		}
-		if !relayered {
-			repaint(cp.layers, nil, tree, opt, ts, false, false)
+		if !relayered || len(damage) > 0 {
+			repaint(cp.layers, damage, tree, opt, ts, false, false)
 		}
 	}
 	cp.ctx, cp.tree, cp.scale, cp.tile, cp.pw, cp.ph, cp.sx, cp.sy = c, tree, scale, ts, pw, ph, sx, sy
@@ -1034,6 +1046,9 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 	}
 	cur = layerFor(nil) // the canvas and what is below the first fixed or sticky box
 	cur.Opaque = true
+	if paint.CanvasSource(tree).FixedBackground() {
+		cur.fixedBackgrounds = append(cur.fixedBackgrounds, image.Rect(0, 0, pw, ph))
+	}
 	var open []int
 	k := 0
 	for i := range list {
@@ -1092,6 +1107,9 @@ func (cp *Compositor) relayer(c *Context, tree *layout.Tree, opt paint.Options, 
 			sig.area = sig.area.Sub(view)
 		}
 		l.add(list, open, it, sig)
+		if l.Kind != FixedLayer && (it.Kind == layout.ItemBox || it.Kind == layout.ItemInline) && b.FixedBackground() {
+			l.fixedBackgrounds = append(l.fixedBackgrounds, sig.area)
+		}
 		cur = l
 		video := func(node *html.Node, v VideoPlacement) *compLayer {
 			vl := add(layerKey{kind: VideoLayer, node: node})

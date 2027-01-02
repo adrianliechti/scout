@@ -647,6 +647,7 @@ type BackgroundLayer struct {
 	X, Y         Length // background-position
 	RepeatX      Repeat
 	RepeatY      Repeat
+	Fixed        bool  // background-attachment: fixed
 	Clip, Origin uint8 // 0 border-box, 1 padding-box, 2 content-box
 	// Composite and Luminance are a mask layer's: how it combines with the
 	// ones below it, and whether its luminance masks, not its alpha.
@@ -954,6 +955,8 @@ type Style struct {
 	Radius     [4]Corner // top-left, top-right, bottom-right, bottom-left
 	OverflowX  Overflow
 	OverflowY  Overflow
+	Gutter     float64 // stable scrollbar gutter along the inline edge, 0 for auto
+	GutterBoth bool    // reserve the opposite edge too
 	Visibility Visibility
 	Opacity    float64
 	// AspectRatio is width/height, 0 for auto. AspectRatioAuto: it is

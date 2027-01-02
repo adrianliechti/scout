@@ -718,6 +718,16 @@ func cssNormalizeFontFamily(vals []cssValue) (string, bool) {
 // cssNormalizeAny serializes a loosely validated value.
 func cssNormalizeAny(name string, vals []cssValue) (string, bool) {
 	switch name {
+	case "scrollbar-gutter":
+		switch cssLowerIdents(vals) {
+		case "auto":
+			return "auto", true
+		case "stable":
+			return "stable", true
+		case "stable both-edges", "both-edges stable":
+			return "stable both-edges", true
+		}
+		return "", false
 	case "animation-range-start", "animation-range-end":
 		return cssAnimationRange(vals, name == "animation-range-end")
 	case "animation-name", "animation-composition", "animation-iteration-count", "animation-play-state",

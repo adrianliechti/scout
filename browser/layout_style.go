@@ -607,6 +607,12 @@ func (s *lyStyler) compute(es *cssElemStyle, n *html.Node, pseudo string) *layou
 		st.AspectRatioAuto = strings.HasPrefix(ar, "auto ")
 	}
 	st.WritingMode = lyWritingModes[get("writing-mode")]
+	if pseudo == "" && n.Parent == c.doc {
+		if v := get("scrollbar-gutter"); v == "stable" || v == "stable both-edges" {
+			st.GutterBoth = v == "stable both-edges"
+			st.Gutter = s.viewportGutter(n, get("scrollbar-width"), st.WritingMode.Vertical(), fs)
+		}
+	}
 	inlineSize := layout.ContainSizeW
 	if st.WritingMode.Vertical() {
 		inlineSize = layout.ContainSizeH
@@ -1585,6 +1591,34 @@ func lySplitComma(v string) []string {
 	return append(out, strings.TrimSpace(v[start:]))
 }
 
+// A stable gutter reserves classic scrollbar space even when the viewport
+// doesn't overflow. Only scrollbar-width:auto uses the scrollbar pseudo.
+func (s *lyStyler) viewportGutter(n *html.Node, width string, vertical bool, fs float64) float64 {
+	switch width {
+	case "none":
+		return 0
+	case "thin":
+		return 11
+	}
+	bar := s.c.cssStyleOf(n, "-webkit-scrollbar")
+	if s.c.cssGet(bar, "display") == "none" {
+		return 0
+	}
+	dim := "width"
+	if vertical {
+		dim = "height"
+	}
+	// Percentages resolve against zero in the scrollbar's cross axis.
+	length := func(name string, def float64) float64 {
+		if v, ok := s.length(bar, s.c.cssGet(bar, name), fs).Resolve(0); ok {
+			return v
+		}
+		return def
+	}
+	size := min(length(dim, 15), length("max-"+dim, math.Inf(1)))
+	return math.Trunc(max(length("min-"+dim, 0), size))
+}
+
 // length parses a computed length-percentage or keyword.
 func (s *lyStyler) length(es *cssElemStyle, v string, fs float64) layout.Length {
 	switch v {
@@ -1987,11 +2021,12 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 		posX, posY = get("background-position-x"), get("background-position-y")
 	}
 	repeats, clips, origins := get(pre+"repeat"), get(pre+"clip"), get(pre+"origin")
-	var blends, composites, modes []string
+	var blends, attachments, composites, modes []string
 	if mask {
 		composites, modes = get("mask-composite"), get("mask-mode")
 	} else {
 		blends = get("background-blend-mode")
+		attachments = get("background-attachment")
 	}
 	at := func(l []string, i int) string {
 		if len(l) == 0 {
@@ -2002,6 +2037,7 @@ func (s *lyStyler) imageLayers(es *cssElemStyle, images string, fs float64, mask
 	var out []layout.BackgroundLayer
 	for i, im := range imgs {
 		var l layout.BackgroundLayer
+		l.Fixed = at(attachments, i) == "fixed"
 		im, l.Density = s.imageSet(im)
 		l.Density = s.density(l.Density)
 		if mask {

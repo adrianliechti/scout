@@ -128,7 +128,8 @@ func (c *Context) scrollSize(n *html.Node) (float64, float64) {
 			return vw, vh
 		}
 		t.UpdateScrollSizes()
-		return math.Max(vw, t.Width), math.Max(vh, t.Height)
+		view := t.Scrollport()
+		return view.W + math.Max(0, t.Width-vw), view.H + math.Max(0, t.Height-vh)
 	}
 	b := c.lyBox(n).ScrollBox() // (a fieldset's content box scrolls)
 	if b == nil || b.IsInline() && !b.IsReplaced() {
@@ -159,6 +160,10 @@ func (c *Context) maxScroll(n *html.Node) (float64, float64, bool) {
 	if c.isRootScroller(n) {
 		sw, sh := c.scrollSize(documentElement(c.doc))
 		vw, vh := c.viewport()
+		if tree := c.layoutTree(); tree != nil {
+			v := tree.Scrollport()
+			vw, vh = v.W, v.H
+		}
 		return math.Max(0, c.snapScroll(sw)-vw), math.Max(0, c.snapScroll(sh)-vh), true
 	}
 	b := c.lyBox(n).ScrollBox()
@@ -485,7 +490,8 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 		c.scrollFrameIntoView(r, block, inline, behavior, reach)
 		return
 	}
-	vw, vh := c.viewport()
+	view := t.Scrollport()
+	vw, vh := view.W, view.H
 	sx, sy := c.windowScroll()
 	p := c.scrollEdges(documentElement(c.doc), "scroll-padding-", vw, vh)
 	var rootSt *layout.Style
@@ -493,7 +499,7 @@ func (c *Context) scrollRectIntoView(n *html.Node, rect func(*layout.Tree) layou
 		rootSt = t.Root.Style // (with the body's writing mode)
 	}
 	hx, hy := axes(rootSt)
-	c.scrollTo(documentElement(c.doc), alignIn(r.X, r.W, sx, vw, p[3], p[1], hx), alignIn(r.Y, r.H, sy, vh, p[0], p[2], hy), behavior)
+	c.scrollTo(documentElement(c.doc), alignIn(r.X-view.X, r.W, sx, vw, p[3], p[1], hx), alignIn(r.Y-view.Y, r.H, sy, vh, p[0], p[2], hy), behavior)
 	c.scrollFrameIntoView(r, block, inline, behavior, reach)
 }
 

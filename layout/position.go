@@ -37,7 +37,7 @@ func containerOf(b *Box) *Box {
 func (lc *lctx) cbRect(b *Box) (Rect, bool) {
 	fixed := b.Style.Position == PositionFixed
 	if b.top {
-		return Rect{0, 0, lc.vw, lc.vh}, fixed
+		return lc.t.Scrollport(), fixed
 	}
 	for p := b.Parent; p != nil; p = p.Parent {
 		if fixed && p.containsFixed() || !fixed && p.containsAbs() {
@@ -60,7 +60,7 @@ func (lc *lctx) cbRect(b *Box) (Rect, bool) {
 			return r, p.fixed
 		}
 	}
-	return Rect{0, 0, lc.vw, lc.vh}, fixed
+	return lc.t.Scrollport(), fixed
 }
 
 func (lc *lctx) placeAbs(b *Box) {

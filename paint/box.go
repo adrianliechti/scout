@@ -575,6 +575,11 @@ func (p *painter) imageLayers(dst *image.RGBA, b *layout.Box, layers []layout.Ba
 			}
 		}
 		pos := bg.position(l.Origin)
+		if l.Fixed && b.FixedBackground() {
+			// Only the positioning area changes. The element's clip,
+			// including its rounded corners, scrolls with the document.
+			pos = p.frect(nil, p.tree.Scrollport().Translate(p.opt.ScrollX, p.opt.ScrollY))
+		}
 		clip, crad := bg.clip(l.Clip)
 		if l.Clip == layout.AreaNone {
 			d := dst.Bounds()
