@@ -20,6 +20,7 @@
 //	cdp     Chrome DevTools Protocol (Puppeteer, Playwright connectOverCDP, chromedp)
 //	driver  WebDriver, classic and BiDi (Selenium, WebdriverIO, Puppeteer over BiDi)
 //	mcp     Model Context Protocol tools for AI agents (stdio, or HTTP with -port)
+//	proxy   HTTP proxy that isolates a person's browser: it shows the pages scout runs
 //
 // The page can be a URL (https:// is added when the scheme is missing), a
 // local HTML, PDF or Office file, or - to read from stdin. Flags may come
@@ -54,6 +55,8 @@ servers:
   driver         WebDriver classic and BiDi on 127.0.0.1:4444 (Selenium, WebdriverIO,
                  Puppeteer with protocol: 'webDriverBiDi')
   mcp            Model Context Protocol for AI agents (stdio, or HTTP with -port)
+  proxy          HTTP proxy on 127.0.0.1:3128 that isolates a person's browser from the
+                 web: scout runs the pages, the browser shows their picture
 
 The page is a URL (https:// is added if missing), a local HTML, PDF
 or Office file (docx, xlsx, pptx), or - for one on stdin. Reading commands
@@ -92,6 +95,8 @@ func main() {
 		runDriver(args)
 	case "mcp":
 		runMCP(args)
+	case "proxy":
+		runProxy(args)
 	case "md", "markdown", "text", "html", "state", "eval", "screenshot":
 		runPage(cmd, args)
 	default:

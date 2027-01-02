@@ -32,7 +32,7 @@ queries to a search provider until you submit a search.
 [`engine`](../../internal/engine), the desktop app's, and the page talks to
 it with `postMessage` as the desktop app's window talks to its tabs over
 their socket: [`web/app.js`](web/app.js) posts the input of the desktop
-app's [`page.js`](../desktop/web/page.js) as JSON (mouse, keys, scrolling,
+app's [`page.js`](../../internal/engine/page.js) as JSON (mouse, keys, scrolling,
 the viewport), and gets back the compositor's frames as `ArrayBuffer`s,
 which `page.js` paints into canvases, and the address, title, cursor and
 link under the mouse as JSON. The page compiles `scout.wasm` while it

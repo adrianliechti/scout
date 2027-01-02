@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/engine"
 )
 
 // Exercise the web page with the desktop app's shared address bar. A small
@@ -18,9 +19,13 @@ func TestWebAddressBar(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir("web")))
 	shared := http.FileServer(http.Dir("../desktop/web"))
-	for _, name := range []string{"page.js", "omnibar.js", "omnibar.css"} {
+	for _, name := range []string{"omnibar.js", "omnibar.css"} {
 		mux.Handle("/"+name, shared)
 	}
+	mux.HandleFunc("/page.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		io.WriteString(w, engine.PageJS)
+	})
 	mux.HandleFunc("/scout.wasm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/wasm")
 		w.Write([]byte("\x00asm\x01\x00\x00\x00")) // an empty module

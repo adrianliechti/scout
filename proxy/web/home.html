@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Scout proxy</title>
+<style>
+  body { margin: 0; background: light-dark(#faf9f6, #1a1c20); color: light-dark(#252622, #f0f1f2); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 600px; margin: 0 auto; padding: 10vh 24px 32px; }
+  h1 { font-size: 25px; margin: 0 0 12px; }
+  p, ol { margin: 0 0 16px; }
+  ol { padding-left: 22px; }
+  a { color: light-dark(#1868c8, #79b4ff); }
+  code { font-size: 13px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>This browser’s pages run in Scout</h1>
+  <p>Scout opens the pages on this proxy and shows you their picture, so that nothing of them runs on your computer. To set up a browser:</p>
+  <ol>
+    <li>Use this address as its HTTP and HTTPS proxy.</li>
+    <li>Download <a href="/ca.crt">the proxy’s certificate</a> and import it as an authority that is trusted for web sites.</li>
+  </ol>
+  <p>Before you trust it, check that its SHA-256 fingerprint is the one the proxy printed when it started:<br><code>{{.Fingerprint}}</code></p>
+</main>
+</body>
+</html>

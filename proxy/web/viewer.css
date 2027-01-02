@@ -1,0 +1,62 @@
+:root {
+  color-scheme: light dark;
+  font: 13px system-ui, sans-serif;
+  --panel: light-dark(#fff, #292c31);
+  --ink: light-dark(#222831, #e6e9ed);
+  --dim: light-dark(#596370, #afb6bf);
+  --line: light-dark(#d4d9df, #41464e);
+  --hover: light-dark(#1018200e, #ffffff14);
+  --accent: light-dark(#1868c8, #79b4ff);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; color: var(--ink); user-select: none; -webkit-user-select: none; }
+
+/* page.js paints the page here (see app/desktop/web/scout.css) */
+.viewport { width: 100%; height: 100%; overflow: auto; overflow-anchor: none; overscroll-behavior: none; outline: none; }
+.page { position: relative; overflow: clip; pointer-events: none; }
+.layer, canvas, .highlight { position: absolute; top: 0; left: 0; }
+.layer { transform-origin: 0 0; }
+
+/* The field that the keyboard writes in: the page shows what it gets. */
+#keys { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; }
+
+#progress { position: fixed; top: 0; left: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: 0 0; animation: progress 8s cubic-bezier(.1, .7, .1, 1) both; animation-delay: .3s; pointer-events: none; }
+@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(.95); } }
+
+#link, #warning, #find, #menu, #notices > div { border: 1px solid var(--line); background: var(--panel); box-shadow: 0 2px 10px #0002; }
+#link { position: fixed; bottom: 6px; left: 6px; max-width: 65%; padding: 4px 9px; border-radius: 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+#link:empty { display: none; }
+#warning { position: fixed; top: 8px; left: 8px; padding: 6px 12px; border-radius: 8px; color: light-dark(#b3261e, #f2b8b5); pointer-events: none; }
+
+button { font: inherit; color: inherit; background: none; border: 0; border-radius: 6px; }
+button:enabled:hover { background: var(--hover); }
+button:disabled { opacity: .35; }
+:is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+input { min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; color: inherit; background: transparent; }
+
+#find { position: fixed; top: 0; right: 24px; display: flex; align-items: center; gap: 4px; padding: 7px; border-top: 0; border-radius: 0 0 9px 9px; }
+#find input { width: 190px; }
+#find output { min-width: 58px; text-align: center; color: var(--dim); font-variant-numeric: tabular-nums; }
+#find button { padding: 5px; }
+
+#menu { position: fixed; min-width: 190px; padding: 5px; border-radius: 9px; }
+#menu button { display: block; width: 100%; padding: 6px 12px; text-align: left; }
+#menu hr { margin: 5px 8px; border: 0; border-top: 1px solid var(--line); }
+
+#notices { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; justify-items: center; max-width: calc(100% - 40px); }
+#notices > div { display: flex; align-items: center; gap: 12px; padding: 9px 15px; border-radius: 9px; overflow-wrap: anywhere; }
+#notices button { padding: 3px 9px; color: var(--accent); font-weight: 600; white-space: nowrap; }
+
+#dialog { width: min(440px, calc(100% - 40px)); margin: 10px auto auto; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--panel); box-shadow: 0 10px 40px #0005; }
+#dialog::backdrop { background: #0003; }
+#dialog h1 { margin: 0 0 8px; font-size: 14px; }
+#dialog p { margin: 0 0 14px; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#dialog input { width: 100%; margin-bottom: 14px; }
+#dialog form > div { display: flex; justify-content: flex-end; gap: 8px; }
+#dialog button, #offline button { padding: 6px 16px; border: 1px solid var(--line); }
+#dialog button[value=ok], #offline button { color: light-dark(#fff, #10233b); border-color: var(--accent); background: var(--accent); }
+
+#offline { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 4px; padding: 24px; background: color-mix(in srgb, var(--panel) 92%, transparent); text-align: center; }

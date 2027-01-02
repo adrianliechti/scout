@@ -119,7 +119,7 @@ func (v *view) run() {
 		v.mu.Unlock()
 		for _, in := range queue {
 			if t == nil {
-				if in.Type != "open" || !in.validSize() {
+				if in.Type != "open" || !in.ValidSize() {
 					continue
 				}
 				t = engine.NewTabFrom(newBrowser(in.Proxy), v, in.Window, in.Width, in.Height, in.Scale, in.Dark,
@@ -132,7 +132,7 @@ func (v *view) run() {
 			case in.Type == "suggest":
 				v.post("suggestions", v.suggest(in))
 			default:
-				in.apply(t)
+				in.Apply(t)
 			}
 		}
 	}

@@ -1,9 +1,16 @@
 package browser
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
 	"net/url"
+	"sync"
+	"syscall"
+	"time"
 )
 
 // Hooks are an application's own rules for what pages do: each function is
@@ -11,7 +18,7 @@ import (
 // from happening. Copy, Paste and Upload may also change what goes through.
 // A nil function allows everything.
 //
-// Request is called from network goroutines, several at a time; Download
+// Request and Connect are called from network goroutines, several at a time; Download
 // from the goroutine of the download; the others on the page's event loop.
 // The page waits meanwhile, so they should return soon and must not call
 // methods of a Page.
@@ -22,6 +29,12 @@ type Hooks struct {
 	// WebSocket, a window that opens. It is asked again for each redirect.
 	// See also Page.SetRequestFilter, for the rules of one page.
 	Request func(RequestInfo) error
+	// Connect is asked before the browser connects to an address, once the
+	// name of a host is resolved: a rule for addresses holds whatever name
+	// a site gives them. Through a proxy of the environment it is not
+	// asked: the proxy connects. Options.HTTPClient and Options.Transport
+	// connect by themselves.
+	Connect func(netip.AddrPort) error
 	// Copy is asked before a page's data goes to the clipboard: the
 	// selection the user copies or cuts, what a page sets in a copy event,
 	// and what scripts write (navigator.clipboard,
@@ -247,4 +260,41 @@ func (b *Browser) mayDownload(src ActionSource, d *Download) error {
 		}
 	}
 	return nil
+}
+
+// guardConnections has tr ask Hooks.Connect about the addresses it connects
+// to, except those of the proxies it uses.
+func guardConnections(tr *http.Transport, ask func(netip.AddrPort) error) {
+	var proxies sync.Map // host:port
+	if proxy := tr.Proxy; proxy != nil {
+		tr.Proxy = func(req *http.Request) (*url.URL, error) {
+			u, err := proxy(req)
+			if u != nil {
+				port := u.Port()
+				if port == "" {
+					port = map[string]string{"http": "80", "https": "443", "socks5": "1080", "socks5h": "1080"}[u.Scheme]
+				}
+				proxies.Store(net.JoinHostPort(u.Hostname(), port), true)
+			}
+			return u, err
+		}
+	}
+	direct := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	guarded := *direct
+	guarded.Control = func(_, address string, _ syscall.RawConn) error {
+		addr, err := netip.ParseAddrPort(address)
+		if err == nil {
+			err = ask(netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port()))
+		}
+		if err != nil {
+			return blockedError(err)
+		}
+		return nil
+	}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if _, ok := proxies.Load(addr); ok {
+			return direct.DialContext(ctx, network, addr)
+		}
+		return guarded.DialContext(ctx, network, addr)
+	}
 }

@@ -12,6 +12,6 @@
 
 Each app is a Go module of its own, which uses scout from this checkout.
 All three drive their tabs with [`internal/engine`](../internal/engine).
-The desktop and web apps share [`page.js`](desktop/web/page.js) when they
+The desktop and web apps share [`page.js`](../internal/engine/page.js) when they
 paint in a web view. Go downloads [go-shell](https://github.com/adrianliechti/go-shell)
 and the other desktop dependencies automatically.

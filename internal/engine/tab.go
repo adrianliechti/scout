@@ -82,6 +82,19 @@ type Finder interface {
 	ShowFind(f browser.FindEvent)
 }
 
+// Prompter shows the dialogs of the page (alert, confirm, prompt): a View
+// that is one answers them for the user, as Page.SetDialogBehavior takes it.
+// The page waits for the answer, on its event loop. Other views accept them.
+type Prompter interface {
+	ShowDialog(d browser.DialogEvent) (accept bool, text string)
+}
+
+// Leaver is a View without a start page: Leave takes the user off a page
+// that warns them, in a tab with none to go back to.
+type Leaver interface {
+	Leave()
+}
+
 // HistoryURL is the address of the History page. The tab shows a blank
 // page of its own in session history for it, which the window covers with
 // the History page.
@@ -129,6 +142,9 @@ type Location struct {
 	CanGoBack, CanGoForward bool
 	Loading                 bool
 	UnverifiedTLS           bool
+	// Entry is the page's entry in the session history (Tab.GoTo). It stays
+	// the same when another URL replaces it.
+	Entry string
 }
 
 // Tab is one scout page shown in a View. The window scrolls the page by
@@ -500,6 +516,20 @@ func (t *Tab) Forward() { t.Go(1) }
 // Go moves delta entries through the session history: back for a negative
 // delta, forward for a positive one.
 func (t *Tab) Go(delta int) { t.post(func() { t.page.GoHistory(delta) }) }
+
+// GoTo moves to an entry of the session history (Location.Entry). If the
+// page has pushed others in its place since, it loads url.
+func (t *Tab) GoTo(entry, url string) {
+	t.post(func() {
+		found := false
+		if t.do(func(c *browser.Context) { found = c.GoHistoryTo(entry) }) && !found && url != "" {
+			t.page.StartNavigation(url, "", func(string, error) {})
+		}
+	})
+}
+
+// PageID is the page's (browser.Page.ID), by which browser.Hooks tell it.
+func (t *Tab) PageID() string { return t.page.ID }
 
 // HistoryItem is an entry of the tab's session history, as the menus of
 // the Back and Forward buttons list it: its page's title and address, and
@@ -998,6 +1028,10 @@ func (t *Tab) onEvent(ev browser.Event) {
 		if ev.Kind == browser.FrameAborted && ev.Frame == t.page.TopFrame() {
 			t.signal(t.relocate)
 		}
+	case browser.DialogEvent:
+		if p, ok := t.view.(Prompter); ok {
+			t.page.SetDialogBehavior(p.ShowDialog(ev))
+		}
 	case browser.ContextMenuEvent:
 		t.menuEvent = &ev // (during the mouse input, in mouse)
 	case browser.WindowOpenEvent:
@@ -1088,7 +1122,14 @@ func (t *Tab) setupPage(c *browser.Context) {
 		return js.Bool(true), nil
 	})
 	_, index := c.History()
-	_, _ = c.CallFunction(certificateButtonsJS, js.Undefined, accept.Value(), js.Str(page.url), js.Bool(index > 0), js.Str(t.startPage()))
+	leave := js.Undefined
+	if l, ok := t.view.(Leaver); ok {
+		leave = c.VM().NewFunction("", 0, func(*js.Call) (js.Value, error) {
+			l.Leave()
+			return js.Undefined, nil
+		}).Value()
+	}
+	_, _ = c.CallFunction(certificateButtonsJS, js.Undefined, accept.Value(), js.Str(page.url), js.Bool(index > 0), js.Str(t.startPage()), leave)
 }
 
 // dataURL returns a data: URL for an HTML page.
@@ -1357,7 +1398,7 @@ func (t *Tab) updateLocation() {
 		ran = true
 		nav = t.navs
 		navigating, loaded, _ := c.LoadState()
-		read = Location{URL: c.URL().String(), Title: c.Title(), Loading: navigating || !loaded, UnverifiedTLS: c.UnverifiedTLS()}
+		read = Location{URL: c.URL().String(), Title: c.Title(), Loading: navigating || !loaded, UnverifiedTLS: c.UnverifiedTLS(), Entry: c.HistoryEntry()}
 		if !read.Loading {
 			iconURL = c.FaviconURL()
 		}

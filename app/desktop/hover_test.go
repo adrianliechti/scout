@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/engine"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -17,10 +18,6 @@ import (
 // messages sent by the web view for each group of interactions.
 func desktopInputs(t *testing.T, b *browser.Browser) func(func(*browser.Context)) []input {
 	t.Helper()
-	script, err := web.ReadFile("web/page.js")
-	if err != nil {
-		t.Fatal(err)
-	}
 	window := b.NewPage()
 	window.AddBinding("sendInput")
 	var inputs []input
@@ -36,7 +33,7 @@ func desktopInputs(t *testing.T, b *browser.Browser) func(func(*browser.Context)
 	if err := window.SetContent(t.Context(), `<!doctype html><body style="margin:0;padding-left:20px">
 		<nav style="height:40px">Toolbar</nav>
 		<div class="viewport" tabindex="0" style="width:240px;height:200px"><div class="page"></div></div>
-		<script type="module">`+string(script)+`
+		<script type="module">`+engine.PageJS+`
 		window.testPage = new Page(document.body, (Type, data) => sendInput(JSON.stringify({Type, ...data})));
 		</script>`); err != nil {
 		t.Fatal(err)

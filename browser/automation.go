@@ -47,6 +47,29 @@ func (c *Context) LoadState() (navigating, loaded bool, inflight int) {
 // session history and the current index. Call it on the event loop.
 func (c *Context) History() (urls []string, current int) { return c.page.historyEntries() }
 
+// HistoryEntry returns the key of the current entry of the page's session
+// history (navigation.currentEntry.key). An entry keeps it when another URL
+// or document replaces what it shows.
+func (c *Context) HistoryEntry() string {
+	if e := c.page.hist.current(); e != nil {
+		return e.key
+	}
+	return ""
+}
+
+// GoHistoryTo moves the page to the entry with key in its session history
+// (HistoryEntry), for the user. It reports whether there is one.
+func (c *Context) GoHistoryTo(key string) bool {
+	h := &c.page.hist
+	for _, e := range h.entries {
+		if e.key == key {
+			c.traverseTo(h, e, true)
+			return true
+		}
+	}
+	return false
+}
+
 // Title returns the document's title.
 func (c *Context) Title() string { return c.documentTitle() }
 

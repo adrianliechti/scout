@@ -263,10 +263,10 @@ const certificatePage = `<!doctype html>
 </html>
 `
 
-const certificateButtonsJS = `function (accept, url, back, start) {
+const certificateButtonsJS = `function (accept, url, back, start, exit) {
 	const leave = document.getElementById('leave');
-	if (!back) leave.textContent = 'Go to start page';
-	leave.onclick = () => back ? history.back() : location.replace(start);
+	if (!back && !exit) leave.textContent = 'Go to start page';
+	leave.onclick = () => back ? history.back() : exit ? exit() : location.replace(start);
 	document.getElementById('accept').addEventListener('click', e => {
 		if (e.isTrusted && accept()) location.replace(url);
 	});
