@@ -312,6 +312,19 @@ func (c *Context) scrollPadding(b *layout.Box) [4]float64 {
 	return [4]float64{}
 }
 
+// Becoming or ceasing to be absolutely positioned suppresses anchoring
+// in enclosing scrollers, even when n is a sibling of the anchor
+// (css-scroll-anchoring-1 §2.2.2).
+func (c *Context) anchorPositionChanged(n *html.Node, from, to layout.Position) {
+	absolute := func(p layout.Position) bool { return p == layout.PositionAbsolute || p == layout.PositionFixed }
+	if absolute(from) == absolute(to) {
+		return
+	}
+	c.ly.anchoring = slices.DeleteFunc(c.ly.anchoring, func(a scrollAnchor) bool {
+		return a.scroller == nil || c.flatContains(a.scroller, n)
+	})
+}
+
 // anchorMoved returns how far a layout moved the anchor of a scroller,
 // which is scrolled to y, in it: 0 when a style of its own did.
 func (c *Context) anchorMoved(tree *layout.Tree, anchors []scrollAnchor, scroller *html.Node, y float64) float64 {
@@ -360,11 +373,12 @@ func (c *Context) anchorMoved(tree *layout.Tree, anchors []scrollAnchor, scrolle
 // layout gives them, as Chrome does: a list that got shorter shows its
 // end. The offsets of elements that don't scroll now (hidden ones) stay
 // for when they do again. Before, what is scrolled moves with its anchor.
-func (c *Context) keepScrolls(tree *layout.Tree, anchors []scrollAnchor) *layout.Tree {
+func (c *Context) keepScrolls(tree *layout.Tree) *layout.Tree {
 	if tree == nil {
 		return nil
 	}
 	ly := c.lyState()
+	anchors := ly.anchoring
 	moved := false
 	for _, n := range ly.scrollers {
 		b := tree.Box(n).ScrollBox()

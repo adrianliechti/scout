@@ -159,6 +159,14 @@ func (c *Context) runFrame() {
 	}
 	r.ended = time.Now()
 	r.rest = min(r.ended.Sub(start)/2, frameInterval)
+	// A frame requested during a slow one may already be due. Put it
+	// behind this frame's intersection notifications so the two frames'
+	// observations don't reach a lazy loader in the same callback.
+	if r.observing.queued && r.timer != 0 && !r.at.After(r.ended) {
+		c.clearTimer(r.timer)
+		r.at = r.ended
+		r.timer = c.addTask(r.at, c.runFrame)
+	}
 	if r.pending() || c.mouse.text.beyond {
 		c.queueFrame(time.Time{})
 	}

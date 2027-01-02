@@ -49,6 +49,7 @@ type lyState struct {
 	// anchors are the scroll anchors of scrolled elements, and of the
 	// viewport (nil), until they scroll again (scroll.go)
 	anchors   map[*html.Node]*html.Node
+	anchoring []scrollAnchor         // candidates for this layout, unless a style change suppresses them
 	anchorY   float64                // cumulative movement of viewport anchors before scroll rounding (CSS px)
 	images    map[string]image.Image // decoded images (screenshots)
 	pdf       *pdfView               // sheets still waiting for their contents
@@ -239,7 +240,8 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 	if len(ly.lists) > 0 && c.lySuggestions() {
 		st = c.cssValidateCache()
 	}
-	anchors := c.scrollAnchors()
+	ly.anchoring = c.scrollAnchors()
+	defer func() { ly.anchoring = nil }()
 	if tree := c.lyUpdate(st, vw, vh, sx, sy); tree != nil {
 		// a layout that gives query containers other sizes than the
 		// styles read lays out again with them (css_container.go)
@@ -248,7 +250,7 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 			tree = c.lyUpdate(st, vw, vh, sx, sy)
 		}
 		if tree != nil {
-			tree = c.keepScrolls(tree, anchors)
+			tree = c.keepScrolls(tree)
 			tree.Scroll(c.windowScroll())
 			return tree
 		}
@@ -291,7 +293,7 @@ func (c *Context) computeLayoutTree() *layout.Tree {
 		c.lyLaidOut(tree, st, vw, vh, true)
 		return nil
 	}
-	tree = c.keepScrolls(tree, anchors)
+	tree = c.keepScrolls(tree)
 	tree.Scroll(c.windowScroll())
 	return tree
 }

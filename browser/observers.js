@@ -2,8 +2,8 @@
   'use strict';
   // Intersection Observer (https://w3c.github.io/IntersectionObserver/) and
   // Resize Observer (https://drafts.csswg.org/resize-observer/). observe.go
-  // measures, and calls observeIntersections, gatherResizes and
-  // deliverResizes in the frames after a change of the layout.
+  // measures both in a frame after a layout change. Resize callbacks run
+  // in that frame, intersection callbacks in a task after it.
   const G = globalThis;
   const define = (obj, name, value) =>
     Object.defineProperty(obj, name, { value, writable: true, configurable: true, enumerable: false });
@@ -11,12 +11,6 @@
   const tag = (cls, name) =>
     Object.defineProperty(cls.prototype, Symbol.toStringTag, { value: name, configurable: true });
   const isObject = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
-  const setTimeout_ = G.setTimeout;
-  const reportError_ = G.reportError;
-  const report = (e) => {
-    if (typeof reportError_ === 'function') reportError_.call(G, e);
-    else setTimeout_(() => { throw e; }, 0);
-  };
   // (of any realm of the page)
   const isElement = (v) => N.isNode(v) && v.nodeType === 1;
   const now = () => (G.performance ? G.performance.now() : Date.now());
@@ -81,7 +75,6 @@
   const resizers = []; // the same of ResizeObservers
   const created = new WeakMap();
   let seq = 0;
-  let taskQueued = false;
   const register = (list, o) => {
     if (!list.includes(o)) {
       let i = list.length;
@@ -121,26 +114,16 @@
         queued = true;
       }
     }
-    if (queued) queueTask();
+    return queued;
   };
-  function queueTask() {
-    if (taskQueued) return;
-    taskQueued = true;
-    setTimeout_(() => {
-      taskQueued = false;
-      const list = live.filter((o) => OS.get(o).queue.length);
-      const notify = (o) => {
-        const s = OS.get(o);
-        if (!s.queue.length) return;
-        const entries = s.queue;
-        s.queue = [];
-        s.cb.call(o, entries, o);
-      };
-      // (microtasks run after each callback)
-      for (const o of list.slice(1)) setTimeout_(notify, 0, o);
-      if (list.length) notify(list[0]);
-    }, 0);
-  }
+  N.pendingIntersections = () => live.filter((o) => OS.get(o).queue.length);
+  N.deliverIntersections = (o) => {
+    const s = OS.get(o);
+    if (!s.queue.length) return; // an earlier callback may have taken the records
+    const entries = s.queue;
+    s.queue = [];
+    s.cb.call(o, entries, o);
+  };
 
   class IntersectionObserver {
     constructor(callback, options) {

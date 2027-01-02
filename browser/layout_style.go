@@ -119,11 +119,15 @@ func (s *lyStyler) Style(n *html.Node) *layout.Style {
 			ls = s.compute(es, n, "")
 		}
 	}
-	if e, ok := s.old[n]; ok && ls != nil && e.ls != nil && ls != e.ls && ls.Equal(e.ls) {
-		// an equal style is the old one: a box's style pointer changes
-		// exactly when its style does (painting and incremental layout
-		// tell changes by them)
-		ls = e.ls
+	if e, ok := s.old[n]; ok && ls != nil && e.ls != nil && ls != e.ls {
+		if ls.Position != e.ls.Position {
+			s.c.anchorPositionChanged(n, e.ls.Position, ls.Position)
+		} else if ls.Equal(e.ls) {
+			// an equal style is the old one: a box's style pointer changes
+			// exactly when its style does (painting and incremental layout
+			// tell changes by them)
+			ls = e.ls
+		}
 	}
 	s.styles[n] = lyEntry{es: es, ls: ls}
 	return ls

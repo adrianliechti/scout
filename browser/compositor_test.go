@@ -1586,6 +1586,30 @@ func TestScrollSpeedUnevenSamples(t *testing.T) {
 	}
 }
 
+// When a fullscreen gallery returns to the flow, anchoring to the text
+// below it would scroll the picture out of view. An independent scroller
+// still follows its content as a spacer above it grows.
+func TestGalleryScrollAnchoring(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(320, 240)
+	loadHTML(t, p, `<!doctype html><body style="margin:0">
+		<div style="height:600px"></div>
+		<div id=gallery style="position:fixed;top:0;width:100%;height:200px"></div>
+		<div id=story style="overflow:auto;height:120px">
+			<div id=spacer style="height:100px"></div>
+			<p style="margin:0;height:40px">Article</p>
+			<div style="height:400px"></div>
+		</div>
+		<div style="height:1000px"></div>`)
+	scrollPage(t, p, 0, 600)
+	if got := eval(t, p, `story.scrollTop = 100;
+		gallery.style.position = 'relative';
+		spacer.style.height = '140px';
+		[gallery.getBoundingClientRect().top, scrollY, story.scrollTop].join()`); got != "0,600,140" {
+		t.Fatalf("gallery top and scroll positions after closing: %s", got)
+	}
+}
+
 // A sticky header shrinks while scrolling down and grows while scrolling
 // up. The viewport moves with the articles, so neither change should turn
 // the compositor around and have it paint ahead in the opposite direction.

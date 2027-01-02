@@ -45,6 +45,65 @@ func TestResizeObserver(t *testing.T) { observerPage(t, "resize") }
 // containers, roots, margins, frames and changes of style.
 func TestIntersectionObserver(t *testing.T) { observerPage(t, "intersect") }
 
+// A gallery watches its controls together and each slide separately.
+// The two controls belong in one callback. A scroll in the next task
+// must give the slide's lazy loader a new callback for the visible slide.
+func TestIntersectionObserverSlide(t *testing.T) {
+	_, p := newTestPage(t)
+	p.SetViewport(400, 300)
+	loadHTML(t, p, `<!doctype html><body style="margin:0">
+		<div style="height:1000px"></div><div id=slide style="height:200px">
+		<button>Back</button><button>Next</button></div>`)
+	if err := p.Do(func(c *Context) {
+		_, err := c.Evaluate(`
+			const log = [];
+			const controls = new IntersectionObserver((entries, observer) => {
+				observer.disconnect();
+				queueMicrotask(() => log.push("controls " + entries.length));
+			});
+			for (const button of document.querySelectorAll("button")) controls.observe(button);
+			new IntersectionObserver(entries => {
+				log.push(entries.map(e => e.isIntersecting).join("/"));
+				if (entries.some(e => e.isIntersecting)) window.res = log.join();
+			}, {rootMargin: "500px"}).observe(slide);
+		`)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		// Place the next frame immediately after the notification task.
+		c.observeLayout()
+		c.queueTask(0, func() {
+			c.ScrollViewportTo(0, 900)
+			c.observeLayout()
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitResult(t, p, "controls 2,false,true")
+}
+
+// A frame that moves the next slide into view can already be due by
+// the time the current frame has measured the slide off screen.
+func TestIntersectionObserverSlowFrame(t *testing.T) {
+	_, p := newTestPage(t)
+	loadHTML(t, p, `<!doctype html><div style="position:relative;overflow:hidden;height:100px">
+		<div id=slide style="position:absolute;right:200vw;width:100px;height:100px"></div>
+	</div><script>
+		const log = [];
+		requestAnimationFrame(() => {
+			new IntersectionObserver(entries => {
+				log.push(entries[0].isIntersecting);
+				if (entries.some(e => e.isIntersecting)) window.res = log.join();
+			}).observe(slide);
+			requestAnimationFrame(() => slide.style.right = "0");
+			const end = performance.now() + 25;
+			while (performance.now() < end) {}
+		});
+	</script>`)
+	waitResult(t, p, "false,true")
+}
+
 func observerPage(t *testing.T, name string) {
 	t.Helper()
 	src, err := os.ReadFile("testdata/observers/" + name + ".html")

@@ -22,6 +22,7 @@ type observing struct {
 	on        bool
 	frames    bool         // there are cross-origin documents to tell their size (sizeFrames)
 	fresh     bool         // there are new targets: look at the layout even if it is the same
+	queued    bool         // the intersection observer notification task is pending
 	lazy      []*html.Node // the imgs that wait for the viewport to come near (html_image_lazy.go)
 	lazyFresh bool         // there are new ones
 	// gen is layoutGen when the observers last looked, seen the layouts
@@ -213,7 +214,10 @@ func (c *Context) observeLayout() {
 			return
 		}
 		if fn := c.helper("observeIntersections"); fn != nil {
-			_, _ = c.Call(fn, js.Undefined)
+			if changed, _ := c.Call(fn, js.Undefined); changed.Truthy() && !o.queued {
+				o.queued = true
+				c.queueTask(0, c.notifyIntersections)
+			}
 		}
 	}
 	end := time.Now()
@@ -229,6 +233,27 @@ func (c *Context) observeLayout() {
 		if t := c.timerMap[c.rendering.timer]; t != nil {
 			t.quiet = true
 		}
+	}
+}
+
+// notifyIntersections runs all the callbacks in one task. Separate calls
+// let microtasks run between callbacks without another frame adding
+// records to the observers still waiting for their turn.
+func (c *Context) notifyIntersections() {
+	c.rendering.observing.queued = false
+	pending, deliver := c.helper("pendingIntersections"), c.helper("deliverIntersections")
+	if pending == nil || deliver == nil {
+		return
+	}
+	list, err := c.Call(pending, js.Undefined)
+	observers, ok := asObj(list)
+	if err != nil || !ok {
+		return
+	}
+	n, _ := arrayLen(observers)
+	for i := 0; i < n && !c.disposed; i++ {
+		o, _ := observers.GetIndex(i)
+		_, _ = c.Call(deliver, js.Undefined, o)
 	}
 }
 
