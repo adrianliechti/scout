@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,9 +21,9 @@ import (
 // Every navigable has a list of session history entries: the page's
 // top-level browsing context uses Page.hist, child frames and popups a list
 // of their own (Page.frameHist). Entries of one document share its Context.
-// Same-document navigations (fragments, pushState/replaceState, traversal
-// between entries of one document) complete synchronously; cross-document
-// ones are committed by Page.navigate (top level) or frames.go.
+// Fragments and pushState/replaceState commit synchronously. History
+// traversal queues a task. Cross-document navigations are committed by
+// Page.navigate (top level) or frames.go.
 //
 // The Navigation API objects, the navigate event and its promises live in
 // navigation.js; the natives below give it the entry list and let Go fire
@@ -39,6 +40,8 @@ type historyEntry struct {
 	state     entryState // classic history API state, undefined: null
 	navState  entryState // navigation API state
 	key, id   string
+	step      uint64 // order of pushes across the frame tree
+	automatic bool   // an unactivated iframe pushed state while loading
 	// doc is the entry's document. It is held weakly: entries outlive their
 	// document (a later traversal loads it anew), and a discarded document
 	// must not stay in memory for them. docOrigin keeps its origin.
@@ -47,6 +50,8 @@ type historyEntry struct {
 	policy     *securityPolicy // the document's, if it comes from no server (makerPolicy)
 	blob       *blobEntry      // the resolved blob URL, independent of the creator lifetime
 	openedWith sandboxFlags    // the document's sandbox from Page.OpenHere
+	nested     []nestedHistory // histories of child frames while this document is away
+	srcdoc     string          // original HTML shared by entries of an about:srcdoc document
 	initial    bool            // the initial about:blank document
 	askedBy    string          // the origin that navigated here first, "" for the user (samesite.go)
 }
@@ -123,13 +128,17 @@ func (s *entryState) release(c *Context) {
 // to document c, which is being discarded: its entries keep its origin,
 // and states stored by it are copied out of its realm.
 func (p *Page) releaseDocument(c *Context) {
-	release := func(h *sessionHistory) {
+	var release func(*sessionHistory)
+	release = func(h *sessionHistory) {
 		for _, e := range h.entries {
 			if e.ctx() == c {
 				e.docOrigin = c.origin()
 			}
 			e.state.release(c)
 			e.navState.release(c)
+			for _, child := range e.nested {
+				release(child.hist)
+			}
 		}
 	}
 	release(&p.hist)
@@ -138,14 +147,18 @@ func (p *Page) releaseDocument(c *Context) {
 	}
 }
 
+// The document's frame tree is destroyed on navigation. Retain the
+// child histories, never the frame elements or their browsing contexts.
+type nestedHistory struct {
+	index int
+	name  string
+	hist  *sessionHistory
+}
+
 // sessionHistory is a navigable's list of session history entries.
 type sessionHistory struct {
 	entries []*historyEntry
 	idx     int
-	// frames: the entry a cross-document traversal is loading, and whether
-	// the next document committed replaces the current entry.
-	pending     *historyEntry
-	nextReplace bool
 }
 
 func newEntryID() string {
@@ -165,6 +178,11 @@ func newHistoryEntry(u *url.URL, c *Context) *historyEntry {
 // still checks the original document grant (developer.go).
 func sameDocumentEntry(u *url.URL, c, initiator *Context) *historyEntry {
 	e := newHistoryEntry(u, c)
+	if u.Scheme == "about" && u.Opaque == "srcdoc" {
+		if prev := c.histFor().current(); prev != nil {
+			e.srcdoc = prev.srcdoc
+		}
+	}
 	if u.Scheme == "file" {
 		return e
 	}
@@ -227,6 +245,16 @@ const maxHistoryEntries = 50
 // push adds e after the current entry, dropping the entries forward of it
 // and those over the cap (returned).
 func (h *sessionHistory) push(e *historyEntry) (dropped []*historyEntry) {
+	if c := e.ctx(); c != nil {
+		c.page.historySeq++
+		e.step = c.page.historySeq
+		if f := c.bctx(); f != nil && f.parent != nil && !c.completelyLoaded() {
+			active, _ := c.activationState()
+			if prev := h.current(); !active && prev != nil && prev.ctx() == c {
+				e.automatic = true
+			}
+		}
+	}
 	dropped = h.pruneForward()
 	if len(h.entries) == maxHistoryEntries {
 		dropped = append(dropped, h.entries[0])
@@ -259,7 +287,7 @@ func (h *sessionHistory) replace(e *historyEntry) *historyEntry {
 		h.idx = len(h.entries) - 1
 		return nil
 	}
-	e.key = old.key
+	e.key, e.step, e.automatic = old.key, old.step, old.automatic
 	h.entries[h.idx] = e
 	return old
 }
@@ -297,9 +325,8 @@ func (c *Context) isTopTraversable() bool {
 	return f == nil || (f.parent == nil && !f.popup)
 }
 
-// frameHistory returns the session history of a child frame or popup. It is
-// kept in step with the frame's document lazily: a document committed since
-// the last call gets an entry (replacing the initial about:blank one).
+// frameHistory starts with the initial about:blank document. All further
+// entries, including cross-document ones, are recorded at commit time.
 func (p *Page) frameHistory(f *frame) *sessionHistory {
 	if p.frameHist == nil {
 		p.frameHist = map[*frame]*sessionHistory{}
@@ -308,32 +335,48 @@ func (p *Page) frameHistory(f *frame) *sessionHistory {
 	if h == nil {
 		h = &sessionHistory{idx: -1}
 		p.frameHist[f] = h
-	}
-	c := f.ctx
-	if c == nil {
-		return h
-	}
-	cur := h.current()
-	if cur != nil && cur.ctx() == c {
-		return h
-	}
-	switch t := h.pending; {
-	case t != nil && h.indexOf(t) >= 0 && sameDocumentURL(t.url, c.url):
-		h.adopt(t.doc, c)
-		t.setCtx(c)
-		h.idx = h.indexOf(t)
-	default:
-		e := newHistoryEntry(c.url, c)
-		e.emptyFrag = c.emptyFragment
-		e.initial = c.fr != nil && c.fr.initialBlank
-		if cur == nil || cur.initial || h.nextReplace {
+		if c := f.ctx; c != nil && (f.creating || c.fr != nil && c.fr.initialBlank) {
+			e := newHistoryEntry(c.url, c)
+			e.initial = true
 			h.replace(e)
-		} else {
-			h.push(e)
 		}
 	}
-	h.pending, h.nextReplace = nil, false
 	return h
+}
+
+// restoreChildHistory reconnects a parser-created iframe to its session
+// history during traversal. Require the original slot, name and source.
+// The parent origin was checked at commit. A new or changed iframe must
+// load its own attributes instead.
+func (c *Context) restoreChildHistory(f *frame) bool {
+	e := c.histFor().current()
+	if e == nil || len(e.nested) == 0 || c.mainParser != nil && c.mainParser.scriptDepth > 0 {
+		return false
+	}
+	for i, child := range e.nested {
+		if child.index != len(c.fr.children)-1 || child.name != f.name {
+			continue
+		}
+		h := child.hist
+		first := h.entries[0]
+		if srcdoc, ok := getAttr(f.element, "srcdoc"); ok {
+			if !sameDocumentURL(first.url, aboutSrcdocURL) || srcdoc != first.srcdoc {
+				return false
+			}
+		} else {
+			u, err := c.resolve(attr(f.element, "src"))
+			if err != nil || !sameDocumentURL(u, first.url) {
+				return false
+			}
+		}
+		e.nested = slices.Delete(e.nested, i, i+1)
+		*c.page.frameHistory(f) = *h
+		target := h.current()
+		f.navigate(&navRequest{url: target.url, method: http.MethodGet, histEntry: target,
+			histIndex: h.idx, browserUI: true}, c)
+		return true
+	}
+	return false
 }
 
 // fullyActive reports whether c is the active document of its navigable.
@@ -355,12 +398,20 @@ func (h *sessionHistory) target(req *navRequest) *historyEntry {
 	return req.histEntry
 }
 
-// commitHistory records the document c, loaded for req, in the page's
-// top-level session history and returns the navigation type.
-func (p *Page) commitHistory(req *navRequest, c *Context, u *url.URL) string {
-	h := &p.hist
+// commitHistory records the document c, loaded for req, in its navigable's
+// session history and returns the navigation type.
+func (h *sessionHistory) commitHistory(req *navRequest, c *Context, u *url.URL) string {
 	if t := h.target(req); t != nil {
 		if i := h.indexOf(t); i >= 0 {
+			// Entries of the same document share its child histories.
+			for _, e := range h.entries {
+				if e.doc == t.doc && e != t && len(e.nested) > 0 {
+					t.nested, e.nested = e.nested, nil
+				}
+			}
+			if t.docOrigin != c.origin() || c.origin() == "null" {
+				t.nested = nil
+			}
 			h.adopt(t.doc, c)
 			t.setCtx(c)
 			t.url = u
@@ -371,6 +422,7 @@ func (p *Page) commitHistory(req *navRequest, c *Context, u *url.URL) string {
 	cur := h.current()
 	if req.reload && cur != nil {
 		cur.setCtx(c)
+		cur.nested = nil
 		cur.url = u
 		if !req.navState.IsUndefined() {
 			cur.navState = newEntryState(req.navState, req.navRealm)
@@ -379,6 +431,10 @@ func (p *Page) commitHistory(req *navRequest, c *Context, u *url.URL) string {
 	}
 	e := newHistoryEntry(u, c)
 	e.initial = req.initialBlank
+	e.emptyFrag = c.emptyFragment
+	if u.Scheme == "about" && u.Opaque == "srcdoc" && req.content != nil {
+		e.srcdoc = string(req.content.body)
+	}
 	if !req.navState.IsUndefined() {
 		e.navState = newEntryState(req.navState, req.navRealm)
 	}
@@ -717,9 +773,6 @@ func (c *Context) commitIntercepted(f navFire, call *js.Call) bool {
 		if i < 0 || f.dest.ctx() != c || h.idx == i {
 			return false
 		}
-		if c.page.ctx == c {
-			c.page.abortFetch()
-		}
 		c.applyTraversal(h, i)
 	case "reload":
 		c.navEntriesChanged("reload", c.histFor().current(), nil)
@@ -757,28 +810,42 @@ type historyDisposal struct {
 // traversable too. Finish updating all of the lists before firing any
 // events. A dispose handler may navigate, or remove a frame in the list.
 func (c *Context) pruneOtherFrames() []historyDisposal {
-	p := c.page
-	f := c.bctx()
-	if f == nil || len(p.frameHist) == 0 {
-		return nil
-	}
-	root := f.top()
 	var changes []historyDisposal
-	prune := func(other *frame, h *sessionHistory) {
-		if other == f || other.discarded || other.ctx == nil || other.top() != root {
-			return
+	var oldest *sessionHistory
+	var owner *Context
+	steps := 1
+	c.eachHistory(func(doc *Context, h *sessionHistory) {
+		if doc != c {
+			if removed := h.pruneForward(); doc != nil && len(removed) > 0 {
+				changes = append(changes, historyDisposal{doc, removed})
+			}
 		}
-		if removed := h.pruneForward(); len(removed) != 0 {
-			changes = append(changes, historyDisposal{other.ctx, removed})
+		// Each navigable has an initial entry on an existing step.
+		// At the cap, drop the oldest transition across all of them.
+		if h.idx > 0 {
+			steps += h.idx
+			if oldest == nil || h.entries[1].step < oldest.entries[1].step {
+				oldest, owner = h, doc
+			}
 		}
-	}
-	if !root.popup {
-		prune(root, &p.hist)
-	}
-	for other, h := range p.frameHist {
-		prune(other, h)
+	})
+	if steps > maxHistoryEntries {
+		if owner != nil {
+			changes = append(changes, historyDisposal{owner, []*historyEntry{oldest.entries[0]}})
+		}
+		oldest.entries[0] = nil
+		oldest.entries = oldest.entries[1:]
+		oldest.idx--
 	}
 	return changes
+}
+
+func notifyDisposals(changes []historyDisposal) {
+	for _, change := range changes {
+		if change.doc.fullyActive() {
+			change.doc.navEntriesChanged("dispose", nil, change.entries)
+		}
+	}
 }
 
 // navEntriesChanged is "update the navigation API entries for a
@@ -787,13 +854,7 @@ func (c *Context) pruneOtherFrames() []historyDisposal {
 func (c *Context) navEntriesChanged(typ string, from *historyEntry, disposed []*historyEntry) {
 	if typ == "push" {
 		if changes := c.pruneOtherFrames(); len(changes) != 0 {
-			defer func() {
-				for _, change := range changes {
-					if change.doc.fullyActive() {
-						change.doc.navEntriesChanged("dispose", nil, change.entries)
-					}
-				}
-			}()
+			defer notifyDisposals(changes)
 		}
 	}
 	if c.navDisabled() || c.nativeIfMade == nil {
@@ -864,6 +925,9 @@ func (c *Context) beginNavigation(req *navRequest, initiator *Context) bool {
 	if req.histEntry != nil || req.histIndex >= 0 || req.content != nil {
 		return true // traversal (fired its event already) or literal content
 	}
+	if req.submitter == c && !c.completelyLoaded() {
+		req.replace = true
+	}
 	if !req.replace && !req.push && !req.reload && urlEqualForReplace(c, req) {
 		req.replace = true // history handling "auto"
 	}
@@ -876,9 +940,6 @@ func (c *Context) beginNavigation(req *navRequest, initiator *Context) bool {
 		src = c.incumbent()
 	}
 	if req.browserUI || !sameOrigin(src, c) || !isFetchScheme(u.Scheme) {
-		if req.replace && !c.isTopTraversable() {
-			c.histFor().nextReplace = true
-		}
 		return true
 	}
 	typ := "push"
@@ -895,9 +956,6 @@ func (c *Context) beginNavigation(req *navRequest, initiator *Context) bool {
 	}
 	if !c.fireNavigate(f) {
 		return false
-	}
-	if req.replace && !c.isTopTraversable() {
-		c.histFor().nextReplace = true // the frame's next document replaces this entry
 	}
 	return true
 }
@@ -1173,6 +1231,216 @@ func (c *Context) urlAndHistoryUpdate(u *url.URL, emptyFrag bool, state *js.Valu
 	c.navEntriesChanged(typ, cur, disposed)
 }
 
+// A navigation by Location, a form or the frame's src can replace an
+// entry while the previous document is still loading (including pageshow).
+func (c *Context) completelyLoaded() bool {
+	return c.readyState == "complete" && c.firingLoad == 0 && !c.iframeLoadInProgress
+}
+
+func (c *Context) locationReplaces() bool {
+	_, active := c.activationState()
+	return !active && !c.completelyLoaded()
+}
+
+// eachHistory visits the session histories in this traversable. Popups are
+// independent, even when they have the same origin and opener.
+func (c *Context) eachHistory(visit func(*Context, *sessionHistory)) {
+	f := c.bctx()
+	if f == nil {
+		visit(c, c.histFor())
+		return
+	}
+	root := f.top()
+	if root.ctx == nil {
+		return
+	}
+	var walk func(*Context, *sessionHistory)
+	walk = func(doc *Context, h *sessionHistory) {
+		visit(doc, h)
+		for _, e := range h.entries {
+			for _, child := range e.nested {
+				walk(nil, child.hist)
+			}
+		}
+	}
+	walk(root.ctx, root.ctx.histFor())
+	for child, h := range c.page.frameHist {
+		if child.parent != nil && !child.discarded && child.ctx != nil && child.top() == root {
+			walk(child.ctx, h)
+		}
+	}
+}
+
+// A new child starts on an existing history step. Only pushes contribute
+// additional steps to history.length.
+func (c *Context) historyLength() int {
+	n := 1
+	c.eachHistory(func(_ *Context, h *sessionHistory) { n += max(0, len(h.entries)-1) })
+	return min(n, maxHistoryEntries)
+}
+
+type historyStep struct {
+	doc   *Context
+	h     *sessionHistory
+	entry *historyEntry
+	index int
+}
+
+// jointSteps projects the navigables' own entries onto a timeline for the
+// classic History API and the browser controls. The Navigation API still
+// exposes each navigable's own list.
+func (c *Context) jointSteps() ([]historyStep, int) {
+	var steps []historyStep
+	current := -1
+	c.eachHistory(func(doc *Context, h *sessionHistory) {
+		first := 0
+		if len(steps) != 0 {
+			first = 1
+		}
+		for i := first; i < len(h.entries); i++ {
+			steps = append(steps, historyStep{doc, h, h.entries[i], i})
+			if i <= h.idx {
+				current++
+			}
+		}
+	})
+	if len(steps) > 1 {
+		rest := steps[1:]
+		sort.Slice(rest, func(i, j int) bool { return rest[i].entry.step < rest[j].entry.step })
+	}
+	return steps, current
+}
+
+// The Back and Forward controls group automatic state changes during an
+// iframe's load with the entry that loaded it. Scripts can still traverse
+// every step. Use the same grouping for the menu and for its deltas.
+type browserStep struct {
+	top *historyEntry
+	end int // last joint step in the group
+}
+
+func browserSteps(steps []historyStep, current int) ([]browserStep, int) {
+	var top *historyEntry
+	var visible []browserStep
+	idx := -1
+	for i, s := range steps {
+		if s.h == steps[0].h {
+			top = s.entry
+		}
+		if i > 0 && s.entry.automatic {
+			visible[len(visible)-1].end = i
+		} else {
+			visible = append(visible, browserStep{top, i})
+		}
+		if i == current {
+			idx = len(visible) - 1
+		}
+	}
+	return visible, idx
+}
+
+// traverseBy queues classic History traversals. A following history.go
+// is relative to the previous destination. A synchronous fragment or
+// pushState, however, must not move an already queued destination.
+func (c *Context) traverseBy(delta int, browserUI bool) bool {
+	steps, from := c.jointSteps()
+	if browserUI {
+		visible, current := browserSteps(steps, from)
+		to := current + delta
+		if current < 0 || to < 0 || to >= len(visible) {
+			return false
+		}
+		return c.applyHistoryStep(steps, from, visible[to].end, true, false)
+	}
+	f := c.bctx()
+	if f == nil {
+		return false
+	}
+	root := f.top()
+	if root.traversal != nil {
+		if i := stepIndex(steps, *root.traversal); i >= 0 {
+			from = i
+		}
+	}
+	to := from + delta
+	if from < 0 || to < 0 || to >= len(steps) || !c.mayTraverse(steps, from, to) {
+		return false
+	}
+	step := steps[to].entry.step
+	root.traversal = &step
+	c.post(func() {
+		later := root.traversal != &step
+		if !later {
+			root.traversal = nil
+		}
+		if c.fullyActive() {
+			steps, from := c.jointSteps()
+			c.applyHistoryStep(steps, from, stepIndex(steps, step), false, later)
+		}
+	})
+	return true
+}
+
+func stepIndex(steps []historyStep, step uint64) int {
+	return slices.IndexFunc(steps, func(s historyStep) bool { return s.entry.step == step })
+}
+
+// Check before reserving a destination: a forbidden request must not
+// change where a later traversal starts. Check again when applying it,
+// since intervening navigations can change which frames would move.
+func (c *Context) mayTraverse(steps []historyStep, from, to int) bool {
+	if c.sandbox == 0 {
+		return true
+	}
+	for _, s := range steps[min(from, to)+1 : max(from, to)+1] {
+		if s.doc == nil || !c.mayNavigate(s.doc.bctx()) {
+			return false
+		}
+	}
+	return true
+}
+
+// Change only the navigables whose steps were crossed. Gather all
+// destinations before firing events: a listener can remove a sibling.
+func (c *Context) applyHistoryStep(steps []historyStep, from, to int, browserUI, later bool) bool {
+	if to < 0 || to >= len(steps) || from < 0 || !browserUI && !c.mayTraverse(steps, from, to) {
+		return false
+	}
+	var targets []historyStep
+	seen := make(map[*sessionHistory]bool)
+	// Start at the destination, so the first step for a navigable gives
+	// its final entry, even on a traversal by more than one step.
+	for i := to; i != from; {
+		var s historyStep
+		if i < from {
+			i++
+			s = steps[i]
+			s.entry = s.h.entries[s.index-1]
+		} else {
+			s = steps[i]
+			i--
+		}
+		if seen[s.h] {
+			continue
+		}
+		seen[s.h] = true
+		targets = append(targets, s)
+	}
+	for _, s := range targets {
+		if i := s.h.indexOf(s.entry); i >= 0 {
+			if s.doc == nil {
+				// The ancestor navigation will re-create this frame.
+				s.h.idx = i
+			} else if !later || s.entry.ctx() == s.doc {
+				// Consecutive cross-document traversals coalesce. Each
+				// same-document step still dispatches its own popstate.
+				s.doc.traverseTo(s.h, s.entry, browserUI)
+			}
+		}
+	}
+	return true
+}
+
 // historyGo is History.go(delta) (and back/forward) called in document c.
 func (c *Context) historyGo(delta int) {
 	if delta == 0 {
@@ -1180,12 +1448,7 @@ func (c *Context) historyGo(delta int) {
 		c.requestNavigation(&navRequest{url: &u, method: http.MethodGet, reload: true, replace: true, histIndex: -1, initiator: c})
 		return
 	}
-	h := c.histFor()
-	i := h.idx + delta
-	if i < 0 || i >= len(h.entries) {
-		return
-	}
-	c.traverseTo(h, h.entries[i], false)
+	c.traverseBy(delta, false)
 }
 
 // traverseTo moves c's navigable to entry e of its session history h
@@ -1208,9 +1471,6 @@ func (c *Context) traverseTo(h *sessionHistory, e *historyEntry, browserUI bool)
 		return
 	}
 	if sameDoc {
-		if c.page.ctx == c {
-			c.page.abortFetch()
-		}
 		c.applyTraversal(h, i)
 		return
 	}
@@ -1220,7 +1480,6 @@ func (c *Context) traverseTo(h *sessionHistory, e *historyEntry, browserUI bool)
 		return
 	}
 	if f := c.bctx(); f != nil {
-		h.pending = e
 		f.navigate(req, c)
 	}
 }
@@ -1228,6 +1487,12 @@ func (c *Context) traverseTo(h *sessionHistory, e *historyEntry, browserUI bool)
 // applyTraversal makes entry i, an entry of c's own document, current
 // ("update document for history step application").
 func (c *Context) applyTraversal(h *sessionHistory, i int) {
+	if c.page.ctx == c {
+		c.page.abortFetch()
+	} else if f := c.bctx(); f != nil && f.cancelNav != nil {
+		f.cancelNavigation()
+		f.stopDelay()
+	}
 	from := h.current()
 	e := h.entries[i]
 	oldHref := c.href()
@@ -1300,7 +1565,7 @@ func (c *Context) pushOrReplaceState(call *js.Call, replace bool) {
 	}
 }
 
-// stoppableLoad returns the context of a fetch of c's (a script) that
+// stoppableLoad returns the context of a fetch of c's (a script or image) that
 // window.stop() cancels; untrack (called on the event loop) forgets it.
 func (c *Context) stoppableLoad() (context.Context, func()) {
 	p := c.page
@@ -1345,6 +1610,15 @@ func (c *Context) stopLoading() {
 	if c.isTopTraversable() && p.ctx == c && p.navigating() {
 		p.pendingNav = nil
 		p.abortFetch()
+	} else if f := c.bctx(); f != nil && f.ctx == c {
+		if f.cancelNav != nil {
+			f.cancelNavigation()
+			f.stopDelay()
+		}
+		if f.element != nil && c.loadPending {
+			f.stopDelay()
+			c.abortFrameLoad()
+		}
 	}
 	// An intercepted navigation can be waiting for a promise without
 	// any network request in flight.
@@ -1458,8 +1732,8 @@ func (c *Context) installNavigationNatives(n *js.Object) {
 	}))
 	_ = n.Set("navActive", newFn(vm, "navActive", func(*js.Call) (js.Value, error) { return js.Bool(c.fullyActive()), nil }))
 	_ = n.Set("navLoadType", newFn(vm, "navLoadType", func(*js.Call) (js.Value, error) {
-		if c.page.ctx == c && c.page.loadType != "" {
-			return js.Str(c.page.loadType), nil
+		if c.loadType != "" {
+			return js.Str(c.loadType), nil
 		}
 		return js.Str("push"), nil
 	}))

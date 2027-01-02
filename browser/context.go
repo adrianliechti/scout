@@ -218,10 +218,12 @@ type docState struct {
 	windowNames             windowNames           // named access on Window (window_named.go)
 	otherIDs                idIndex               // that of another tree than the document
 	suppressObservers       int                   // >0: mutation records aren't delivered (replace)
+	parserAborted           bool                  // stopped with an active parser: ignore document.open and write
+	loadPending             bool                  // from parser start until window load starts or is aborted
 	firingLoad              int                   // >0 while the window load event is dispatched
 	slotAssigned            nodeMap[[]*html.Node] // last known assigned nodes per slot (slotchange.go)
 	signalSlots             []*html.Node          // slots awaiting slotchange
-	parseGen                int                   // bumped by document.open() (aborts the parser)
+	parseGen                int                   // generation of the parser and its pending load steps
 	iframeLoadInProgress    bool                  // the container's load event is being fired
 	muteIframeLoad          bool                  // document.open() during that event
 	ignoreDestructiveWrites int                   // HTML: external/module script executing
@@ -364,6 +366,7 @@ type docState struct {
 	baseCacheFallback url.URL
 	baseCacheText     string
 	navTiming         *navTiming // the navigation's fetch timing (perf_nav.go)
+	loadType          string     // navigation type of this document’s load
 	historyState      js.Value
 	historyDepth      int // nested pushState and replaceState calls
 	// its Web Storage areas (joinStorage), nil for an opaque origin

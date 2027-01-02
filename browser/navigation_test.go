@@ -94,7 +94,8 @@ addEventListener('scroll', () => log.push('scroll:' + scrollY));
 	}
 	steps := map[string]string{
 		`history.pushState({n: 1}, '', '/one'); history.pushState({n: 2}, '', '/two'); [history.length, location.pathname, navigation.entries().length, navigation.currentEntry.index].join()`: "3,/two,3,2",
-		`history.back(); [location.pathname, JSON.stringify(history.state), navigation.canGoForward].join()`:                                                                                   `/one,{"n":1},true`,
+		`history.back(); [location.pathname, JSON.stringify(history.state), navigation.canGoForward].join()`:                                                                                   `/two,{"n":2},false`,
+		`[location.pathname, JSON.stringify(history.state), navigation.canGoForward].join()`:                                                                                                   `/one,{"n":1},true`,
 		`navigation.navigate('/spa'); [location.pathname, navigation.canGoForward, history.length].join()`:                                                                                     "/spa,false,3",
 		`navigation.updateCurrentEntry({state: 7}); navigation.currentEntry.getState()`:                                                                                                        "7",
 		`(() => { try { history.pushState(null, '', 'https://other.test/'); } catch (e) { return e.name } })()`:                                                                                "SecurityError",
@@ -105,6 +106,7 @@ addEventListener('scroll', () => log.push('scroll:' + scrollY));
 	order := []string{
 		`history.pushState({n: 1}, '', '/one'); history.pushState({n: 2}, '', '/two'); [history.length, location.pathname, navigation.entries().length, navigation.currentEntry.index].join()`,
 		`history.back(); [location.pathname, JSON.stringify(history.state), navigation.canGoForward].join()`,
+		`[location.pathname, JSON.stringify(history.state), navigation.canGoForward].join()`,
 		`navigation.navigate('/spa'); [location.pathname, navigation.canGoForward, history.length].join()`,
 		`navigation.updateCurrentEntry({state: 7}); navigation.currentEntry.getState()`,
 		`(() => { try { history.pushState(null, '', 'https://other.test/'); } catch (e) { return e.name } })()`,

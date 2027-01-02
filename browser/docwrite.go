@@ -33,12 +33,23 @@ func (c *Context) documentOpen(d *html.Node) {
 		m.documentOpen(d) // (the document's life is its page's)
 		return
 	}
-	// A script run by an active parser: open() does nothing.
-	if (c.mainParser != nil && c.mainParser.scriptDepth > 0) || (c.scriptParser != nil && c.scriptParser.lp.scriptDepth > 0) {
+	// Ignore destructive writes after stopping an active parser, as
+	// well as open() from a script the parser is currently running.
+	if c.parserAborted || (c.mainParser != nil && c.mainParser.scriptDepth > 0) || (c.scriptParser != nil && c.scriptParser.lp.scriptDepth > 0) {
 		return
 	}
-	if c.scriptParser != nil {
-		return // already open
+	if s := c.scriptParser; s != nil {
+		s.lp.stop()
+		c.scriptParser = nil
+	}
+	// A pending navigation must not overwrite the document the caller
+	// is about to write, even if its response is already queued.
+	entry := c.incumbent()
+	if c.Frame().Loading() || c.refresh != nil && c.refresh.delay == 0 {
+		c.stopLoading()
+		if c.disposed {
+			return
+		}
 	}
 	c.abortParser() // the parser of the source, waiting for a script
 	c.parseGen++    // aborts the parser's remaining steps
@@ -47,7 +58,18 @@ func (c *Context) documentOpen(d *html.Node) {
 	}
 	c.eraseListeners()
 	c.replaceChildren(c.doc, nil)
+	if entry != c && c.fullyActive() && sameOrigin(c, entry) {
+		u := *entry.url
+		u.Fragment, u.RawFragment = "", ""
+		c.urlAndHistoryUpdate(&u, false, nil, true, js.Undefined, nil)
+	}
+	if c.fr != nil {
+		c.fr.initialBlank = false
+		c.fr.loadWaiter = nil
+	}
 	c.edits = editHistory{}
+	c.parserAborted = false
+	c.loadPending = true
 	c.readyState = "loading"
 	lp := newLiveParser(c, c.doc)
 	// A navigated document allows declarative shadow roots, so its
@@ -124,14 +146,13 @@ func (c *Context) finishScriptParser() {
 	if c.disposed {
 		return
 	}
-	c.microtaskCheckpoint()
-	c.setReadyState("interactive")
-	c.runDeferred(s.lp.sp.deferred, func() {
+	c.endParsing(s.lp.sp.deferred, func() {
 		if c.firingLoad > 0 || c.muteIframeLoad {
 			// Closed from a load handler: no nested load event.
 			c.markTiming("domContentLoadedEventStart")
 			c.fire(c.doc, "DOMContentLoaded", true, false)
 			c.markTiming("domContentLoadedEventEnd")
+			c.loadPending = false
 			c.setReadyState("complete")
 			return
 		}

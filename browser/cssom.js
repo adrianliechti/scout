@@ -325,7 +325,11 @@
       if (N.dispatchTrusted) N.dispatchTrusted(this, e); else this.dispatchEvent(e);
     }
     #finish() {
-      if (!this.#busy || this.#loading.size) return; // more started
+      if (!this.#busy || this.#loading.size) return;
+      // A loading set stays pending on the environment through document
+      // load. Check layout again then, in case later markup uses more faces.
+      if (this === ownFonts && hasFontNatives && N.fontsLayout(() => this.#later(() => this.#finish()))) return;
+      if (this.#loading.size) return;
       const loaded = this.#loaded, failed = this.#failed, resolve = this.#resolveReady;
       this.#loaded = []; this.#failed = []; this.#busy = false; this.#resolveReady = null;
       this.#fire('loadingdone', loaded);

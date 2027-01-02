@@ -133,6 +133,7 @@ type webFonts struct {
 	preloads        int                  // font hints still waiting for their download
 	pending         int                  // faces loading
 	idle            []func()             // waiting for no face to be loading
+	afterLoad       func()               // check FontFaceSet readiness again when the document loads
 	// gen changes when a face loads or the faces change, for the fonts
 	// resolved from them (canvas_text.go, webFont)
 	gen int
@@ -587,8 +588,13 @@ func (c *Context) loadFace(f *webFace, done func()) {
 	if f.status != faceUnloaded {
 		return
 	}
+	// A CSS rule may have appeared after the page first read document.fonts.
+	// Connect its FontFace before announcing the change to loading.
+	if wf := c.webFontState(); wf.watch != nil {
+		c.faceObject(f)
+	}
 	f.status = faceLoading
-	c.webFontState().pending++
+	c.webfonts.pending++
 	c.faceMoved(f, "loading")
 	c.loadFaceSrc(f, 0)
 }
@@ -1042,9 +1048,8 @@ func (c *Context) installFontNatives(n *js.Object) {
 		}
 		return js.True
 	})
-	// fontsLayout(): brings the layout up to date and starts loading the
-	// faces its text needs, whatever Options.LoadFonts says
-	// (FontFaceSet.ready waits for them, as in Chrome).
+	// fontsLayout(check): start the faces needed by layout, even without
+	// LoadFonts. If the document is still loading, recheck once it finishes.
 	def("fontsLayout", func(call *js.Call) js.Value {
 		if c.doc == nil || c.page == nil {
 			return js.Undefined
@@ -1053,7 +1058,15 @@ func (c *Context) installFontNatives(n *js.Object) {
 			c.layoutTree()
 			c.fontsStart()
 		}
-		return js.Undefined
+		if c.readyState != "complete" && !call.Arg(0).IsUndefined() {
+			wf := c.webFontState()
+			if wf.afterLoad == nil {
+				check := callback(call.Arg(0))
+				wf.afterLoad = func() { check() }
+			}
+			return js.True
+		}
+		return js.False
 	})
 }
 

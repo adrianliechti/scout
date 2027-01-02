@@ -52,13 +52,15 @@ func (c *Context) startImageLoad(u *url.URL, n *html.Node) *imageLoad {
 	requests := c.resourceStarted()
 	req := c.imgRequest(u, n)
 	origin := c.origin()
-	ctx, cancel := context.WithTimeout(c.resourceContext(), p.resourceTimeout())
+	load, untrack := c.stoppableLoad()
+	ctx, cancel := context.WithTimeout(load, p.resourceTimeout())
 	go func() {
 		defer cancel()
 		l.fetch(ctx, p, req, origin)
 		close(l.done)
 		c.post(func() {
 			defer requests.finished()
+			untrack()
 			l.settled = true
 			for _, fn := range l.then {
 				fn()

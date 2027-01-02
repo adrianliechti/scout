@@ -700,3 +700,23 @@ func TestOptionalFontFirstPaint(t *testing.T) {
 		})
 	}
 }
+
+// An idle set starts ready. Once loading, it remains pending until the
+// document is loaded and layout has had a chance to start any other faces.
+func TestFontReadyThroughLoad(t *testing.T) {
+	site := newFontSite(t, `<!doctype html><script>
+        window.log = [];
+        const idle = document.fonts.ready;
+        idle.then(() => log.push("idle " + document.readyState));
+        onload = () => log.push("load");
+    </script>
+    <style>@font-face {font-family: Web; src: url(mono.ttf)}</style>
+    <p style="font: 16px Web">test</p>
+    <script>
+        const pending = document.fonts.ready;
+        pending.then(() => log.push("ready " + document.readyState));
+    </script>`)
+	p := fontNavigate(t, Options{}, site)
+	waitEval(t, p, `log.join()`, "idle loading,load,ready complete")
+	expect(t, p, `idle !== pending && pending === document.fonts.ready`, "true")
+}

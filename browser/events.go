@@ -88,7 +88,7 @@ type RequestEvent struct {
 
 	// Resource Timing attributes a frame navigation to its container.
 	// Keep just the document ID, never a reference to the page.
-	frameOwnerID string
+	frameOwnerID, frameDest string
 }
 
 // ResponseEvent: response headers were received.

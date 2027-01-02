@@ -376,7 +376,7 @@ func (c *Context) installLocation() {
 	// locationNavigate is "Location-object navigate": until the document
 	// is completely loaded, it replaces the current entry.
 	locationNavigate := func(req *navRequest) {
-		if !(c.readyState == "complete" && c.firingLoad == 0) {
+		if c.locationReplaces() {
 			req.replace = true
 		}
 		c.requestNavigation(req)
@@ -512,7 +512,7 @@ func (c *Context) installHistory() {
 		if !c.fullyActive() {
 			return js.Undefined, js.DOMException("SecurityError", "Failed to read the 'length' property from 'History': May not use a History object associated with a Document that is not fully active")
 		}
-		return js.Int(int64(len(c.histFor().entries))), nil
+		return js.Int(int64(c.historyLength())), nil
 	})
 	cl.getter("state", func(js.Value) (js.Value, error) { return c.historyState, nil })
 	cl.accessor("scrollRestoration", func(js.Value) (js.Value, error) { return js.Str(c.scrollRestoration), nil },
@@ -525,8 +525,7 @@ func (c *Context) installHistory() {
 	// navigation.go: the URL rules, the navigate event and the entries.
 	cl.method("pushState", func(call *js.Call) (js.Value, error) { c.pushOrReplaceState(call, false); return js.Undefined, nil })
 	cl.method("replaceState", func(call *js.Call) (js.Value, error) { c.pushOrReplaceState(call, true); return js.Undefined, nil })
-	// Traversal is synchronous: same-document entries are current (and
-	// popstate fired) when the call returns, other documents start loading.
+	// Validate synchronously, then queue a traversal task.
 	traverse := func(name string, delta int) {
 		if !c.fullyActive() {
 			c.throwDOM("SecurityError", "Failed to execute '"+name+"' on 'History': May not use a History object associated with a Document that is not fully active")

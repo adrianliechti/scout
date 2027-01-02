@@ -578,6 +578,7 @@ func (c *Context) load() {
 	if c.disposed {
 		return
 	}
+	c.loadPending = true
 	if !c.parsePending {
 		c.loadTree()
 		return
@@ -609,9 +610,7 @@ func (c *Context) finishParsing(lp *liveParser) {
 	if c.disposed {
 		return
 	}
-	c.microtaskCheckpoint()
-	c.setReadyState("interactive")
-	c.runDeferred(lp.sp.deferred, c.afterParsing)
+	c.endParsing(lp.sp.deferred, c.afterParsing)
 }
 
 // abortParser aborts the main parser (document.open() while it waits): no
@@ -651,8 +650,9 @@ func (c *Context) loadTree() {
 	}
 
 	c.parsing = true
+	gen := c.parseGen
 	for _, st := range steps {
-		if c.disposed || c.page.pendingNav != nil {
+		if c.parseGen != gen || c.disposed || c.page.pendingNav != nil {
 			break
 		}
 		if b := c.parserInsert(st); b != nil {
@@ -661,23 +661,27 @@ func (c *Context) loadTree() {
 	}
 	c.parsing = false
 	c.sp = nil
-	if c.disposed {
+	if c.disposed || c.parseGen != gen {
 		return
 	}
+	c.endParsing(sp.deferred, c.afterParsing)
+}
+
+// endParsing changes the ready state and runs deferred scripts. A script
+// or readystatechange listener can open a new document or navigate.
+func (c *Context) endParsing(list []*scriptRun, then func()) {
+	gen := c.parseGen
 	c.microtaskCheckpoint()
+	if c.disposed || c.parseGen != gen {
+		return
+	}
 	c.setReadyState("interactive")
-	c.runDeferred(sp.deferred, c.afterParsing)
+	c.runDeferredGen(list, then, gen)
 }
 
-// runDeferred executes the deferred scripts in order, each once it (and
-// its module graph) has downloaded; the event loop runs (async scripts,
-// timers) while waiting.
-func (c *Context) runDeferred(list []*scriptRun, then func()) {
-	c.runDeferredGen(list, then, c.parseGen)
-}
-
-// runDeferredGen stops when document.open() aborted the parser (parseGen
-// changed): the remaining deferred scripts and "the end" are dropped.
+// runDeferredGen executes the deferred scripts in order, each once it
+// (and its module graph) has downloaded. A change of parseGen aborts
+// the remaining scripts and the rest of "the end".
 func (c *Context) runDeferredGen(list []*scriptRun, then func(), gen int) {
 	if c.disposed || c.parseGen != gen {
 		return
@@ -745,6 +749,13 @@ func (c *Context) whenScriptReady(r *scriptRun, fn func()) {
 // with a fragment first scrolls to it, now that the whole document is
 // there (HTML "try to scroll to the fragment").
 func (c *Context) afterParsing() {
+	gen := c.parseGen
+	if c.loadType == "traverse" {
+		// Drop steps of frames absent from the reloaded document.
+		if e := c.histFor().current(); e != nil && e.ctx() == c {
+			e.nested = nil
+		}
+	}
 	if c.reloadScroll != nil {
 		// Keep :target, but the user may have scrolled away from it.
 		c.target, _ = c.indicatedPart()
@@ -757,27 +768,40 @@ func (c *Context) afterParsing() {
 	c.markTiming("domContentLoadedEventEnd")
 	c.page.emit(LifecycleEvent{Name: "DOMContentLoaded", LoaderID: c.loaderID})
 	c.emitFrame(FrameDOMContentLoaded)
-	if c.disposed {
+	if c.disposed || c.parseGen != gen {
 		return
 	}
 	c.watchCookiePrompts()
 	// Async and ordered scripts, and child frames still loading, delay the
 	// load event (frames.go).
-	c.finishLoad(func() {
-		c.restoreReloadScroll(true)
-		c.firingLoad++
-		defer func() { c.firingLoad-- }()
-		c.setReadyState("complete")
-		c.markTiming("loadEventStart")
-		if !c.unheard() {
-			c.dispatchWithTargetOverride(c.newEventObject("Event", "load", false, false)) // target: the document
-		}
-		c.markTiming("loadEventEnd")
-		c.firePageTransition("pageshow")
-		c.emitFrame(FrameLoaded)
-		c.page.onDocumentLoaded(c)
-		c.startRefresh()
-	})
+	c.finishLoad(gen)
+}
+
+// dispatchLoad fires the load and pageshow events of the document.
+func (c *Context) dispatchLoad(gen int) {
+	c.restoreReloadScroll(true)
+	c.firingLoad++
+	defer func() { c.firingLoad-- }()
+	c.setReadyState("complete")
+	if c.disposed || gen != c.parseGen {
+		return
+	}
+	c.loadPending = false
+	c.markTiming("loadEventStart")
+	if !c.unheard() {
+		c.dispatchWithTargetOverride(c.newEventObject("Event", "load", false, false))
+	}
+	c.markTiming("loadEventEnd")
+	if f := c.bctx(); f != nil && f.ctx == c && !f.discarded && !f.creating && f.element != nil {
+		f.fireElementLoad()
+	}
+	if c.disposed {
+		return
+	}
+	c.firePageTransition("pageshow")
+	c.emitFrame(FrameLoaded)
+	c.page.onDocumentLoaded(c)
+	c.startRefresh()
 }
 
 // Page transitions dispatch at the window with the document as target.

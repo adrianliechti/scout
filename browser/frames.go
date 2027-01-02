@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -39,15 +40,16 @@ type frame struct {
 	window     int  // a popup's WindowOpenEvent.Window
 	discarding bool // unload handlers still see the window, but cannot navigate it
 	discarded  bool
+	traversal  *uint64 // last step queued by History.go in this frame tree (on the root)
 	navSeq     int
-	delaying   *Context     // document whose load event this frame delays
-	creating   bool         // building the initial about:blank document
-	group      int          // browsing context group of a top-level frame (noopener popups get their own)
-	fetching   int          // navigations whose document is being fetched or about to commit (Frame.Loading)
-	remote     *Context     // the document shown, when its viewport is the size below (frameViewport)
-	size       [2]float64   // of a cross-origin document's viewport, kept by sizeFrames
-	drag       *dragState   // the drag of pointer input entering this browsing context (dnd.go)
-	sandbox    sandboxFlags // that a popup has from the document that opened it (sandbox.go)
+	delaying   *Context           // document whose load event this frame delays
+	creating   bool               // building the initial about:blank document
+	group      int                // browsing context group of a top-level frame (noopener popups get their own)
+	cancelNav  context.CancelFunc // an uncommitted navigation, including about:blank and srcdoc
+	remote     *Context           // the document shown, when its viewport is the size below (frameViewport)
+	size       [2]float64         // of a cross-origin document's viewport, kept by sizeFrames
+	drag       *dragState         // the drag of pointer input entering this browsing context (dnd.go)
+	sandbox    sandboxFlags       // that a popup has from the document that opened it (sandbox.go)
 
 	// proxies has the WindowProxy objects of the frame, by the realm that
 	// uses it (its winFrames has the frame, until that is discarded).
@@ -199,7 +201,7 @@ func newLoaderID() string { return strings.ToUpper(newID()[:32]) }
 // newDocument creates the context for the document res shown in f,
 // discarding the previous one. creator (the initiator) gives about:blank and
 // srcdoc documents their origin and base URL.
-func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
+func (f *frame) newDocument(res *fetchedDocument, creator *Context, req *navRequest) *Context {
 	u, loaderID := res.url, res.loaderID
 	if loaderID == "" {
 		loaderID = newLoaderID()
@@ -254,6 +256,19 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 	nc.joinSite(f, nil)
 	nc.lane.set(f.laneFor(nc.origin()))
 	f.ctx = nc
+	nc.referrer, nc.askedBy = res.referrer, res.askedBy
+	var changes []historyDisposal
+	var restore *historyEntry
+	if req != nil {
+		h := f.page.frameHistory(f)
+		nc.loadType = h.commitHistory(req, nc, u)
+		switch nc.loadType {
+		case "push":
+			changes = nc.pruneOtherFrames()
+		case "traverse", "reload":
+			restore = h.current()
+		}
+	}
 	nc.isolated = nc.isolatedGroup && nc.policyAllows("cross-origin-isolated")
 	if nc.swController != nil && !f.creating {
 		nc.swJoin() // serviceworker.go
@@ -264,12 +279,20 @@ func (f *frame) newDocument(res *fetchedDocument, creator *Context) *Context {
 		nc.deferred = true // until something needs it (realm.go)
 		nc.recordResources()
 	}
+	if restore != nil && !restore.state.isUndefined() {
+		nc.needRealm()
+		nc.historyState = nc.restoreClassicState(restore)
+	}
 	if old != nil && old.fr != nil && old.fr.initialBlank && old.realmIfMade != nil {
 		nc.adoptWindowListeners(old)
 	}
 	if !f.creating {
 		f.page.emit(FrameEvent{Kind: FrameCommitted, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID, Context: nc})
 		nc.showNotes(res.notes)
+	}
+	notifyDisposals(changes)
+	if f.ctx != nc || f.discarded {
+		return nil
 	}
 	return nc
 }
@@ -288,7 +311,7 @@ func (f *frame) loadInitialBlank(creator *Context) {
 	if creator != nil {
 		res.from = creator.policy()
 	}
-	nc := f.newDocument(res, creator)
+	nc := f.newDocument(res, creator, nil)
 	nc.fx().initialBlank = true
 	nc.load()
 	f.creating = false
@@ -316,6 +339,17 @@ func (c *Context) adoptWindowListeners(old *Context) {
 		nl := *l
 		nl.fn = c.importValue(old, l.fn)
 		c.listeners.Set(c.window(), append(c.listeners.Get(c.window()), &nl))
+	}
+}
+
+// cancelNavigation also invalidates jobs already posted to the event loop.
+// A replacement navigation or a script-created parser inherits any delay
+// on the parent's load event.
+func (f *frame) cancelNavigation() {
+	f.navSeq++
+	if f.cancelNav != nil {
+		f.cancelNav()
+		f.cancelNav = nil
 	}
 }
 
@@ -347,7 +381,9 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 				// started another navigation.
 				if s, ok := stringOf(v); ok && err == nil && f.ctx == cur && !f.discarded && f.navSeq == seq {
 					cu := *cur.url
-					f.navigate(&navRequest{url: &cu, content: literalHTML(s), replace: true, histIndex: -1}, cur)
+					res := literalHTML(s)
+					res.javascriptURL = true
+					f.navigate(&navRequest{url: &cu, content: res, replace: true, histIndex: -1}, cur)
 				}
 			})
 		}
@@ -361,8 +397,10 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	if req.content == nil && cur != nil && !cur.disposed && !cur.beginNavigation(req, initiator) {
 		return
 	}
-	f.navSeq++
+	f.cancelNavigation()
 	seq := f.navSeq
+	ctx, cancel := context.WithCancel(p.lifetime)
+	f.cancelNav = cancel
 	f.delayOwnerLoad()
 	loaderID := newLoaderID()
 	p.emit(FrameEvent{Kind: FrameNavigating, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID})
@@ -374,30 +412,54 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		}
 		return false
 	}
+	// Finish the running script, but abandon the document being
+	// replaced. Its readystatechange can supersede this navigation.
+	if f.element != nil && cur != nil && cur.loadPending {
+		if req.submitter != nil && req.submitter != cur {
+			// A form targeting another document plans a navigation.
+			// The target's current script still sees the old ready state.
+			cur.post(func() {
+				if f.ctx == cur && !f.discarded && seq == f.navSeq && cur.loadPending {
+					cur.abortFrameLoad()
+				}
+			})
+		} else {
+			cur.abortFrameLoad()
+			if superseded() {
+				return
+			}
+		}
+	}
 	var in *Context
 	if f.parent != nil {
 		in = f.parent.ctx
 	}
 	if req.content != nil || u.Scheme == "about" {
-		f.fetching++
 		p.post(func() {
-			f.fetching--
 			if superseded() {
 				return
 			}
-			// Of the two literal frame sources, a javascript: string
-			// completion replaces the active entry. srcdoc navigates.
-			jsURL := req.content != nil && req.replace
-			if jsURL {
-				p.frameHistory(f).nextReplace = true
-			}
+			f.cancelNav = nil
+			cancel()
 			res := req.content
+			if res == nil && u.Scheme == "about" && u.Opaque == "srcdoc" {
+				// Traverse to the original markup, even if the attribute
+				// has since changed. The container supplies the origin.
+				e := req.histEntry
+				if req.reload {
+					e = p.frameHistory(f).current()
+				}
+				if e != nil {
+					res = literalHTML(e.srcdoc)
+					initiator = in
+				}
+			}
 			if res == nil {
 				res = literalHTML("")
 			}
 			res.url, res.status, res.loaderID = u, 200, loaderID
-			res.javascriptURL, res.from = jsURL, req.makerPolicy(initiator, in, f.ctx)
-			f.commit(res, initiator)
+			res.from = req.makerPolicy(initiator, in, f.ctx)
+			f.commit(res, initiator, req)
 		})
 		return
 	}
@@ -405,9 +467,6 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	abort := func(recursive bool) {
 		p.emit(FrameEvent{Kind: FrameAborted, Frame: Frame{f}, URL: u.String(), LoaderID: loaderID})
 		f.stopDelay()
-		if h := p.frameHist[f]; h != nil {
-			h.pending, h.nextReplace = nil, false
-		}
 		// A response without a document doesn't settle navigation
 		// promises, or dispatch navigatesuccess or navigateerror.
 		if recursive && cur != nil && !cur.disposed {
@@ -415,6 +474,8 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		}
 	}
 	if checkAncestors && f.repeatsURL(u, true) {
+		f.cancelNav = nil
+		cancel()
 		abort(true)
 		return
 	}
@@ -422,7 +483,6 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		req.method = http.MethodGet
 	}
 	requests := p.requestStarted()
-	f.fetching++
 	// The fetch destination (a popup's is a document) and the initiating
 	// document (the container's for a child frame's own navigations).
 	req.nested = f.parent != nil
@@ -453,14 +513,15 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	}
 	l := f.laneFor(urlOrigin(req.url))
 	go func() {
-		res, err := p.fetchDocument(p.lifetime, req, loaderID)
+		defer cancel()
+		res, err := p.fetchDocument(ctx, req, loaderID)
 		p.tasks.push(l, func() {
-			f.fetching--
 			requests.finished()
 			if superseded() {
 				res.closePDF()
 				return
 			}
+			f.cancelNav = nil
 			// A redirect can lead back to an ancestor even when the
 			// original URL was safe. Check the final URL on the page loop.
 			recurs := err == nil && checkAncestors && res.url != u && res.url.Scheme != "about" && f.repeatsURL(res.url, true)
@@ -490,22 +551,21 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 				}
 			}
 			res.askedBy = req.askedBy
-			f.commit(res, initiator)
+			f.commit(res, initiator, req)
 		})
 	}()
 }
 
-func (f *frame) commit(res *fetchedDocument, initiator *Context) {
+func (f *frame) commit(res *fetchedDocument, initiator *Context, req *navRequest) {
 	f.inheritEncoding(res) // encoding.go
 	// perf_nav.go: the fetch timing goes to the new document's context.
 	f.page.nextNavTiming = res.timing
 	f.page.nextController = res.controller // serviceworker.go: taken by newDocument
-	nc := f.newDocument(res, initiator)
+	nc := f.newDocument(res, initiator, req)
 	if nc == nil {
 		f.page.nextNavTiming = nil
 		return
 	}
-	nc.referrer, nc.askedBy = res.referrer, res.askedBy
 	f.page.nextNavTiming = nil
 	nc.charset = res.encoding
 	nc.setRefresh(res.refresh)
@@ -729,7 +789,7 @@ func (c *Context) openAuxiliary(req *navRequest, name string, noopener bool) *fr
 }
 
 // isChildBrowsingContext reports whether c is shown in an iframe or popup
-// (its history and navigations don't touch the page's session history).
+// (it has its own list of session history entries).
 func (c *Context) isChildBrowsingContext() bool {
 	f := c.bctx()
 	return f != nil && (f.parent != nil || f.popup)
@@ -738,9 +798,30 @@ func (c *Context) isChildBrowsingContext() bool {
 // ---------------------------------------------------------------------------
 // Load event
 
+// abortFrameLoad stops "the end" even when parsing has finished and
+// the document is waiting for a deferred script, image, or child frame.
+// A superseding navigation keeps the delay on the parent.
+func (c *Context) abortFrameLoad() {
+	c.loadPending = false
+	c.parserAborted = c.parsing || c.scriptParser != nil
+	c.parseGen++
+	c.abortParser()
+	if s := c.scriptParser; s != nil {
+		s.lp.stop()
+		c.scriptParser = nil
+	}
+	c.fr.loadWaiter = nil
+	if c.readyState != "complete" {
+		c.setReadyState("complete")
+	}
+}
+
 // finishLoad runs the rest of the load steps once the load event can fire,
 // then reports the load to the container.
-func (c *Context) finishLoad(complete func()) {
+func (c *Context) finishLoad(gen int) {
+	if c.disposed || c.parseGen != gen {
+		return
+	}
 	// Resolve backgrounds only once pending style and script events have
 	// run. Flushing layout earlier can change which sheet a pending
 	// <style> load event observes. Images can delay load in turn.
@@ -750,24 +831,24 @@ func (c *Context) finishLoad(complete func()) {
 	if c.fr != nil && c.fr.delayCount > 0 {
 		// Recheck when the task runs. A microtask can add another
 		// load blocker after the last one releases the delay.
-		c.fr.loadWaiter = func() { c.finishLoad(complete) }
+		c.fr.loadWaiter = func() { c.finishLoad(gen) }
 		return
 	}
-	complete()
-	c.afterLoadEvent()
-}
-
-// afterLoadEvent fires the container's load event once a frame's document
-// has loaded ("iframe load event steps").
-func (c *Context) afterLoadEvent() {
+	// A navigation started from a load listener delays the parent
+	// in its own right. Release only the delay of this document.
 	f := c.bctx()
-	if f == nil || f.ctx != c || f.discarded || f.creating {
-		return
+	var delayed *Context
+	if f != nil && f.ctx == c && !f.creating {
+		delayed, f.delaying = f.delaying, nil
 	}
-	if f.element != nil {
-		f.fireElementLoad()
+	c.dispatchLoad(gen)
+	if delayed != nil {
+		delayed.undelayLoad()
 	}
-	f.stopDelay()
+	if wf := c.webfonts; wf != nil && wf.afterLoad != nil {
+		c.fontTask(wf.afterLoad)
+		wf.afterLoad = nil
+	}
 }
 
 func (f *frame) fireElementLoad() {
@@ -883,6 +964,9 @@ func (c *Context) createChildFrame(el *html.Node) {
 		return
 	}
 	c.page.emit(FrameEvent{Kind: FrameCreated, Frame: Frame{f}, URL: "about:blank", Context: f.ctx})
+	if c.loadType == "traverse" && c.parsing && el.Data == "iframe" && c.restoreChildHistory(f) {
+		return
+	}
 	f.processAttributes(true)
 }
 
@@ -893,7 +977,8 @@ func (f *frame) processAttributes(initial bool) {
 		return
 	}
 	if sd, ok := getAttr(el, "srcdoc"); ok && el.Data == "iframe" {
-		f.navigate(&navRequest{url: aboutSrcdocURL, content: literalHTML(sd), histIndex: -1}, c)
+		replace := f.ctx != nil && (!f.ctx.completelyLoaded() || f.ctx.href() == "about:srcdoc")
+		f.navigate(&navRequest{url: aboutSrcdocURL, content: literalHTML(sd), replace: replace, histIndex: -1}, c)
 		return
 	}
 	var u *url.URL
@@ -915,7 +1000,8 @@ func (f *frame) processAttributes(initial bool) {
 	} else if f.repeatsURL(u, false) {
 		return
 	}
-	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(el), histIndex: -1}, c)
+	replace := f.ctx != nil && !f.ctx.completelyLoaded()
+	f.navigate(&navRequest{url: u, method: http.MethodGet, referrer: c.navigationReferrer(el), fromElement: true, histIndex: -1, replace: replace}, c)
 }
 
 func usableURL(u *url.URL) bool {
@@ -1005,7 +1091,7 @@ func (f *frame) discard() {
 	// and unload. The callbacks may move or even reattach the element,
 	// in which case the new frame owns its slot by the time we return.
 	f.discarding = true
-	f.navSeq++
+	f.cancelNavigation()
 	f.stopDelay()
 	if f.ctx != nil {
 		f.ctx.dispose()
@@ -1035,8 +1121,19 @@ func (f *frame) discard() {
 
 // discardChildFrames is called when c's document is unloaded.
 func (c *Context) discardChildFrames() {
-	if c.fr == nil {
+	if c.fr == nil || len(c.fr.children) == 0 {
 		return
+	}
+	parent := c.histFor().current()
+	for i, f := range c.childFrames() {
+		h := c.page.frameHist[f]
+		f.discard()
+		if parent == nil || parent.ctx() != c || h.current() == nil {
+			continue
+		}
+		if len(h.entries) > 1 || len(h.current().nested) > 0 {
+			parent.nested = append(parent.nested, nestedHistory{i, f.name, h})
+		}
 	}
 	for _, f := range c.fr.children {
 		f.discard()
@@ -1796,6 +1893,9 @@ func (c *Context) crossOriginLocation(f *frame) js.Value {
 		u, err := entry.resolve(raw)
 		if err != nil {
 			c.throwDOM("SyntaxError", "'"+raw+"' is not a valid URL.")
+		}
+		if f.ctx != nil && f.ctx.locationReplaces() {
+			replace = true
 		}
 		f.requestNavigation(&navRequest{url: u, method: http.MethodGet, referrer: entry.navigationReferrer(nil), replace: replace, histIndex: -1}, entry)
 	}

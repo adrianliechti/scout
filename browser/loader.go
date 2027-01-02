@@ -52,6 +52,7 @@ type fetchedDocument struct {
 }
 
 type resourceRequest struct {
+	fromElement  bool // report the frame resource to its container
 	download     *downloadRequest
 	url          *url.URL
 	method       string
@@ -192,7 +193,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 		download: req.download,
 		url:      req.url, method: method, headers: h, body: req.body,
 		typ: "Document", loaderID: loaderID, origin: req.origin, referrer: referrer, referrerPolicy: req.referrer.policy,
-		nav: req.nav, dest: req.dest(), mode: "navigate", navigationType: timing.typ, initiator: req.initiatorURL, userNav: req.userNav(), site: &req.cookies,
+		nav: req.nav, fromElement: req.fromElement, dest: req.dest(), mode: "navigate", navigationType: timing.typ, initiator: req.initiatorURL, userNav: req.userNav(), site: &req.cookies,
 		cache: map[bool]string{true: "no-cache"}[req.reload || method == http.MethodPost], // (they revalidate the document)
 		onRedirect: func(next *http.Request, via []*http.Request) error {
 			referrer = next.Referer()
@@ -318,8 +319,8 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	}
 	p.setRequestHeaders(&r, headers)
 	event := RequestEvent{ID: id, LoaderID: r.loaderID, URL: r.url.String(), Method: r.method, Headers: headers, PostData: string(r.body), Type: r.typ, Time: time.Now()}
-	if r.nav != nil && r.nav.embedder != nil {
-		event.frameOwnerID = r.nav.embedder.loaderID
+	if r.fromElement && r.nav != nil && r.nav.embedder != nil {
+		event.frameOwnerID, event.frameDest = r.nav.embedder.loaderID, r.dest
 	}
 	p.emit(event)
 

@@ -173,7 +173,7 @@ func (f Frame) Loading() bool {
 	if fr.parent == nil && !fr.popup && fr.page.navigating() {
 		return true
 	}
-	return fr.fetching > 0
+	return fr.cancelNav != nil
 }
 
 // Navigate loads u in a popup or child frame on behalf of the user agent.
@@ -200,18 +200,7 @@ func (f Frame) GoHistory(delta int) bool {
 	if fr == nil || fr.discarded || fr.ctx == nil || fr.ctx.disposed || delta == 0 {
 		return false
 	}
-	c := fr.ctx
-	h := c.histFor()
-	i := h.idx + delta
-	if i < 0 || i >= len(h.entries) {
-		return false
-	}
-	if fr.parent == nil && !fr.popup {
-		fr.page.historyGo(delta)
-		return true
-	}
-	c.traverseTo(h, h.entries[i], true)
-	return true
+	return fr.ctx.traverseBy(delta, true)
 }
 
 // Reload reloads the document f shows.

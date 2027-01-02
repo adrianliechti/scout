@@ -122,6 +122,12 @@
         if (brand === 'File') fileData.set(b, { name: String(v.name), lastModified: Number(v.lastModified), relativePath: v.webkitRelativePath });
         return b;
       }
+      case 'ImageData': {
+        const buffer = N.foreignBytes(v.data);
+        if (!buffer || !buffer.byteLength) throw cloneError(brand);
+        const pixels = v.pixelFormat === 'rgba-float16' ? new Float16Array(buffer) : new Uint8ClampedArray(buffer);
+        return new (N.global('ImageData'))(pixels, v.width, v.height, { colorSpace: v.colorSpace, pixelFormat: v.pixelFormat });
+      }
       case 'FileList': if (N.makeFileList) return N.makeFileList(Array.from(v, (f) => clone(f))); break;
       case 'ArrayBuffer': return cloneBuffer(v);
       case 'SharedArrayBuffer': return N.shareMemory(v);

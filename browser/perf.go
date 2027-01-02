@@ -126,7 +126,7 @@ func (c *Context) recordResources() {
 				if e.Type != "Document" || e.frameOwnerID == "" || e.frameOwnerID != loader {
 					return
 				}
-				in = "iframe"
+				in = e.frameDest
 			}
 			if in == "" {
 				return

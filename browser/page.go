@@ -93,8 +93,8 @@ type Page struct {
 	idleGen        int
 	loaderID       string
 	hist           sessionHistory                          // top-level session history (navigation.go)
+	historySeq     uint64                                  // last step assigned to a session history entry
 	frameHist      map[*frame]*sessionHistory              // child frames' and popups' (navigation.go)
-	loadType       string                                  // navigation type of the current document's load
 	scrolls        map[*Context]*scrollState               // viewport scroll positions (scroll.go)
 	loads          map[*Context]map[int]context.CancelFunc // fetches window.stop() aborts (navigation.go)
 	loadSeq        int
@@ -203,6 +203,7 @@ type navRequest struct {
 	sandbox       sandboxFlags     // of a window that opens in the page (Page.OpenHere)
 	cookies       cookieSite       // which cookies it has
 	nested        bool             // a child frame's navigation (Sec-Fetch-Dest: iframe)
+	fromElement   bool             // a src or data attribute initiated the request (Resource Timing)
 	frameDest     string           // a frame, object or embed element's navigation (Sec-Fetch-Dest)
 	source        *html.Node       // the link or form submitter that started it
 	formEntries   []formEntry      // a form submission's entries
@@ -892,6 +893,13 @@ func (p *Page) HistoryEntries() (urls []string, current int) {
 }
 
 func (p *Page) historyEntries() (urls []string, current int) {
+	if c := p.ctx; c != nil && !c.disposed {
+		steps, idx := browserSteps(c.jointSteps())
+		for _, step := range steps {
+			urls = append(urls, step.top.href())
+		}
+		return urls, idx
+	}
 	for _, e := range p.hist.entries {
 		urls = append(urls, e.href())
 	}
@@ -1251,11 +1259,15 @@ func (p *Page) finishNavigation(req *navRequest, maker *Context, loaderID string
 		c.swJoin()
 	}
 	p.cookies.Store(&c.cookies)
-	p.loadType = p.commitHistory(req, c, res.url) // navigation.go
+	c.loadType = p.hist.commitHistory(req, c, res.url) // navigation.go
+	if c.loadType == "push" {
+		// Includes the outgoing document's suspended frame histories.
+		c.pruneOtherFrames()
+	}
 	p.emit(NavigatedEvent{URL: res.url.String(), LoaderID: loaderID, Context: c, Status: res.status, MimeType: res.contentType})
 	p.emit(LifecycleEvent{Name: "init", LoaderID: loaderID})
 	c.install()
-	if p.loadType == "traverse" {
+	if c.loadType == "traverse" {
 		c.historyState = c.restoreClassicState(p.hist.current())
 	}
 	p.emit(ContextCreatedEvent{Context: c})
@@ -1364,15 +1376,15 @@ func (p *Page) historyGo(delta int) {
 		p.navigate(&navRequest{url: p.currentURL(), method: http.MethodGet, replace: true, reload: true, histIndex: -1, browserUI: true})
 		return
 	}
+	if c := p.ctx; c != nil && !c.disposed {
+		c.traverseBy(delta, true)
+		return
+	}
 	idx := p.hist.idx + delta
 	if idx < 0 || idx >= len(p.hist.entries) {
 		return
 	}
 	e := p.hist.entries[idx]
-	if c := p.ctx; c != nil && !c.disposed {
-		c.traverseTo(&p.hist, e, true)
-		return
-	}
 	p.navigate(&navRequest{url: e.url, method: http.MethodGet, histEntry: e, histIndex: idx, browserUI: true, userActivated: true})
 }
 
