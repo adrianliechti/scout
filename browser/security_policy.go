@@ -24,7 +24,8 @@ import (
 // securityPolicy is HTML's policy container. It does not change (network
 // goroutines read it): a <meta> that adds a policy makes a new one.
 type securityPolicy struct {
-	csp []*cspPolicy
+	csp      []*cspPolicy
+	required *cspPolicy // the embedder's requirement, inherited by nested navigations
 	// upgrade is upgrade-insecure-requests: subresources, frames and forms
 	// go to https, and so do links to upgradeHosts (host:port).
 	upgrade      bool
@@ -69,6 +70,7 @@ func (p *Page) SetBypassCSP(on bool) { p.bypassCSP.Store(on) }
 // responsePolicy is what a document's response says about its security.
 type responsePolicy struct {
 	csp          []*cspPolicy
+	required     *cspPolicy
 	referrer     string
 	frameOptions []string // X-Frame-Options, split at commas
 	fullscreen   []string // Permissions-Policy allowlist
@@ -140,6 +142,7 @@ func (c *Context) setPolicy(res *responsePolicy, from *securityPolicy, embedder 
 	s := &securityPolicy{secure: c.url.Scheme == "https"}
 	if res != nil {
 		s.csp = res.csp
+		s.required = res.required
 		c.headerReferrer = res.referrer
 		c.fullscreen.allow = res.fullscreen
 		c.captureAllow = res.capture
@@ -219,6 +222,8 @@ func (c *Context) metaPolicy(n *html.Node) {
 // embedded in, the one that submits the form, and the one that started it.
 type navLimits struct {
 	embedder, submitter, initiator *Context
+	required                       *cspPolicy // snapshot of the frame's required CSP
+	embedderOrigin                 string
 }
 
 // policyOwner is the document or worker whose policy limits r, nil for what

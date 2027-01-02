@@ -460,6 +460,7 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 	if f.parent != nil {
 		in = f.parent.ctx
 	}
+	required := f.requiredCSP(in)
 	if req.content != nil || u.Scheme == "about" {
 		p.post(func() {
 			if superseded() {
@@ -485,6 +486,9 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 			}
 			res.url, res.status, res.loaderID = u, 200, loaderID
 			res.from = req.makerPolicy(initiator, in, f.ctx)
+			if required != nil {
+				res.policy = &responsePolicy{required: required, csp: []*cspPolicy{required}}
+			}
 			f.commit(res, initiator, req)
 		})
 		return
@@ -532,6 +536,9 @@ func (f *frame) navigate(req *navRequest, initiator *Context) {
 		src = f.owner
 	}
 	req.nav = &navLimits{embedder: in, submitter: req.submitter, initiator: src}
+	if required != nil {
+		req.nav.required, req.nav.embedderOrigin = required, in.origin()
+	}
 	req.asked(src, in, cur)
 	// The embedder opens a separate tab for a popup's WindowOpenEvent.
 	if !f.popup {

@@ -199,6 +199,9 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	h := http.Header{}
 	h.Set("Accept", p.profile().navigationAccept())
 	h.Set("Upgrade-Insecure-Requests", "1")
+	if req.nav != nil && req.nav.required != nil {
+		h.Set("Sec-Required-CSP", req.nav.required.text)
+	}
 	if req.contentType != "" {
 		h.Set("Content-Type", req.contentType)
 	}
@@ -319,6 +322,9 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	}
 	if refused == nil {
 		if res, ok, err := p.swIntercept(&r); ok { // serviceworker.go
+			if err == nil {
+				err = r.checkRequiredCSP(res)
+			}
 			if err == nil && r.download != nil {
 				res.download = r.download.file(res.url, res.status, res.headers, int64(len(res.body)), io.NopCloser(bytes.NewReader(res.body)))
 			}
@@ -360,6 +366,14 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	}
 	if err == nil {
 		res, err = p.roundTrip(ctx, r, headers, arrived)
+	}
+	if err == nil {
+		if err = r.checkRequiredCSP(res); err != nil {
+			res.pdfFile.close()
+			if res.download != nil {
+				res.download.Body.Close()
+			}
+		}
 	}
 	if err != nil {
 		if r.preflight != nil {
