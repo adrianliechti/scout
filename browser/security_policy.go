@@ -439,7 +439,13 @@ func (c *Context) cspAllows(s cspSubject, u *url.URL, report bool) bool {
 		}
 		v := cspViolation{policy: p, by: by, directive: s.directive, blocked: reportURL(about), node: s.node,
 			refused: strings.Replace(refusals[s.directive], "%", about.String(), 1)}
-		c.queueViolation(v)
+		if preload := s.preload; preload != nil {
+			// The decision above is immediate. The scanner can encounter
+			// a redirect before the parser reaches the script element.
+			c.post(func() { preload.report(c, v) })
+		} else {
+			c.queueViolation(v)
+		}
 	}
 	return ok
 }

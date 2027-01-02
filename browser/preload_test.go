@@ -600,3 +600,42 @@ func TestPosterReplacementReleasesLoadDelay(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A redirect discovered by the preload scanner can finish before the
+// blocking script which registers the document's event listener. The
+// report belongs to the eventual script element, once it exists.
+func TestFrameSpeculativeRedirectReport(t *testing.T) {
+	unblock := make(chan struct{})
+	var once sync.Once
+	b := New(Options{Transport: siteFunc(func(r *http.Request) *http.Response {
+		switch r.URL.Path {
+		case "/":
+			return siteResponse(r, 200, "text/html", []byte(`<!doctype html><iframe src="/child"></iframe>`))
+		case "/child":
+			return siteResponse(r, 200, "text/html", []byte(`<!doctype html>
+				<script src="/listen.js"></script>
+				<script id=late src="/next.js"></script>`), "Content-Security-Policy", "script-src 'self'")
+		case "/listen.js":
+			select {
+			case <-unblock:
+			case <-r.Context().Done():
+			}
+			return siteResponse(r, 200, "text/javascript", []byte(`window.seen = [];
+				addEventListener("securitypolicyviolation", e => seen.push(e.target.id + ":" + e.blockedURI));`))
+		case "/next.js":
+			return siteResponse(r, 302, "text/javascript", nil, "Location", "https://b.test/final.js")
+		case "/final.js":
+			t.Error("blocked redirect was fetched")
+		}
+		return siteResponse(r, 404, "text/plain", nil)
+	})})
+	defer b.Close()
+	p := b.NewPage()
+	p.Subscribe(func(e Event) {
+		if done, ok := e.(RequestFinishedEvent); ok && done.Err != nil {
+			once.Do(func() { close(unblock) })
+		}
+	})
+	policyLoad(t, p, "https://a.test/")
+	expect(t, p, `frames[0].seen.join()`, "late:https://a.test/next.js")
+}

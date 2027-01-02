@@ -383,8 +383,9 @@ type cspSubject struct {
 	integrity  string
 	parserMade bool // a script that the parser inserted
 	redirected bool
-	reported   *url.URL   // the URL that a violation is reported with, if another
-	node       *html.Node // the element that asks, if one does
+	reported   *url.URL       // the URL that a violation is reported with, if another
+	node       *html.Node     // the element that asks, if one does
+	preload    *scriptReports // redirect reports for a speculative script
 }
 
 // allows reports whether p allows a request for u; if not, by is the

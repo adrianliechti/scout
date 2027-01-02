@@ -88,6 +88,7 @@ func scriptKindOf(n *html.Node) scriptKind {
 var preparingScripts = make(chan struct{}, 2)
 
 type scriptFetch struct {
+	reports   *scriptReports // only until the parser adopts a speculative load
 	access    hintAccess
 	options   scriptOptions // event loop only, set when entering the module map
 	integrity string
@@ -105,6 +106,36 @@ type scriptFetch struct {
 	raw       []byte // the body when not ASCII-only, for classic scripts (encoding.go)
 	text      *scriptText
 	ctype     string // the response's Content-Type
+}
+
+// scriptReports joins redirect reports with the real element which
+// adopts a speculative request. Both halves run on the document loop,
+// in either order. A scan the parser never reaches remains silent.
+type scriptReports struct {
+	claimed bool
+	node    *html.Node
+	pending []cspViolation
+}
+
+func (r *scriptReports) report(c *Context, v cspViolation) {
+	if !r.claimed {
+		r.pending = append(r.pending, v)
+		return
+	}
+	v.node = r.node
+	c.reportViolation(v)
+}
+
+func (f *scriptFetch) claimReports(c *Context, n *html.Node) {
+	if r := f.reports; r != nil {
+		f.reports = nil
+		r.claimed, r.node = true, n
+		for _, v := range r.pending {
+			v.node = n
+			c.queueViolation(v)
+		}
+		r.pending = nil
+	}
 }
 
 // scriptCORS is the CORS setting of the script fetch for n, a <script> or
@@ -226,9 +257,10 @@ func (c *Context) takeScript(u *url.URL, r scriptRequest) *scriptFetch {
 	k := r.key(u)
 	if f := c.preloads[k]; f != nil && f.access == c.hintAccess(r.nonce, r.dynamic) && integrityCompatible(f.integrity, r.integrity) {
 		delete(c.preloads, k)
+		f.claimReports(c, r.node)
 		return f
 	}
-	return c.startFetch(u, r)
+	return c.startFetch(u, r, false)
 }
 
 // preload starts a speculative fetch of u for a later consumer. A
@@ -249,9 +281,12 @@ func (c *Context) preload(u *url.URL, r scriptRequest, report bool) *scriptFetch
 	}
 	k := r.key(u)
 	if f := c.preloads[k]; f != nil && f.access == c.hintAccess(r.nonce, r.dynamic) && integrityCompatible(f.integrity, r.integrity) {
+		if report {
+			f.claimReports(c, r.node)
+		}
 		return f
 	}
-	f := c.startFetch(u, r)
+	f := c.startFetch(u, r, !report)
 	c.preloads[k] = f
 	return f
 }
@@ -267,13 +302,17 @@ func (c *Context) afterScript(f *scriptFetch, fn func()) {
 	}
 }
 
-func (c *Context) startFetch(u *url.URL, r scriptRequest) *scriptFetch {
+func (c *Context) startFetch(u *url.URL, r scriptRequest, speculative bool) *scriptFetch {
 	f := &scriptFetch{done: make(chan struct{}), url: u, reqURL: u.String(), integrity: r.integrity, access: c.hintAccess(r.nonce, r.dynamic)}
 	p := c.page
 	requests := c.resourceStarted()
 	cors := r.cors
 	req := resourceRequest{url: u, typ: "Script", loaderID: c.loaderID, referrer: referrerFor(r.ref.policy, r.ref.source, u),
 		dest: r.dest, mode: "no-cors", initiator: c.siteURL(), headers: http.Header{"Accept": {"*/*"}}, client: c, owner: r.outside, csp: r.subject()}
+	if speculative && len(c.cspList()) > 0 {
+		f.reports = &scriptReports{}
+		req.csp.preload = f.reports
+	}
 	if cors != "" {
 		c.corsRequest(&req, cors)
 		c.elementCORS(&req)
