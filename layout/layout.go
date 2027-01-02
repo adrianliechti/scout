@@ -1186,11 +1186,12 @@ func (lc *lctx) definiteH(b *Box, c cons) (h float64, ok bool) {
 	if c.h >= 0 {
 		return c.h, true
 	}
-	if c.ignoreH {
-		return 0, false
-	}
-	if h, ok := b.specH(c.cbH); ok {
-		return b.clampH(h, c.cbH), true
+	// A content-based flex basis ignores the preferred height, but a
+	// definite width still supplies an auto height via aspect-ratio.
+	if !c.ignoreH {
+		if h, ok := b.specH(c.cbH); ok {
+			return b.clampH(h, c.cbH), true
+		}
 	}
 	if b.Style.AspectRatio > 0 {
 		h := toUnit((b.W - b.bpH()) / b.Style.AspectRatio)
@@ -1200,7 +1201,7 @@ func (lc *lctx) definiteH(b *Box, c cons) (h float64, ok bool) {
 		}
 		return b.clampH(h+b.bpV(), c.cbH), true
 	}
-	if tickBox(b) {
+	if !c.ignoreH && tickBox(b) {
 		return b.clampH(tickBoxSize*b.Style.zoom()+b.bpV(), c.cbH), true
 	}
 	return 0, false
@@ -1209,11 +1210,11 @@ func (lc *lctx) definiteH(b *Box, c cons) (h float64, ok bool) {
 // heightFromRatio reports whether definiteH took b's height from its
 // aspect-ratio.
 func (lc *lctx) heightFromRatio(b *Box, c cons) bool {
-	if c.h >= 0 || c.ignoreH || b.Style.AspectRatio <= 0 {
+	if c.h >= 0 || b.Style.AspectRatio <= 0 {
 		return false
 	}
 	_, ok := b.specH(c.cbH)
-	return !ok
+	return c.ignoreH || !ok
 }
 
 // raisedByContent returns the border-box height of b whose content is

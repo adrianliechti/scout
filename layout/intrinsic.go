@@ -108,9 +108,11 @@ func fixedM(st *Style) float64 {
 }
 
 // contentIntrinsic returns the min- and max-content sizes of b's content,
-// ignoring its own width (flex items' automatic minimum size).
+// ignoring its own width. A min-content width must not cap the
+// max-content contribution used for max-width: fit-content.
 func (lc *lctx) contentIntrinsic(b *Box) (float64, float64) {
-	if b.Style.Width.Fixed() && b.kind != kInline && (!b.wmRoot() || b.inner) {
+	w := b.Style.Width
+	if (w.Fixed() || w.Kind == LengthMinContent) && b.kind != kInline && (!b.wmRoot() || b.inner) {
 		return lc.computeIntrinsicW(b, true, b.pctPadding())
 	}
 	return lc.usedIntrinsic(b)
@@ -295,7 +297,7 @@ func (lc *lctx) computeIntrinsicW(b *Box, ignoreWidth bool, padding float64) (fl
 			mn = 0
 		}
 	}
-	if st.Width.Kind == LengthMinContent {
+	if st.Width.Kind == LengthMinContent && !ignoreWidth {
 		mx = mn
 	}
 	return clamp(mn + bp), clamp(mx + bp)

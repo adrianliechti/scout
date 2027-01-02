@@ -166,6 +166,38 @@ func TestFlex(t *testing.T) {
 	d.eq("stretch", d.find("st2").H, 36)
 }
 
+// In an auto-height flex column, an unresolved percentage flex-basis
+// uses the content height, including the item's preferred aspect ratio.
+func TestFlexColumnAspectRatio(t *testing.T) {
+	d := lay(t, sans+`<style>
+		.col{display:flex;flex-direction:column;width:320px}
+		.item{flex:1 1 0%;aspect-ratio:16/9;box-sizing:border-box;padding:12px}
+	</style>
+	<div class=col><div class=item id=item><div id=half style="height:50%"></div></div></div>
+	<div class=col><div class=item id=short style="height:50px"></div></div>
+	<div class=col><div class=item id=narrow style="max-width:160px"></div></div>
+	<div class=col style="height:80px"><div class=item id=minimum></div></div>
+	<div class=col style="height:80px"><div class=item id=capped style="height:50px"></div></div>`)
+	d.eq("ratio", d.find("item").H, 180)
+	d.eq("definite child", d.find("half").H, 78)
+	d.eq("unresolved basis", d.find("short").H, 180)
+	d.eq("max width transfers", d.find("narrow").H, 90)
+	d.eq("auto minimum", d.find("minimum").H, 180)
+	d.eq("explicit height caps minimum", d.find("capped").H, 80)
+}
+
+func TestFlexMaxFitContent(t *testing.T) {
+	d := lay(t, sans+`<style>
+		.row{display:flex;width:300px}
+		.item{flex:1;width:min-content;min-width:0;max-width:fit-content;overflow:hidden}
+		i{display:inline-block;width:70px;height:22px}
+	</style>
+	<div class=row><div class=item id=wide><i></i><wbr><i></i></div></div>
+	<div class=row style="width:110px"><div class=item id=narrow><i></i><wbr><i></i></div></div>`)
+	d.eq("grow to max content", d.find("wide").W, 140)
+	d.eq("fit available width", d.find("narrow").W, 110)
+}
+
 // A content-based item in an auto-height column has a used height
 // for flexing, but its children still resolve percentages as for auto.
 func TestFlexColumnPercentages(t *testing.T) {
