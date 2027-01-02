@@ -123,7 +123,8 @@ type resourceResponse struct {
 	headers    http.Header
 	body       []byte
 	redirected bool
-	urlList    []string   // the redirect chain, first to last (netreq.go)
+	urlList    []string // the redirect chain, first to last (netreq.go)
+	timing     networkTiming
 	controller *swVersion // the service worker that handled a navigation
 	workerType string     // the type of a response a service worker gave
 	opaqueFile bool       // local image available for display only
@@ -357,7 +358,16 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	responded := false
 	arrived := func(res *resourceResponse) {
 		responded = true
-		p.emit(ResponseEvent{ID: id, LoaderID: r.loaderID, URL: res.url.String(), Status: res.status, StatusText: res.statusText, Headers: res.headers, MimeType: mimeOf(res.headers.Get("Content-Type")), Type: r.typ, Time: time.Now()})
+		timing := timingResponse{
+			networkTiming: res.timing, chain: res.urlList, cors: r.mode == "cors",
+			credentials: r.cors != nil && r.cors.credentials,
+			opaque:      res.workerType == "opaque" || res.opaqueFile,
+		}
+		p.emit(ResponseEvent{
+			ID: id, LoaderID: r.loaderID, URL: res.url.String(), Status: res.status,
+			StatusText: res.statusText, Headers: res.headers, MimeType: mimeOf(res.headers.Get("Content-Type")),
+			Type: r.typ, Time: time.Now(), timing: timing,
+		})
 	}
 	var res *resourceResponse
 	var err error
@@ -556,7 +566,8 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 	}
 	hreq.Header = headers
 	client := p.b.client
-	redirected := false
+	var timing networkTiming
+	var trace responseTrace
 	c := *client
 	if r.redirect == "" || r.redirect == "follow" {
 		c.Transport = redirectTransport{c.Transport}
@@ -578,7 +589,9 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		if r.streamUpload && prev.Method != http.MethodGet && req.Response.StatusCode != http.StatusSeeOther {
 			return errors.New("cannot redirect a streaming upload")
 		}
-		redirected = true
+		timing.redirectEnd = time.Now()
+		trace.take() // the next hop starts its own response
+		timing.redirectTAO = append(timing.redirectTAO, req.Response.Header.Values("Timing-Allow-Origin"))
 		if !strings.Contains(req.Response.Header.Get("Location"), "#") {
 			req.URL.Fragment, req.URL.RawFragment = prev.URL.Fragment, prev.URL.RawFragment
 		}
@@ -639,7 +652,8 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		// also wrap the body, hiding an already buffered response.
 		c.Timeout = 0
 	}
-	resp, err := c.Do(hreq)
+	resp, err := c.Do(trace.attach(hreq))
+	timing.interimStart, timing.responseStart = trace.take()
 	if err != nil {
 		return nil, err
 	}
@@ -657,7 +671,8 @@ func (p *Page) roundTrip(ctx context.Context, r resourceRequest, headers http.He
 		status:     resp.StatusCode,
 		statusText: statusText,
 		headers:    resp.Header,
-		redirected: redirected,
+		redirected: !timing.redirectEnd.IsZero(),
+		timing:     timing,
 		urlList:    redirectChain(resp),
 	}
 	if asked, ok := ctx.Value(cookieRequestKey{}).(*cookieRequest); ok {

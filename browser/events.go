@@ -103,6 +103,7 @@ type ResponseEvent struct {
 	MimeType   string
 	Type       string
 	Time       time.Time
+	timing     timingResponse
 }
 
 // RequestFinishedEvent: a request completed (Err == nil) or failed.

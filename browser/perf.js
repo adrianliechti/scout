@@ -427,14 +427,23 @@
     };
     r.duration = r.responseEnd - start;
     if (!d.failed && d.allowed) {
-      if (d.redirected) { r.redirectStart = start; r.redirectEnd = start; }
-      r.domainLookupStart = r.domainLookupEnd = r.connectStart = r.connectEnd = r.requestStart = start;
-      if (d.secure) r.secureConnectionStart = start;
       r.responseStart = r.finalResponseHeadersStart = Math.min(Math.max(d.responseStart, start), r.responseEnd);
+      if (d.interimStart !== undefined) {
+        r.responseStart = r.firstInterimResponseStart = Math.min(Math.max(d.interimStart, start), r.finalResponseHeadersStart);
+      }
+      if (d.redirectEnd !== undefined) {
+        r.redirectStart = start;
+        r.redirectEnd = r.fetchStart = Math.min(Math.max(d.redirectEnd, start), r.responseStart);
+      }
+      r.domainLookupStart = r.domainLookupEnd = r.connectStart = r.connectEnd = r.requestStart = r.fetchStart;
+      if (d.secure) r.secureConnectionStart = r.fetchStart;
       r.nextHopProtocol = 'http/1.1';
-      r.transferSize = d.headerSize + d.encodedSize;
+      // Resource Timing uses a fixed estimate for the response headers.
+      r.transferSize = 300 + d.encodedSize;
       r.encodedBodySize = d.encodedSize;
       r.decodedBodySize = d.bodySize;
+    }
+    if (!d.failed && d.status !== undefined) {
       r.responseStatus = d.status;
       r.contentType = d.contentType;
       r.contentEncoding = d.contentEncoding;
