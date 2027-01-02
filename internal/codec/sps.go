@@ -497,11 +497,13 @@ func HEVCConfig(vps, sps, pps [][]byte) []byte {
 	out = append(out, 0xF0, 0, 0xFC, 0xFC|byte(s.chroma), 0xF8|byte(s.luma8), 0xF8|byte(s.color8), 0, 0,
 		byte(s.layers)<<3|nested<<2|3, 3)
 	for i, units := range [][][]byte{vps, sps, pps} {
+		if len(units) > 0xFFFF {
+			return nil
+		}
 		out = append(out, 0x80|byte(32+i))
 		out = binary.BigEndian.AppendUint16(out, uint16(len(units)))
-		for _, u := range units {
-			out = binary.BigEndian.AppendUint16(out, uint16(len(u)))
-			out = append(out, u...)
+		if out = appendParameterSets(out, units); out == nil {
+			return nil
 		}
 	}
 	return out

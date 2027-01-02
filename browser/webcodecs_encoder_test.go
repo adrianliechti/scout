@@ -2,6 +2,8 @@ package browser
 
 import (
 	"bytes"
+	"image"
+	"math"
 	"sync"
 	"testing"
 
@@ -138,6 +140,80 @@ enc.flush().then(() => log.push('flushed')); 0`)
 	}
 }
 
+func TestWebCodecsDispose(t *testing.T) {
+	p, h := newEncoderPage(t)
+	eval(t, p, `
+const cfg = {codec: 'avc1.42e01e', width: 16, height: 8};
+enc.configure(cfg);
+enc.reset();
+enc.configure(cfg);
+const d = new VideoDecoder({output() {}, error() {}});
+d.configure({codec: cfg.codec, description: new Uint8Array([1, 66, 0, 30, 255, 224, 0])});
+0`)
+	p.Close()
+	if id, _, _, closed := h.decoder(); id == 0 || !closed {
+		t.Error("discarding the document left its decoder open")
+	}
+	h.emu.Lock()
+	defer h.emu.Unlock()
+	if h.shut != 2 {
+		t.Errorf("closed %d encoders, want one on reset and one on disposal", h.shut)
+	}
+}
+
+func TestVideoEncoderReconfigure(t *testing.T) {
+	p, _ := newEncoderPage(t)
+	eval(t, p, `
+const cfg = {codec: 'avc1.42e01e', width: 16, height: 8};
+enc.configure(cfg);
+enc.flush().then(() => log.push('first'));
+enc.configure(cfg);
+enc.flush().then(() => log.push('second')); 0`)
+	waitFor(t, p, `log.includes('second')`, "true")
+	if got := eval(t, p, `log.join()`); got != "first,second" {
+		t.Errorf("flush order = %s", got)
+	}
+}
+
+// Settings and metadata belong to the input, even when more than one
+// frame has the same timestamp or a new configuration is already queued.
+func TestVideoEncoderMetadata(t *testing.T) {
+	p, _ := newEncoderPage(t)
+	eval(t, p, `
+const e = new VideoEncoder({
+  output: (chunk, m) => log.push([chunk.duration, m.decoderConfig?.rotation].join('/')),
+  error: err => log.push(err.name)
+});
+const cfg = {codec: 'avc1.42e01e', width: 16, height: 8};
+const send = (rotation, duration) => e.encode(new VideoFrame(frame(0, 0), {rotation, duration}), {keyFrame: true});
+e.configure(cfg);
+send(90, 1);
+send(90, 2);
+e.configure(cfg);
+send(180, 3);
+e.flush().then(() => log.push('flushed')); 0`)
+	waitFor(t, p, `log.at(-1)`, "flushed")
+	if got := eval(t, p, `log.join()`); got != "1/90,2/,3/180,flushed" {
+		t.Errorf("durations and rotations = %s", got)
+	}
+}
+
+func TestVideoEncoderColors(t *testing.T) {
+	p, _ := newEncoderPage(t)
+	eval(t, p, `
+const e = new VideoEncoder({
+  output: (chunk, m) => log.push(chunk.type + '/' + (m.decoderConfig?.colorSpace.fullRange ?? '')),
+  error: err => log.push(err.name)
+});
+e.configure({codec: 'avc1.42e01e', width: 8, height: 4});
+for (const fullRange of [false, false, true, true, false]) {
+  e.encode(new VideoFrame(new Uint8Array(48), {format: 'NV12', codedWidth: 8, codedHeight: 4,
+    timestamp: 10, colorSpace: {matrix: 'bt709', fullRange}}));
+}
+e.flush().then(() => log.push('flushed')); 0`)
+	waitFor(t, p, `log.join()`, "key/false,delta/,key/true,delta/,key/false,flushed")
+}
+
 func TestVideoEncoderErrors(t *testing.T) {
 	p, _ := newEncoderPage(t)
 	for _, c := range []struct{ config, want string }{
@@ -181,5 +257,47 @@ func TestNV12(t *testing.T) {
 	// BT.709 red in the limited range.
 	if got := rgb.NV12(2, 2); len(got) != 6 || got[0] != 63 || got[4] != 102 || got[5] != 240 {
 		t.Errorf("red: %v", got)
+	}
+}
+
+func TestNV12Layout(t *testing.T) {
+	// A padded picture with an odd crop origin. The last row of each
+	// plane need not have any padding.
+	p := DecodedPicture{
+		Format: "NV12", Width: 3, Height: 3, Visible: image.Rect(1, 1, 3, 3),
+		Planes:  [][]byte{{1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9}, {10, 11, 12, 13, 0, 0, 14, 15, 16, 17}},
+		Strides: []int{4, 6},
+	}
+	if got := p.NV12(2, 2); !bytes.Equal(got, []byte{5, 6, 8, 9, 10, 11}) {
+		t.Errorf("cropped = %v", got)
+	}
+	dst := bytes.Repeat([]byte{99}, 8)
+	got := p.AppendNV12(dst[:1], 2, 2)
+	if !bytes.Equal(got, []byte{99, 5, 6, 8, 9, 10, 11}) || &got[0] != &dst[0] || dst[7] != 99 {
+		t.Errorf("appended into %v, got %v", dst, got)
+	}
+	if p.NV12(8192, 8192) != nil {
+		t.Error("accepted an oversized result")
+	}
+	p.Strides[0] = math.MaxInt
+	if p.NV12(2, 2) != nil || pictureFrame(p) != nil {
+		t.Error("accepted a stride that overflows")
+	}
+	p = DecodedPicture{
+		Format: "I420P10", Width: 2, Height: 2,
+		Planes: [][]byte{{7, 0, 8, 0, 0, 0, 255, 3, 0, 2}, {128, 1}, {0, 3}}, Strides: []int{6, 2, 2},
+	}
+	if got := p.NV12(2, 2); !bytes.Equal(got, []byte{1, 2, 255, 128, 96, 192}) {
+		t.Errorf("ten bits = %v", got)
+	}
+	if got := p.NV12(4, 2); !bytes.Equal(got, []byte{1, 1, 2, 2, 255, 223, 160, 128, 96, 192, 96, 192}) {
+		t.Errorf("scaled ten bits = %v", got)
+	}
+	p = DecodedPicture{
+		Format: "BGRA", Width: 2, Height: 2,
+		Planes: [][]byte{{0, 0, 255, 0, 0, 255, 0, 255, 0, 0, 255, 0, 0, 255, 255, 255, 255, 255}}, Strides: []int{10},
+	}
+	if got := p.NV12(2, 2); !bytes.Equal(got, []byte{63, 173, 32, 235, 128, 128}) {
+		t.Errorf("BGRA = %v", got)
 	}
 }

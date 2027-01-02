@@ -7,40 +7,36 @@
 package codec
 
 import (
+	"bytes"
 	"encoding/binary"
 	"strconv"
 	"strings"
 )
 
-// IsAnnexB reports whether data starts with a start code (00 00 01 or
-// 00 00 00 01).
+// IsAnnexB reports whether data starts with a start code (00 00 01),
+// possibly after leading zeros.
 func IsAnnexB(b []byte) bool {
-	return len(b) >= 3 && b[0] == 0 && b[1] == 0 && (b[2] == 1 || len(b) >= 4 && b[2] == 0 && b[3] == 1)
+	i := 0
+	for i < len(b) && b[i] == 0 {
+		i++
+	}
+	return i >= 2 && i < len(b) && b[i] == 1
 }
 
 // SplitAnnexB returns the NAL units of an Annex B byte stream.
 func SplitAnnexB(b []byte) [][]byte {
 	var out [][]byte
-	start := -1
-	for i := 0; i+2 < len(b); {
-		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 {
-			if start >= 0 {
-				end := i
-				for end > start && b[end-1] == 0 { // a 4-byte start code's zero, trailing zeros
-					end--
-				}
-				if end > start {
-					out = append(out, b[start:end])
-				}
-			}
-			i += 3
-			start = i
-			continue
+	start := []byte{0, 0, 1}
+	_, b, ok := bytes.Cut(b, start)
+	for ok {
+		var u []byte
+		u, b, ok = bytes.Cut(b, start)
+		if ok { // zeros before the next start code
+			u = bytes.TrimRight(u, "\x00")
 		}
-		i++
-	}
-	if start >= 0 && start < len(b) {
-		out = append(out, b[start:])
+		if len(u) > 0 {
+			out = append(out, u)
+		}
 	}
 	return out
 }
@@ -62,14 +58,17 @@ func LengthPrefixed(nalus [][]byte) []byte {
 // SplitLengths returns the NAL units of a sample that gives each its
 // length, in size bytes, before it; a unit cut short ends it.
 func SplitLengths(b []byte, size int) [][]byte {
+	if size < 1 || size > 4 {
+		return nil
+	}
 	var out [][]byte
-	for size > 0 && len(b) >= size {
+	for len(b) >= size {
 		n := 0
 		for _, c := range b[:size] {
 			n = n<<8 | int(c)
 		}
 		b = b[size:]
-		if n > len(b) {
+		if n < 0 || n > len(b) {
 			return out
 		}
 		if n > 0 {
@@ -100,14 +99,20 @@ func AVCConfig(sps, pps [][]byte) []byte {
 		return nil
 	}
 	out := []byte{1, sps[0][1], sps[0][2], sps[0][3], 0xFF, 0xE0 | byte(len(sps))}
-	for _, s := range sps {
-		out = binary.BigEndian.AppendUint16(out, uint16(len(s)))
-		out = append(out, s...)
+	if out = appendParameterSets(out, sps); out == nil {
+		return nil
 	}
-	out = append(out, byte(len(pps)))
-	for _, p := range pps {
-		out = binary.BigEndian.AppendUint16(out, uint16(len(p)))
-		out = append(out, p...)
+	return appendParameterSets(append(out, byte(len(pps))), pps)
+}
+
+// AVC and HEVC configuration records use 16-bit parameter set lengths.
+func appendParameterSets(out []byte, units [][]byte) []byte {
+	for _, u := range units {
+		if len(u) == 0 || len(u) > 0xFFFF {
+			return nil
+		}
+		out = binary.BigEndian.AppendUint16(out, uint16(len(u)))
+		out = append(out, u...)
 	}
 	return out
 }
@@ -144,13 +149,25 @@ func AVCParameterSets(avcC []byte) (sps, pps [][]byte) {
 // esds box's payload after its version and flags (the magic cookie of
 // AAC decoders).
 func ESDescriptor(asc []byte) []byte {
-	desc := func(tag byte, body []byte) []byte {
-		return append([]byte{tag, 0x80, 0x80, 0x80, byte(len(body))}, body...)
+	// Each descriptor has a tag and four seven-bit length groups.
+	const header = 5
+	const decoder = 13 + header                  // DecoderConfig fields, then the ASC header
+	const es = 3 + header + decoder + header + 1 // ES fields, decoder and SL
+	if len(asc) > 0x0FFFFFFF-es {
+		return nil
 	}
-	dsi := desc(5, asc)
-	dcd := desc(4, append([]byte{0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, dsi...))
-	sl := desc(6, []byte{2})
-	return desc(3, append(append([]byte{0, 0, 0}, dcd...), sl...))
+	out := make([]byte, 0, header+es+len(asc))
+	desc := func(tag byte, n int) {
+		out = append(out, tag, byte(n>>21)|0x80, byte(n>>14)|0x80, byte(n>>7)|0x80, byte(n)&0x7F)
+	}
+	desc(3, es+len(asc))
+	out = append(out, 0, 0, 0)
+	desc(4, decoder+len(asc))
+	out = append(out, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	desc(5, len(asc))
+	out = append(out, asc...)
+	desc(6, 1)
+	return append(out, 2)
 }
 
 // ADTS reads an ADTS frame: its AudioSpecificConfig and raw payload.
@@ -193,8 +210,8 @@ func fields(codec, fourcc string) ([]string, bool) {
 }
 
 func num(s string) (int, bool) {
-	n, err := strconv.Atoi(s)
-	return n, err == nil && n >= 0
+	n, err := strconv.ParseUint(s, 10, 8)
+	return int(n), err == nil
 }
 
 // VPCC builds a VP9 configuration (a vpcC box's payload, version 1, with
@@ -224,22 +241,22 @@ func VPCC(codec string) []byte {
 // one.
 func AV1C(codec string) []byte {
 	f, ok := fields(codec, "av01")
-	if !ok || len(f) < 3 {
+	if !ok || len(f) < 3 || len(f) > 9 {
 		return nil
 	}
 	profile, ok1 := num(f[0])
-	if !ok1 || profile > 2 || len(f[1]) != 3 {
+	if !ok1 || profile > 2 || len(f[0]) != 1 || len(f[1]) != 3 || len(f[2]) != 2 {
 		return nil
 	}
 	level, ok2 := num(f[1][:2])
 	tier := f[1][2]
 	depth, ok3 := num(f[2])
-	if !ok2 || !ok3 || (tier != 'M' && tier != 'H') || (depth != 8 && depth != 10 && depth != 12) {
+	if !ok2 || level > 31 || !ok3 || (tier != 'M' && tier != 'H') || (depth != 8 && depth != 10 && depth != 12) {
 		return nil
 	}
 	mono, sx, sy, pos := 0, 1, 1, 0
 	if len(f) > 3 {
-		if m, ok := num(f[3]); ok && m <= 1 {
+		if m, ok := num(f[3]); ok && len(f[3]) == 1 && m <= 1 {
 			mono = m
 		} else {
 			return nil
@@ -247,10 +264,16 @@ func AV1C(codec string) []byte {
 	}
 	if len(f) > 4 {
 		c := f[4]
-		if len(c) != 3 || c[0] > '1' || c[1] > '1' || c[2] > '3' {
+		if len(c) != 3 || c[0] < '0' || c[0] > '1' || c[1] < '0' || c[1] > '1' || c[2] < '0' || c[2] > '3' {
 			return nil
 		}
 		sx, sy, pos = int(c[0]-'0'), int(c[1]-'0'), int(c[2]-'0')
+	}
+	for i := 5; i < len(f); i++ {
+		v, ok := num(f[i])
+		if !ok || i < 8 && len(f[i]) != 2 || i == 8 && (len(f[i]) != 1 || v > 1) {
+			return nil
+		}
 	}
 	high, twelve := 0, 0
 	if depth > 8 {

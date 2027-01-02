@@ -150,9 +150,12 @@ func (c *Context) exportNeutral(v js.Value) any {
 	if !ok {
 		return v.Detached()
 	}
-	// Only a transferred canvas carries a surface.
-	if s, ok := cvHost(v).(*cvSurface); ok {
-		return s.move() // canvas_screen.go
+	switch h := cvHost(v).(type) {
+	case *cvSurface:
+		return h.move() // canvas_screen.go
+	case *vfFrame:
+		// Planes are immutable. Each loop has its own drawing cache.
+		return vfFrame{f: h.f, w: h.w, h: h.h, planes: h.planes, color: h.color}
 	}
 	if o.ClassName() == "Array" {
 		n := int(toInt(jsGet(o, "length")))
@@ -196,6 +199,8 @@ func importNeutral(c *Context, x any) js.Value {
 		return vm.NewArrayBuffer(append([]byte{}, v...)).Value()
 	case *cvMoved:
 		return c.cvHandle(v.arrive(c))
+	case vfFrame:
+		return c.cvHandle(&v)
 	case *sharedMessage:
 		value, ok := v.open(c)
 		if v.part {

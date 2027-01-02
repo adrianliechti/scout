@@ -1,5 +1,7 @@
 package codec
 
+import "encoding/binary"
+
 // AV1 sequence headers (AV1 bitstream specification, 5.5), as much as a
 // decoder's configuration needs of them.
 
@@ -29,29 +31,25 @@ func AV1Sample(unit []byte) (config, sample []byte, stream Stream) {
 		if head&4 != 0 { // extension
 			n = 2
 		}
-		size := len(rest) - n
-		if head&2 != 0 { // has_size_field
-			v, k := 0, 0
-			for ; k < 8 && n+k < len(rest); k++ {
-				c := rest[n+k]
-				v |= int(c&0x7F) << (7 * k)
-				if c&0x80 == 0 {
-					break
-				}
-			}
-			n += k + 1
-			size = v
+		if n > len(rest) {
+			return config, unit, stream
 		}
-		if n > len(rest) || size < 0 || size > len(rest)-n {
-			return config, unit, stream // (the decoder's to judge)
+		size := len(rest) - n
+		if head&2 != 0 { // has_size_field: leb128, at most eight bytes
+			v, k := binary.Uvarint(rest[n:])
+			if k <= 0 || k > 8 || v > uint64(len(rest)-n-k) {
+				return config, unit, stream // the decoder's to judge
+			}
+			n += k
+			size = int(v)
 		}
 		payload := rest[n : n+size]
 		if typ == obuSequence && config == nil {
 			if s, ok := readAV1Sequence(payload); ok {
 				stream = s.Stream
-				config = append([]byte{0x81, byte(s.profile<<5 | s.level),
+				config = binary.AppendUvarint([]byte{0x81, byte(s.profile<<5 | s.level),
 					byte(s.tier<<7 | s.depth<<6 | s.twelve<<5 | s.mono<<4 | s.subX<<3 | s.subY<<2 | s.position), 0,
-					obuSequence<<3 | 2}, leb128(size)...)
+					obuSequence<<3 | 2}, uint64(size))
 				config = append(config, payload...)
 			}
 		}
@@ -64,15 +62,6 @@ func AV1Sample(unit []byte) (config, sample []byte, stream Stream) {
 		sample = unit
 	}
 	return config, sample, stream
-}
-
-func leb128(v int) []byte {
-	var out []byte
-	for v >= 0x80 {
-		out = append(out, byte(v)|0x80)
-		v >>= 7
-	}
-	return append(out, byte(v))
 }
 
 func readAV1Sequence(b []byte) (s av1Sequence, ok bool) {

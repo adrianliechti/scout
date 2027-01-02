@@ -2,6 +2,8 @@ package codecs
 
 import (
 	"bytes"
+	"encoding/binary"
+	"runtime"
 	"testing"
 	"time"
 
@@ -100,6 +102,42 @@ func TestHost(t *testing.T) {
 	h.CloseDecoder(3)
 }
 
+// A change of range starts a new stream. The parameter sets must describe
+// the samples we sent, including when an RGB frame follows full-range YUV.
+func TestHostRange(t *testing.T) {
+	var h Host
+	defer h.Close()
+	c := browser.EncoderConfig{Codec: "avc1.42e01f", Width: 96, Height: 64}
+	if !h.Encodes(c) {
+		t.Skip("no encoder here")
+	}
+	out := newOutput()
+	h.OpenEncoder(1, c, out)
+	for i := range 3 {
+		p := scene(i, c.Width, c.Height)
+		p.FullRange = i != 0
+		if i == 2 {
+			p.Format, p.Strides, p.Planes = "RGBA", []int{4 * c.Width}, [][]byte{make([]byte, 4*c.Width*c.Height)}
+		}
+		h.Encode(1, p, false)
+	}
+	h.FlushEncoder(1)
+	out.wait(t)
+	if len(out.chunks) != 3 {
+		t.Fatalf("got %d chunks, want 3", len(out.chunks))
+	}
+	for i := range 3 {
+		p := <-out.chunks
+		sps, _ := codec.AVCParameterSets(p.Config)
+		if !p.Key || len(sps) == 0 || p.Timestamp != int64(i)*33333 {
+			t.Fatalf("picture %d: key %t, %d SPS, timestamp %d", i, p.Key, len(sps), p.Timestamp)
+		}
+		if runtime.GOOS == "darwin" && codec.AVCStream(sps[0]).Color.Full != (i == 1) {
+			t.Errorf("picture %d: wrong range in the SPS", i)
+		}
+	}
+}
+
 func TestDecodable(t *testing.T) {
 	for _, c := range []struct {
 		t    browser.MediaTrack
@@ -108,6 +146,9 @@ func TestDecodable(t *testing.T) {
 		{browser.MediaTrack{Kind: "video", Codec: "avc1.42e01e"}, true}, // (its size comes with the stream)
 		{browser.MediaTrack{Kind: "video", Codec: "vp09.00.10.08"}, true},
 		{browser.MediaTrack{Kind: "video", Codec: "vp09.00.10.08", CodedWidth: 640, CodedHeight: 480}, true},
+		{browser.MediaTrack{Kind: "video", Codec: "vp09.00.10.08", CodedWidth: 640}, false},
+		{browser.MediaTrack{Kind: "video", Codec: "avc1.42e01e", CodedHeight: -1}, false},
+		{browser.MediaTrack{Kind: "video", Codec: "av01.0.00M.08", CodedWidth: 8192, CodedHeight: 4352}, false},
 		{browser.MediaTrack{Kind: "video", Codec: "avc1.42e01e", CodedWidth: 20000, CodedHeight: 480}, false},
 		{browser.MediaTrack{Kind: "audio", Codec: "opus", Channels: 2, SampleRate: 48000}, true},
 		{browser.MediaTrack{Kind: "audio", Codec: "opus", Channels: 0, SampleRate: 48000}, false},
@@ -167,6 +208,28 @@ func TestPictureP010(t *testing.T) {
 	for i := range want {
 		if !bytes.Equal(p.Planes[i], want[i]) {
 			t.Errorf("plane %d = % x, want % x", i, p.Planes[i], want[i])
+		}
+	}
+}
+
+// Compacting the luma and chroma must leave the next padded row intact.
+func TestPictureP010Rows(t *testing.T) {
+	const stride = 16
+	f := shell.MediaFrame{Width: 5, Height: 3, Stride: stride, Depth: 10, Pix: make([]byte, 5*stride)}
+	for i := 0; i < len(f.Pix); i += 2 {
+		binary.LittleEndian.PutUint16(f.Pix[i:], uint16(i/2+1)<<6|63)
+	}
+	p := picture(f, false)
+	for i, want := range [][]byte{
+		{1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 17, 18, 19, 20, 21},
+		{25, 27, 29, 33, 35, 37}, {26, 28, 30, 34, 36, 38},
+	} {
+		var got []byte
+		for j := 0; j < len(p.Planes[i]); j += 2 {
+			got = append(got, p.Planes[i][j])
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("plane %d = %v, want %v", i, got, want)
 		}
 	}
 }

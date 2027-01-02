@@ -50,3 +50,16 @@ func TestAV1Sample(t *testing.T) {
 	}
 	t.Fatal("no frame")
 }
+
+func TestAV1TruncatedSize(t *testing.T) {
+	// A delimiter with an unterminated length stays intact for the decoder.
+	for n := 1; n <= 8; n++ {
+		b := append([]byte{0x12}, bytes.Repeat([]byte{0x80}, n)...)
+		if n == 8 {
+			b = append(b, 0, 0x32, 0)
+		}
+		if _, sample, _ := codec.AV1Sample(b); !bytes.Equal(sample, b) {
+			t.Errorf("%d length bytes: sample = % x, want % x", n, sample, b)
+		}
+	}
+}

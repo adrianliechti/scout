@@ -19,12 +19,8 @@ var h264Decoders sync.Map // id -> *h264Decoder
 // h264Decoder is a decoder, and the goroutine that runs its calls in order
 // while there are any.
 type h264Decoder struct {
-	out DecoderOutput
-
-	mu      sync.Mutex
-	calls   []func()
-	running bool
-	closed  bool
+	out   DecoderOutput
+	queue codec.Queue
 
 	// Of its goroutine:
 	dec     h264.Decoder
@@ -54,7 +50,7 @@ func (h264Host) ReformatDecoder(id int, t MediaTrack) {
 		if len(t.Config) > 4 {
 			d.lengths = int(t.Config[4]&3) + 1
 		}
-		if err := d.dec.Decode(append(slices.Clone(sps), pps...), nil); err != nil {
+		if err := d.dec.Decode(append(sps, pps...), nil); err != nil {
 			d.fail(err)
 		}
 	})
@@ -87,10 +83,7 @@ func (h264Host) CloseDecoder(id int) {
 	if !ok {
 		return
 	}
-	d := v.(*h264Decoder)
-	d.mu.Lock()
-	d.closed, d.calls = true, nil
-	d.mu.Unlock()
+	v.(*h264Decoder).queue.Close(nil)
 }
 
 // h264Do runs fn on a decoder's goroutine, unless the decoder failed.
@@ -100,35 +93,11 @@ func h264Do(id int, fn func(d *h264Decoder)) {
 		return
 	}
 	d := v.(*h264Decoder)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.closed {
-		return
-	}
-	d.calls = append(d.calls, func() {
+	d.queue.Do(func() {
 		if !d.failed {
 			fn(d)
 		}
 	})
-	if !d.running {
-		d.running = true
-		go d.run()
-	}
-}
-
-func (d *h264Decoder) run() {
-	for {
-		d.mu.Lock()
-		if len(d.calls) == 0 {
-			d.running = false
-			d.mu.Unlock()
-			return
-		}
-		call := d.calls[0]
-		d.calls = d.calls[1:]
-		d.mu.Unlock()
-		call()
-	}
 }
 
 func (d *h264Decoder) fail(err error) {

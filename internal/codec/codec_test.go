@@ -57,7 +57,7 @@ func TestAnnexB(t *testing.T) {
 	if len(nalus) != 3 || !bytes.Equal(nalus[0], []byte{0x67, 1, 2}) || !bytes.Equal(nalus[1], []byte{0x68, 3}) || !bytes.Equal(nalus[2], []byte{0x65, 4, 5, 0}) {
 		t.Fatalf("SplitAnnexB = % x", nalus)
 	}
-	if !IsAnnexB(s) || IsAnnexB([]byte{0, 0, 0, 3, 1, 2, 3}) {
+	if !IsAnnexB(s) || !IsAnnexB(append([]byte{0, 0}, s...)) || IsAnnexB([]byte{0, 0, 0, 3, 1, 2, 3}) {
 		t.Error("IsAnnexB")
 	}
 	if got := LengthPrefixed(nalus[1:2]); !bytes.Equal(got, []byte{0, 0, 0, 2, 0x68, 3}) {
@@ -113,5 +113,46 @@ func TestHEVCConfig(t *testing.T) {
 	}
 	if HEVCConfig(nil, sets[1], sets[2]) != nil {
 		t.Error("HEVCConfig without a VPS")
+	}
+}
+
+func TestDescriptorLengths(t *testing.T) {
+	// The nested descriptors cross the seven-bit boundaries at
+	// different input lengths.
+	for _, n := range []int{2, 96, 127, 128, 16384} {
+		asc := bytes.Repeat([]byte{0xAA}, n)
+		b := ESDescriptor(asc)
+		for _, d := range []struct{ off, size int }{{0, n + 32}, {8, n + 18}, {26, n}} {
+			got := 0
+			for _, c := range b[d.off+1 : d.off+5] {
+				got = got<<7 | int(c&127)
+			}
+			if got != d.size || b[d.off+4]&128 != 0 {
+				t.Errorf("ASC %d, descriptor at %d = % x, want size %d", n, d.off, b[d.off:d.off+5], d.size)
+			}
+		}
+		if !bytes.Equal(b[31:len(b)-6], asc) {
+			t.Errorf("ASC of %d bytes did not survive", n)
+		}
+	}
+}
+
+func TestInvalidConfiguration(t *testing.T) {
+	for _, c := range []string{
+		"av01.0.99M.08", "av01.00.00M.08", "av01.0.00M.8", "av01.0.00M.08.0./10",
+		"av01.0.00M.08.0.110.01.01.01.2", "av01.0.00M.08.0.110.01.01.01.0.extra",
+	} {
+		if AV1C(c) != nil {
+			t.Errorf("accepted %s", c)
+		}
+	}
+	if VPCC("vp09.+1.10.08") != nil {
+		t.Error("accepted a signed VP9 profile")
+	}
+	if AVCConfig([][]byte{{0x67, 66, 0, 30}}, [][]byte{make([]byte, 65536)}) != nil {
+		t.Error("accepted a PPS too large for avcC")
+	}
+	if SplitLengths(bytes.Repeat([]byte{255}, 8), 8) != nil {
+		t.Error("accepted an invalid length field width")
 	}
 }

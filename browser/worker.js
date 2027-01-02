@@ -101,6 +101,8 @@
       }
       if (N.realmCloneSym && typeof v[N.realmCloneSym] === 'function') {
         const h = v[N.realmCloneSym]();
+        // The video resource is a native handle. Only the metadata needs encoding.
+        if (h.type === 'VideoFrame') return ['H', h.type, enc(h.data), h.handle];
         return ['H', String(h.type), enc(h.data)];
       }
       if (Array.isArray(v)) { const keys = Object.keys(v); return ['A', v.length, keys, keys.map((k) => enc(v[k]))]; }
@@ -197,7 +199,7 @@
         case 'P': return (made[i] = makePort(rec[1], rec[2], rec[3]));
         case 'H': {
           const f = N.realmDecoders && N.realmDecoders[rec[1]];
-          if (typeof f === 'function') return (made[i] = f(dec(rec[2])));
+          if (typeof f === 'function') return (made[i] = f(dec(rec[2]), rec[3]));
           break;
         }
       }

@@ -228,10 +228,30 @@ func TestVideoDecoderHeld(t *testing.T) {
 	}
 }
 
+// A new configuration must wait for the pictures of the preceding one,
+// including those the host only gives back on a flush.
+func TestVideoDecoderReconfigure(t *testing.T) {
+	p := newMediaPage(t)
+	h := &heldHost{codecHost: newCodecHost("vp09")}
+	t.Cleanup(func() { close(h.stop) })
+	p.SetMediaHost(h)
+	eval(t, p, decoderLog)
+	eval(t, p, `
+const key = duration => new EncodedVideoChunk({type: 'key', timestamp: 0, duration, data: new Uint8Array([1])});
+decode(VideoDecoder, {codec: 'vp09.00.10.08', rotation: 90}, [key(10)], {noFlush: true});
+dec.configure({codec: 'vp09.00.10.08', rotation: 180});
+dec.decode(key(20));
+dec.flush().then(() => log.push('flushed')); 0`)
+	waitFor(t, p, `log.join()`, "frame 0,frame 0,flushed")
+	if got := eval(t, p, `frames.map(f => [f.rotation, f.duration]).join()`); got != "90,10,180,20" {
+		t.Errorf("rotation and duration = %s", got)
+	}
+}
+
 // What a remote screen's client does: it takes its canvas to a worker,
 // decodes there, and draws the frames.
 func TestVideoDecoderWorkerCanvas(t *testing.T) {
-	p, _ := newCodecPage(t, "avc1")
+	p, host := newCodecPage(t, "avc1")
 	sps, pps, _ := liveSPS(t)
 	eval(t, p, `document.body.innerHTML = '<canvas id=c width=4 height=2></canvas>'; window.out = 'pending';
 const src = `+"`"+`
@@ -261,4 +281,8 @@ w.postMessage({ canvas: off }, [off]);
 	eval(t, p, `w.postMessage(Uint8Array.from(atob('`+base64.StdEncoding.EncodeToString(annexB(sps, pps, []byte{0x65, 1}))+`'), c => c.charCodeAt(0)).buffer); 0`)
 	// The fake host's luma is the first byte of the length-prefixed sample: 0.
 	waitFor(t, p, `out`, "drawn 0,0,0,255")
+	p.Close()
+	if _, _, _, closed := host.decoder(); !closed {
+		t.Error("discarding the worker left its decoder open")
+	}
 }

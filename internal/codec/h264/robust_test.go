@@ -52,3 +52,53 @@ func TestDamaged(t *testing.T) {
 		t.Errorf("%d units failed, %d pictures decoded", failed, pictures)
 	}
 }
+
+// A random access point can be followed by a long pause or a stream
+// needing fewer references. The old pictures must not stay live.
+func TestReleasePictures(t *testing.T) {
+	b, err := os.ReadFile("testdata/high.264")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nals := codec.SplitAnnexB(b)
+	var d Decoder
+	ignore := func(*Frame) {}
+	if err := d.Decode(nals, ignore); err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range nals {
+		if n[0]&31 == 1 { // replay through the first IDR
+			if err := d.Decode(nals[:i], ignore); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if len(d.refs) != 1 {
+		t.Fatalf("got %d references after IDR", len(d.refs))
+	}
+	for _, old := range d.refs[1:cap(d.refs)] {
+		if old != nil {
+			t.Error("previous reference picture retained")
+			break
+		}
+	}
+	if d.parser.colocated != nil {
+		t.Error("previous B slice's motion retained")
+	}
+}
+
+func TestSharedMotion(t *testing.T) {
+	var d Decoder
+	m := d.newMotion(1)
+	m.mv[0][0].x = 42
+	d.refs = []*picture{{motion: m}, {motion: m, missing: true}}
+	d.slide(2)
+	if d.newMotion(1) == m || m.mv[0][0].x != 42 {
+		t.Fatal("reused motion still referenced by a gap")
+	}
+	d.slide(1)
+	if d.newMotion(1) != m || m.mv[0][0].x != 0 {
+		t.Fatal("motion not cleared for reuse")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"image"
 	"math"
+	"slices"
 
 	"github.com/adrianliechti/scout/js"
 )
@@ -102,6 +103,24 @@ type vfView struct {
 	opaque     bool
 }
 
+// planeFits checks through the end of the last row. No padding is needed
+// there. Divide before multiplying so even a bogus stride cannot overflow.
+func planeFits(size, offset, stride, width, rows int) bool {
+	return offset >= 0 && width > 0 && rows > 0 && stride >= width &&
+		offset <= size-width && rows-1 <= (size-width-offset)/stride
+}
+
+func packPlane(src []byte, stride, width, rows int) []byte {
+	if stride == width {
+		return slices.Clone(src[:width*rows])
+	}
+	out := make([]byte, width*rows)
+	for y := range rows {
+		copy(out[y*width:(y+1)*width], src[y*stride:])
+	}
+	return out
+}
+
 // newVfFrame makes a frame of a format at a coded size from planes laid
 // out at offsets and strides in data; nil when data is too small.
 func newVfFrame(f *vfFormat, w, h int, data []byte, offsets, strides []int) *vfFrame {
@@ -112,44 +131,28 @@ func newVfFrame(f *vfFormat, w, h int, data []byte, offsets, strides []int) *vfF
 	for i := range f.planes {
 		rb, rows := f.stride(i, w), f.planes[i].rows(h)
 		off, stride := offsets[i], strides[i]
-		if off < 0 || stride < rb || off+stride*(rows-1)+rb > len(data) {
+		if !planeFits(len(data), off, stride, rb, rows) {
 			return nil
 		}
-		p := make([]byte, rb*rows)
-		for y := 0; y < rows; y++ {
-			copy(p[y*rb:(y+1)*rb], data[off+y*stride:])
-		}
-		fr.planes[i] = p
+		fr.planes[i] = packPlane(data[off:], stride, rb, rows)
 	}
 	return fr
 }
 
-// vfFromRGBA makes a BGRA (or BGRX) frame of unpremultiplied RGBA pixels.
+// vfFromRGBA takes ownership of unpremultiplied RGBA pixels and converts
+// them to BGRA (or BGRX) in place.
 func vfFromRGBA(pix []byte, w, h int, opaque bool) *vfFrame {
 	name := "BGRA"
 	if opaque {
 		name = "BGRX"
 	}
-	p := make([]byte, len(pix))
 	for i := 0; i+3 < len(pix); i += 4 {
-		p[i], p[i+1], p[i+2], p[i+3] = pix[i+2], pix[i+1], pix[i], pix[i+3]
+		pix[i], pix[i+2] = pix[i+2], pix[i]
 		if opaque {
-			p[i+3] = 255
+			pix[i+3] = 255
 		}
 	}
-	return &vfFrame{f: vfFormats[name], w: w, h: h, planes: [][]byte{p}, color: vfColor{matrix: "rgb", full: true}}
-}
-
-// sample reads plane i's sample k of element (x, y) (in the plane's
-// subsampled coordinates).
-func (fr *vfFrame) sample(i, x, y, k int) int {
-	f := fr.f
-	p := fr.planes[i]
-	off := y*f.stride(i, fr.w) + (x*f.planes[i].n+k)*f.bytes
-	if f.bytes == 2 {
-		return int(binary.LittleEndian.Uint16(p[off:]))
-	}
-	return int(p[off])
+	return &vfFrame{f: vfFormats[name], w: w, h: h, planes: [][]byte{pix}, color: vfColor{matrix: "rgb", full: true}}
 }
 
 // yuvCoeffs are fixed-point (16 bits) factors from YUV samples to RGB.
@@ -204,57 +207,69 @@ func clamp8(v int) byte {
 // at stride in out.
 func (fr *vfFrame) rgba(r image.Rectangle, out []byte, stride int, keepAlpha bool) {
 	f := fr.f
-	if f.rgb {
-		for y := r.Min.Y; y < r.Max.Y; y++ {
-			src := fr.planes[0][y*f.stride(0, fr.w)+r.Min.X*4:]
-			dst := out[(y-r.Min.Y)*stride:]
-			for x := 0; x < r.Dx(); x++ {
-				s, d := src[x*4:x*4+4], dst[x*4:x*4+4]
-				if f.bgr {
-					d[0], d[1], d[2] = s[2], s[1], s[0]
-				} else {
-					d[0], d[1], d[2] = s[0], s[1], s[2]
-				}
-				d[3] = 255
-				if f.alpha && keepAlpha {
-					d[3] = s[3]
-				}
+	keepAlpha = keepAlpha && f.alpha
+	var k yuvCoeffs
+	if !f.rgb {
+		k = fr.coeffs()
+	}
+	inRows(r.Min.Y, r.Max.Y, r.Dx(), func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			dst := out[(y-r.Min.Y)*stride:][:4*r.Dx()]
+			switch {
+			case f.rgb:
+				fr.rgbRow(y, r.Min.X, dst, keepAlpha)
+			case f.bytes == 1 && !keepAlpha:
+				fr.rgbaRow(y, r.Min.X, r.Max.X, dst, &k)
+			default:
+				fr.planarRow(y, r.Min.X, r.Max.X, dst, &k, keepAlpha)
 			}
 		}
+	})
+}
+
+// rgbRow converts a row of packed RGB to RGBA.
+func (fr *vfFrame) rgbRow(y, x0 int, dst []byte, alpha bool) {
+	src := fr.planes[0][(y*fr.w+x0)*4:][:len(dst)]
+	if !fr.f.bgr && alpha {
+		copy(dst, src)
 		return
 	}
-	k := fr.coeffs()
-	if f.bytes == 1 && !(f.alpha && keepAlpha) {
-		inRows(r.Min.Y, r.Max.Y, r.Dx(), func(y0, y1 int) {
-			for y := y0; y < y1; y++ {
-				fr.rgbaRow(y, r.Min.X, r.Max.X, out[(y-r.Min.Y)*stride:], &k)
-			}
-		})
-		return
+	ri, bi := 0, 2
+	if fr.f.bgr {
+		ri, bi = 2, 0
 	}
-	nv12 := f.name == "NV12"
+	for x := 0; x < len(dst); x += 4 {
+		dst[x], dst[x+1], dst[x+2] = src[x+ri], src[x+1], src[x+bi]
+		dst[x+3] = 255
+		if alpha {
+			dst[x+3] = src[x+3]
+		}
+	}
+}
+
+// planarRow converts a row of planar YUV with alpha or deeper samples.
+func (fr *vfFrame) planarRow(y, x0, x1 int, dst []byte, k *yuvCoeffs, alpha bool) {
+	f := fr.f
 	ps := f.planes[1]
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		dst := out[(y-r.Min.Y)*stride:]
-		for x := r.Min.X; x < r.Max.X; x++ {
-			yv := fr.sample(0, x, y, 0) - k.yOff
-			var u, v int
-			if nv12 {
-				u, v = fr.sample(1, x/2, y/2, 0), fr.sample(1, x/2, y/2, 1)
-			} else {
-				u, v = fr.sample(1, x/ps.sx, y/ps.sy, 0), fr.sample(2, x/ps.sx, y/ps.sy, 0)
-			}
-			u -= k.cOff
-			v -= k.cOff
-			yy := yv * k.yMul
-			d := dst[(x-r.Min.X)*4:]
-			d[0] = clamp8(yy + k.rv*v)
-			d[1] = clamp8(yy - k.gu*u - k.gv*v)
-			d[2] = clamp8(yy + k.bu*u)
-			d[3] = 255
-			if f.alpha && keepAlpha {
-				d[3] = byte(fr.sample(3, x, y, 0) * 255 / k.maxv)
-			}
+	at := y * fr.w * f.bytes
+	chroma := y / ps.sy * f.stride(1, fr.w)
+	ys, us, vs := fr.planes[0][at:], fr.planes[1][chroma:], fr.planes[2][chroma:]
+	sample := func(row []byte, x int) int {
+		if f.bytes == 2 {
+			return int(binary.LittleEndian.Uint16(row[2*x:]))
+		}
+		return int(row[x])
+	}
+	for x := x0; x < x1; x++ {
+		yy := (sample(ys, x) - k.yOff) * k.yMul
+		u, v := sample(us, x/ps.sx)-k.cOff, sample(vs, x/ps.sx)-k.cOff
+		d := dst[(x-x0)*4:]
+		d[0] = clamp8(yy + k.rv*v)
+		d[1] = clamp8(yy - k.gu*u - k.gv*v)
+		d[2] = clamp8(yy + k.bu*u)
+		d[3] = 255
+		if alpha {
+			d[3] = byte(sample(fr.planes[3][at:], x) * 255 / k.maxv)
 		}
 	}
 }
@@ -381,16 +396,6 @@ func rotateRGBA(m *image.RGBA, deg int) *image.RGBA {
 	return out
 }
 
-// pixels returns the planes laid end to end (to move a frame between
-// realms).
-func (fr *vfFrame) pixels() []byte {
-	var out []byte
-	for _, p := range fr.planes {
-		out = append(out, p...)
-	}
-	return out
-}
-
 func vfHost(v js.Value) *vfFrame {
 	fr, _ := cvHost(v).(*vfFrame)
 	return fr
@@ -495,11 +500,11 @@ func (c *Context) installVideoFrame(n *js.Object) {
 		x, y, w, h := int(toInt(call.Arg(2))), int(toInt(call.Arg(3))), int(toInt(call.Arg(4))), int(toInt(call.Arg(5)))
 		offsets, strides := ints(call.Arg(6)), ints(call.Arg(7))
 		to := vfFormats[call.String(8)]
-		if to == nil || x < 0 || y < 0 || w <= 0 || h <= 0 || x+w > fr.w || y+h > fr.h {
+		if to == nil || x < 0 || y < 0 || w <= 0 || h <= 0 || x > fr.w-w || y > fr.h-h {
 			return js.False
 		}
 		if to != fr.f && (to.rgb || to.name != fr.f.opaque) {
-			if !to.rgb || len(offsets) != 1 || offsets[0]+strides[0]*(h-1)+w*4 > len(dst) {
+			if !to.rgb || len(offsets) != 1 || len(strides) != 1 || !planeFits(len(dst), offsets[0], strides[0], w*4, h) {
 				return js.False
 			}
 			fr.rgba(image.Rect(x, y, x+w, y+h), dst[offsets[0]:], strides[0], to.alpha)
@@ -524,7 +529,7 @@ func (c *Context) installVideoFrame(n *js.Object) {
 			stride := f.stride(i, fr.w)
 			rows = min(rows, p.rows(fr.h)-top)
 			width = min(width, stride-left)
-			if offsets[i]+strides[i]*(rows-1)+width > len(dst) {
+			if !planeFits(len(dst), offsets[i], strides[i], width, rows) {
 				return js.False
 			}
 			for r := 0; r < rows; r++ {
@@ -548,34 +553,5 @@ func (c *Context) installVideoFrame(n *js.Object) {
 			return js.Null
 		}
 		return c.cvHandle(im)
-	})
-	// vfExport(frame) and vfImport(pixels, format, width, height, matrix,
-	// fullRange) move a frame's planes between realms.
-	def("vfExport", func(call *js.Call) js.Value {
-		fr := vfHost(call.Arg(0))
-		if fr == nil {
-			return js.Null
-		}
-		return c.array([]js.Value{vm.NewArrayBuffer(fr.pixels()).Value(), js.Str(fr.f.name), js.Int(int64(fr.w)), js.Int(int64(fr.h)),
-			js.Str(fr.color.matrix), js.Bool(fr.color.full)}).Value()
-	})
-	def("vfImport", func(call *js.Call) js.Value {
-		f := vfFormats[call.String(1)]
-		if f == nil {
-			return js.Null
-		}
-		w, h := int(toInt(call.Arg(2))), int(toInt(call.Arg(3)))
-		offsets, strides := make([]int, len(f.planes)), make([]int, len(f.planes))
-		off := 0
-		for i := range f.planes {
-			offsets[i], strides[i] = off, f.stride(i, w)
-			off += f.planeSize(i, w, h)
-		}
-		fr := newVfFrame(f, w, h, bytesOf(call.Arg(0)), offsets, strides)
-		if fr == nil {
-			return js.Null
-		}
-		fr.color = vfColor{matrix: call.String(4), full: call.Bool(5)}
-		return c.cvHandle(fr)
 	})
 }

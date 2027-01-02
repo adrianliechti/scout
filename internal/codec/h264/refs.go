@@ -29,8 +29,18 @@ type motion struct {
 
 type vector struct{ x, y int16 }
 
-func newMotion(mbs int) *motion {
-	m := &motion{}
+func (d *Decoder) newMotion(mbs int) *motion {
+	m := d.spare
+	d.spare = nil
+	if m != nil && len(m.mv[0]) == 16*mbs {
+		for l := range 2 {
+			clear(m.mv[l])
+			clear(m.ref[l])
+			clear(m.id[l])
+		}
+		return m
+	}
+	m = &motion{}
 	for l := range 2 {
 		m.mv[l] = make([]vector, 16*mbs)
 		m.ref[l] = make([]int8, 4*mbs)
@@ -286,7 +296,13 @@ func (d *Decoder) slide(most int) {
 				oldest = i
 			}
 		}
-		d.refs = slices.Delete(d.refs, max(oldest, 0), max(oldest, 0)+1)
+		oldest = max(oldest, 0)
+		m := d.refs[oldest].motion
+		d.refs = slices.Delete(d.refs, oldest, oldest+1)
+		// A gap in frame_num can leave several references to one motion.
+		if m != nil && !slices.ContainsFunc(d.refs, func(p *picture) bool { return p.motion == m }) {
+			d.spare = m
+		}
 	}
 }
 
@@ -294,7 +310,7 @@ func (d *Decoder) slide(most int) {
 // (8.2.5). It reports whether the order of pictures starts over.
 func (d *Decoder) mark(s *slice, cur *picture) (restart bool) {
 	if s.idr {
-		d.refs = d.refs[:0]
+		d.refs = slices.Delete(d.refs, 0, len(d.refs))
 		cur.long, cur.longIdx = s.longIDR, 0
 		d.refs = append(d.refs, cur)
 		return false
@@ -319,7 +335,7 @@ func (d *Decoder) mark(s *slice, cur *picture) (restart bool) {
 		case 4:
 			drop(func(p *picture) bool { return p.long && p.longIdx >= m.a })
 		case 5:
-			d.refs = d.refs[:0]
+			d.refs = slices.Delete(d.refs, 0, len(d.refs))
 			restart = true
 		case 6:
 			drop(func(p *picture) bool { return p.long && p.longIdx == m.a })

@@ -38,6 +38,7 @@ type Decoder struct {
 	raw   map[[2]byte][]byte // the parameter sets, by type and id
 	bytes []byte             // the payload of the unit being read
 
+	spare      *motion // a motion buffer no picture references
 	refs       []*picture
 	lastID     int32
 	sequence   int
@@ -91,7 +92,7 @@ func (d *Decoder) Decode(nals [][]byte, out func(*Frame)) (err error) {
 			err = fmt.Errorf("%w: %v", errCorrupt, r)
 		}
 		if err != nil {
-			d.cur = nil
+			d.releasePicture()
 		}
 	}()
 	makeTables()
@@ -205,8 +206,8 @@ func (d *Decoder) begin(s *slice) {
 	} else {
 		f.Planes = cut(make([]uint8, size*3/2), size)
 	}
-	d.cur = &picture{id: d.nextID(), frame: f, poc: min(pocs[0], pocs[1]), pocs: pocs, frameNum: s.frameNum, motion: newMotion(len(d.mbs))}
-	d.slices, d.coefs = d.slices[:0], d.coefs[:0]
+	d.cur = &picture{id: d.nextID(), frame: f, poc: min(pocs[0], pocs[1]), pocs: pocs, frameNum: s.frameNum, motion: d.newMotion(len(d.mbs))}
+	d.coefs = d.coefs[:0]
 	for i := range d.mbs {
 		d.mbs[i].slice = -1
 	}
@@ -216,26 +217,32 @@ func cut[P pixel](all []P, size int) [3][]P {
 	return [3][]P{all[:size:size], all[size : size*5/4 : size*5/4], all[size*5/4:]}
 }
 
+// releasePicture drops the slice lists and motion data of a finished
+// picture. Only the references in d.refs are needed by the next picture.
+func (d *Decoder) releasePicture() {
+	d.cur = nil
+	d.parser = parser{}
+	clear(d.slices)
+	d.slices = d.slices[:0]
+}
+
 // finish paints the picture whose slices were read.
 func (d *Decoder) finish(out func(*Frame)) error {
 	cur := d.cur
 	if cur == nil {
 		return nil
 	}
-	d.cur = nil
 	for i := range d.mbs {
 		if d.mbs[i].slice < 0 {
 			return fmt.Errorf("%w: a picture without its macroblock %d", errCorrupt, i)
 		}
 	}
-	d.cur = cur
 	var err error
 	if cur.frame.Depth > 8 {
 		err = paint[uint16](d)
 	} else {
 		err = paint[uint8](d)
 	}
-	d.cur = nil
 	if err != nil {
 		return err
 	}
@@ -251,11 +258,14 @@ func (d *Decoder) finish(out func(*Frame)) error {
 			d.pocMsb, d.pocLsb = 0, cur.pocs[0]
 			d.lastNum, d.lastRefNum, d.numOffset = 0, 0, 0
 		}
+	} else {
+		d.spare = cur.motion
 	}
 	if s.idr {
 		d.sequence++
 	}
 	cur.frame.Sequence, cur.frame.Order = d.sequence, cur.poc
+	d.releasePicture()
 	out(cur.frame)
 	return nil
 }

@@ -12,10 +12,10 @@
   const transferSym = N.hiddenSymbol('transfer');
   const detachedSym = N.hiddenSymbol('detached');
   N.cloneSym = cloneSym; N.transferSym = transferSym; N.detachedSym = detachedSym;
-  // Crossing realms (worker.js): [N.realmCloneSym]() returns { type, data }
-  // (data structured-cloneable); N.realmDecoders[type](data) rebuilds it.
+  // Crossing realms (worker.js): [N.realmCloneSym]() returns { type, data, handle? }
+  // (data structured-cloneable); N.realmDecoders[type](data, handle) rebuilds it.
   N.realmCloneSym = N.hiddenSymbol('realmClone'); N.realmDecoders = {};
-  N.realmCloneOf = (v) => (v !== null && typeof v === 'object' && typeof v[N.realmCloneSym] === 'function' ? v[N.realmCloneSym]() : undefined);
+  N.realmCloneOf = (v, forStorage) => (v !== null && typeof v === 'object' && typeof v[N.realmCloneSym] === 'function' ? v[N.realmCloneSym](forStorage) : undefined);
   // DOMException is the engine's; serializable through cloneSym.
   const DOMException = globalThis.DOMException;
   // Some of its names have become classes.
@@ -112,7 +112,7 @@
   };
   // A copy of another realm's object of class brand, read through the
   // membrane; undefined for its plain objects and arrays (cloned as ours).
-  const cloneForeign = (v, brand, clone, seen) => {
+  const cloneForeign = (v, brand, clone, seen, forStorage) => {
     switch (brand) {
       case 'Error': return cloneErrorObject(v, clone, seen);
       case 'Object': case 'Array': case 'Arguments': return undefined;
@@ -133,8 +133,8 @@
       default: {
         // a platform object with realm-crossing hooks: its realm describes
         // it, this realm rebuilds it
-        const rc = N.foreignNative(v, 'realmCloneOf');
-        if (rc && typeof rc.type === 'string' && typeof N.realmDecoders[rc.type] === 'function') return N.realmDecoders[rc.type](rc.data);
+        const rc = N.foreignNative(v, 'realmCloneOf', forStorage);
+        if (rc && typeof rc.type === 'string' && typeof N.realmDecoders[rc.type] === 'function') return N.realmDecoders[rc.type](rc.data, rc.handle);
       }
     }
     throw cloneError(brand);
@@ -196,13 +196,13 @@
         seen.set(v, out);
         return out;
       }
-      if (typeof v[cloneSym] === 'function') { out = v[cloneSym](clone); seen.set(v, out); return out; }
+      if (typeof v[cloneSym] === 'function') { out = v[cloneSym](clone, forStorage); seen.set(v, out); return out; }
       if (Object.getPrototypeOf(v) !== Object.prototype && !Array.isArray(v)) {
         // An object of another realm: platform objects by their class there.
         const brand = N.foreignBrand(v);
         if (brand !== undefined) {
           if (forStorage && brand === 'SharedArrayBuffer') throw cloneError('#<SharedArrayBuffer>');
-          out = cloneForeign(v, brand, clone, (x) => seen.set(v, x));
+          out = cloneForeign(v, brand, clone, (x) => seen.set(v, x), forStorage);
           if (out !== undefined) { seen.set(v, out); return out; }
         }
       }
@@ -247,7 +247,7 @@
         n = N.foreignNative(t, 'transferOut');
         const rc = buffer ? null : N.foreignNative(n, 'realmCloneOf');
         if (buffer) n = buffer;
-        else if (rc && typeof rc.type === 'string' && typeof N.realmDecoders[rc.type] === 'function') n = N.realmDecoders[rc.type](rc.data);
+        else if (rc && typeof rc.type === 'string' && typeof N.realmDecoders[rc.type] === 'function') n = N.realmDecoders[rc.type](rc.data, rc.handle);
       } else n = t instanceof ArrayBuffer ? t.transfer() : t[transferSym]();
       moved.set(t, n);
       return n;

@@ -371,6 +371,23 @@ func TestVideoDecoderErrors(t *testing.T) {
 	}
 }
 
+func TestVideoDecoderValueHost(t *testing.T) {
+	p, host := newCodecPage(t, "vp09")
+	p.SetMediaHost(struct {
+		*codecHost
+		options []string
+	}{host, nil})
+	eval(t, p, decoderLog)
+	eval(t, p, `
+const config = {codec: 'vp09.00.10.08'};
+const input = timestamp => new EncodedVideoChunk({type: 'key', timestamp, data: new Uint8Array([16])});
+decode(VideoDecoder, config, [input(0)], {noFlush: true});
+dec.configure(config);
+dec.decode(input(1));
+dec.flush().then(() => log.push('flushed')); 0`)
+	waitFor(t, p, `log.join()`, "frame 0,frame 1,flushed")
+}
+
 // VP9's size comes with its key frames, whatever the page configured; that of
 // several layers only when it is larger.
 func TestVP9Size(t *testing.T) {
@@ -397,6 +414,7 @@ func TestVP9Size(t *testing.T) {
 	}{
 		{`key(0, 0x18)`, []int{386, 218}},
 		{`key(0, 0x18, 0xc1, 6, 6, 0xc1)`, []int{640, 360}},
+		{`key(0, 0x18, 0xc1, 7, 7, 0xc1)`, []int{386, 218}}, // unrelated marker bytes
 	} {
 		eval(t, p, `log = []; decode(VideoDecoder, { codec: 'vp09.00.10.08', codedWidth: 640, codedHeight: 360 }, [`+c.chunk+`]); 0`)
 		waitFor(t, p, `log.join()`, "frame 0,flushed")
@@ -415,6 +433,12 @@ func TestAudioDecoder(t *testing.T) {
 	eval(t, p, `window.out = 'pending'; (() => { const a = frames[0]; const l = new Float32Array(2), r = new Float32Array(2); a.copyTo(l, { planeIndex: 0 }); a.copyTo(r, { planeIndex: 1 }); const i = new Int16Array(4); a.copyTo(i, { planeIndex: 0, format: 's16' }); out = [a.sampleRate, a.duration, ...l, ...r, ...i].join(); })(); 0`)
 	if got := eval(t, p, `out`); got != "8000,250,0.5,0.25,-0.5,0,16384,-16384,8192,0" {
 		t.Errorf("pcm = %s", got)
+	}
+	if got := eval(t, p, `(() => {
+		try { frames[0].allocationSize({planeIndex: 0, format: 'constructor'}); return 'accepted' }
+		catch (e) { return e.name }
+	})()`); got != "TypeError" {
+		t.Errorf("invalid audio format = %s", got)
 	}
 	eval(t, p, `log = []; frames = []; decode(AudioDecoder, { codec: 'ulaw', sampleRate: 8000, numberOfChannels: 1 }, [new EncodedAudioChunk({ type: 'key', timestamp: 0, data: new Uint8Array([0xFF, 0x80, 0x00]) })]); 0`)
 	waitFor(t, p, `log.join()`, "audio 0 3 f32-planar,flushed")
@@ -444,4 +468,69 @@ w.onmessage = e => { const f = e.data.frame; out = [e.data.frames, f instanceof 
 w.onerror = e => { out = 'error ' + e.message; };
 0`)
 	waitFor(t, p, `out`, "2,true,RGBA,8,7")
+}
+
+// The receiving realm loads the codecs on demand. A transfer closes just
+// the original object, and a clone may still use the same resource.
+func TestWebCodecsMessages(t *testing.T) {
+	p, _ := policyPage(t, &policySite{pages: map[string]string{
+		"page.test/":     "\n\n<!doctype html>",
+		"page.test/w.js": "\n\nonmessage = e => postMessage(e.data);",
+	}}, Options{}, "https://page.test/")
+	eval(t, p, `
+		const w = new Worker('/w.js');
+		const echo = (m, transfer) => new Promise((resolve, reject) => {
+			w.onmessage = e => resolve(e.data);
+			w.onerror = w.onmessageerror = reject;
+			w.postMessage(m, transfer);
+		});
+		const sound = () => new AudioData({format: 's16', sampleRate: 8000, timestamp: 12, numberOfChannels: 1,
+			numberOfFrames: 2, data: new Int16Array([7, -8])});
+		const video = () => new VideoFrame(new Uint8Array([1,2,3,4,5,6]), {format: 'I420', codedWidth: 2,
+			codedHeight: 2, timestamp: 8, rotation: 90, duration: 12, metadata: {rtpTimestamp: 99}});
+		const a = new EncodedAudioChunk({type:'key', timestamp: 2, data: new Uint8Array([5,6])});
+		const v = new EncodedVideoChunk({type:'delta', timestamp: -1, duration: 3, data: new Uint8Array([7,8])}); 0`)
+	for _, tt := range []struct{ name, src, want string }{
+		{"chunks", `
+			const [x,y,z] = await echo([a,v,a]), b = new Uint8Array(4);
+			x.copyTo(b); y.copyTo(b.subarray(2));
+			[x instanceof EncodedAudioChunk, y instanceof EncodedVideoChunk, x===z, x.timestamp, x.duration, y.type, y.timestamp, y.duration, ...b].join()`,
+			"true,true,true,2,,delta,-1,3,5,6,7,8"},
+		{"audio", `
+			const x = sound(), y = await echo(x), z = await echo(x, [x]);
+			const b = new Int16Array(2);
+			z.copyTo(b, {planeIndex: 0});
+			[x.format, y instanceof AudioData, y.format, z.timestamp, z.sampleRate, z.numberOfFrames, ...b].join()`,
+			",true,s16,12,8000,2,7,-8"},
+		{"video", `
+			const x = video(), c = x.clone(), y = await echo(x, [x]), b = new Uint8Array(6);
+			c.close(); await y.copyTo(b);
+			[x.format, y instanceof VideoFrame, y.format, y.rotation, y.duration, y.metadata().rtpTimestamp, ...b].join()`,
+			",true,I420,90,12,99,1,2,3,4,5,6"},
+		{"other realm", `
+			const f = document.body.appendChild(document.createElement('iframe')), realm = f.contentWindow;
+			const x = video(), y = sound(), b = new Uint8Array(6);
+			const [p,q,r] = realm.structuredClone([x,y,v], {transfer: [x,y]});
+			const result = [x.format, y.format, p instanceof realm.VideoFrame, q instanceof realm.AudioData, r instanceof realm.EncodedVideoChunk];
+			const copy = structuredClone(p);
+			f.remove();
+			await copy.copyTo(b);
+			[...result, copy.format, ...b].join()`, ",,true,true,true,I420,1,2,3,4,5,6"},
+		{"failed transfer", `
+			const x = video(), y = sound(), errors = [];
+			y.close();
+			for (const transfer of [[x, x], [x, y], [x, v]]) {
+				try { structuredClone(x, {transfer}) } catch (e) { errors.push(e.name) }
+			};
+			[...errors, x.format].join()`, "DataCloneError,DataCloneError,DataCloneError,I420"},
+		{"storage", `
+			const errors = [sound(), video(), a, v].map(x => {
+				try { history.replaceState(x, ''); return 'stored' } catch (e) { return e.name }
+			});
+			errors.join()`, "DataCloneError,DataCloneError,DataCloneError,DataCloneError"},
+	} {
+		if got := evalAsync(t, p, tt.src); got != tt.want {
+			t.Errorf("%s = %s, want %s", tt.name, got, tt.want)
+		}
+	}
 }

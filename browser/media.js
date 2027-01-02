@@ -128,10 +128,10 @@
       return { buffer: v, offset: 0, length: v.byteLength };
     };
     const isDetached = (buf) => (AB_DETACHED && isAB(buf) ? AB_DETACHED.call(buf) : false);
-    const copyBytes = (v) => {
+    const copyBytes = (v, size) => {
       const r = region(v);
       if (isDetached(r.buffer)) return new Uint8Array(0);
-      return new Uint8Array(r.buffer, r.offset, r.length).slice();
+      return new Uint8Array(r.buffer, r.offset, size ?? r.length).slice();
     };
     const enforceInt = (v, min, max, what) => {
       let n = Number(v);
@@ -139,6 +139,28 @@
       return n === 0 ? 0 : n;
     };
     const toULong = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) >>> 0 : 0; };
+
+    // WebCodecs resources can be messaged, but cannot be persisted.
+    // A clone or transfer keeps the resource alive independently of its source.
+    const mediaClones = (cls, slot, make, { close, describe = data => ({ data }), restore = make } = {}) => {
+      const name = cls.name;
+      const read = (o, storage) => {
+        const s = slot(o);
+        if (storage || (close && !s.res)) throw new DOMException(`${name} could not be cloned.`, 'DataCloneError');
+        return s;
+      };
+      define(cls.prototype, N.cloneSym, function (_, storage) { return make(read(this, storage)); });
+      define(cls.prototype, N.realmCloneSym, function (storage) { return { type: name, ...describe(read(this, storage)) }; });
+      N.realmDecoders[name] = restore;
+      if (close) {
+        define(cls.prototype, N.transferSym, function () {
+          const s = read(this), copy = make(s);
+          close(s);
+          return copy;
+        });
+        Object.defineProperty(cls.prototype, N.detachedSym, { get() { return !slot(this).res; }, configurable: true });
+      }
+    };
 
     // ---- encoded chunks
     const CHUNKS = new WeakMap();
@@ -190,13 +212,12 @@
           }
         },
       }[iface];
-      if (N.cloneSym) {
-        define(cls.prototype, N.cloneSym, function () {
-          const c = Object.create(cls.prototype);
-          CHUNKS.set(c, Object.assign({}, chunkSlot(this)));
-          return c;
-        });
-      }
+      const make = (data) => {
+        const chunk = Object.create(cls.prototype);
+        CHUNKS.set(chunk, data);
+        return chunk;
+      };
+      mediaClones(cls, chunkSlot, make);
       tag(cls, iface);
       return cls;
     };
@@ -332,6 +353,7 @@
     const resetCodec = (codec, s, exception) => {
       if (s.handle) { N.codecClose(s.handle); s.handle = null; }
       s.state = 'unconfigured';
+      s.config = s.inputConfig = null;
       s.generation++;
       s.messages = [];
       s.blocked = false;
@@ -360,7 +382,7 @@
         const d = metadata.decoderConfig = { codec: c.codec, codedWidth: c.width, codedHeight: c.height, colorSpace: config.colorSpace };
         if (c.displayWidth !== undefined) { d.displayAspectWidth = c.displayWidth; d.displayAspectHeight = c.displayHeight; }
         if (config.description) d.description = config.description;
-        if (s.orientation) [d.rotation, d.flip] = s.orientation;
+        if (c.orientation) [d.rotation, d.flip] = c.orientation;
       }
       return [chunk, metadata];
     };
@@ -426,11 +448,12 @@
             s.state = 'configured';
             s.keyRequired = true;
             const cfg = cloneConfig(d);
-            if (!isDecoder) s.orientation = null;
+            // encode() can be called for this configuration while the
+            // preceding one is still producing its chunks.
+            if (!isDecoder) s.inputConfig = cfg;
             s.messages.push(() => {
-              // An encoder's frames come out with the configuration they
-              // were given with.
-              if (!isDecoder && s.handle && !N.codecDrained(s.handle)) return 'not processed';
+              // Deliver earlier output under its original configuration.
+              if (s.handle && !N.codecDrained(s.handle)) return 'not processed';
               // The configuration check runs "in parallel"; the queue waits.
               s.blocked = true;
               const gen = s.generation;
@@ -469,8 +492,9 @@
             if (!isDecoder && video) {
               // The frame's state now: closing it after changes nothing.
               const { res, visible: v, colorSpace, timestamp, duration, rotation, flip } = source;
-              if (s.orientation && (s.orientation[0] !== rotation || s.orientation[1] !== flip)) throw new DOMException(`Failed to execute 'encode' on '${iface}': The orientation of the frame differs from the first one's.`, 'DataError');
-              s.orientation = [rotation, flip];
+              const c = s.inputConfig;
+              if (c.orientation && (c.orientation[0] !== rotation || c.orientation[1] !== flip)) throw new DOMException(`Failed to execute 'encode' on '${iface}': The orientation of the frame differs from the first one's.`, 'DataError');
+              if (!c.orientation) c.orientation = [rotation, flip];
               frame = [res.handle, [v.x, v.y, v.width, v.height], colorSpace.toJSON(), timestamp, duration, key];
             }
             s.queueSize++;
@@ -479,6 +503,7 @@
               if (s.handle) {
                 if (N.codecBusy(s.handle)) return 'not processed';
                 const err = frame ? N.codecEncode(s.handle, ...frame) : N.codecDecode(s.handle, chunk.bytes, chunk.type === 'key', chunk.timestamp, chunk.duration);
+                if (err === false) return 'not processed'; // a change of stream format
                 if (err) { // the codec fails: nothing after runs
                   s.blocked = true;
                   const gen = s.generation;
@@ -596,7 +621,7 @@
         const data = req('data');
         if (!isBufferSource(data)) throw fail("Failed to read the 'data' property from 'AudioDataInit': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
         const format = String(req('format'));
-        if (!(format in SAMPLE)) throw fail(`The provided value '${format}' is not a valid enum value of type AudioSampleFormat.`);
+        if (!Object.hasOwn(SAMPLE, format)) throw fail(`The provided value '${format}' is not a valid enum value of type AudioSampleFormat.`);
         const numberOfChannels = enforceU32(req('numberOfChannels'), "Failed to construct 'AudioData'");
         const numberOfFrames = enforceU32(req('numberOfFrames'), "Failed to construct 'AudioData'");
         const sr = Number(req('sampleRate'));
@@ -617,7 +642,7 @@
         if (region(data).length < size || isDetached(region(data).buffer)) throw fail(`data is too small: needs ${size} bytes.`);
         if (new Set(transfer).size !== transfer.length) throw new DOMException("Failed to construct 'AudioData': Duplicate ArrayBuffers in transfer.", 'DataCloneError');
         for (const b of transfer) if (isDetached(b)) throw new DOMException("Failed to construct 'AudioData': An ArrayBuffer in transfer is detached.", 'DataCloneError');
-        const bytes = copyBytes(data).slice(0, size);
+        const bytes = copyBytes(data, size);
         if (AB_TRANSFER) for (const b of transfer) AB_TRANSFER.call(b);
         AUDIO.set(this, { timestamp, res: { format, sampleRate, numberOfFrames, numberOfChannels, bytes } });
       }
@@ -667,9 +692,7 @@
       }
       clone() {
         const a = openAudio(this, 'clone');
-        const c = Object.create(AudioData.prototype);
-        AUDIO.set(c, { timestamp: a.timestamp, res: a.res });
-        return c;
+        return newAudio(a);
       }
       close() { audioSlot(this).res = null; }
     }
@@ -678,7 +701,7 @@
       if (!isObject(options)) throw new TypeError(`Failed to execute '${method}' on 'AudioData': parameter 1 is not of type 'AudioDataCopyToOptions'.`);
       const fv = options.format;
       const format = fv === undefined ? res.format : String(fv);
-      if (!(format in SAMPLE)) throw new TypeError(`Failed to execute '${method}' on 'AudioData': The provided value '${format}' is not a valid enum value of type AudioSampleFormat.`);
+      if (!Object.hasOwn(SAMPLE, format)) throw new TypeError(`Failed to execute '${method}' on 'AudioData': The provided value '${format}' is not a valid enum value of type AudioSampleFormat.`);
       const fcv = options.frameCount;
       const fc = fcv === undefined ? undefined : enforceU32(fcv, method);
       const fov = options.frameOffset;
@@ -697,21 +720,17 @@
       }
       return { format, plane, offset, frames, count: planar ? frames : frames * res.numberOfChannels };
     }
-    if (N.cloneSym) {
-      define(AudioData.prototype, N.cloneSym, function () {
-        const a = audioSlot(this);
-        if (!a.res) throw new DOMException('An AudioData is closed and could not be cloned.', 'DataCloneError');
-        return this.clone();
-      });
-    }
+    const newAudio = ({ timestamp, res }) => {
+      const a = Object.create(AudioData.prototype);
+      AUDIO.set(a, { timestamp, res });
+      return a;
+    };
+    mediaClones(AudioData, audioSlot, newAudio, { close: a => { a.res = null; } });
     tag(AudioData, 'AudioData');
     defineGlobal('AudioData', AudioData);
     // Decoders' output audio: f32-planar frames.
-    N.makeAudioData = (buf, sampleRate, frames, channels, timestamp) => {
-      const a = Object.create(AudioData.prototype);
-      AUDIO.set(a, { timestamp, res: { format: 'f32-planar', sampleRate: Math.fround(sampleRate), numberOfFrames: frames, numberOfChannels: channels, bytes: new Uint8Array(buf) } });
-      return a;
-    };
+    N.makeAudioData = (buf, sampleRate, frames, channels, timestamp) =>
+      newAudio({ timestamp, res: { format: 'f32-planar', sampleRate: Math.fround(sampleRate), numberOfFrames: frames, numberOfChannels: channels, bytes: new Uint8Array(buf) } });
 
     // ---- VideoFrame
     // A frame's pixels are a handle (videoframe.go): its planes in its
@@ -1009,40 +1028,15 @@
     // Decoders' output frames.
     N.makeVideoFrame = (handle, format, cw, ch, visible, display, rotation, flip, timestamp, duration, cs) =>
       newFrame(VideoFrame.prototype, frameState({ handle, format }, format, cw, ch, visible, display, rotation, flip, timestamp, duration, cs, {}));
-    if (N.cloneSym) {
-      define(VideoFrame.prototype, N.cloneSym, function () {
-        const s = frameSlot(this);
-        if (!s.res) throw new DOMException('A VideoFrame is closed and could not be cloned.', 'DataCloneError');
-        return this.clone();
-      });
-    }
-    if (N.transferSym) {
-      define(VideoFrame.prototype, N.transferSym, function () {
-        const s = frameSlot(this);
-        if (!s.res) throw new DOMException('A VideoFrame is closed and could not be transferred.', 'DataCloneError');
-        const f = newFrame(VideoFrame.prototype, cloneState(s));
-        closeFrame(s);
-        return f;
-      });
-    }
-    if (N.detachedSym) {
-      Object.defineProperty(VideoFrame.prototype, N.detachedSym, { get() { const s = FRAMES.get(this); return !s || !s.res; }, configurable: true });
-    }
-    if (N.realmCloneSym && N.realmDecoders) {
-      define(VideoFrame.prototype, N.realmCloneSym, function () {
-        const s = frameSlot(this);
-        if (!s.res) throw new DOMException('A VideoFrame is closed and could not be cloned.', 'DataCloneError');
-        return { type: 'VideoFrame', data: {
-          pixels: N.vfExport(s.res.handle), format: s.format, visible: Object.assign({}, s.visible), display: s.display.slice(), rotation: s.rotation, flip: s.flip,
-          timestamp: s.timestamp, duration: s.duration, colorSpace: s.colorSpace.toJSON(), metadata: Object.assign({}, s.metadata),
-        } };
-      });
-      N.realmDecoders.VideoFrame = (d) => {
-        const [buf, format, w, h, matrix, full] = d.pixels;
-        const handle = N.vfImport(buf, format, w, h, matrix, full);
-        return newFrame(VideoFrame.prototype, frameState({ handle, format }, d.format, w, h, d.visible, d.display, d.rotation, d.flip, d.timestamp, d.duration, d.colorSpace, d.metadata));
-      };
-    }
+    mediaClones(VideoFrame, frameSlot, s => newFrame(VideoFrame.prototype, cloneState(s)), {
+      close: closeFrame,
+      describe: ({ res, colorSpace, ...data }) => ({
+        handle: res.handle, data: { ...data, resourceFormat: res.format, colorSpace: colorSpace.toJSON() },
+      }),
+      restore: ({ resourceFormat, colorSpace, ...data }, handle) => newFrame(VideoFrame.prototype, {
+        ...data, res: { handle, format: resourceFormat }, colorSpace: new VideoColorSpace(colorSpace),
+      }),
+    });
     defineGlobal('VideoFrame', VideoFrame);
 
     for (const [name, cls] of Object.entries({ EncodedAudioChunk, EncodedVideoChunk, AudioDecoder, VideoDecoder, AudioEncoder, VideoEncoder })) {

@@ -1,8 +1,10 @@
 package h264
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math/bits"
+	"slices"
 )
 
 // reader reads the bits of a NAL unit's payload, without its emulation
@@ -18,19 +20,17 @@ const padding = 16
 // newReader starts at the byte after a NAL unit's header. It keeps the
 // payload in buf.
 func newReader(nal, buf []byte) reader {
-	buf = buf[:0]
-	zeros := 0
-	for _, c := range nal[1:] {
-		if zeros >= 2 && c == 3 {
-			zeros = 0
-			continue
+	src := nal[1:]
+	buf = slices.Grow(buf[:0], len(src)+padding)
+	// Copy up to each emulation prevention byte in one go.
+	for {
+		i := bytes.Index(src, []byte{0, 0, 3})
+		if i < 0 {
+			buf = append(buf, src...)
+			break
 		}
-		if c == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-		buf = append(buf, c)
+		buf = append(buf, src[:i+2]...)
+		src = src[i+3:]
 	}
 	n := len(buf)
 	for n > 0 && buf[n-1] == 0 {

@@ -5,6 +5,34 @@ import (
 	"testing"
 )
 
+// BenchmarkNV12 measures conversion for the desktop H.264 encoder.
+func BenchmarkNV12(b *testing.B) {
+	const w, h = 1920, 1080
+	for _, name := range []string{"NV12", "I420", "RGBA", "I420P10"} {
+		b.Run(name, func(b *testing.B) {
+			f := vfFormats[name]
+			p := DecodedPicture{Format: name, Width: w, Height: h}
+			for i := range f.planes {
+				p.Planes = append(p.Planes, make([]byte, f.planeSize(i, w, h)))
+				p.Strides = append(p.Strides, f.stride(i, w))
+			}
+			b.Run("new", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					p.NV12(w, h)
+				}
+			})
+			b.Run("reuse", func(b *testing.B) {
+				dst := p.NV12(w, h)
+				b.ReportAllocs()
+				for b.Loop() {
+					dst = p.AppendNV12(dst[:0], w, h)
+				}
+			})
+		})
+	}
+}
+
 // BenchmarkVideoFrame is what a picture of a remote screen costs: an NV12
 // frame of 1080p converted, and drawn on a canvas of its size.
 func BenchmarkVideoFrame(b *testing.B) {

@@ -15,15 +15,22 @@ import (
 // inRows calls fn with the rows from y0 to y1 in parts, at once when there
 // are many pixels.
 func inRows(y0, y1, width int, fn func(y0, y1 int)) {
-	n := min(runtime.GOMAXPROCS(0), 8, (y1-y0)*width>>16)
+	rows := y1 - y0
+	n := min(runtime.GOMAXPROCS(0), 8, rows, rows*width>>16)
 	if n <= 1 {
 		fn(y0, y1)
 		return
 	}
 	var wg sync.WaitGroup
-	for i := range n {
-		wg.Go(func() { fn(y0+(y1-y0)*i/n, y0+(y1-y0)*(i+1)/n) })
+	wg.Add(n - 1)
+	for i := 1; i < n; i++ {
+		lo, hi := y0+rows*i/n, y0+rows*(i+1)/n
+		go func() {
+			fn(lo, hi)
+			wg.Done()
+		}()
 	}
+	fn(y0, y0+rows/n)
 	wg.Wait()
 }
 

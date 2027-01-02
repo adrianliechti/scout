@@ -43,6 +43,13 @@ func TestVideoFrameBuffer(t *testing.T) {
 			`235 235 16 16 235 235 16 16 128 128 128 128|[{"offset":0,"stride":4},{"offset":8,"stride":2},{"offset":10,"stride":2}]`},
 		{`run(async () => { const b = new Uint8Array(32); await i420().copyTo(b, { format: 'RGBA' }); return Array.from(b.slice(0, 16)).join(' '); })`,
 			"255 255 255 255 255 255 255 255 0 0 0 255 0 0 0 255"},
+		{`run(async () => {
+			const f = new VideoFrame(new Uint16Array([940,64,64,940, 512,512, 1023,0,512,256]),
+				{format: 'I420AP10', codedWidth: 2, codedHeight: 2, timestamp: 0});
+			const b = new Uint8Array(18);
+			await f.copyTo(b, {format: 'RGBA', layout: [{offset: 0, stride: 9}]});
+			return b.join(' ');
+		})`, "255 255 255 255 0 0 0 0 0 0 0 0 127 255 255 255 63 0"},
 		{`run(async () => { const b = new Uint8Array(8); await i420().copyTo(b, { rect: { x: 2, y: 0, width: 2, height: 2 }, layout: [{ offset: 0, stride: 2 }, { offset: 4, stride: 1 }, { offset: 6, stride: 2 }] }); return Array.from(b).join(' '); })`,
 			"16 16 16 16 128 0 128 0"},
 		{`run(async () => { await i420().copyTo(new Uint8Array(4)); })`, "TypeError: Failed to execute 'copyTo' on 'VideoFrame': The provided buffer has byteLength 4, less than the required 12."},

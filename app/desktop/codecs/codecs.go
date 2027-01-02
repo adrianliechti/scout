@@ -15,6 +15,7 @@ import (
 
 	"github.com/adrianliechti/go-shell"
 	"github.com/adrianliechti/scout/browser"
+	"github.com/adrianliechti/scout/internal/codec"
 )
 
 // Host is a page's browser.CodecHost and browser.EncoderHost. Its zero
@@ -30,20 +31,29 @@ var (
 	_ browser.EncoderHost = (*Host)(nil)
 )
 
-// maxPixels bounds the pictures asked of native codecs.
-const maxPixels = 8192 * 4352
+// maxPixels is the limit on a VideoFrame in the browser.
+const maxPixels = 1 << 25
 
 // decodable reports whether a track is one the platform is asked about:
 // what has a sane size, or takes it from its stream.
 func decodable(t browser.MediaTrack) bool {
-	if t.Kind == "audio" {
-		return t.Channels >= 1 && t.Channels <= 8 && t.SampleRate >= 8000 && t.SampleRate <= 192000
+	switch t.Kind {
+	case "audio":
+		// The Mac's AVAudioFormat without a channel layout is mono or stereo.
+		return t.Channels >= 1 && t.Channels <= 8 && (runtime.GOOS != "darwin" || t.Channels <= 2) &&
+			t.SampleRate >= 8000 && t.SampleRate <= 192000
+	case "video":
+		w, h := t.CodedWidth, t.CodedHeight
+		if w == 0 && h == 0 {
+			return inBand(t.Codec)
+		}
+		return validSize(w, h) && !(runtime.GOOS == "darwin" && tooSmall(t))
 	}
-	w, h := t.CodedWidth, t.CodedHeight
-	if w < 0 || h < 0 || w > 8192 || h > 8192 || w*h > maxPixels {
-		return false
-	}
-	return w > 0 && h > 0 || inBand(t.Codec)
+	return false
+}
+
+func validSize(w, h int) bool {
+	return w > 0 && h > 0 && w <= 8192 && h <= 8192 && w*h <= maxPixels
 }
 
 // inBand reports whether the page reads a codec's size from its stream.
@@ -58,7 +68,7 @@ func inBand(codec string) bool {
 
 // Decodes reports whether the platform decodes a track.
 func (h *Host) Decodes(t browser.MediaTrack) bool {
-	return decodable(t) && !(runtime.GOOS == "darwin" && tooSmall(t)) && shell.CanDecode(t.Codec)
+	return decodable(t) && shell.CanDecode(t.Codec)
 }
 
 // tooSmall reports whether a track is known to be smaller than what Apple's
@@ -72,7 +82,7 @@ func tooSmall(t browser.MediaTrack) bool {
 
 // Encodes reports whether the platform encodes a configuration.
 func (h *Host) Encodes(c browser.EncoderConfig) bool {
-	return c.Width > 0 && c.Height > 0 && c.Width*c.Height <= maxPixels && shell.CanEncode(c.Codec)
+	return validSize(c.Width, c.Height) && c.Width%2 == 0 && c.Height%2 == 0 && shell.CanEncode(c.Codec)
 }
 
 func newDecoder(t browser.MediaTrack) (*shell.Decoder, error) {
@@ -92,12 +102,14 @@ func picture(f shell.MediaFrame, ordered bool) browser.DecodedPicture {
 		p.Format, p.Planes, p.Strides = "NV12", [][]byte{y, uv}, []int{f.Stride, f.Stride}
 		return p
 	}
-	// P010 is not among WebCodecs' formats: its U and V come apart, and the
-	// values move to the low bits.
+	// Split P010 and move the samples to the low bits. The native decoder
+	// gives us its buffer, so compact Y and U in place, always writing
+	// behind the read position. Only V needs a separate allocation.
 	p.Format = "I420P10"
 	cw, ch := (f.Width+1)/2, (f.Height+1)/2
 	p.Strides = []int{f.Width * 2, cw * 2, cw * 2}
-	p.Planes = [][]byte{make([]byte, f.Width*2*f.Height), make([]byte, cw*2*ch), make([]byte, cw*2*ch)}
+	ny, nc := f.Width*2*f.Height, cw*2*ch
+	p.Planes = [][]byte{y[:ny:ny], uv[:nc:nc], make([]byte, nc)}
 	for r := range f.Height {
 		in, out := y[r*f.Stride:][:f.Width*2], p.Planes[0][r*f.Width*2:][:f.Width*2]
 		for i := 0; i < len(in); i += 2 {
@@ -114,58 +126,9 @@ func picture(f shell.MediaFrame, ordered bool) browser.DecodedPicture {
 	return p
 }
 
-// worker runs a codec's calls in order, off the page's goroutines.
-type worker struct {
-	mu    sync.Mutex
-	wake  sync.Cond
-	calls []func()
-	done  bool // no more calls
-}
-
-func newWorker() *worker {
-	w := new(worker)
-	w.wake.L = &w.mu
-	go func() {
-		for {
-			w.mu.Lock()
-			for len(w.calls) == 0 && !w.done {
-				w.wake.Wait()
-			}
-			if len(w.calls) == 0 {
-				w.mu.Unlock()
-				return
-			}
-			call := w.calls[0]
-			w.calls = w.calls[1:]
-			w.mu.Unlock()
-			call()
-		}
-	}()
-	return w
-}
-
-func (w *worker) do(call func()) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.done {
-		w.calls = append(w.calls, call)
-		w.wake.Signal()
-	}
-}
-
-// end drops the calls that wait, runs last and stops the worker.
-func (w *worker) end(last func()) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.done {
-		w.calls, w.done = []func(){last}, true
-		w.wake.Signal()
-	}
-}
-
 // decoder is a page's decoder. Its fields belong to its worker.
 type decoder struct {
-	*worker
+	queue  codec.Queue
 	out    browser.DecoderOutput
 	native *shell.Decoder
 	failed bool
@@ -178,30 +141,30 @@ func (h *Host) decoder(id int) *decoder {
 }
 
 func (h *Host) OpenDecoder(id int, t browser.MediaTrack, out browser.DecoderOutput) {
-	d := &decoder{worker: newWorker(), out: out}
+	d := &decoder{out: out}
 	h.mu.Lock()
 	if h.decoders == nil {
 		h.decoders = map[int]*decoder{}
 	}
 	h.decoders[id] = d
 	h.mu.Unlock()
-	h.ReformatDecoder(id, t)
+	d.reformat(t)
 }
 
 func (h *Host) ReformatDecoder(id int, t browser.MediaTrack) {
-	d := h.decoder(id)
-	if d == nil {
-		return
+	if d := h.decoder(id); d != nil {
+		d.reformat(t)
 	}
+}
+
+func (d *decoder) reformat(t browser.MediaTrack) {
 	t.Config = bytes.Clone(t.Config)
-	d.do(func() {
+	d.queue.Do(func() {
 		if d.failed {
 			return
 		}
-		if d.native != nil { // what the old format still has
-			d.report(d.native.Flush())
+		if d.native != nil { // the page has drained the previous format
 			d.native.Close()
-			d.native = nil
 		}
 		var err error
 		if d.native, err = newDecoder(t); err != nil {
@@ -217,7 +180,7 @@ func (h *Host) Decode(id int, s browser.MediaSample) {
 		return
 	}
 	s.Data = bytes.Clone(s.Data)
-	d.do(func() {
+	d.queue.Do(func() {
 		if d.failed || d.native == nil {
 			return
 		}
@@ -227,8 +190,13 @@ func (h *Host) Decode(id int, s browser.MediaSample) {
 		}
 		got, err := d.native.Decode(shell.MediaSample{Data: s.Data, DTS: s.DTS, PTS: s.PTS, Duration: s.Duration, Sync: s.Sync})
 		if err == nil {
-			// (its picture may come with this sample or a later one)
-			d.out.Held()
+			// VideoToolbox and AudioToolbox finish the sample in this call.
+			// Media Foundation can give us an earlier sample's output.
+			if runtime.GOOS == "windows" {
+				d.out.Held()
+			} else if len(got) == 0 {
+				d.out.Skipped()
+			}
 		}
 		d.report(got, err)
 	})
@@ -239,7 +207,7 @@ func (h *Host) FlushDecoder(id int) {
 	if d == nil {
 		return
 	}
-	d.do(func() {
+	d.queue.Do(func() {
 		if d.native != nil && !d.failed {
 			d.report(d.native.Flush())
 		}
@@ -254,10 +222,13 @@ func (h *Host) CloseDecoder(id int) {
 	d := h.decoders[id]
 	delete(h.decoders, id)
 	h.mu.Unlock()
-	if d == nil {
-		return
+	if d != nil {
+		d.close()
 	}
-	d.end(func() {
+}
+
+func (d *decoder) close() {
+	d.queue.Close(func() {
 		if d.native != nil {
 			d.native.Close()
 		}
@@ -286,10 +257,11 @@ func (d *decoder) fail(err error) {
 
 // encoder is a page's encoder. Its fields belong to its worker.
 type encoder struct {
-	*worker
+	queue  codec.Queue
 	out    browser.EncoderOutput
 	native *shell.Encoder
-	config browser.EncoderConfig
+	opts   shell.EncoderOptions
+	pix    []byte // NV12, reusable once native.Encode returns
 	failed bool
 }
 
@@ -300,22 +272,33 @@ func (h *Host) encoder(id int) *encoder {
 }
 
 func (h *Host) OpenEncoder(id int, c browser.EncoderConfig, out browser.EncoderOutput) {
-	e := &encoder{worker: newWorker(), out: out, config: c}
+	e := &encoder{out: out, opts: shell.EncoderOptions{Codec: c.Codec, Width: c.Width, Height: c.Height, Timescale: 1_000_000,
+		Bitrate: c.Bitrate, Constant: c.Constant, Framerate: c.Framerate, LowLatency: c.Realtime}}
 	h.mu.Lock()
 	if h.encoders == nil {
 		h.encoders = map[int]*encoder{}
 	}
 	h.encoders[id] = e
 	h.mu.Unlock()
-	e.do(func() {
+}
+
+// The range is known with the first picture and fixed for the life of
+// the native encoder. Drain the old stream before starting a new one.
+func (e *encoder) prepare(full bool) bool {
+	if e.native != nil && e.opts.FullRange != full {
+		e.report(e.native.Flush())
+		e.native.Close()
+		e.native = nil
+	}
+	if e.native == nil && !e.failed {
+		e.opts.FullRange = full
 		var err error
-		e.native, err = shell.NewEncoder(shell.EncoderOptions{Codec: c.Codec, Width: c.Width, Height: c.Height, Timescale: 1_000_000,
-			Bitrate: c.Bitrate, Constant: c.Constant, Framerate: c.Framerate, LowLatency: c.Realtime})
+		e.native, err = shell.NewEncoder(e.opts)
 		if err != nil {
-			e.native = nil
 			e.report(nil, err)
 		}
-	})
+	}
+	return !e.failed
 }
 
 func (h *Host) Encode(id int, p browser.DecodedPicture, key bool) {
@@ -323,12 +306,13 @@ func (h *Host) Encode(id int, p browser.DecodedPicture, key bool) {
 	if e == nil {
 		return
 	}
-	e.do(func() {
-		if e.failed || e.native == nil {
+	e.queue.Do(func() {
+		if e.failed || !e.prepare(p.NV12FullRange()) {
 			return
 		}
-		w, h := e.config.Width, e.config.Height
-		got, err := e.native.Encode(shell.MediaFrame{PTS: p.Timestamp, Width: w, Height: h, Stride: w, Depth: 8, Pix: p.NV12(w, h)}, key)
+		w, h := e.opts.Width, e.opts.Height
+		e.pix = p.AppendNV12(e.pix[:0], w, h)
+		got, err := e.native.Encode(shell.MediaFrame{PTS: p.Timestamp, Width: w, Height: h, Stride: w, Depth: 8, Pix: e.pix}, key)
 		if err == nil {
 			e.out.Taken()
 		}
@@ -341,7 +325,8 @@ func (h *Host) FlushEncoder(id int) {
 	if e == nil {
 		return
 	}
-	e.do(func() {
+	e.queue.Do(func() {
+		e.pix = nil
 		if e.native != nil && !e.failed {
 			e.report(e.native.Flush())
 		}
@@ -356,10 +341,13 @@ func (h *Host) CloseEncoder(id int) {
 	e := h.encoders[id]
 	delete(h.encoders, id)
 	h.mu.Unlock()
-	if e == nil {
-		return
+	if e != nil {
+		e.close()
 	}
-	e.end(func() {
+}
+
+func (e *encoder) close() {
+	e.queue.Close(func() {
 		if e.native != nil {
 			e.native.Close()
 		}
@@ -368,7 +356,11 @@ func (h *Host) CloseEncoder(id int) {
 
 func (e *encoder) report(got []shell.MediaSample, err error) {
 	for _, s := range got {
-		e.out.Chunk(browser.EncodedPicture{Timestamp: s.PTS, Key: s.Sync, Data: s.Data, Config: e.native.Config()})
+		p := browser.EncodedPicture{Timestamp: s.PTS, Key: s.Sync, Data: s.Data}
+		if s.Sync {
+			p.Config = e.native.Config()
+		}
+		e.out.Chunk(p)
 	}
 	if err != nil && !e.failed {
 		e.failed = true
@@ -379,18 +371,12 @@ func (e *encoder) report(got []shell.MediaSample, err error) {
 // Close closes the codecs still open.
 func (h *Host) Close() {
 	h.mu.Lock()
-	var decoders, encoders []int
-	for id := range h.decoders {
-		decoders = append(decoders, id)
+	defer h.mu.Unlock()
+	for _, d := range h.decoders {
+		d.close()
 	}
-	for id := range h.encoders {
-		encoders = append(encoders, id)
+	for _, e := range h.encoders {
+		e.close()
 	}
-	h.mu.Unlock()
-	for _, id := range decoders {
-		h.CloseDecoder(id)
-	}
-	for _, id := range encoders {
-		h.CloseEncoder(id)
-	}
+	h.decoders, h.encoders = nil, nil
 }
