@@ -82,6 +82,19 @@ type Finder interface {
 	ShowFind(f browser.FindEvent)
 }
 
+// Prompter shows the dialogs of the page (alert, confirm, prompt): a View
+// that is one answers them for the user, as Page.SetDialogBehavior takes it.
+// The page waits for the answer, on its event loop. Other views accept them.
+type Prompter interface {
+	ShowDialog(d browser.DialogEvent) (accept bool, text string)
+}
+
+// Leaver is a View without a start page: Leave takes the user off a page
+// that warns them, in a tab with none to go back to.
+type Leaver interface {
+	Leave()
+}
+
 // HistoryURL is the address of the History page. The tab shows a blank
 // page of its own in session history for it, which the window covers with
 // the History page.
@@ -129,6 +142,9 @@ type Location struct {
 	CanGoBack, CanGoForward bool
 	Loading                 bool
 	UnverifiedTLS           bool
+	// Entry is the page's entry in the session history (Tab.GoTo). It stays
+	// the same when another URL replaces it.
+	Entry string
 }
 
 // Tab is one scout page shown in a View. The window scrolls the page by
@@ -178,6 +194,7 @@ type Tab struct {
 	userSeq    uint64
 	expect     [2]float64
 	smooth     *[2]float64 // where a key scrolled the page, till a frame finds it there
+	goal       *[2]float64 // where the window scrolls to since (Glide), till it is there
 	canceled   bool        // a wheel listener canceled a wheel event
 	moved      bool        // another window shows the page, till it got a whole frame (Moved)
 	resetHover bool        // the new window needs a hover even over the same link
@@ -239,6 +256,7 @@ type viewport struct{ width, height, scale float64 }
 type scrollTo struct {
 	x, y, shift float64
 	seq         uint64 // (0: of a window that no longer shows the page)
+	glide       bool   // not the user's (Glide)
 }
 
 // NewTab opens a page in b and shows it in view: input, or the start page
@@ -341,7 +359,7 @@ func (t *Tab) Repaint() {
 // window counts its scrolling (ScrollTo) from the start.
 func (t *Tab) Moved() {
 	t.mu.Lock()
-	t.moved, t.userSeq, t.visual = true, 0, layout.Rect{}
+	t.moved, t.userSeq, t.visual, t.goal = true, 0, layout.Rect{}, nil
 	t.move, t.resetHover = nil, true
 	if t.scroll != nil {
 		t.scroll.seq = 0
@@ -501,6 +519,20 @@ func (t *Tab) Forward() { t.Go(1) }
 // delta, forward for a positive one.
 func (t *Tab) Go(delta int) { t.post(func() { t.page.GoHistory(delta) }) }
 
+// GoTo moves to an entry of the session history (Location.Entry). If the
+// page has pushed others in its place since, it loads url.
+func (t *Tab) GoTo(entry, url string) {
+	t.post(func() {
+		found := false
+		if t.do(func(c *browser.Context) { found = c.GoHistoryTo(entry) }) && !found && url != "" {
+			t.page.StartNavigation(url, "", func(string, error) {})
+		}
+	})
+}
+
+// PageID is the page's (browser.Page.ID), by which browser.Hooks tell it.
+func (t *Tab) PageID() string { return t.page.ID }
+
 // HistoryItem is an entry of the tab's session history, as the menus of
 // the Back and Forward buttons list it: its page's title and address, and
 // how far it is from the current entry (Go).
@@ -615,7 +647,19 @@ func (t *Tab) SetVisualViewport(part layout.Rect) {
 // frame applies the latest.
 func (t *Tab) ScrollTo(x, y, shift float64, seq uint64) {
 	t.mu.Lock()
-	t.scroll = &scrollTo{x, y, shift, seq}
+	t.scroll = &scrollTo{x: x, y: y, shift: shift, seq: seq}
+	t.mu.Unlock()
+	t.signal(t.repaint)
+}
+
+// Glide follows the window on its way to where a key scrolled the page
+// (ScrollState.Smooth): it is at x, y. That is no scrolling of the user's,
+// so the next key may scroll the page meanwhile.
+func (t *Tab) Glide(x, y, shift float64) {
+	t.mu.Lock()
+	if t.goal != nil {
+		t.scroll = &scrollTo{x: x, y: y, shift: shift, glide: true}
+	}
 	t.mu.Unlock()
 	t.signal(t.repaint)
 }
@@ -740,6 +784,13 @@ func (t *Tab) Key(down bool, k browser.KeyInit) {
 				c.KeyUp(k)
 				return
 			}
+			t.mu.Lock()
+			goal := t.goal
+			if t.smooth != nil {
+				goal = nil // (another key scrolled the page since, and it is there)
+			}
+			t.mu.Unlock()
+			c.SetScrollGoal(goal)
 			ok := c.KeyDown(k)
 			if c.KeyScrolled() && !c.Disposed() {
 				x, y := c.ViewportScroll()
@@ -998,6 +1049,10 @@ func (t *Tab) onEvent(ev browser.Event) {
 		if ev.Kind == browser.FrameAborted && ev.Frame == t.page.TopFrame() {
 			t.signal(t.relocate)
 		}
+	case browser.DialogEvent:
+		if p, ok := t.view.(Prompter); ok {
+			t.page.SetDialogBehavior(p.ShowDialog(ev))
+		}
 	case browser.ContextMenuEvent:
 		t.menuEvent = &ev // (during the mouse input, in mouse)
 	case browser.WindowOpenEvent:
@@ -1088,7 +1143,14 @@ func (t *Tab) setupPage(c *browser.Context) {
 		return js.Bool(true), nil
 	})
 	_, index := c.History()
-	_, _ = c.CallFunction(certificateButtonsJS, js.Undefined, accept.Value(), js.Str(page.url), js.Bool(index > 0), js.Str(t.startPage()))
+	leave := js.Undefined
+	if l, ok := t.view.(Leaver); ok {
+		leave = c.VM().NewFunction("", 0, func(*js.Call) (js.Value, error) {
+			l.Leave()
+			return js.Undefined, nil
+		}).Value()
+	}
+	_, _ = c.CallFunction(certificateButtonsJS, js.Undefined, accept.Value(), js.Str(page.url), js.Bool(index > 0), js.Str(t.startPage()), leave)
 }
 
 // dataURL returns a data: URL for an HTML page.
@@ -1227,18 +1289,26 @@ func (t *Tab) applyScroll(c *browser.Context) {
 	t.mu.Lock()
 	scroll := t.scroll
 	t.scroll = nil
+	if scroll != nil && scroll.glide && (t.smooth != nil || t.goal == nil) {
+		scroll = nil // (the page moved on since)
+	}
 	t.mu.Unlock()
 	if scroll == nil {
 		return
 	}
 	c.ScrollViewportTo(scroll.x, scroll.y+c.ScrollShift()-scroll.shift)
-	if scroll.seq == 0 {
+	if scroll.seq == 0 && !scroll.glide {
 		return // (the new window isn't there: scrollState tells it)
 	}
 	x, y := c.ViewportScroll()
 	t.mu.Lock()
-	t.userSeq, t.expect, t.smooth = scroll.seq, [2]float64{x, y}, nil
-	t.mu.Unlock()
+	defer t.mu.Unlock()
+	t.expect = [2]float64{x, y}
+	if !scroll.glide {
+		t.userSeq, t.smooth, t.goal = scroll.seq, nil, nil
+	} else if g := t.goal; g != nil && math.Abs(x-g[0])+math.Abs(y-g[1]) < 1 {
+		t.goal = nil
+	}
 }
 
 // window returns where the window scrolled the page last, if the page has
@@ -1272,14 +1342,21 @@ func (t *Tab) scrollState(f *browser.CompositorFrame) (s ScrollState) {
 		t.expect = [2]float64{math.NaN(), math.NaN()} // (so the next one on the loop tells it too)
 		s.PageScrolled = true
 	}
+	if f.Reset {
+		t.goal = nil
+	}
 	// (a frame rendered before the key scrolled leaves its scrolling to
 	// the frame that finds the page there, and so does one painted off the
 	// event loop, whose position is from before applyScroll. A window that
 	// scrolled before it knew of the shift isn't where applyScroll scrolled
-	// the page.)
-	if p := [2]float64{f.ScrollX, f.ScrollY}; !f.OffLoop && (p != t.expect || f.ScrollShift != t.shift) {
-		s.PageScrolled, s.Smooth = true, t.smooth != nil && *t.smooth == p
-		t.expect, t.smooth = p, nil
+	// the page. One on its way somewhere isn't where it told last.)
+	p := [2]float64{f.ScrollX, f.ScrollY}
+	if smooth := t.smooth != nil && *t.smooth == p; !f.OffLoop && (smooth || p != t.expect || f.ScrollShift != t.shift) {
+		s.PageScrolled, s.Smooth = true, smooth
+		t.expect, t.smooth, t.goal = p, nil, nil
+		if s.Smooth {
+			t.goal = &p
+		}
 	}
 	s.X, s.Y, s.UserSeq = f.ScrollX, f.ScrollY, t.userSeq
 	s.Shift, t.shift = f.ScrollShift, f.ScrollShift
@@ -1357,7 +1434,7 @@ func (t *Tab) updateLocation() {
 		ran = true
 		nav = t.navs
 		navigating, loaded, _ := c.LoadState()
-		read = Location{URL: c.URL().String(), Title: c.Title(), Loading: navigating || !loaded, UnverifiedTLS: c.UnverifiedTLS()}
+		read = Location{URL: c.URL().String(), Title: c.Title(), Loading: navigating || !loaded, UnverifiedTLS: c.UnverifiedTLS(), Entry: c.HistoryEntry()}
 		if !read.Loading {
 			iconURL = c.FaviconURL()
 		}

@@ -256,6 +256,9 @@ func New(opts Options) *Browser {
 			transport.MaxConnsPerHost = 6
 			transport.MaxIdleConnsPerHost = transport.MaxConnsPerHost
 			opts.TLS.configure(transport)
+			if ask := opts.Hooks.Connect; ask != nil {
+				guardConnections(transport, ask)
+			}
 			client.Transport = codingTransport{transport}
 		}
 		// Cookies travel as raw headers (cookies.go), past net/http's

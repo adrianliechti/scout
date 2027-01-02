@@ -372,9 +372,10 @@ func (c *Context) resolveAgainst(ref string, base *url.URL) (*url.URL, error) {
 		}, ref)
 	}
 	r, err := url.Parse(ref)
-	if err != nil || rawQuery(r.RawQuery) && (httpScheme(r.Scheme) || r.Scheme == "" && httpScheme(base.Scheme)) {
+	if err != nil || (rawQuery(r.RawQuery) || !canonicalHost(r)) && (httpScheme(r.Scheme) || r.Scheme == "" && httpScheme(base.Scheme)) {
 		// Go rejects some input the WHATWG parser accepts, and leaves what
-		// a query may not have as it is, such as spaces.
+		// a query may not have as it is, such as spaces, and hosts such as
+		// 0x7f.1.
 		if b, berr := whatwgParse(base.String(), nil); berr == nil {
 			if w, werr := whatwgParseEnc(ref, b, c.urlEncoding()); werr == nil {
 				return w.toNetURL(), nil
@@ -389,6 +390,20 @@ func (c *Context) resolveAgainst(ref string, base *url.URL) (*url.URL, error) {
 	// and "", the WHATWG parser never does (href="#" scrolls to the top).
 	u.Fragment, u.RawFragment = r.Fragment, r.RawFragment
 	return u, nil
+}
+
+// canonicalHost reports whether u's host, if any, is as the WHATWG parser
+// writes it.
+func canonicalHost(u *url.URL) bool {
+	if u.Host == "" {
+		return true
+	}
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	h, err := parseHost(host, false)
+	return err == nil && h == host
 }
 
 func httpScheme(s string) bool { return s == "http" || s == "https" || s == "ws" || s == "wss" }

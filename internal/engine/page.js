@@ -44,11 +44,17 @@ export class Page {
     // user may scroll it on either axis
     this.doc = { width: 0, height: 0, x: true, y: true };
     this.pointer = { x: 0, y: 0 }; // where the mouse is (client coordinates)
+    // where the window scrolls to for a key that scrolled the page, and how
+    // far that is, till it is there or the user scrolls
+    this.glide = null;
     this.view.onscroll = () => {
       this.follow();
       this.position();
-      this.report();
+      this.report(this.glides());
     };
+    for (const type of ['wheel', 'pointerdown', 'touchstart']) {
+      this.view.addEventListener(type, () => { this.glide = null; }, { passive: true, capture: true });
+    }
     this.view.addEventListener('wheel', e => this.wheel(e), { passive: false });
     // WebKit reports a pinch on the trackpad as gesture events, whose scale
     // grows from 1 as the fingers spread.
@@ -176,6 +182,7 @@ export class Page {
   reset() {
     this.setFullscreen(false);
     this.carryShift(0);
+    this.glide = null;
     this.seq = this.shift = 0;
     this.pinch = this.rendered = 1;
     this.visual = { x: 0, y: 0 };
@@ -228,6 +235,7 @@ export class Page {
   // the page lets it.
   place(x, y) {
     this.carryShift(0);
+    this.glide = null;
     const { width, height } = this.viewport(), p = this.pinch, k = this.zoom * p;
     const h = along(x, this.scroll.x, width, width / p, this.doc.width, this.doc.x);
     const v = along(y, this.scroll.y, height, height / p, this.doc.height, this.doc.y);
@@ -295,12 +303,24 @@ export class Page {
     }
   }
 
+  // glides reports whether the window is on its way to this.glide, rather
+  // than where the user scrolls it.
+  glides() {
+    const to = this.glide;
+    if (!to) return false;
+    const left = Math.abs(to.x - this.scroll.x) + Math.abs(to.y - this.scroll.y);
+    const on = left < to.left + 100; // (it may turn around first)
+    to.left = Math.min(to.left, left);
+    if (!on || left < 1) this.glide = null;
+    return on;
+  }
+
   // report tells Scout where the window scrolled the page, and the part of
-  // the viewport it shows.
-  report() {
+  // the viewport it shows. Gliding, it leaves the page free to scroll on.
+  report(Glide = false) {
     const { width, height } = this.viewport(), p = this.pinch;
     this.send('scroll', {
-      Mouse: { X: this.scroll.x, Y: this.scroll.y }, Shift: this.shift, Seq: ++this.seq,
+      Mouse: { X: this.scroll.x, Y: this.scroll.y }, Shift: this.shift, Seq: Glide ? this.seq : ++this.seq, Glide,
       Pinch: p, Visual: { X: this.visual.x, Y: this.visual.y, W: width / p, H: height / p },
     });
   }
@@ -325,6 +345,7 @@ export class Page {
     let offset = end + 1;
     if (f.Reset) {
       this.commitShift();
+      this.glide = null;
       this.layers.clear();
       this.page.replaceChildren();
       this.handlesWheel = false;
@@ -399,8 +420,9 @@ export class Page {
     const scale = Math.min(f.Scale, devicePixelRatio * this.zoom);
     const anchored = !f.Smooth && Math.abs(f.X - this.scroll.x) * scale < 1 &&
                      Math.abs(f.Y - this.scroll.y - moved) * scale < 1;
-    if (moved && (!current || anchored)) {
+    if (moved && (!current || anchored || this.glide && !f.Smooth)) {
       this.scroll.y += moved;
+      if (this.glide) this.glide.y += moved;
       this.carryShift(this.pendingShift + moved);
       if (this.scroll.y < 0) { // the window already scrolled back to the start
         this.scroll.y = 0;
@@ -408,10 +430,13 @@ export class Page {
       }
     } else if (current && f.PageScrolled) {
       this.carryShift(0);
-      this.scroll = { x: f.X, y: f.Y };
+      // (A window that only just set out for another key stays there when
+      // it is to scroll back smoothly.)
+      const smooth = f.Smooth && this.pinch === 1 && Math.abs(f.X - this.scroll.x) + Math.abs(f.Y - this.scroll.y) > 10;
+      this.glide = smooth ? { x: f.X, y: f.Y, left: Infinity } : null;
+      if (!smooth) this.scroll = { x: f.X, y: f.Y };
       this.view.scrollTo({
-        left: (f.X + this.visual.x) * k, top: (f.Y + this.visual.y) * k,
-        behavior: f.Smooth && this.pinch === 1 ? 'smooth' : 'instant',
+        left: (f.X + this.visual.x) * k, top: (f.Y + this.visual.y) * k, behavior: smooth ? 'smooth' : 'instant',
       });
     }
     this.position();

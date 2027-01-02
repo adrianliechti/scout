@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -95,6 +100,53 @@ func TestRequestHook(t *testing.T) {
 	}
 	if r := saw["Document https://evil.test/f"]; r.MainFrame {
 		t.Errorf("%+v", r)
+	}
+}
+
+// TestConnectHook: the hook is asked for the address of every connection,
+// whatever its name is.
+func TestConnectHook(t *testing.T) {
+	var reached atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		io.WriteString(w, "<title>reached</title>")
+	}))
+	defer srv.Close()
+	var mu sync.Mutex
+	asked := map[string]bool{}
+	allow := false
+	b := New(Options{Hooks: Hooks{Connect: func(a netip.AddrPort) error {
+		mu.Lock()
+		defer mu.Unlock()
+		asked[a.String()] = true
+		if !allow {
+			return errors.New("not here")
+		}
+		return nil
+	}}})
+	defer b.Close()
+	p := b.NewPage()
+	defer p.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	for _, host := range []string{"127.0.0.1", "0x7f.1", "localhost"} {
+		if err := p.Navigate(t.Context(), "http://"+host+":"+port+"/"); err == nil {
+			t.Errorf("a page at %s", host)
+		}
+	}
+	if err := p.Navigate(t.Context(), "data:text/html,x"); err != nil {
+		t.Fatal(err)
+	}
+	if got := evalWait(t, p, "new Promise(r => { const w = new WebSocket('ws://"+srv.Listener.Addr().String()+"'); w.onerror = () => r('error'); w.onopen = () => r('OPEN') })"); got != "error" {
+		t.Errorf("a WebSocket: %s", got)
+	}
+	if n := reached.Load(); n != 0 || !asked[srv.Listener.Addr().String()] {
+		t.Errorf("%d requests, asked for %v", n, asked)
+	}
+	mu.Lock()
+	allow = true
+	mu.Unlock()
+	if err := p.Navigate(t.Context(), srv.URL); err != nil || reached.Load() == 0 {
+		t.Errorf("an address the hook allows: %v", err)
 	}
 }
 

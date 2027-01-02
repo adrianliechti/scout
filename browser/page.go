@@ -138,6 +138,7 @@ type Page struct {
 	lastLogin            lastLogin  // filled in (login.go)
 	nextPopup            int
 	keyScrolled          bool           // a key scrolled the viewport (KeyScrolled)
+	scrollGoal           *[2]float64    // where the window still scrolls to for a key (SetScrollGoal)
 	deviceScale          float64        // screenshots' device scale factor (0: 1)
 	timeZone             *time.Location // emulated time zone (nil: Options.TimeZone)
 	dialogMu             sync.Mutex

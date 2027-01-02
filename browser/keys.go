@@ -773,6 +773,9 @@ func (c *Context) scrollKey(k KeyInit) bool {
 	if ux, uy := c.ViewportUserScrolls(); dx != 0 && ux || dy != 0 && uy {
 		vw, vh := c.viewport()
 		x, y := c.windowScroll()
+		if to := c.page.scrollGoal; to != nil && c == c.page.ctx {
+			x, y = to[0], to[1]
+		}
 		nx, ny := x, y
 		if dx != 0 {
 			nx += dx * step(vw)
@@ -800,3 +803,8 @@ func (c *Context) KeyScrolled() bool {
 	c.page.keyScrolled = false
 	return on
 }
+
+// SetScrollGoal tells where a window that still animates the scrolling of a
+// key (KeyScrolled) is on its way to, for the next key to go on from there
+// rather than from where the animation is. It is nil once the window is there.
+func (c *Context) SetScrollGoal(goal *[2]float64) { c.page.scrollGoal = goal }

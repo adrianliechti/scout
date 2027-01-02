@@ -11,7 +11,7 @@ import (
 )
 
 // FrameHeader is the JSON line that starts each packet EncodeFrame writes,
-// in the format app/desktop/web/page.js reads: page metrics, and in canvas
+// in the format PageJS reads: page metrics, and in canvas
 // mode the layer geometry, followed by the pixels of each patch.
 type FrameHeader struct {
 	ScrollState

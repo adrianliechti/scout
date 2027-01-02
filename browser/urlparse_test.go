@@ -106,3 +106,32 @@ func TestURLLongOpaquePath(t *testing.T) {
 		t.Errorf("opaque path %q..., fragment %q", u.opath[:40], u.frag)
 	}
 }
+
+// TestResolveHost: what elements load has the host that their URL properties
+// tell.
+func TestResolveHost(t *testing.T) {
+	b := New(Options{})
+	defer b.Close()
+	p := b.NewPage()
+	defer p.Close()
+	if err := p.Navigate(t.Context(), "data:text/html,x"); err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[string]string{
+		"http://0x7f.1:81/x":      "http://127.0.0.1:81/x",
+		"http://2130706433/":      "http://127.0.0.1/",
+		"http://EXAMPLE.com/A":    "http://example.com/A",
+		"http://ex%61mple.com/":   "http://example.com/",
+		"https://münchen.de/":     "https://xn--mnchen-3ya.de/",
+		"http://[0:0::1]/":        "http://[::1]/",
+		"http://example.com:81/a": "http://example.com:81/a",
+	} {
+		if err := p.Do(func(c *Context) {
+			if u, err := c.resolve(ref); err != nil || u.String() != want {
+				t.Errorf("resolve(%q) = %v (%v), want %s", ref, u, err, want)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

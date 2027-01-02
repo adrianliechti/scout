@@ -1,13 +1,14 @@
 package main
 
 import (
-	"flag"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -33,53 +34,51 @@ func TestPageConfig(t *testing.T) {
 	}))
 	defer site.Close()
 	for _, enabled := range []bool{false, true} {
-		var o options
-		args := []string{site.URL, "-no-js"}
+		args := []string{"text", site.URL, "--no-js"}
 		if enabled {
-			args = append(args, "-config", config)
+			args = append(args, "--config", config)
 		}
-		pos, err := parseInterleaved(newFlags("text", &o), args)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := run(t.Context(), "text", pos, o)
-		if err != nil || !strings.Contains(out, "News") || strings.Contains(out, "Cookies") == enabled {
-			t.Errorf("filtered=%t: text %q, %v", enabled, out, err)
+		out := scoutOutput(t, "", args...)
+		if !strings.Contains(out, "News") || strings.Contains(out, "Cookies") == enabled {
+			t.Errorf("filtered=%t: text %q", enabled, out)
 		}
 	}
 }
 
-// TestPageHelp: a command's help has the flags it uses, and no others.
+// A command's help has the flags it uses, and no others.
 func TestPageHelp(t *testing.T) {
-	all := newFlags("text", &options{})
-	for cmd, has := range map[string]string{
+	common := strings.Fields("config cpuprofile dark help log media system-fonts timeout timezone trace-probes until user-agent verbose viewport wait wait-for")
+	for cmd, own := range map[string]string{
 		"markdown":   "selector links images meta no-js",
 		"text":       "selector no-js",
 		"html":       "selector no-js",
 		"state":      "max no-js",
 		"eval":       "",
-		"screenshot": "selector o full scale quality no-js",
+		"screenshot": "selector output full scale quality no-js",
 	} {
-		var out strings.Builder
-		pageHelp(&out, cmd)
-		if !strings.HasPrefix(out.String(), "usage: scout "+cmd+" ") {
-			t.Errorf("%s: %.80q", cmd, out.String())
+		out := scoutOutput(t, "", "help", cmd)
+		if !strings.Contains(out, "scout "+cmd+" [flags] PAGE") {
+			t.Errorf("%s: %.100q", cmd, out)
 		}
-		all.VisitAll(func(f *flag.Flag) {
-			want := 1
-			if strings.Contains(" selector links images meta max o full scale quality no-js ", " "+f.Name+" ") && !strings.Contains(" "+has+" ", " "+f.Name+" ") {
-				want = 0
+		var got []string
+		for word := range strings.FieldsSeq(out) {
+			if name, ok := strings.CutPrefix(word, "--"); ok {
+				got = append(got, name)
 			}
-			if got := strings.Count(out.String(), "\n  -"+f.Name+" ") + strings.Count(out.String(), "\n  -"+f.Name+"\n") + strings.Count(out.String(), "\n  -"+f.Name+"\t"); got != want {
-				t.Errorf("%s: -%s is there %d times, want %d", cmd, f.Name, got, want)
-			}
-		})
-		if load := strings.Contains(out.String(), `(default "load")`); load != (cmd == "screenshot") {
-			t.Errorf("%s: until load %t", cmd, load)
 		}
-	}
-	if len(pageCommands) != 6 {
-		t.Error("a page command has no test")
+		want := slices.Concat(common, strings.Fields(own))
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: flags %v, want %v", cmd, got, want)
+		}
+		until := "dcl"
+		if cmd == "screenshot" {
+			until = "load"
+		}
+		if !strings.Contains(out, `(default: "`+until+`")`) {
+			t.Errorf("%s: missing --until default %q", cmd, until)
+		}
 	}
 }
 
@@ -131,27 +130,43 @@ trailer << /Root 1 0 R /Info 5 0 R /Size 6 >>
 	if u, local, err := pageURL(file + "#page=1"); err != nil || !local || !strings.HasSuffix(u, "/quarter.pdf#page=1") {
 		t.Fatalf("PDF fragment: %q, local=%v, %v", u, local, err)
 	}
-	stdin, err := os.Open(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stdin.Close()
-	previous := os.Stdin
-	defer func() { os.Stdin = previous }()
-	os.Stdin = stdin
 	for _, tc := range []struct{ cmd, arg, has string }{
 		{"text", "-", "Quarterly results\nRead the report"},
 		{"markdown", file, "[Read the report](https://example.org/)"},
 		{"state", file, "Earnings"},
 	} {
-		var o options
-		pos, err := parseInterleaved(newFlags(tc.cmd, &o), []string{tc.arg, "-no-js"})
-		if err != nil {
-			t.Fatal(err)
+		out := scoutOutput(t, src, tc.cmd, tc.arg, "--no-js")
+		if !strings.Contains(out, tc.has) || !strings.Contains(out, "Read the report") || strings.Contains(out, "endstream") {
+			t.Errorf("%s: %q", tc.cmd, out)
 		}
-		out, err := run(t.Context(), tc.cmd, pos, o)
-		if err != nil || !strings.Contains(out, tc.has) || !strings.Contains(out, "Read the report") || strings.Contains(out, "endstream") {
-			t.Errorf("%s: %q, %v", tc.cmd, out, err)
+	}
+}
+
+func TestPageActions(t *testing.T) {
+	const page = `<title>Report</title><main><a href="https://example.com/">Read</a></main><aside>Skip</aside>`
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"md", "--links=false", "-", "--meta=false", "--selector", "main"}, "Read\n"},
+		{[]string{"html", "--selector", "main", "-"}, "<main><a href=\"https://example.com/\">Read</a></main>\n"},
+		{[]string{"--user-agent", "ScoutTest", "eval", "-", "--viewport", "50x40", "navigator.userAgent + innerWidth"}, "\"ScoutTest50\"\n"},
+		{[]string{"eval", "-", "--", "-document.links.length"}, "-1\n"},
+	} {
+		if got := scoutOutput(t, page, tc.args...); got != tc.want {
+			t.Errorf("scout %q: got %q, want %q", tc.args, got, tc.want)
 		}
+	}
+}
+
+func TestScreenshotStdout(t *testing.T) {
+	out := scoutOutput(t, "<p>sample</p>", "screenshot", "-", "--viewport=50x40", "--scale", "1.5", "-o", "-")
+	r := strings.NewReader(out)
+	img, err := png.Decode(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds().Dx() != 75 || img.Bounds().Dy() != 60 || r.Len() != 0 {
+		t.Errorf("PNG bounds %v, trailing bytes %d", img.Bounds(), r.Len())
 	}
 }

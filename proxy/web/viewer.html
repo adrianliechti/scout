@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title></title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="{{assets}}/viewer.css">
+  <link rel="modulepreload" href="{{assets}}/page.js">
+  <script type="module" src="{{assets}}/viewer.js"></script>
+</head>
+<body>
+  <div class="viewport" tabindex="-1"><div class="page"></div></div>
+  <textarea id="keys" aria-label="Web page" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+  <div id="progress" hidden></div>
+  <output id="link"></output>
+  <div id="warning" hidden>Scout couldn’t verify this site’s identity</div>
+  <form id="find" role="search" hidden>
+    <input aria-label="Find in page" placeholder="Find in page" autocomplete="off" spellcheck="false">
+    <output></output>
+    <button type="button" value="back" title="Previous" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button type="button" value="next" title="Next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button type="button" value="done" title="Close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></svg></button>
+  </form>
+  <div id="menu" role="menu" hidden></div>
+  <div id="notices" role="status"></div>
+  <dialog id="dialog">
+    <form method="dialog">
+      <h1></h1>
+      <p></p>
+      <input aria-label="Answer" autocomplete="off">
+      <div><button value="cancel" formnovalidate>Cancel</button><button value="ok">OK</button></div>
+    </form>
+  </dialog>
+  <div id="offline" hidden><p></p><button>Reload</button></div>
+</body>
+</html>

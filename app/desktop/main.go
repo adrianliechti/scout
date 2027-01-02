@@ -130,6 +130,10 @@ func application(start string, renderer *shell.Renderer) (*app, func()) {
 	mux := http.NewServeMux()
 	a.Handler = mux
 	mux.Handle("/", http.FileServerFS(files))
+	mux.HandleFunc("GET /page.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		io.WriteString(w, engine.PageJS)
+	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		// A further window has its ID and what it opens in its address.
 		page := struct {

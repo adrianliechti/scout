@@ -391,7 +391,7 @@ SCOUT_USER_AGENT='MyBrowser/1.0' ./build/Scout.app/Contents/MacOS/Scout
 [`device.go`](device.go) reads the operating system, processor cores,
 memory and preferred languages. The browser profile determines which of
 these a page sees in `navigator` and HTTP client hints. Memory is rounded.
-[`web/page.js`](web/page.js) reports the window's position and screen
+[`page.js`](../../internal/engine/page.js) reports the window's position and screen
 so that `screen`, `outerWidth`, `screenX` and `devicePixelRatio` follow
 the window when it moves to another display.
 
@@ -567,7 +567,7 @@ with AAC, MP3 or Opus in MP4, VP9 and AV1 where the platform decodes them
 (on Windows, HEVC, VP9 and AV1 with their Store extensions), and MP3
 files. With `SCOUT_RENDERER=canvas`, pages get no media types.
 
-[`web/page.js`](web/page.js) reports the viewport, device scale, input and
+[`page.js`](../../internal/engine/page.js) reports the viewport, device scale, input and
 scroll position. In native mode the socket carries page metrics without
 pixel data. If native rendering is unavailable or fails, the tab uses
 HTML canvases and receives RGBA updates over its socket. To force that
