@@ -631,10 +631,12 @@ func (d *wcDecoder) prepare(s *MediaSample) string {
 		if !s.Sync {
 			break
 		}
-		// (the first frame of a chunk in spatial layers is smaller than
-		// what the page configured)
+		// Apple's decoders take no frames smaller than they were opened
+		// for either. (The first frame of a chunk in spatial layers is
+		// smaller than what the page configured.)
 		t := &d.track
-		if w, h := codec.VP9Size(s.Data); w > 0 && (w > t.CodedWidth || h > t.CodedHeight) {
+		if w, h := codec.VP9Size(s.Data); w > 0 && (w > t.CodedWidth || h > t.CodedHeight ||
+			(w != t.CodedWidth || h != t.CodedHeight) && !codec.VP9Superframe(s.Data)) {
 			t.Width, t.Height, t.CodedWidth, t.CodedHeight = w, h, w, h
 			d.stale = true
 		}

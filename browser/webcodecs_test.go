@@ -371,13 +371,14 @@ func TestVideoDecoderErrors(t *testing.T) {
 	}
 }
 
-// VP9's size comes with its key frames, unless the page configured one as
-// large.
+// VP9's size comes with its key frames, whatever the page configured; that of
+// several layers only when it is larger.
 func TestVP9Size(t *testing.T) {
 	p, host := newCodecPage(t, "vp09")
 	eval(t, p, decoderLog)
-	// A key frame of 386×218, then the same of 642×218.
-	eval(t, p, `window.key = (ts, w) => new EncodedVideoChunk({ type: 'key', timestamp: ts, data: new Uint8Array([0x82, 0x49, 0x83, 0x42, 0, w, 0x10, 0x0d, 0x96, 4, 0x38, 0x24]) }); 0`)
+	// A key frame of 386×218, one of 642×218, and the first again. The last
+	// is of a chunk of two frames.
+	eval(t, p, `window.key = (ts, w, ...index) => new EncodedVideoChunk({ type: 'key', timestamp: ts, data: new Uint8Array([0x82, 0x49, 0x83, 0x42, 0, w, 0x10, 0x0d, 0x96, 4, 0x38, 0x24, ...index]) }); 0`)
 	sizes := func() (out []int) {
 		_, tracks, _, _ := host.decoder()
 		for _, tr := range tracks {
@@ -385,15 +386,23 @@ func TestVP9Size(t *testing.T) {
 		}
 		return out
 	}
-	eval(t, p, `decode(VideoDecoder, { codec: 'vp09.00.10.08' }, [key(0, 0x18), key(10, 0x18), key(20, 0x28)]); 0`)
-	waitFor(t, p, `log.join()`, "frame 0,frame 10,frame 20,flushed")
-	if got := sizes(); !slices.Equal(got, []int{386, 218, 642, 218}) {
+	eval(t, p, `decode(VideoDecoder, { codec: 'vp09.00.10.08' }, [key(0, 0x18), key(10, 0x18), key(20, 0x28), key(30, 0x18)]); 0`)
+	waitFor(t, p, `log.join()`, "frame 0,frame 10,frame 20,frame 30,flushed")
+	if got := sizes(); !slices.Equal(got, []int{386, 218, 642, 218, 386, 218}) {
 		t.Errorf("sizes = %v", got)
 	}
-	eval(t, p, `log = []; decode(VideoDecoder, { codec: 'vp09.00.10.08', codedWidth: 640, codedHeight: 360 }, [key(0, 0x18)]); 0`)
-	waitFor(t, p, `log.join()`, "frame 0,flushed")
-	if got := sizes(); !slices.Equal(got, []int{640, 360}) {
-		t.Errorf("configured size = %v", got)
+	for _, c := range []struct {
+		chunk string
+		want  []int
+	}{
+		{`key(0, 0x18)`, []int{386, 218}},
+		{`key(0, 0x18, 0xc1, 6, 6, 0xc1)`, []int{640, 360}},
+	} {
+		eval(t, p, `log = []; decode(VideoDecoder, { codec: 'vp09.00.10.08', codedWidth: 640, codedHeight: 360 }, [`+c.chunk+`]); 0`)
+		waitFor(t, p, `log.join()`, "frame 0,flushed")
+		if got := sizes(); !slices.Equal(got, c.want) {
+			t.Errorf("%s: configured size = %v, want %v", c.chunk, got, c.want)
+		}
 	}
 }
 

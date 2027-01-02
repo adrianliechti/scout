@@ -33,3 +33,15 @@ func VP9Size(b []byte) (width, height int) {
 	}
 	return width, height
 }
+
+// VP9Superframe reports whether a VP9 chunk holds more than one frame (Annex
+// B): those of its spatial layers, the smallest first, or frames not shown.
+func VP9Superframe(b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	marker := b[len(b)-1]
+	frames, size := int(marker&7)+1, int(marker>>3&3)+1
+	index := 2 + frames*size
+	return marker>>5 == 6 && frames > 1 && len(b) >= index && b[len(b)-index] == marker
+}

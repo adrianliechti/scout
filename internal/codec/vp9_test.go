@@ -22,3 +22,22 @@ func TestVP9Size(t *testing.T) {
 		}
 	}
 }
+
+func TestVP9Superframe(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"two frames", []byte{0x82, 0x49, 0x86, 0xc1, 2, 1, 0xc1}, true},
+		{"two frames, sizes of two bytes", []byte{0x82, 0x49, 0x86, 0xc9, 2, 0, 1, 0, 0xc9}, true},
+		{"one frame", []byte{0x82, 0x49, 0xc0, 2, 0xc0}, false},
+		{"no index", []byte{0x82, 0x49, 0x83, 0x42, 0x00, 0xc1}, false},
+		{"cut", []byte{1, 0xc1}, false},
+		{"empty", nil, false},
+	} {
+		if got := VP9Superframe(c.data); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
