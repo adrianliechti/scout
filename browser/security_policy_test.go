@@ -360,7 +360,7 @@ func TestSandbox(t *testing.T) {
 const t = f => { try { return String(f()) } catch (e) { return e.name } };
 parent.postMessage('ran ' + origin + ' ' + t(() => localStorage.length) + ' ' + t(() => confirm('?')) + ' ' + t(() => !!open('https://b.test/pop')), '*');
 </script><form id=f action=https://b.test/form></form><script>f.submit(); top.location = 'https://b.test/top'</script>`
-	s := &policySite{pages: map[string]string{"b.test/f": "\n\n" + frame, "b.test/form": "\n\nform", "b.test/top": "\n\ntop", "b.test/pop": "\n\npop",
+	s := &policySite{pages: map[string]string{"b.test/f": "\n\n" + frame, "b.test/form?": "\n\nform", "b.test/top": "\n\ntop", "b.test/pop": "\n\npop",
 		"b.test/csp": "Content-Security-Policy: sandbox allow-scripts\n\n" + frame}}
 	for _, c := range []struct{ attr, src, want, asked string }{
 		{"sandbox", "f", "", ""},
@@ -368,7 +368,7 @@ parent.postMessage('ran ' + origin + ' ' + t(() => localStorage.length) + ' ' + 
 		{"sandbox=allow-scripts", "f", "ran null SecurityError false false", ""},
 		{"", "csp", "ran null SecurityError false false", ""},
 		{"sandbox='allow-scripts allow-same-origin allow-modals'", "f", "ran https://b.test 0 true false", ""},
-		{"sandbox='allow-scripts allow-forms'", "f", "ran null SecurityError false false", "https://b.test/form"},
+		{"sandbox='allow-scripts allow-forms'", "f", "ran null SecurityError false false", "https://b.test/form?"},
 		{"sandbox='allow-scripts allow-popups'", "f", "ran null SecurityError false true", "https://b.test/pop"},
 		{"sandbox='allow-scripts allow-top-navigation'", "f", "ran null SecurityError false false", "https://b.test/top"},
 	} {
@@ -381,7 +381,7 @@ parent.postMessage('ran ' + origin + ' ' + t(() => localStorage.length) + ' ' + 
 			if c.asked != "https://b.test/top" {
 				expect(t, p, "window.got || ''", c.want)
 			}
-			for _, u := range []string{"https://b.test/form", "https://b.test/pop", "https://b.test/top"} {
+			for _, u := range []string{"https://b.test/form?", "https://b.test/form", "https://b.test/pop", "https://b.test/top"} {
 				if got := s.saw(u); got != (u == c.asked) {
 					t.Errorf("asked %s: %v", u, got)
 				}

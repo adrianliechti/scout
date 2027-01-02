@@ -120,7 +120,7 @@ SVGMarkerElement.prototype viewBox:aec preserveAspectRatio:aec refX:aec refY:aec
 SVGPatternElement.prototype x:aec y:aec width:aec height:aec href:aec viewBox:aec preserveAspectRatio:aec patternUnits:aec patternContentUnits:aec patternTransform:aec
 SVGStopElement.prototype offset:aec
 file navigation.js
-reads EventTarget Map Object Promise String Symbol TypeError URL WeakMap decodeURIComponent
+reads EventTarget Map Object Promise String Symbol TypeError URL WeakMap
 file worker.js
 reads Array ArrayBuffer BigInt Boolean DataView Date Error EvalError EventTarget Map Number Object RangeError ReferenceError RegExp Set String Symbol SyntaxError TypeError URIError Uint8Array Uint8ClampedArray WeakMap
 file serviceworker.js
