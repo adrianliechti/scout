@@ -143,24 +143,28 @@ func (c *Context) recordResources() {
 		case RequestFinishedEvent:
 			mu.Lock()
 			r := inflight[e.ID]
-			if r != nil {
-				delete(inflight, e.ID)
-				r.end, r.size, r.failed = e.Time, e.Size, e.Err != nil
-				rt.done = append(rt.done, r)
+			if r == nil {
+				mu.Unlock()
+				return
 			}
+			delete(inflight, e.ID)
+			if e.download {
+				mu.Unlock()
+				return
+			}
+			r.end, r.size, r.failed = e.Time, e.Size, e.Err != nil
+			rt.done = append(rt.done, r)
 			mu.Unlock()
-			if r != nil {
-				c.post(func() {
-					if c.disposed || c.nativeIfMade == nil {
-						return
+			c.post(func() {
+				if c.disposed || c.nativeIfMade == nil {
+					return
+				}
+				if fn, ok := assertFunction(jsGet(c.nativeIfMade, "resourceTimingsReady")); ok {
+					if _, err := fn(js.Undefined); err != nil {
+						c.reportException(err)
 					}
-					if fn, ok := assertFunction(jsGet(c.nativeIfMade, "resourceTimingsReady")); ok {
-						if _, err := fn(js.Undefined); err != nil {
-							c.reportException(err)
-						}
-					}
-				})
-			}
+				}
+			})
 		}
 	})
 	c.onDispose = append(c.onDispose, unsub)

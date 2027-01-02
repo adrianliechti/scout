@@ -111,6 +111,8 @@ type RequestFinishedEvent struct {
 	Body []byte
 	Err  error
 	Time time.Time
+
+	download bool // exclude from the embedding document's resource timing
 }
 
 // DialogEvent: alert, confirm, prompt or beforeunload was shown. It was

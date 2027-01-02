@@ -165,6 +165,28 @@ func (res *resourceResponse) noDocument() bool {
 	return false
 }
 
+// A download does not replace the frame's document or give the owner a
+// resource timing entry. Unlike a download, a 204 or 205 still has timing.
+// Only decide after reading the body, as a file may be a viewable document
+// served as generic binary data.
+func (res *resourceResponse) frameDownload() bool {
+	if res.status < 200 || res.status >= 300 || res.status == 204 || res.status == 205 {
+		return false
+	}
+	if res.download != nil || res.noDocument() {
+		return true
+	}
+	t := mimeOf(res.headers.Get("Content-Type"))
+	if t == "" || res.pdfFile != nil || pdfType(t) || t == "application/octet-stream" && hasPDFHeader(res.body) || officeResponse(res, t) {
+		return false
+	}
+	return !textDocumentType(t) && !imageDocumentType(t) && !strings.HasPrefix(t, "audio/") && !strings.HasPrefix(t, "video/")
+}
+
+func textDocumentType(t string) bool {
+	return strings.HasPrefix(t, "text/") || strings.Contains(t, "json") || strings.Contains(t, "javascript") || isXMLMIME(t)
+}
+
 // fetchDocument fetches a navigation's document; dest is its fetch
 // destination (document, iframe, frame...) and initiator the URL of the
 // document that started it (nil for the user).
@@ -204,7 +226,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	}
 	load := func() (*resourceResponse, error) {
 		res, err := p.loadNavigation(ctx, fetch)
-		if err == nil && res.noDocument() {
+		if err == nil && (res.noDocument() || req.nested && res.frameDownload()) {
 			err = errNoDocument
 		}
 		if err != nil && res != nil {
@@ -265,7 +287,7 @@ func (p *Page) fetchDocument(ctx context.Context, req *navRequest, loaderID stri
 	case mediaType == "text/html" || mediaType == "":
 		dec = decodeHTMLDocument(body, ct) // encoding.go
 		body = dec.body
-	case strings.HasPrefix(mediaType, "text/") || strings.Contains(mediaType, "json") || strings.Contains(mediaType, "javascript") || strings.HasSuffix(mediaType, "+xml") || mediaType == "application/xml":
+	case textDocumentType(mediaType):
 		dec = decodeTextDocument(body, ct)
 		body = dec.body
 	case imageDocumentType(mediaType):
@@ -351,10 +373,11 @@ func (p *Page) doRequest(ctx context.Context, r resourceRequest) (*resourceRespo
 	}
 	if d := res.download; d != nil {
 		d.Body = &finishOnClose{ReadCloser: d.Body, done: func() {
-			p.emit(RequestFinishedEvent{ID: id, Time: time.Now()})
+			p.emit(RequestFinishedEvent{ID: id, Time: time.Now(), download: true})
 		}}
 	} else {
 		ev := RequestFinishedEvent{ID: id, Size: len(res.body), Body: res.body, Time: time.Now()}
+		ev.download = r.fromElement && res.frameDownload()
 		if res.pdfFile != nil {
 			ev.Size = int(res.pdfFile.size)
 		}
